@@ -1,0 +1,10 @@
+--- a/smallsort.rs
++++ b/smallsort.rs
+@@ -2669,7 +2669,6 @@
+         //@ assert comparison_return(&tmp, ?final_held, some(guard_ref));
+         //@ close exists::<*T>(&tmp);
+         //@ open_points_to(&gap_guard);
+-        fill_single_gap__VeriFast_wrapper(gap_guard.src, gap_guard.dst, gap_guard.len);
+         //@ close_points_to(&gap_guard);
+         forget_copy_on_drop__VeriFast_wrapper(gap_guard);
+         //@ insert_tail_finish(t, mode, less, begin, n, final_hole, input, before, final_held, final_left, final_right, ordered);

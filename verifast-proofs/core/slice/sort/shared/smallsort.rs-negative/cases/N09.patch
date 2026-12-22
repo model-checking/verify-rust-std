@@ -1,0 +1,12 @@
+--- a/smallsort.rs
++++ b/smallsort.rs
+@@ -3979,9 +3979,6 @@
+         // We now should have consumed the full input exactly once. This can only fail if the
+         // user-provided comparison function fails to implement a strict weak ordering. In that case
+         // we panic and never access the inconsistent state in dst_cur.
+-        if left != left_end || right != right_end {
+-            panic_on_ord_violation();
+-        }
+ 
+         //@ open exists::<i32>(?middle);
+         //@ assert (left as pointer).address == (left_end as pointer).address;

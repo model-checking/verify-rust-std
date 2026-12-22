@@ -1,0 +1,11 @@
+--- a/smallsort.rs
++++ b/smallsort.rs
+@@ -1355,7 +1355,7 @@
+             sort8_stable(
+                 v_base.add(len_div_2),
+                 scratch_base.add(len_div_2),
+-                scratch_base.add(scratch_len_plus_8__VeriFast_wrapper(len)),
++                scratch_base.add(len_div_2 + 4),
+                 is_less,
+             );
+             //@ array_join_at(v_base, 8, len_div_2 - 8);

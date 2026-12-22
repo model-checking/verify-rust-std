@@ -1,0 +1,15 @@
+--- a/smallsort.rs
++++ b/smallsort.rs
+@@ -2629,12 +2629,6 @@
+             //@ let remaining = take(next, left);
+             //@ insertion_move_state(mode, before, left, right, hole);
+ 
+-            if sift == begin {
+-                //@ pointer_index_order(begin, 0, next);
+-                //@ assert std::mem::size_of::<T>() == 0 || next == 0;
+-                //@ close exists::<usize>(next);
+-                break;
+-            }
+ 
+             // SAFETY: we checked that sift != begin, thus this is in-bounds.
+             //@ assert 0 < next;

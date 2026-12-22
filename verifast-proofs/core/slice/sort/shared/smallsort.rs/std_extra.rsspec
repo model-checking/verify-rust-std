@@ -1,0 +1,423 @@
+/*@
+// Project the two persistent referent shares from an owned pair of shared references.
+lem open_shared_pair<'a, 'b, A, B>(t: thread_id_t, args: (&'a A, &'b B));
+    req <(&'a A, &'b B)>.own(t, args);
+    ens [_](<A>.share('a, t, args.0)) &*& [_](<B>.share('b, t, args.1));
+@*/
+
+mod sort_theory {
+    /*@
+    fix occurrence_count<T>(value: T, values: list<T>) -> i32 {
+        match values {
+            nil => 0,
+            cons(first, rest) => (if first == value { 1 } else { 0 }) + occurrence_count(value, rest)
+        }
+    }
+
+    fix same_counts_on<T>(support: list<T>, left: list<T>, right: list<T>) -> bool {
+        match support {
+            nil => true,
+            cons(value, rest) =>
+                occurrence_count(value, left) == occurrence_count(value, right) &&
+                same_counts_on(rest, left, right)
+        }
+    }
+
+    // Both supports are needed to exclude new values as well as missing values.
+    fix is_perm<T>(left: list<T>, right: list<T>) -> bool {
+        length(left) == length(right) &&
+        same_counts_on(left, left, right) &&
+        same_counts_on(right, left, right)
+    }
+
+    fix incomparable<T>(less: fix(T, T, bool), a: T, b: T) -> bool {
+        !less(a, b) && !less(b, a)
+    }
+
+    fix swo_triple<T>(less: fix(T, T, bool), a: T, b: T, c: T) -> bool {
+        (!less(a, b) || !less(b, c) || less(a, c)) &&
+        (!incomparable(less, a, b) || !incomparable(less, b, c) || incomparable(less, a, c))
+    }
+
+    fix swo_pair<T>(less: fix(T, T, bool), domain: list<T>, a: T, b: T) -> bool {
+        forall(domain, (swo_triple)(less, a, b))
+    }
+
+    fix swo_element<T>(less: fix(T, T, bool), domain: list<T>, a: T) -> bool {
+        !less(a, a) && forall(domain, (swo_pair)(less, domain, a))
+    }
+
+    fix is_swo_on_list<T>(less: fix(T, T, bool), domain: list<T>) -> bool {
+        forall(domain, (swo_element)(less, domain))
+    }
+
+    fix not_before<T>(less: fix(T, T, bool), first: T, later: T) -> bool {
+        !less(later, first)
+    }
+
+    fix is_sorted<T>(less: fix(T, T, bool), values: list<T>) -> bool {
+        match values {
+            nil => true,
+            cons(first, rest) => forall(rest, (not_before)(less, first)) && is_sorted(less, rest)
+        }
+    }
+    @*/
+}
+
+mod std {
+    mod process {
+        fn abort_immediate() -> !;
+        //@ req true;
+        //@ ens false;
+        //@ on_unwind_ens false;
+    }
+
+    mod intrinsics {
+        unsafe fn assume(b: bool);
+        //@ req b;
+        //@ ens true;
+        //@ on_unwind_ens false;
+    }
+
+    mod hint {
+        fn select_unpredictable<T>(condition: bool, true_val: T, false_val: T) -> T;
+        //@ req thread_token(?t) &*& <T>.own(t, true_val) &*& <T>.own(t, false_val);
+        //@ ens thread_token(t) &*& <T>.own(t, result) &*& result == (if condition { true_val } else { false_val });
+        //@ on_unwind_ens thread_token(t);
+    }
+
+    mod slice {
+        // The built-in specification supplies the mutable variant.
+        unsafe fn from_raw_parts<'a, T>(data: *const T, len: usize) -> &'a [T];
+        /*@
+        req [?f]data[..len] |-> ?values &*& data != 0 &*&
+            (data as usize) % std::mem::align_of::<T>() == 0 &*&
+            len * std::mem::size_of::<T>() <= isize::MAX;
+        @*/
+        //@ ens [f]data[..len] |-> values &*& result as *T == data &*& result.len() == len;
+        //@ on_unwind_ens false;
+    }
+
+    mod num {
+        impl usize {
+            fn is_multiple_of(self: usize, divisor: usize) -> bool;
+            //@ req true;
+            /*@
+            ens result == (if divisor == 0 { self == 0 } else { self % divisor == 0 }) &*&
+                (divisor != 2 || self % 2 == (if result { 0 } else { 1 }));
+            @*/
+            //@ on_unwind_ens false;
+        }
+    }
+
+    mod cell {
+        impl<T> Cell<T> {
+            // Cell<T> has the layout of T. The write uses the reference's origin.
+            fn set<'a>(self: *_, value: T);
+            //@ req thread_token(?t) &*& <T>.own(t, value) &*& *(ref_origin(self) as *T) |-> ?old &*& <T>.own(t, old);
+            //@ ens thread_token(t) &*& *(ref_origin(self) as *T) |-> value &*& <T>.own(t, value);
+            //@ on_unwind_ens thread_token(t) &*& *(ref_origin(self) as *T) |-> value &*& <T>.own(t, value);
+        }
+    }
+
+    mod array {
+        struct IntoIter<T, N>;
+        //@ fix IntoIter::elems(it: IntoIter<usize, 2>) -> list<usize>;
+        /*@
+        lem close_IntoIter_own(t: thread_id_t, it: IntoIter<usize, 2>);
+            req IntoIter::elems(it) == nil;
+            ens <IntoIter<usize, 2>>.own(t, it);
+        @*/
+    }
+}
+
+mod smallsort {
+    //@ type_pred_decl <Self>.is_opt_usize: pred(Self, option<usize>);
+    //@ type_pred_decl <Self>.comparator_model: pred(thread_id_t, *_, *_, fix(Self, Self, bool));
+
+    /*@
+    inductive ComparisonMode = SafetyNonFreeze | SafetyFreeze | FunctionalMode;
+
+    pred freeze_type(id: *_);
+    pred cmp_functional<T, F>(t: thread_id_t, cmp: *F, less: fix(T, T, bool)) =
+        <T>.comparator_model(t, cmp as *_, typeid(F), less);
+
+    pred comparator<T, F>(t: thread_id_t, cmp: *F, mode: ComparisonMode, less: fix(T, T, bool)) =
+        *cmp |-> ?state &*& <F>.own(t, state) &*&
+        match mode {
+            SafetyNonFreeze => true,
+            SafetyFreeze => [_]freeze_type(typeid(T)),
+            FunctionalMode => cmp_functional::<T, F>(t, cmp, less)
+        };
+
+    fix comparison_result<T>(mode: ComparisonMode, less: fix(T, T, bool), left: T, right: T, result: bool) -> bool {
+        mode != FunctionalMode || result == less(left, right)
+    }
+
+    pred mode_own<T>(t: thread_id_t, mode: ComparisonMode, v: T) =
+        if mode == SafetyNonFreeze { <T>.own(t, v) } else { true };
+
+    pred mode_owns<T>(t: thread_id_t, mode: ComparisonMode, vs: list<T>) =
+        if mode == SafetyNonFreeze { foreach(vs, own::<T>(t)) } else { true };
+
+    // Both fractions of a temporary reference are passed to the comparator.
+    // The insertion guard can retain a separate reference to the same temporary.
+    pred comparison_borrow<T>(reference: *T, origin: *T, value: T, retained: option<*T>) =
+        match retained {
+            none =>
+                [1/2](*reference |-> value) &*& ref_readonly_end_token(reference, origin, 1/2) &*&
+                [1/2](*origin |-> value),
+            some(other) =>
+                [1/4](*reference |-> value) &*& ref_readonly_end_token(reference, origin, 1/4) &*&
+                [1/4](*origin |-> value) &*& [1/2](*other |-> value) &*&
+                ref_readonly_end_token(other, origin, 1/2) &*& ref_initialized(other)
+        };
+
+    pred comparison_return<T>(origin: *T, value: T, retained: option<*T>) =
+        match retained {
+            none => *origin |-> value,
+            some(other) =>
+                [1/2](*origin |-> value) &*& [1/2](*other |-> value) &*&
+                ref_readonly_end_token(other, origin, 1/2) &*& ref_initialized(other)
+        };
+
+    fix choose<T>(condition: bool, yes: T, no: T) -> T;
+    lem choose_eval<T>(condition: bool, yes: T, no: T);
+        req true;
+        ens choose(condition, yes, no) == (if condition { yes } else { no });
+
+    fix wrap_address(addr: i32) -> usize {
+        if addr < 0 { addr + (usize::MAX + 1) }
+            else if addr > usize::MAX { addr - (usize::MAX + 1) }
+            else { addr }
+    }
+
+    fix wrap_elem_offset<T>(p: *T, offset: i32) -> *T {
+        pointer_ctor((p as pointer).provenance,
+            wrap_address((p as pointer).address + offset * std::mem::size_of::<T>()),
+            (p as pointer).metadata) as *T
+    }
+    @*/
+
+    fn call_is_less__VeriFast_wrapper<T, F, 'f, 'a, 'b>(
+        cmp: &'f mut F, left: &'a T, right: &'b T
+    ) -> bool;
+    /*@
+    req thread_token(?t) &*& comparator::<T, F>(t, cmp, ?mode, ?less) &*& mode != SafetyNonFreeze &*&
+        [?ql](*left |-> ?l) &*& [?qr](*right |-> ?r);
+    @*/
+    /*@
+    ens thread_token(t) &*& comparator::<T, F>(t, cmp, mode, less) &*&
+        [ql](*left |-> l) &*& [qr](*right |-> r) &*&
+        comparison_result(mode, less, l, r, result) == true;
+    @*/
+    //@ on_unwind_ens false;
+
+    fn call_is_less_general__VeriFast_wrapper<T, F, 'f, 'a, 'b>(
+        cmp: &'f mut F, left: &'a T, right: &'b T
+    ) -> bool;
+    /*@
+    req thread_token(?t) &*& comparator::<T, F>(t, cmp, ?mode, ?less) &*&
+        comparison_borrow(left, ?left_origin, ?l0, ?retained_left) &*& ref_initialized(left) &*&
+        comparison_borrow(right, ?right_origin, ?r0, ?retained_right) &*& ref_initialized(right) &*&
+        mode_own::<T>(t, mode, l0) &*& mode_own::<T>(t, mode, r0);
+    @*/
+    /*@
+    ens thread_token(t) &*& comparator::<T, F>(t, cmp, mode, less) &*&
+        comparison_return(left_origin, ?l1, retained_left) &*&
+        comparison_return(right_origin, ?r1, retained_right) &*&
+        mode_own::<T>(t, mode, l1) &*& mode_own::<T>(t, mode, r1) &*&
+        (mode == SafetyNonFreeze ||
+            l1 == l0 && r1 == r0 && comparison_result(mode, less, l0, r0, result));
+    @*/
+    //@ on_unwind_ens true;
+
+    /*@
+    pred comparison_cells<T>(t: thread_id_t, mode: ComparisonMode, same: bool,
+        left: *T, right: *T, q: real, l: T, r: T) =
+        (mode != SafetyNonFreeze || q == 1) &*& [q](*left |-> l) &*& mode_own(t, mode, l) &*&
+        if same { left == right && l == r }
+        else { [q](*right |-> r) &*& mode_own(t, mode, r) };
+
+    pred comparison_references<T>(t: thread_id_t, mode: ComparisonMode, same: bool,
+        left: *T, right: *T, lp: *T, rp: *T, q: real, l: T, r: T) =
+        (mode != SafetyNonFreeze || q == 1) &*&
+        mode_own(t, mode, l) &*&
+        [q/2](*left |-> l) &*& ref_readonly_end_token(left, lp, q/2) &*&
+        if same {
+            lp == rp &*& l == r &*& [q/4](*lp |-> l) &*&
+            [q/4](*right |-> l) &*& ref_readonly_end_token(right, lp, q/4)
+        } else {
+            [q/2](*lp |-> l) &*& [q/2](*rp |-> r) &*& mode_own(t, mode, r) &*&
+            [q/2](*right |-> r) &*& ref_readonly_end_token(right, rp, q/2)
+        };
+    @*/
+
+    // The two shared references can borrow one place. In that case the
+    // comparison returns one place and its single ownership token.
+    fn call_is_less_cells__VeriFast_wrapper<T, F, 'f, 'a, 'b>(
+        cmp: &'f mut F, left: &'a T, right: &'b T
+    ) -> bool;
+    /*@
+    req thread_token(?t) &*& comparator::<T, F>(t, cmp, ?mode, ?less) &*&
+        exists::<bool>(?same) &*& ref_initialized(left) &*& ref_initialized(right) &*&
+        comparison_references(t, mode, same, left, right, ?lp, ?rp, ?q, ?l, ?r);
+    @*/
+    /*@
+    ens thread_token(t) &*& comparator::<T, F>(t, cmp, mode, less) &*&
+        comparison_cells(t, mode, same, lp, rp, q, ?l1, ?r1) &*&
+        (mode == SafetyNonFreeze || l1 == l && r1 == r) &*&
+        comparison_result(mode, less, l1, r1, result) == true;
+    @*/
+    //@ on_unwind_ens true;
+
+    unsafe fn copy_nonoverlapping__VeriFast_wrapper<T>(src: *const T, dst: *mut T);
+    //@ req [?f]src[..1] |-> ?vs &*& dst[..1] |-?-> _;
+    //@ ens [f]src[..1] |-> vs &*& dst[..1] |-> vs;
+    //@ on_unwind_ens false;
+
+    unsafe fn copy_one__VeriFast_wrapper<T>(src: *const T, dst: *mut T);
+    /*@
+    req exists::<bool>(?separate) &*& exists::<T>(?value) &*& *dst |-> ?old &*&
+        if separate { *src |-> value } else { src == dst &*& value == old };
+    @*/
+    //@ ens *dst |-> value &*& if separate { *src |-> value } else { true };
+    //@ on_unwind_ens false;
+
+    fn wrapping_sub__VeriFast_wrapper<T>(src: *const T, count: usize) -> *const T;
+    //@ req count <= 1;
+    //@ ens result == wrap_elem_offset(src, -count);
+    //@ on_unwind_ens false;
+
+    fn wrapping_add__VeriFast_wrapper<T>(src: *const T) -> *const T;
+    //@ req true;
+    //@ ens result == wrap_elem_offset(src, 1);
+    //@ on_unwind_ens false;
+
+    fn slice_as_mut_ptr__VeriFast_wrapper<T, 'a>(v: &'a mut [T]) -> *mut T;
+    //@ req true;
+    //@ ens result == v as *T &*& result != 0 &*& result as usize % std::mem::align_of::<T>() == 0;
+    //@ on_unwind_ens false;
+
+    fn slice_len__VeriFast_wrapper<T, 'a>(v: &'a [T]) -> usize;
+    //@ req true;
+    //@ ens result == v.len() &*& 0 <= result && result <= usize::MAX;
+    //@ on_unwind_ens false;
+
+    fn select_pointer__VeriFast_wrapper<T>(cond: bool, yes: *const T, no: *const T) -> *const T;
+    //@ req true;
+    //@ ens result == choose(cond, yes, no);
+    //@ on_unwind_ens false;
+
+    fn select_mut_pointer__VeriFast_wrapper<T>(cond: bool, yes: *mut T, no: *mut T) -> *mut T;
+    //@ req true;
+    //@ ens result == choose(cond, yes, no);
+    //@ on_unwind_ens false;
+
+    fn bool_as_usize__VeriFast_wrapper(condition: bool) -> usize;
+    //@ req true;
+    //@ ens result == choose::<usize>(condition, 1, 0);
+    //@ on_unwind_ens false;
+
+    fn array2_into_iter__VeriFast_wrapper(second: usize) -> std::array::IntoIter<usize, 2>;
+    //@ req true;
+    //@ ens std::array::IntoIter::elems(result) == [0, second];
+    //@ on_unwind_ens false;
+
+    fn array2_next__VeriFast_wrapper<Opt, 'a>(it: &'a mut std::array::IntoIter<usize, 2>) -> Opt;
+    //@ req *it |-> ?it0;
+    /*@
+    ens *it |-> ?it1 &*&
+        match std::array::IntoIter::elems(it0) {
+            nil => std::array::IntoIter::elems(it1) == nil &*& <Opt>.is_opt_usize(result, none),
+            cons(h, tl) => std::array::IntoIter::elems(it1) == tl &*& <Opt>.is_opt_usize(result, some(h))
+        };
+    @*/
+    //@ on_unwind_ens false;
+
+    fn maybe_uninit_uninit__VeriFast_wrapper<U, M>() -> M;
+    //@ req true;
+    //@ ens true;
+    //@ on_unwind_ens false;
+
+    fn scratch_48_byte_size__VeriFast_wrapper<T>() -> usize;
+    //@ req true;
+    //@ ens result == (std::mem::size_of::<T>() * 48) % (usize::MAX + 1);
+    //@ on_unwind_ens true;
+
+    fn scratch_len_req__VeriFast_wrapper(len: usize) -> usize;
+    //@ req true;
+    //@ ens result == wrap_address(len + 16);
+    //@ on_unwind_ens true;
+
+    fn scratch_len_plus_8__VeriFast_wrapper(len: usize) -> usize;
+    //@ req true;
+    //@ ens result == wrap_address(len + 8);
+    //@ on_unwind_ens true;
+
+    fn freeze_witness__VeriFast_wrapper<T>();
+    //@ req true;
+    //@ ens [_]freeze_type(typeid(T));
+    //@ on_unwind_ens false;
+
+    /*@
+    pred end_stack_scratch_48_token<T, E, M>(s: *M, p: *E);
+    lem end_stack_scratch_48<T, E, M>(s: *M);
+        req thread_token(?t) &*& end_stack_scratch_48_token::<T, E, M>(s, ?p) &*&
+            p[..48] |-> ?es &*& foreach(es, own::<E>(t));
+        ens thread_token(t) &*& *s |-?-> _;
+
+    pred end_stack_scratch_32_token<T, M>(s: *M, p: *T);
+    lem end_stack_scratch_32<T, M>(s: *M);
+        req end_stack_scratch_32_token::<T, M>(s, ?p) &*& p[..32] |-?-> _;
+        ens *s |-?-> _;
+    @*/
+
+    fn stack_scratch_48_ptr__VeriFast_wrapper<T, E, M, 'a>(s: &'a mut M) -> *mut E;
+    //@ req thread_token(?t) &*& *s |-?-> _;
+    /*@
+    ens thread_token(t) &*& result[..48] |-> ?es &*& foreach(es, own::<E>(t)) &*&
+        result != 0 &*& (result as usize) % std::mem::align_of::<E>() == 0 &*&
+        48 * std::mem::size_of::<E>() <= isize::MAX &*&
+        end_stack_scratch_48_token::<T, E, M>(s, result);
+    @*/
+    //@ on_unwind_ens false;
+
+    fn stack_scratch_32_ptr__VeriFast_wrapper<T, M, 'a>(s: &'a mut M) -> *mut T;
+    //@ req *s |-?-> _;
+    /*@
+    ens result[..32] |-?-> _ &*&
+        result != 0 &*& (result as usize) % std::mem::align_of::<T>() == 0 &*&
+        32 * std::mem::size_of::<T>() <= isize::MAX &*&
+        end_stack_scratch_32_token::<T, M>(s, result);
+    @*/
+    //@ on_unwind_ens false;
+
+    fn forget_copy_on_drop__VeriFast_wrapper<G>(guard: G);
+    //@ req true;
+    //@ ens true;
+    //@ on_unwind_ens false;
+
+    fn panic_on_ord_violation() -> !;
+    //@ req true;
+    //@ ens false;
+    //@ on_unwind_ens true;
+
+    fn close_maybe_uninit_slice__VeriFast_wrapper<T, M, 'a>(s: &'a mut [M]);
+    //@ req thread_token(?t) &*& ((s as *M) as *T)[..s.len()] |-?-> ?elems;
+    //@ ens thread_token(t) &*& (s as *M)[..s.len()] |-> ?ms &*& foreach(ms, own::<M>(t));
+    //@ on_unwind_ens false;
+
+    fn unstable_freeze_small_sort__VeriFast_wrapper<T, F, 'a, 'f>(v: &'a mut [T], is_less: &'f mut F);
+    /*@
+    req thread_token(?t) &*& comparator::<T, F>(t, is_less, ?mode, ?less) &*&
+        (v as *T)[..v.len()] |-> ?input &*& mode_owns(t, mode, input);
+    @*/
+    /*@
+    ens thread_token(t) &*& comparator::<T, F>(t, is_less, mode, less) &*&
+        (v as *T)[..v.len()] |-> ?output &*& mode_owns(t, mode, output) &*&
+        (mode == SafetyNonFreeze || sort_theory::is_perm(output, input)) == true &*&
+        (mode != FunctionalMode || !sort_theory::is_swo_on_list(less, input) || sort_theory::is_sorted(less, output)) == true;
+    @*/
+    //@ on_unwind_ens true;
+}

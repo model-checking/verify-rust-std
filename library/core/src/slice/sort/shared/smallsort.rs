@@ -37,6 +37,24 @@ impl<T> StableSmallSortTypeImpl for T {
     }
 
     #[inline(always)]
+    #[cfg_attr(
+        kani,
+        kani::requires(verify::contract_length::<T, F>(verify::Contract::StableDefault, v.len()) &&
+            verify::input_in_domain(v, is_less) &&
+            (size_of::<T>() == 0 || _scratch.len() <= SMALL_SORT_GENERAL_SCRATCH_LEN))
+    )]
+    #[cfg_attr(
+        kani,
+        kani::modifies(verify::slice_frame(v), (verify::comparator_frame::<T, F>(is_less)))
+    )]
+    #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|_| verify::input_in_domain(v, is_less) &&
+            verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
+            verify::probe_count(v.as_ptr(), v.len(), is_less) ==
+            old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+    )]
     default fn small_sort<F: FnMut(&T, &T) -> bool>(
         v: &mut [T],
         _scratch: &mut [MaybeUninit<T>],
@@ -55,6 +73,24 @@ impl<T: FreezeMarker> StableSmallSortTypeImpl for T {
     }
 
     #[inline(always)]
+    #[cfg_attr(
+        kani,
+        kani::requires(verify::contract_length::<T, F>(verify::Contract::StableFreeze, v.len()) &&
+            (size_of::<T>() == 0 || scratch.len() <= SMALL_SORT_GENERAL_SCRATCH_LEN) && (v.len() < 2 || scratch.len().saturating_sub(16) >= v.len()) &&
+            verify::input_in_domain(v, is_less) &&
+            verify::stable_scratch_capacity::<T, F>(v.len(), scratch.len()))
+    )]
+    #[cfg_attr(
+        kani,
+        kani::modifies(verify::slice_frame(v), verify::scratch_frame(scratch, v.len()), (verify::comparator_frame::<T, F>(is_less)))
+    )]
+    #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|_| verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
+            verify::probe_count(v.as_ptr(), v.len(), is_less) ==
+            old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+    )]
     fn small_sort<F: FnMut(&T, &T) -> bool>(
         v: &mut [T],
         scratch: &mut [MaybeUninit<T>],
@@ -81,6 +117,23 @@ impl<T> UnstableSmallSortTypeImpl for T {
     }
 
     #[inline(always)]
+    #[cfg_attr(
+        kani,
+        kani::requires(verify::contract_length::<T, F>(verify::Contract::UnstableDefault, v.len()) &&
+            verify::input_in_domain(v, is_less))
+    )]
+    #[cfg_attr(
+        kani,
+        kani::modifies(verify::slice_frame(v), (verify::comparator_frame::<T, F>(is_less)))
+    )]
+    #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|_| verify::input_in_domain(v, is_less) &&
+            verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
+            verify::probe_count(v.as_ptr(), v.len(), is_less) ==
+            old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+    )]
     default fn small_sort<F>(v: &mut [T], is_less: &mut F)
     where
         F: FnMut(&T, &T) -> bool,
@@ -96,6 +149,22 @@ impl<T: FreezeMarker> UnstableSmallSortTypeImpl for T {
     }
 
     #[inline(always)]
+    #[cfg_attr(
+        kani,
+        kani::requires(verify::contract_length::<T, F>(verify::Contract::UnstableFreeze, v.len()) &&
+            verify::input_in_domain(v, is_less))
+    )]
+    #[cfg_attr(
+        kani,
+        kani::modifies(verify::slice_frame(v), (verify::comparator_frame::<T, F>(is_less)))
+    )]
+    #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|_| verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
+            verify::probe_count(v.as_ptr(), v.len(), is_less) ==
+            old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+    )]
     fn small_sort<F>(v: &mut [T], is_less: &mut F)
     where
         F: FnMut(&T, &T) -> bool,
@@ -123,6 +192,23 @@ impl<T: FreezeMarker> UnstableSmallSortFreezeTypeImpl for T {
     }
 
     #[inline(always)]
+    #[cfg_attr(
+        kani,
+        kani::requires(verify::contract_length::<T, F>(verify::Contract::FreezeDefault, v.len()) &&
+            verify::input_in_domain(v, is_less))
+    )]
+    #[cfg_attr(
+        kani,
+        kani::modifies(verify::slice_frame(v), (verify::comparator_frame::<T, F>(is_less)))
+    )]
+    #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|_| verify::padding_preserved(v, is_less) &&
+            verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
+            verify::probe_count(v.as_ptr(), v.len(), is_less) ==
+            old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+    )]
     default fn small_sort<F>(v: &mut [T], is_less: &mut F)
     where
         F: FnMut(&T, &T) -> bool,
@@ -156,6 +242,23 @@ impl<T: FreezeMarker + CopyMarker> UnstableSmallSortFreezeTypeImpl for T {
     }
 
     #[inline(always)]
+    #[cfg_attr(
+        kani,
+        kani::requires(verify::contract_length::<T, F>(verify::Contract::FreezeCopy, v.len()) &&
+            verify::input_in_domain(v, is_less))
+    )]
+    #[cfg_attr(
+        kani,
+        kani::modifies(verify::slice_frame(v), (verify::comparator_frame::<T, F>(is_less)))
+    )]
+    #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|_| verify::padding_preserved(v, is_less) &&
+            verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
+            verify::probe_count(v.as_ptr(), v.len(), is_less) ==
+            old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+    )]
     fn small_sort<F>(v: &mut [T], is_less: &mut F)
     where
         F: FnMut(&T, &T) -> bool,
@@ -198,24 +301,46 @@ const SMALL_SORT_NETWORK_SCRATCH_LEN: usize = SMALL_SORT_NETWORK_THRESHOLD;
 /// within this limit.
 const MAX_STACK_ARRAY_SIZE: usize = 4096;
 
-#[cfg_attr(kani, safety::ensures(|_| verify::count(v.as_ptr(), v.len(), is_less as *const F)
-    == old(verify::count(v.as_ptr(), v.len(), is_less as *const F))))]
-#[cfg_attr(kani, safety::ensures(|_| verify::sorted(v.as_ptr(), v.len(), is_less as *const F)))]
-#[safety::requires(v.len() <= SMALL_SORT_FALLBACK_THRESHOLD)]
-#[cfg_attr(kani, safety::requires(verify::comparator_frame_domain(v.as_ptr(), is_less as *const F, true)))]
-#[cfg_attr(kani, kani::modifies(v, verify::comparator_frame(is_less, v.as_ptr())))]
+#[cfg_attr(
+    kani,
+    kani::requires(verify::contract_length::<T, F>(verify::Contract::Fallback, v.len()) &&
+        verify::input_in_domain(v, is_less))
+)]
+#[cfg_attr(
+    kani,
+    kani::modifies(verify::slice_frame(v), (verify::comparator_frame::<T, F>(is_less)))
+)]
+#[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+#[cfg_attr(
+    kani,
+    kani::ensures(|_| verify::input_in_domain(v, is_less) &&
+        verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
+        verify::probe_count(v.as_ptr(), v.len(), is_less) ==
+        old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+)]
 fn small_sort_fallback<T, F: FnMut(&T, &T) -> bool>(v: &mut [T], is_less: &mut F) {
     if v.len() >= 2 {
         insertion_sort_shift_left(v, 1, is_less);
     }
 }
 
-#[cfg_attr(kani, safety::ensures(|_| verify::count(v.as_ptr(), v.len(), is_less as *const F)
-    == old(verify::count(v.as_ptr(), v.len(), is_less as *const F))))]
-#[cfg_attr(kani, safety::ensures(|_| verify::sorted(v.as_ptr(), v.len(), is_less as *const F)))]
-#[safety::requires(v.len() <= SMALL_SORT_GENERAL_THRESHOLD)]
-#[cfg_attr(kani, safety::requires(verify::comparator_frame_domain(v.as_ptr(), is_less as *const F, true)))]
-#[cfg_attr(kani, kani::modifies(v, verify::comparator_frame(is_less, v.as_ptr())))]
+#[cfg_attr(
+    kani,
+    kani::requires(verify::contract_length::<T, F>(verify::Contract::General, v.len()) &&
+        verify::input_in_domain(v, is_less))
+)]
+#[cfg_attr(
+    kani,
+    kani::modifies(verify::slice_frame(v), (verify::comparator_frame::<T, F>(is_less)))
+)]
+#[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+#[cfg_attr(
+    kani,
+    kani::ensures(|_| verify::padding_preserved(v, is_less) &&
+        verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
+        verify::probe_count(v.as_ptr(), v.len(), is_less) ==
+        old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+)]
 fn small_sort_general<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(v: &mut [T], is_less: &mut F) {
     let mut stack_array = MaybeUninit::<[T; SMALL_SORT_GENERAL_SCRATCH_LEN]>::uninit();
 
@@ -231,13 +356,26 @@ fn small_sort_general<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(v: &mut [T], is
     small_sort_general_with_scratch(v, scratch, is_less);
 }
 
-#[cfg_attr(kani, safety::ensures(|_| verify::count(v.as_ptr(), v.len(), is_less as *const F)
-    == old(verify::count(v.as_ptr(), v.len(), is_less as *const F))))]
-#[cfg_attr(kani, safety::ensures(|_| verify::sorted(v.as_ptr(), v.len(), is_less as *const F)))]
-#[safety::requires(v.len() <= SMALL_SORT_GENERAL_THRESHOLD)]
-#[safety::requires(v.len() < 2 || scratch.len() >= v.len() + 16)]
-#[cfg_attr(kani, safety::requires(verify::comparator_frame_domain(v.as_ptr(), is_less as *const F, true)))]
-#[cfg_attr(kani, kani::modifies(v, scratch, verify::comparator_frame(is_less, v.as_ptr())))]
+#[cfg_attr(
+    kani,
+    kani::requires(verify::contract_length::<T, F>(verify::Contract::GeneralWithScratch, v.len()) &&
+        verify::input_in_domain(v, is_less) &&
+        (size_of::<T>() == 0 || scratch.len() <= SMALL_SORT_GENERAL_SCRATCH_LEN) &&
+        (v.len() < 2 || scratch.len().saturating_sub(16) >= v.len()) &&
+        verify::stable_scratch_capacity::<T, F>(v.len(), scratch.len()))
+)]
+#[cfg_attr(
+    kani,
+    kani::modifies(verify::block_frame(v), verify::remainder_frame(v), verify::scratch_frame(scratch, v.len()), (verify::comparator_frame::<T, F>(is_less)))
+)]
+#[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+#[cfg_attr(
+    kani,
+    kani::ensures(|_| verify::padding_preserved(v, is_less) &&
+        verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
+        verify::probe_count(v.as_ptr(), v.len(), is_less) ==
+        old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+)]
 fn small_sort_general_with_scratch<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
     v: &mut [T],
     scratch: &mut [MaybeUninit<T>],
@@ -329,12 +467,22 @@ impl<T> Drop for CopyOnDrop<T> {
     }
 }
 
-#[cfg_attr(kani, safety::ensures(|_| verify::count(v.as_ptr(), v.len(), is_less as *const F)
-    == old(verify::count(v.as_ptr(), v.len(), is_less as *const F))))]
-#[cfg_attr(kani, safety::ensures(|_| verify::sorted(v.as_ptr(), v.len(), is_less as *const F)))]
-#[safety::requires(v.len() <= SMALL_SORT_NETWORK_THRESHOLD)]
-#[cfg_attr(kani, safety::requires(verify::comparator_frame_domain(v.as_ptr(), is_less as *const F, true)))]
-#[cfg_attr(kani, kani::modifies(v, verify::comparator_frame(is_less, v.as_ptr())))]
+#[cfg_attr(
+    kani,
+    kani::requires(verify::contract_length::<T, F>(verify::Contract::Network, v.len()) &&
+        verify::input_in_domain(v, is_less))
+)]
+#[cfg_attr(
+    kani,
+    kani::modifies(verify::slice_frame(v), (verify::comparator_frame::<T, F>(is_less)))
+)]
+#[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+#[cfg_attr(
+    kani,
+    kani::ensures(|_| verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
+        verify::probe_count(v.as_ptr(), v.len(), is_less) ==
+        old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+)]
 fn small_sort_network<T, F>(v: &mut [T], is_less: &mut F)
 where
     T: FreezeMarker,
@@ -404,6 +552,22 @@ where
 /// types. `is_less` could be a huge function and we want to give the compiler an option to
 /// not inline this function. For the same reasons that this function is very perf critical
 /// it should be in the same module as the functions that use it.
+#[cfg_attr(
+    kani,
+    kani::requires(verify::contract_length::<T, F>(verify::Contract::SwapPosition, a_pos) &&
+        verify::contract_length::<T, F>(verify::Contract::SwapPosition, b_pos) &&
+        verify::valid_position(v_base, a_pos) && verify::valid_position(v_base, b_pos))
+)]
+#[cfg_attr(
+    kani,
+    kani::modifies((verify::comparator_frame::<T, F>(is_less)), v_base.wrapping_add(a_pos), v_base.wrapping_add(b_pos))
+)]
+#[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+#[cfg_attr(
+    kani,
+    kani::ensures(|_| !verify::orders_values::<T, F>() || verify::pair_values::<T, F>(v_base, a_pos, b_pos) ==
+        verify::sorted_pair(old(verify::pair_values::<T, F>(v_base, a_pos, b_pos))))
+)]
 unsafe fn swap_if_less<T, F>(v_base: *mut T, a_pos: usize, b_pos: usize, is_less: &mut F)
 where
     F: FnMut(&T, &T) -> bool,
@@ -444,13 +608,22 @@ where
 /// `swap_if_less`. If the code of a sort impl changes so as to call this function in multiple
 /// places, `#[inline(never)]` is recommended to keep binary-size in check. The current design of
 /// `small_sort_network` makes sure to only call this once.
-#[cfg_attr(kani, safety::ensures(|_| verify::count((v as *const [T]).cast::<T>(), 9, is_less as *const F)
-    == old(verify::count((v as *const [T]).cast::<T>(), 9, is_less as *const F))))]
-#[cfg_attr(kani, safety::ensures(|_| verify::sorted((v as *const [T]).cast::<T>(), 9, is_less as *const F)))]
-#[safety::requires(v.len() >= 9)]
-#[cfg_attr(kani, safety::requires(verify::comparator_frame_domain(v.as_ptr(), is_less as *const F, true)))]
-#[cfg_attr(kani, kani::modifies(ptr::slice_from_raw_parts_mut(v.as_mut_ptr(), 9),
-    verify::comparator_frame(is_less, v.as_ptr())))]
+#[cfg_attr(
+    kani,
+    kani::requires(verify::contract_length::<T, F>(verify::Contract::Sort9, v.len()) &&
+        verify::input_in_domain(v, is_less))
+)]
+#[cfg_attr(
+    kani,
+    kani::modifies((verify::comparator_frame::<T, F>(is_less)), v.as_mut_ptr().cast::<[T; 9]>())
+)]
+#[cfg_attr(
+    kani,
+    kani::ensures(|_| verify::input_in_domain(v, is_less) &&
+        verify::is_sorted::<T, F>(v.as_ptr(), 9) &&
+        verify::probe_count(v.as_ptr(), 9, is_less) ==
+        old(verify::probe_count(v.as_ptr(), 9, is_less)))
+)]
 fn sort9_optimal<T, F>(v: &mut [T], is_less: &mut F)
 where
     F: FnMut(&T, &T) -> bool,
@@ -500,13 +673,22 @@ where
 /// `swap_if_less`. If the code of a sort impl changes so as to call this function in multiple
 /// places, `#[inline(never)]` is recommended to keep binary-size in check. The current design of
 /// `small_sort_network` makes sure to only call this once.
-#[cfg_attr(kani, safety::ensures(|_| verify::count((v as *const [T]).cast::<T>(), 13, is_less as *const F)
-    == old(verify::count((v as *const [T]).cast::<T>(), 13, is_less as *const F))))]
-#[cfg_attr(kani, safety::ensures(|_| verify::sorted((v as *const [T]).cast::<T>(), 13, is_less as *const F)))]
-#[safety::requires(v.len() >= 13)]
-#[cfg_attr(kani, safety::requires(verify::comparator_frame_domain(v.as_ptr(), is_less as *const F, true)))]
-#[cfg_attr(kani, kani::modifies(ptr::slice_from_raw_parts_mut(v.as_mut_ptr(), 13),
-    verify::comparator_frame(is_less, v.as_ptr())))]
+#[cfg_attr(
+    kani,
+    kani::requires(verify::contract_length::<T, F>(verify::Contract::Sort13, v.len()) &&
+        verify::input_in_domain(v, is_less))
+)]
+#[cfg_attr(
+    kani,
+    kani::modifies((verify::comparator_frame::<T, F>(is_less)), v.as_mut_ptr().cast::<[T; 13]>())
+)]
+#[cfg_attr(
+    kani,
+    kani::ensures(|_| verify::input_in_domain(v, is_less) &&
+        verify::is_sorted::<T, F>(v.as_ptr(), 13) &&
+        verify::probe_count(v.as_ptr(), 13, is_less) ==
+        old(verify::probe_count(v.as_ptr(), 13, is_less)))
+)]
 fn sort13_optimal<T, F>(v: &mut [T], is_less: &mut F)
 where
     F: FnMut(&T, &T) -> bool,
@@ -574,6 +756,25 @@ where
 ///
 /// # Safety
 /// begin < tail and p must be valid and initialized for all begin <= p <= tail.
+#[cfg_attr(
+    kani,
+    kani::requires(verify::valid_tail(begin, tail) &&
+        verify::contract_length::<T, F>(verify::Contract::InsertTail, verify::tail_len(begin, tail)) &&
+        verify::elements_initialized_and_valid(begin, verify::tail_len(begin, tail)) &&
+        verify::is_sorted::<T, F>(begin, verify::tail_len(begin, tail).wrapping_sub(1)))
+)]
+#[cfg_attr(
+    kani,
+    kani::modifies(verify::output_frame(begin, verify::tail_len(begin, tail)), (verify::comparator_frame::<T, F>(is_less)))
+)]
+#[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+#[cfg_attr(
+    kani,
+    kani::ensures(|_| verify::elements_initialized_and_valid(begin, verify::tail_len(begin, tail)) &&
+        verify::is_sorted::<T, F>(begin, verify::tail_len(begin, tail)) &&
+        verify::probe_count(begin, verify::tail_len(begin, tail), is_less) ==
+        old(verify::probe_count(begin, verify::tail_len(begin, tail), is_less)))
+)]
 unsafe fn insert_tail<T, F: FnMut(&T, &T) -> bool>(begin: *mut T, tail: *mut T, is_less: &mut F) {
     // SAFETY: see individual comments.
     unsafe {
@@ -612,14 +813,25 @@ unsafe fn insert_tail<T, F: FnMut(&T, &T) -> bool>(begin: *mut T, tail: *mut T, 
 }
 
 /// Sort `v` assuming `v[..offset]` is already sorted.
-#[cfg_attr(kani, safety::ensures(|_| verify::count((v as *const [T]).cast::<T>(), ptr::metadata(v as *const [T]), is_less as *const F)
-    == old(verify::count((v as *const [T]).cast::<T>(), ptr::metadata(v as *const [T]), is_less as *const F))))]
-#[cfg_attr(kani, safety::ensures(|_| verify::sorted((v as *const [T]).cast::<T>(), ptr::metadata(v as *const [T]), is_less as *const F)))]
-#[safety::requires(offset > 0 && offset <= v.len())]
-#[cfg_attr(kani, safety::requires(verify::comparator_frame_domain(v.as_ptr(), is_less as *const F, true)))]
-#[cfg_attr(kani, safety::requires(verify::insertion_domain(v.as_ptr(), v.len(), is_less as *const F)))]
-#[cfg_attr(kani, safety::requires(verify::sorted(v.as_ptr(), offset, is_less as *const F)))]
-#[cfg_attr(kani, kani::modifies(v, verify::comparator_frame(is_less, v.as_ptr())))]
+#[cfg_attr(
+    kani,
+    kani::requires(verify::contract_length::<T, F>(verify::Contract::Insertion, v.len()) &&
+        verify::input_in_domain(v, is_less) &&
+        verify::insertion_offset::<T, F>(v.len(), offset) &&
+        verify::is_sorted::<T, F>(v.as_ptr(), offset))
+)]
+#[cfg_attr(
+    kani,
+    kani::modifies(verify::block_frame(v), verify::remainder_frame(v), (verify::comparator_frame::<T, F>(is_less)))
+)]
+#[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+#[cfg_attr(
+    kani,
+    kani::ensures(|_| verify::input_in_domain(v, is_less) &&
+        verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
+        verify::probe_count(v.as_ptr(), v.len(), is_less) ==
+        old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+)]
 pub fn insertion_sort_shift_left<T, F: FnMut(&T, &T) -> bool>(
     v: &mut [T],
     offset: usize,
@@ -652,29 +864,28 @@ pub fn insertion_sort_shift_left<T, F: FnMut(&T, &T) -> bool>(
 
 /// SAFETY: The caller MUST guarantee that `v_base` is valid for 4 reads and
 /// `dst` is valid for 4 writes. The result will be stored in `dst[0..4]`.
-#[cfg_attr(kani, safety::ensures(|_| verify::count(dst, 4, is_less as *const F)
-    == old(verify::count(v_base, 4, is_less as *const F))))]
-#[cfg_attr(kani, safety::ensures(|_| verify::sorted(dst, 4, is_less as *const F)))]
-#[safety::ensures(|_| crate::ub_checks::can_dereference(
-    crate::ptr::slice_from_raw_parts(dst as *const T, 4)
-))]
-#[safety::requires(crate::ub_checks::can_dereference(crate::ptr::slice_from_raw_parts(
-    v_base, 4
-)))]
-#[safety::requires(crate::ub_checks::can_write(crate::ptr::slice_from_raw_parts_mut(dst, 4)))]
-#[cfg_attr(kani, safety::requires(verify::comparator_frame_domain(v_base, is_less as *const F, false)))]
-#[safety::requires(crate::ub_checks::maybe_is_nonoverlapping(
-    v_base as *const (),
-    dst as *const (),
-    size_of::<T>(),
-    4,
-))]
 #[cfg_attr(
     kani,
-    kani::modifies(
-        crate::ptr::slice_from_raw_parts_mut(dst, 4),
-        verify::comparator_frame(is_less, v_base)
-    )
+    kani::requires(verify::contract_length::<T, F>(verify::Contract::Sort4, 4) &&
+        crate::ub_checks::can_dereference(v_base.cast::<[T; 4]>()) &&
+        crate::ub_checks::can_write(dst.cast::<[T; 4]>()) &&
+        verify::disjoint(v_base, dst, 4) &&
+        // SAFETY: The preceding checks establish that v_base points to four initialized elements.
+        verify::input_in_domain(unsafe { slice::from_raw_parts(v_base, 4) }, is_less))
+)]
+#[cfg_attr(
+    kani,
+    kani::modifies((verify::comparator_frame::<T, F>(is_less)), verify::sort4_source_frame(v_base, is_less), dst.cast::<[T; 4]>())
+)]
+#[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+#[cfg_attr(
+    kani,
+    kani::ensures(|_| verify::elements_initialized_and_valid(dst, 4) &&
+        // SAFETY: The preceding check establishes that dst contains four initialized elements.
+        verify::input_in_domain(unsafe { slice::from_raw_parts(dst, 4) }, is_less) &&
+        verify::is_sorted::<T, F>(dst, 4) &&
+        verify::probe_count(dst, 4, is_less) ==
+        old(verify::probe_count(v_base, 4, is_less)))
 )]
 pub unsafe fn sort4_stable<T, F: FnMut(&T, &T) -> bool>(
     v_base: *const T,
@@ -727,22 +938,31 @@ pub unsafe fn sort4_stable<T, F: FnMut(&T, &T) -> bool>(
 /// SAFETY: The caller MUST guarantee that `v_base` is valid for 8 reads and
 /// writes, `scratch_base` and `dst` MUST be valid for 8 writes. The result will
 /// be stored in `dst[0..8]`.
-#[cfg_attr(kani, safety::ensures(|_| verify::count(dst, 8, is_less as *const F)
-    == old(verify::count(v_base, 8, is_less as *const F))))]
-#[cfg_attr(kani, safety::ensures(|_| verify::sorted(dst, 8, is_less as *const F)))]
-#[safety::requires(crate::ub_checks::can_dereference(ptr::slice_from_raw_parts(v_base, 8)))]
-#[safety::requires(crate::ub_checks::can_write(ptr::slice_from_raw_parts_mut(dst, 8)))]
-#[safety::requires(crate::ub_checks::can_write(ptr::slice_from_raw_parts_mut(scratch_base, 8)))]
-#[safety::requires(crate::ub_checks::maybe_is_nonoverlapping(v_base.cast(), scratch_base.cast(), size_of::<T>(), 8))]
-#[cfg_attr(kani, safety::requires(verify::comparator_frame_domain(v_base, is_less as *const F, false)))]
-#[safety::requires(crate::ub_checks::maybe_is_nonoverlapping(dst.cast(), scratch_base.cast(), size_of::<T>(), 8))]
 #[cfg_attr(
     kani,
-    kani::modifies(
-        ptr::slice_from_raw_parts_mut(dst, 8),
-        ptr::slice_from_raw_parts_mut(scratch_base, 8),
-        verify::comparator_frame(is_less, v_base)
-    )
+    kani::requires(verify::contract_length::<T, F>(verify::Contract::Sort8, 8) &&
+        crate::ub_checks::can_dereference(v_base.cast::<[T; 8]>()) &&
+        crate::ub_checks::can_write(dst.cast::<[T; 8]>()) &&
+        crate::ub_checks::can_write(scratch_base.cast::<[T; 8]>()) &&
+        verify::disjoint(v_base, scratch_base, 8) &&
+        verify::disjoint(scratch_base, dst, 8) &&
+        // SAFETY: The preceding checks establish that v_base points to eight initialized
+        // elements.
+        verify::input_in_domain(unsafe { slice::from_raw_parts(v_base, 8) }, is_less))
+)]
+#[cfg_attr(
+    kani,
+    kani::modifies((verify::comparator_frame::<T, F>(is_less)), dst.cast::<[T; 8]>(), scratch_base.cast::<[T; 8]>())
+)]
+#[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+#[cfg_attr(
+    kani,
+    kani::ensures(|_| verify::elements_initialized_and_valid(dst, 8) &&
+        // SAFETY: The preceding check establishes that dst contains eight initialized elements.
+        verify::input_in_domain(unsafe { slice::from_raw_parts(dst, 8) }, is_less) &&
+        verify::is_sorted::<T, F>(dst, 8) &&
+        verify::probe_count(dst, 8, is_less) ==
+        old(verify::probe_count(v_base, 8, is_less)))
 )]
 unsafe fn sort8_stable<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
     v_base: *mut T,
@@ -841,19 +1061,31 @@ unsafe fn merge_down<T, F: FnMut(&T, &T) -> bool>(
 ///
 /// Note that T must be Freeze, the comparison function is evaluated on outdated
 /// temporary 'copies' that may not end up in the final array.
-#[cfg_attr(kani, safety::ensures(|_| verify::count(dst, ptr::metadata(v as *const [T]), is_less as *const F)
-    == old(verify::count((v as *const [T]).cast::<T>(), ptr::metadata(v as *const [T]), is_less as *const F))))]
-#[cfg_attr(kani, safety::ensures(|_| verify::sorted(dst, ptr::metadata(v as *const [T]), is_less as *const F)))]
-#[safety::ensures(|_| crate::ub_checks::can_dereference(ptr::slice_from_raw_parts(dst, v.len())))]
-#[safety::requires(v.len() >= 2)]
-#[cfg_attr(kani, safety::requires(verify::comparator_frame_domain(v.as_ptr(), is_less as *const F, false)))]
-#[cfg_attr(kani, safety::requires(verify::model_domain(v.as_ptr(), v.len(), is_less as *const F)))]
-#[cfg_attr(kani, safety::requires(verify::sorted_halves(v.as_ptr(), v.len(), is_less as *const F)))]
-#[safety::requires(crate::ub_checks::can_write(ptr::slice_from_raw_parts_mut(dst, v.len())))]
-#[safety::requires(crate::ub_checks::maybe_is_nonoverlapping(
-    v.as_ptr().cast(), dst.cast(), size_of::<T>(), v.len()))]
-#[cfg_attr(kani, kani::modifies(ptr::slice_from_raw_parts_mut(dst, v.len()),
-    verify::comparator_frame(is_less, v.as_ptr())))]
+#[cfg_attr(
+    kani,
+    kani::requires(verify::merge_length::<T, F>(v.len()) &&
+        verify::merge_in_domain(v, is_less) &&
+        verify::padding_preserved(v, is_less) &&
+        verify::sorted_halves::<T, F>(v) &&
+        crate::ub_checks::can_write(ptr::slice_from_raw_parts_mut(dst, v.len())) &&
+        verify::disjoint(v.as_ptr(), dst, v.len()))
+)]
+#[cfg_attr(
+    kani,
+    kani::modifies(verify::output_block_frame(dst, v.len()), verify::output_remainder_frame(dst, v.len()),
+        (verify::comparator_frame::<T, F>(is_less)))
+)]
+#[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
+#[cfg_attr(
+    kani,
+    kani::ensures(|_| verify::elements_initialized_and_valid(dst, v.len()) &&
+        // SAFETY: The preceding check establishes that all v.len() output elements are
+        // initialized.
+        verify::padding_preserved(unsafe { slice::from_raw_parts(dst, v.len()) }, is_less) &&
+        verify::is_sorted::<T, F>(dst, v.len()) &&
+        verify::probe_count(dst, v.len(), is_less) ==
+        old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+)]
 unsafe fn bidirectional_merge<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
     v: &[T],
     dst: *mut T,
@@ -966,3973 +1198,3628 @@ pub(crate) const fn has_efficient_in_place_swap<T>() -> bool {
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
-    // Verification method and scope
-    //
-    // Harnesses execute the production bodies above, composing independently
-    // proved callees with stub_verified. The three *_entry contracts call the
-    // real trait methods: the pinned Kani cannot target their method-generic
-    // specializations directly. These are forwarding contracts, not contracts
-    // attached to the original trait methods.
-    //
-    // Functional entry proofs use concrete ordered, read-only callbacks, checking
-    // nondecreasing keys and preservation of full-value counts. Each proof chooses
-    // an arbitrary probe, so preservation holds for every value, including any
-    // payload ignored by the ordering key. Modelled callbacks keep that probe
-    // unchanged. Subsidiary profiles can track order or counts separately;
-    // disabled observers and the blanket Comparator make no extra claim.
-    // Closed safety callbacks allow arbitrary comparison results, including Cell
-    // argument mutation. Their summaries do not imply sorting or permutation.
-    //
-    // Covered domains for the concrete type/callback profiles below (these
-    // are proof bounds, not new runtime limits on the public functions):
-    // - u8 stable/general and unstable/network entries: every length 0..=32;
-    //   Cell<u8> fallback entries: 0..=16. Other native profiles cover their
-    //   asserted small_sort_threshold(), which selects a 16- or 32-element route.
-    // - insertion_sort_shift_left: functional u8 lengths 1..=17 and Cell<u8>
-    //   lengths 1..=16; memory safety for i32 and mutating Cell<u8> at 1..=32.
-    //   Every valid offset is symbolic. Unit slices also cover arbitrary valid
-    //   usize lengths/offsets; this does not extend the non-ZST proof domain.
-    // - swap_if_less: both positions in a 13-element fixture, including equal
-    //   positions; the u8 model refinement also covers interior bases within 32
-    //   elements. Unit swap positions are arbitrary usize values.
-    // - sort4_stable: four readable source and four writable destination values;
-    //   internal sort8/9/13 helpers cover their respective fixed regions.
-    //   bidirectional_merge covers every live length 2..=32.
-    // - has_efficient_in_place_swap has no length input; its root checks the
-    //   listed concrete size/layout cases, rather than quantifying over all T.
-    // Ranges are symbolic or exhaustively enumerated with compile-time checks.
-    // Element values stay arbitrary, subject to the actual callee preconditions
-    // (e.g. a sorted insertion prefix or sorted merge halves). Bounded loops
-    // retain their unwinding assertions; no unbounded loop proof is claimed.
-    //
-    // Stub discipline:
-    // - Reuse a contract only for its proved type, callback and length domain.
-    //   The sized insertion adapters forward to proved insert_window/insert_tail
-    //   contracts and frame only the initialized prefix, not unused scratch.
-    // - checked_read/copy/copy_nonoverlapping keep the real intrinsic effects,
-    //   assert memory obligations, and have independent primitive refinements.
-    //   Their proved copy domain is at most 32 byte/ZST elements or one wider T.
-    // - swap_branch_model and the byte merge-step models have real-body
-    //   refinements checking effects, callback arguments/state and cursors.
-    //   Merge trace wrappers execute those steps and assert the independently
-    //   proved certificate; they do not assume the expected output.
-    // - SafetyInsertHavoc is only for its listed closed callbacks and valid,
-    //   padding-free, non-dropping element types. Arbitrary initialized prefix
-    //   bytes overapproximate the real result, with the same frame. Separate
-    //   real-helper and model contract roots cover each 17-/32-element profile;
-    //   a proof of the model alone would not justify replacing the real helper.
-    //   This havoc is never used to establish sorting/count postconditions.
-    // - The unit insertion summary preserves the actual single callback call.
-    // Mandatory safety-model guards use safety_check so should_panic cannot
-    // accept them as the expected panic. Byte trace assertions are used only
-    // in ordinary, non-panicking functional proofs. Boundary/partition covers
-    // check reachability; they do not replace assertions or prove completeness.
-    //
-    // Limits: these are concrete instantiations, not a theorem for every T/F.
-    // Larger legal non-ZST insertion/swap inputs are not covered. Panic unwinding
-    // is not modeled; extra uninit-checks/valid-value-checks have not been run.
-    // Harnesses for all seven targets do not imply completion of every literal
-    // Challenge 8 requirement.
-
+    // Use bool `&` and `&=` in predicates to avoid growing short-circuit branches in CBMC DFCC.
+    // The three `should_panic` harnesses diverge at the expected panic, so a cover after the call would be dead.
     use super::*;
     use crate::cell::Cell;
-    use crate::{kani, ptr};
+    use crate::num::NonZeroU8;
+    use crate::sync::atomic::{AtomicU32, Ordering};
+    use crate::ub_checks::{can_dereference, can_write, same_allocation};
 
-    #[safety::ensures(|_| pair_count(v_base, a_pos, b_pos, is_less as *const F)
-        == old(pair_count(v_base, a_pos, b_pos, is_less as *const F)))]
-    #[safety::ensures(|_| key_at(v_base, a_pos, is_less as *const F)
-        == old(min_key(v_base, a_pos, b_pos, is_less as *const F)))]
-    #[safety::ensures(|_| key_at(v_base, b_pos, is_less as *const F)
-        == old(max_key(v_base, a_pos, b_pos, is_less as *const F)))]
-    #[safety::ensures(|_| {
-        crate::ub_checks::can_dereference(v_base.wrapping_add(a_pos))
-            && crate::ub_checks::can_dereference(v_base.wrapping_add(b_pos))
-    })]
-    #[safety::requires(comparator_frame_domain(v_base, is_less as *const F, true))]
-    #[safety::requires(
-        size_of::<T>() == 0
-            || (
-                a_pos <= isize::MAX as usize / size_of::<T>()
-                    && b_pos <= isize::MAX as usize / size_of::<T>()
-            )
-    )]
-    #[safety::requires({
-        let v_a = v_base.wrapping_add(a_pos);
-        let v_b = v_base.wrapping_add(b_pos);
+    // CBMC's built-in MiniSat reduces peak memory for large DFCC formulas on 16 GB CI runners with KANI_JOBS=2.
 
-        if size_of::<T>() == 0 {
-            !v_base.is_null()
-                && crate::ub_checks::can_dereference(v_a)
-                && crate::ub_checks::can_dereference(v_b)
-                && crate::ub_checks::can_write(v_a)
-                && crate::ub_checks::can_write(v_b)
-        } else {
-            crate::ub_checks::same_allocation(v_base, v_a)
-                && crate::ub_checks::same_allocation(v_base, v_b)
-                && crate::ub_checks::can_dereference(v_a)
-                && crate::ub_checks::can_dereference(v_b)
-                && crate::ub_checks::can_write(v_a)
-                && crate::ub_checks::can_write(v_b)
-        }
-    })]
-    #[kani::modifies(
-        v_base.wrapping_add(a_pos),
-        v_base.wrapping_add(b_pos),
-        comparator_frame(is_less, v_base)
-    )]
-    unsafe fn swap_contract<T, F>(v_base: *mut T, a_pos: usize, b_pos: usize, is_less: &mut F)
-    where
-        F: FnMut(&T, &T) -> bool,
-    {
-        unsafe { super::swap_if_less(v_base, a_pos, b_pos, is_less) }
+    // Each ordered harness chooses an arbitrary, fixed probe. Every callee sees the same probe,
+    // and counts compare entire values, including fields ignored by the ordering. Only the
+    // comparators declared here can be used with the verified write frames.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(super) enum ComparatorModel {
+        External,
+        Unit,
+        NonCopyUnit,
+        Bool,
+        NonZero,
+        Bits,
+        BitSpike,
+        BitTail,
+        Tagged,
+        TaggedTwoBit,
+        Wide,
+        Bytes17,
+        LargeCopy,
+        NonCopy,
+        LargeNonCopy,
+        Drop,
+        Cell,
+        MutatingCell,
+        LocalBool,
     }
 
-    #[safety::ensures(|_| count(begin, inclusive_len(begin, tail), is_less as *const F)
-        == old(count(begin, inclusive_len(begin, tail), is_less as *const F)))]
-    #[safety::ensures(|_| sorted(begin, inclusive_len(begin, tail), is_less as *const F))]
-    // Preserve initialized, valid values even for safety-only comparators.
-    #[safety::ensures(|_| crate::ub_checks::can_dereference(
-        ptr::slice_from_raw_parts(begin as *const T, inclusive_len(begin, tail))
-    ))]
-    #[safety::requires(
-        insertion_region(begin, tail)
-        && insertion_domain(begin, inclusive_len(begin, tail), is_less as *const F)
-        && sorted(begin, inclusive_len(begin, tail) - 1, is_less as *const F)
-    )]
-    #[safety::requires(comparator_frame_domain(begin, is_less as *const F, true))]
-    #[kani::modifies(
-        ptr::slice_from_raw_parts_mut(begin, inclusive_len(begin, tail)),
-        comparator_frame(is_less, begin)
-    )]
-    unsafe fn insert_tail_contract<T, F: FnMut(&T, &T) -> bool>(
-        begin: *mut T,
-        tail: *mut T,
-        is_less: &mut F,
-    ) {
-        unsafe { super::insert_tail(begin, tail, is_less) }
+    pub(super) enum Contract {
+        StableDefault,
+        StableFreeze,
+        UnstableDefault,
+        UnstableFreeze,
+        FreezeDefault,
+        FreezeCopy,
+        Fallback,
+        General,
+        GeneralWithScratch,
+        Network,
+        SwapPosition,
+        Sort9,
+        Sort13,
+        InsertTail,
+        Insertion,
+        Sort4,
+        Sort8,
     }
 
     pub(super) trait Comparator<T> {
-        fn modelled() -> bool;
-        fn tracks_order() -> bool;
-        fn tracks_count() -> bool;
-        fn key(value: &T) -> u128;
+        fn model() -> ComparatorModel;
+        fn key(value: &T) -> u8;
+        fn swap_tag(value: &T) -> u8;
         fn matches(&self, value: &T) -> bool;
+        fn merge_length(len: usize) -> bool;
+        fn input_in_domain(v: &[T]) -> bool;
     }
 
     impl<T, F> Comparator<T> for F {
-        default fn modelled() -> bool {
-            false
+        default fn model() -> ComparatorModel {
+            ComparatorModel::External
         }
-        default fn tracks_order() -> bool {
-            false
-        }
-        default fn tracks_count() -> bool {
-            false
-        }
-        default fn key(_: &T) -> u128 {
+
+        default fn key(_: &T) -> u8 {
             0
         }
+
+        default fn swap_tag(_: &T) -> u8 {
+            0
+        }
+
         default fn matches(&self, _: &T) -> bool {
             false
         }
-    }
 
-    // Only the listed concrete callback types get functional summaries. In
-    // particular, an arbitrary user callback must never inherit a purity premise.
-    macro_rules! comparator {
-        ($name:ident, $ty:ty, $model:ty, |$x:ident| $project:expr, |$m:ident| $key:expr) => {
-            comparator!($name, $ty, $model, |$x| $project, |$m| $key, true, true, false);
-        };
-        ($name:ident, $ty:ty, $model:ty, |$x:ident| $project:expr, |$m:ident| $key:expr,
-            $order:expr, $count:expr, $arbitrary:expr) => {
-            #[derive(kani::Arbitrary)]
-            pub(super) struct $name {
-                pub(super) probe: $model,
-            }
-
-            impl Comparator<$ty> for $name {
-                fn modelled() -> bool {
-                    true
-                }
-                fn tracks_order() -> bool {
-                    $order
-                }
-                fn tracks_count() -> bool {
-                    $count
-                }
-                fn key($x: &$ty) -> u128 {
-                    let $m: $model = $project;
-                    ($key) as u128
-                }
-                fn matches(&self, $x: &$ty) -> bool {
-                    $project == self.probe
-                }
-            }
-
-            impl<'a, 'b> FnOnce<(&'a $ty, &'b $ty)> for $name {
-                type Output = bool;
-                extern "rust-call" fn call_once(mut self, args: (&'a $ty, &'b $ty)) -> bool {
-                    self.call_mut(args)
-                }
-            }
-            impl<'a, 'b> FnMut<(&'a $ty, &'b $ty)> for $name {
-                extern "rust-call" fn call_mut(&mut self, (a, b): (&'a $ty, &'b $ty)) -> bool {
-                    if $arbitrary {
-                        kani::any()
-                    } else {
-                        <Self as Comparator<$ty>>::key(a) < <Self as Comparator<$ty>>::key(b)
-                    }
-                }
-            }
-        };
-    }
-
-    comparator!(ByteOrder, u8, u8, |x| *x, |m| m);
-    comparator!(ByteSorted, u8, u8, |x| *x, |m| m, true, false, false);
-    comparator!(BytePermutation, u8, u8, |x| *x, |m| m, false, true, true);
-    comparator!(WordSafety, i32, i32, |x| *x, |m| m, false, false, true);
-    comparator!(WideOrder, u128, u128, |x| *x, |m| m);
-    comparator!(BytesOrder, [u8; 17], [u8; 17], |x| *x, |m| m[0]);
-    comparator!(CellOrder, crate::cell::Cell<u8>, u8, |x| x.get(), |m| m);
-
-    // A closure can write through captures without changing its own bytes.
-    // Therefore an arbitrary F cannot use the frame below. Accept only the
-    // concrete pure observers and the closed safety callbacks defined here;
-    // Cell argument mutation additionally needs the input in the write frame.
-    trait ComparatorFrame {
-        fn supported(mutable_arguments: bool) -> bool;
-    }
-    impl<F> ComparatorFrame for F {
-        default fn supported(_: bool) -> bool {
+        default fn merge_length(_: usize) -> bool {
             false
         }
-    }
-    impl<T> ComparatorFrame for CheckedSafety<T> {
-        fn supported(_: bool) -> bool {
+
+        default fn input_in_domain(_: &[T]) -> bool {
             true
         }
     }
-    impl<T> ComparatorFrame for LocalSafetyComparator<T> {
-        fn supported(_: bool) -> bool {
-            true
+
+    pub(super) fn orders_values<T, F: Comparator<T>>() -> bool {
+        !matches!(
+            F::model(),
+            ComparatorModel::External | ComparatorModel::LocalBool | ComparatorModel::MutatingCell
+        )
+    }
+
+    // The model is selected by the concrete pair (T, F). Keep these bounds in sync with the
+    // proof_for_contract fixtures. A position in SwapPosition is checked for each of a and b.
+    pub(super) fn contract_length<T, F: Comparator<T>>(contract: Contract, len: usize) -> bool {
+        use ComparatorModel::*;
+        use Contract::*;
+
+        match (contract, F::model()) {
+            (StableDefault | UnstableDefault, Cell | MutatingCell) => {
+                len <= SMALL_SORT_FALLBACK_THRESHOLD
+            }
+            (StableFreeze | GeneralWithScratch, Bits) => len <= 20,
+            (StableFreeze | GeneralWithScratch, BitTail) => {
+                matches!(len, 21..=SMALL_SORT_GENERAL_THRESHOLD)
+            }
+            (StableFreeze | GeneralWithScratch, Unit) => len <= SMALL_SORT_GENERAL_THRESHOLD,
+            (
+                StableFreeze | UnstableFreeze | FreezeDefault | General | GeneralWithScratch,
+                NonCopyUnit,
+            ) => len <= SMALL_SORT_GENERAL_THRESHOLD,
+            (StableFreeze, Drop) => matches!(len, 2 | 8),
+            (UnstableFreeze | FreezeCopy | Network, Bits) => len <= 12,
+            (UnstableFreeze | FreezeCopy | Network, BitSpike) => {
+                matches!(len, 13..=SMALL_SORT_NETWORK_THRESHOLD)
+            }
+            (UnstableFreeze | FreezeCopy | Network, Unit) => len < 18,
+            (UnstableFreeze, Drop) => matches!(len, 2..=8),
+            (FreezeDefault, NonCopy) => len == 8,
+            (FreezeDefault, LargeNonCopy) => len <= 7,
+            (FreezeCopy, Wide | Bytes17) => len == 16,
+            (FreezeCopy, LargeCopy) | (Fallback, MutatingCell) => {
+                len <= SMALL_SORT_FALLBACK_THRESHOLD
+            }
+            (Fallback, Tagged) => len <= 7,
+            (Fallback, TaggedTwoBit) => matches!(len, 8..=16),
+            (General, Bits) => len <= 7,
+            (General, NonCopy) => len == 8,
+            (General, Wide | Bytes17) => len == 16,
+            (General | GeneralWithScratch, LocalBool) => len <= 8,
+            (Network, LocalBool) => len <= SMALL_SORT_NETWORK_THRESHOLD,
+            (GeneralWithScratch, Bytes17) => len == 16,
+            (GeneralWithScratch, Tagged) => len <= 4,
+            (GeneralWithScratch, TaggedTwoBit) => matches!(len, 7..=9 | 12 | 13 | 16..=18),
+            (SwapPosition, Unit) => true,
+            (SwapPosition, Bits | Tagged | LocalBool) => len < 13,
+            (SwapPosition, NonZero | MutatingCell) => len < 4,
+            (Sort9, Bits | BitSpike | Unit | LocalBool) => matches!(len, 9..=12),
+            (Sort13, BitSpike | Unit | LocalBool) => matches!(len, 13..=17),
+            (InsertTail, Unit) => len == 2,
+            (InsertTail, Bits | LocalBool) => matches!(len, 2..=17),
+            (InsertTail, Tagged) => matches!(len, 2..=9),
+            (InsertTail, NonZero) => matches!(len, 2..=8),
+            (InsertTail, MutatingCell) => matches!(len, 2..=16),
+            (Insertion, Unit) => len >= 1,
+            (Insertion, Bits | LocalBool) => matches!(len, 1..=17),
+            (Insertion, BitSpike) => matches!(len, 9..=17),
+            (Insertion, Tagged) => matches!(len, 1..=7 | 9..=12),
+            (Insertion, TaggedTwoBit) => matches!(len, 8..=17),
+            (Insertion, NonZero) => matches!(len, 1..=8),
+            (Insertion, Cell | MutatingCell) => matches!(len, 1..=16),
+            (
+                Sort4,
+                Bits | Tagged | TaggedTwoBit | Bytes17 | Bool | MutatingCell | LocalBool | Unit
+                | NonCopyUnit,
+            ) => len == 4,
+            (
+                Sort8,
+                Bits | BitTail | Tagged | TaggedTwoBit | Bool | LocalBool | Unit | NonCopyUnit,
+            ) => len == 8,
+            _ => false,
         }
     }
-    impl ComparatorFrame for MutatingCellSafety {
-        fn supported(mutable_arguments: bool) -> bool {
-            mutable_arguments
+
+    pub(super) fn insertion_offset<T, F: Comparator<T>>(len: usize, offset: usize) -> bool {
+        if offset == 0 || offset > len {
+            return false;
+        }
+        match F::model() {
+            ComparatorModel::Cell => offset == 1,
+            ComparatorModel::MutatingCell | ComparatorModel::NonZero => len <= 6 || offset == 1,
+            ComparatorModel::Bits if len <= 6 || (offset == 1 && len <= 16) => true,
+            ComparatorModel::Bits | ComparatorModel::LocalBool => match offset {
+                1 => len <= 8,
+                9 => len <= 12,
+                13 => len <= 17,
+                _ => false,
+            },
+            ComparatorModel::BitSpike => (offset == 9 && len <= 12) || (offset == 13 && len >= 13),
+            ComparatorModel::Tagged => (offset == 1 && len <= 7) || (offset == 9 && len <= 12),
+            ComparatorModel::TaggedTwoBit => (offset == 1 && len <= 16) || offset == 13,
+            _ => true,
         }
     }
-    pub(super) fn comparator_frame_domain<T, F: FnMut(&T, &T) -> bool>(
-        _: *const T,
-        _: *const F,
-        mutable_arguments: bool,
+
+    pub(super) fn input_in_domain<T, F: Comparator<T>>(v: &[T], _: &F) -> bool {
+        F::input_in_domain(v)
+    }
+
+    pub(super) fn stable_scratch_capacity<T, F: Comparator<T>>(
+        len: usize,
+        capacity: usize,
     ) -> bool {
-        <F as Comparator<T>>::modelled() || <F as ComparatorFrame>::supported(mutable_arguments)
+        !matches!(
+            F::model(),
+            ComparatorModel::Drop
+                | ComparatorModel::BitTail
+                | ComparatorModel::Tagged
+                | ComparatorModel::TaggedTwoBit
+        ) || len < 2
+            || capacity.checked_sub(16) == Some(len)
     }
 
-    /// Modelled comparators keep their probe immutable. The other supported
-    /// callbacks may modify their own state; their types have no external captures.
-    pub(super) fn comparator_frame<T, F: Comparator<T>>(cmp: &mut F, _: *const T) -> *mut [u8] {
-        let bytes = if F::modelled() { 0 } else { size_of::<F>() };
-        ptr::slice_from_raw_parts_mut((cmp as *mut F).cast::<u8>(), bytes)
+    pub(super) fn slice_frame<T>(v: &mut [T]) -> *mut [T] {
+        output_frame(v.as_mut_ptr(), v.len())
     }
 
-    pub(super) fn key_at<T, F: Comparator<T>>(base: *const T, index: usize, _: *const F) -> u128 {
-        if !F::tracks_order() {
-            return 0;
-        }
-        // SAFETY: used only for initialized elements in the function's read set.
-        F::key(unsafe { &*base.wrapping_add(index) })
+    pub(super) fn output_frame<T>(base: *mut T, len: usize) -> *mut [T] {
+        let len = if size_of::<T>() == 0 { 0 } else { len };
+        ptr::slice_from_raw_parts_mut(base, len)
     }
 
-    pub(super) fn min_key<T, F: Comparator<T>>(
-        base: *const T,
-        a: usize,
-        b: usize,
-        cmp: *const F,
-    ) -> u128 {
-        key_at(base, a, cmp).min(key_at(base, b, cmp))
-    }
+    // These two regions partition the initialized input. Each block produces
+    // eight independent values in one fill_with iteration of a verified stub.
+    #[repr(transparent)]
+    pub(super) struct Block<T>([T; 8]);
 
-    pub(super) fn max_key<T, F: Comparator<T>>(
-        base: *const T,
-        a: usize,
-        b: usize,
-        cmp: *const F,
-    ) -> u128 {
-        key_at(base, a, cmp).max(key_at(base, b, cmp))
-    }
-
-    pub(super) fn pair_count<T, F: Comparator<T>>(
-        base: *const T,
-        a: usize,
-        b: usize,
-        cmp: *const F,
-    ) -> usize {
-        if !F::tracks_count() {
-            return 0;
-        }
-        // SAFETY: both positions are initialized by the swap contract's precondition.
-        unsafe {
-            (&*cmp).matches(&*base.wrapping_add(a)) as usize
-                + (&*cmp).matches(&*base.wrapping_add(b)) as usize
+    impl<T: kani::Arbitrary> kani::Arbitrary for Block<T> {
+        fn any() -> Self {
+            // A symbolic slice length can otherwise unwind another loop per block.
+            Self([T::any(), T::any(), T::any(), T::any(), T::any(), T::any(), T::any(), T::any()])
         }
     }
 
-    comparator!(NonCopyOrder, NonCopyU8, u8, |x| x.0, |m| m);
+    pub(super) fn output_block_frame<T>(base: *mut T, len: usize) -> *mut [Block<T>] {
+        output_frame(base.cast::<Block<T>>(), len.wrapping_shr(3))
+    }
 
-    // Logical observations read values only, never padding or unused scratch.
-    // These observers are loop-free. Sortedness uses a balanced conjunction;
-    // occurrence counts preserve a common expression for each prefix.
-    // The explicit domain check prevents silent truncation above 32 elements.
-    const _: () = {
-        assert!(SMALL_SORT_GENERAL_THRESHOLD == 32);
-        assert!(SMALL_SORT_NETWORK_THRESHOLD == 32);
-        assert!(SMALL_SORT_FALLBACK_THRESHOLD <= 16);
-    };
+    pub(super) fn output_remainder_frame<T>(base: *mut T, len: usize) -> *mut [T] {
+        output_frame(base.wrapping_add(len & !7), len & 7)
+    }
 
-    macro_rules! fold_32 {
-        ($node:ident) => {
-            $node!((
-                ((((0, 1), (2, 3)), ((4, 5), (6, 7))), (((8, 9), (10, 11)), ((12, 13), (14, 15)))),
-                (
-                    (((16, 17), (18, 19)), ((20, 21), (22, 23))),
-                    (((24, 25), (26, 27)), ((28, 29), (30, 31)))
-                )
-            ))
+    pub(super) fn block_frame<T>(v: &mut [T]) -> *mut [Block<T>] {
+        output_block_frame(v.as_mut_ptr(), v.len())
+    }
+
+    pub(super) fn remainder_frame<T>(v: &mut [T]) -> *mut [T] {
+        output_remainder_frame(v.as_mut_ptr(), v.len())
+    }
+
+    pub(super) fn scratch_frame<T>(
+        scratch: &mut [MaybeUninit<T>],
+        len: usize,
+    ) -> *mut [MaybeUninit<T>] {
+        let used = if size_of::<T>() == 0 || len < 2 {
+            0
+        } else {
+            len.wrapping_add(16).min(scratch.len())
+        };
+        ptr::slice_from_raw_parts_mut(scratch.as_mut_ptr(), used)
+    }
+
+    // List before thin `*mut T` / `*mut [T; N]` targets so ZST filtering in Kani 0.68.0 does not shift tuple indices.
+    pub(super) fn comparator_frame<T, F: Comparator<T>>(cmp: &mut F) -> *mut bool {
+        (cmp as *mut F).cast::<bool>()
+    }
+
+    pub(super) fn sort4_source_frame<T, F: Comparator<T>>(src: *const T, _: &F) -> *mut [u8] {
+        let bytes = if matches!(F::model(), ComparatorModel::MutatingCell) {
+            4 * size_of::<T>()
+        } else {
+            0
+        };
+        ptr::slice_from_raw_parts_mut(src.cast_mut().cast::<u8>(), bytes)
+    }
+
+    // Repeat statement tokens with the same semicolons as the individual calls.
+    macro_rules! repeat {
+        (4, { $($step:tt)* }) => {
+            $($step)*; $($step)*; $($step)*; $($step)*
+        };
+        (7, { $($step:tt)* }) => {
+            repeat!(4, { $($step)* });
+            $($step)*; $($step)*; $($step)*
+        };
+        (8, $step:tt) => {
+            repeat!(4, $step); repeat!(4, $step)
+        };
+        // Preserve the trailing statement from each nested eight-step expansion.
+        (@eight, $step:tt) => {
+            repeat!(8, $step);
+        };
+        (16, $step:tt) => {
+            repeat!(@eight, $step); repeat!(@eight, $step)
+        };
+        (18, { $($step:tt)* }) => {
+            repeat!(16, { $($step)* });
+            $($step)*; $($step)*
+        };
+        (32, $step:tt) => {
+            repeat!(16, $step); repeat!(16, $step)
         };
     }
 
-    pub(super) fn sorted<T, F: Comparator<T>>(base: *const T, len: usize, _: *const F) -> bool {
-        if !F::tracks_order() {
+    // Non-ZST contract lengths are at most 32. Unroll seven 4-element steps and up to
+    // three tail elements so constant lengths fold without loop unwinding in DFCC.
+    pub(super) fn is_sorted<T, F: Comparator<T>>(base: *const T, len: usize) -> bool {
+        if !orders_values::<T, F>() || size_of::<T>() == 0 || len < 2 {
             return true;
         }
-        kani::safety_check(
-            len <= SMALL_SORT_GENERAL_THRESHOLD,
-            "SmallSort observation exceeds its 32-element proof domain",
-        );
-        macro_rules! ordered {
-            (($left:tt, $right:tt)) => {
-                ordered!($left) && ordered!($right)
-            };
-            (0) => {
-                true
-            };
-            ($index:literal) => {
-                $index >= len
-                    || F::key(unsafe { &*base.wrapping_add($index - 1) })
-                        <= F::key(unsafe { &*base.wrapping_add($index) })
-            };
+        // SAFETY: The caller provides an initialized prefix, and len is at least two here.
+        let mut prev = unsafe { F::key(&*base) };
+        let mut sorted = true;
+        let mut i = 1usize;
+        repeat!(7, {
+            if i.wrapping_add(3) < len {
+                // SAFETY: i through i + 3 are in the initialized prefix.
+                unsafe {
+                    let a = F::key(&*base.wrapping_add(i));
+                    let b = F::key(&*base.wrapping_add(i.wrapping_add(1)));
+                    let c = F::key(&*base.wrapping_add(i.wrapping_add(2)));
+                    let d = F::key(&*base.wrapping_add(i.wrapping_add(3)));
+                    sorted &= (prev <= a) & (a <= b) & (b <= c) & (c <= d);
+                    prev = d;
+                }
+                i = i.wrapping_add(4);
+            }
+        });
+        if i < len {
+            // SAFETY: The guard puts i in the initialized prefix.
+            let a = unsafe { F::key(&*base.wrapping_add(i)) };
+            sorted &= prev <= a;
+            if i.wrapping_add(1) < len {
+                // SAFETY: The guard puts i + 1 in the initialized prefix.
+                let b = unsafe { F::key(&*base.wrapping_add(i.wrapping_add(1))) };
+                sorted &= a <= b;
+                if i.wrapping_add(2) < len {
+                    // SAFETY: The guard puts i + 2 in the initialized prefix.
+                    let c = unsafe { F::key(&*base.wrapping_add(i.wrapping_add(2))) };
+                    sorted &= b <= c;
+                }
+            }
         }
-        fold_32!(ordered)
+        sorted
     }
 
-    pub(super) fn count<T, F: Comparator<T>>(base: *const T, len: usize, cmp: *const F) -> usize {
-        if !F::tracks_count() {
+    pub(super) fn probe_count<T, F: Comparator<T>>(base: *const T, len: usize, cmp: &F) -> usize {
+        if !orders_values::<T, F>() {
             return 0;
         }
-        kani::safety_check(
-            len <= SMALL_SORT_GENERAL_THRESHOLD,
-            "SmallSort observation exceeds its 32-element proof domain",
-        );
-        // Keep this loop-free, but associate additions from the left. The sum
-        // for a prefix is then an exact subexpression of the next prefix sum,
-        // matching the way insert_tail extends its sorted region.
-        macro_rules! prefix_count {
-            ($sum:expr;) => { $sum };
-            ($sum:expr; $index:literal $(, $rest:literal)*) => {
-                prefix_count!(
-                    ($sum).wrapping_add(if $index < len {
-                        unsafe { (&*cmp).matches(&*base.wrapping_add($index)) as u8 }
-                    } else { 0u8 });
-                    $($rest),*
-                )
-            };
-        }
-        // At most 32 Boolean contributions: wrapping addition equals the exact
-        // mathematical sum. The independent count oracle checks this domain.
-        // Defined arithmetic also avoids repeated overflow reachability probes
-        // inside every use of this pure observation.
-        prefix_count!(0u8; 0, 1, 2, 3, 4, 5, 6, 7,
-            8, 9, 10, 11, 12, 13, 14, 15,
-            16, 17, 18, 19, 20, 21, 22, 23,
-            24, 25, 26, 27, 28, 29, 30, 31) as usize
-    }
-
-    pub(super) fn sorted_halves<T, F: Comparator<T>>(
-        base: *const T,
-        len: usize,
-        cmp: *const F,
-    ) -> bool {
-        let mid = len / 2;
-        sorted(base, mid, cmp) && sorted(base.wrapping_add(mid), len - mid, cmp)
-    }
-
-    pub(super) fn model_domain<T, F: Comparator<T>>(_: *const T, len: usize, _: *const F) -> bool {
-        !F::modelled() || len <= SMALL_SORT_GENERAL_THRESHOLD
-    }
-
-    // General sort inserts into halves of at most 16 elements. The network
-    // sorts at most 17 elements without splitting, or two halves of at most 16.
-    // State this exact scope on the reusable functional insertion contracts.
-    // Memory-only comparators do not use either bounded sorting observation.
-    pub(super) fn insertion_domain<T, F: Comparator<T>>(
-        _: *const T,
-        len: usize,
-        _: *const F,
-    ) -> bool {
-        !(F::tracks_order() || F::tracks_count()) || len <= SMALL_SORT_NETWORK_THRESHOLD / 2 + 1
-    }
-
-    pub(super) fn inclusive_len<T>(begin: *const T, tail: *const T) -> usize {
         if size_of::<T>() == 0 {
-            return 0;
+            return len;
         }
-        (tail.addr().wrapping_sub(begin.addr()) / size_of::<T>()).wrapping_add(1)
-    }
-
-    pub(super) fn insertion_region<T>(begin: *const T, tail: *const T) -> bool {
-        size_of::<T>() != 0
-            && begin.addr() < tail.addr()
-            && tail.addr().wrapping_sub(begin.addr()) % size_of::<T>() == 0
-            && crate::ub_checks::same_allocation(begin, tail)
-            && crate::ub_checks::can_dereference(tail)
-            && crate::ub_checks::can_dereference(ptr::slice_from_raw_parts(
-                begin,
-                inclusive_len(begin, tail),
-            ))
-            && crate::ub_checks::can_write(ptr::slice_from_raw_parts_mut(
-                begin.cast_mut(),
-                inclusive_len(begin, tail),
-            ))
-    }
-
-    #[kani::proof_for_contract(super::sort9_optimal)]
-    #[kani::solver(cadical)]
-    #[kani::stub(super::swap_if_less, swap_branch_model)]
-    #[kani::unwind(34)]
-    fn modular_sort9_byte() {
-        let mut values: [u8; 9] = kani::any();
-        let mut cmp = ByteOrder { probe: kani::any() };
-        super::sort9_optimal(&mut values, &mut cmp);
-    }
-
-    #[kani::proof_for_contract(super::sort13_optimal)]
-    #[kani::stub(super::swap_if_less, use_swap13_contract)]
-    #[kani::stub_verified(swap13_contract)]
-    #[kani::unwind(34)]
-    fn modular_sort13_byte() {
-        let mut values: [u8; 13] = kani::any();
-        let mut cmp = ByteOrder { probe: kani::any() };
-        super::sort13_optimal(&mut values, &mut cmp);
-    }
-
-    // Each root uses the same comparator type as the corresponding consumer.
-    #[kani::proof_for_contract(super::sort4_stable)]
-    #[kani::unwind(34)]
-    fn modular_sort4_byte() {
-        let values: [u8; 4] = kani::any();
-        let mut output = [MaybeUninit::<u8>::uninit(); 4];
-        let mut cmp = ByteOrder { probe: kani::any() };
-        unsafe { super::sort4_stable(values.as_ptr(), output.as_mut_ptr().cast(), &mut cmp) };
-    }
-
-    #[kani::proof_for_contract(super::bidirectional_merge)]
-    #[kani::unwind(50)]
-    fn modular_merge_byte_scratch() {
-        let values: [u8; 8] = kani::any();
-        let mut cmp = ByteOrder { probe: kani::any() };
-        kani::assume(sorted_halves(values.as_ptr(), 8, &cmp));
-        let mut scratch = [MaybeUninit::<u8>::uninit(); 48];
-        let source = kani::any::<u8>() as usize;
-        let dest = kani::any::<u8>() as usize;
-        kani::assume(source <= 40 && dest <= 40);
-        kani::assume(source + 8 <= dest || dest + 8 <= source);
-        let base = scratch.as_mut_ptr().cast::<u8>();
-        unsafe {
-            ptr::copy_nonoverlapping(values.as_ptr(), base.add(source), 8);
-            super::bidirectional_merge(
-                slice::from_raw_parts(base.add(source), 8),
-                base.add(dest),
-                &mut cmp,
+        let mut count = 0u8;
+        let mut i = 0usize;
+        repeat!(8, {
+            if i.wrapping_add(3) < len {
+                // SAFETY: i through i + 3 are initialized and in bounds.
+                unsafe {
+                    count = count
+                        .wrapping_add(cmp.matches(&*base.wrapping_add(i)) as u8)
+                        .wrapping_add(cmp.matches(&*base.wrapping_add(i.wrapping_add(1))) as u8)
+                        .wrapping_add(cmp.matches(&*base.wrapping_add(i.wrapping_add(2))) as u8)
+                        .wrapping_add(cmp.matches(&*base.wrapping_add(i.wrapping_add(3))) as u8);
+                }
+                i = i.wrapping_add(4);
+            }
+        });
+        if i < len {
+            // SAFETY: The guard puts i in the initialized prefix.
+            count = count.wrapping_add(unsafe { cmp.matches(&*base.wrapping_add(i)) } as u8);
+        }
+        if i.wrapping_add(1) < len {
+            count = count.wrapping_add(
+                // SAFETY: The guard puts i + 1 in the initialized prefix.
+                unsafe { cmp.matches(&*base.wrapping_add(i.wrapping_add(1))) } as u8,
             );
         }
-        kani::cover(
-            source == 40 && dest == 0,
-            "sorted-half and disjoint-region assumptions admit a boundary merge",
-        );
-    }
-
-    #[kani::proof_for_contract(swap_contract)]
-    fn swap_byte_order() {
-        let mut values: [u8; 32] = kani::any();
-        let a = kani::any::<u8>() as usize;
-        let b = kani::any::<u8>() as usize;
-        kani::assume(a < values.len() && b < values.len());
-        let mut cmp = ByteOrder { probe: kani::any() };
-        unsafe { swap_contract(values.as_mut_ptr(), a, b, &mut cmp) };
-        kani::cover(a == b, "coincident positions");
-    }
-    // Cell<T> and UnsafeCell<T> are repr(transparent). Moving an array of T
-    // into the corresponding Cell array therefore preserves every value and
-    // every possible input; ManuallyDrop prevents a second owner from dropping T.
-    // Unlike repeated Cell::any calls, the element type's optimized array
-    // generator can supply the whole array to a contract havoc in one step.
-    fn cells_from_array<T, const N: usize>(values: [T; N]) -> [Cell<T>; N] {
-        assert_eq!(size_of::<[T; N]>(), size_of::<[Cell<T>; N]>());
-        assert_eq!(align_of::<[T; N]>(), align_of::<[Cell<T>; N]>());
-        let values = ManuallyDrop::new(values);
-        unsafe { ptr::read((&*values as *const [T; N]).cast::<[Cell<T>; N]>()) }
-    }
-
-    impl<T: kani::Arbitrary> kani::Arbitrary for Cell<T> {
-        fn any() -> Self {
-            Cell::new(kani::any())
+        if i.wrapping_add(2) < len {
+            count = count.wrapping_add(
+                // SAFETY: The guard puts i + 2 in the initialized prefix.
+                unsafe { cmp.matches(&*base.wrapping_add(i.wrapping_add(2))) } as u8,
+            );
         }
-        fn any_array<const N: usize>() -> [Self; N] {
-            cells_from_array(kani::any::<[T; N]>())
-        }
+        count as usize
     }
 
-    #[kani::proof]
-    #[kani::unwind(34)]
-    fn cell_array_generator_preserves_values() {
-        let input: [u8; 32] = kani::any();
-        let cells = cells_from_array(input);
-        let mut i = 0;
-        while i < input.len() {
-            assert_eq!(cells[i].get(), input[i]);
-            i += 1;
+    // The high byte of each word is the key, the low byte is the tag.
+    pub(super) fn pair_values<T, F: Comparator<T>>(base: *const T, a: usize, b: usize) -> u32 {
+        if !orders_values::<T, F>() {
+            return 0;
         }
-        let empty: [Cell<u8>; 0] = cells_from_array([]);
-        assert_eq!(empty.len(), 0);
+        // SAFETY: The swap contract checks that the element at a is initialized and readable.
+        let x = unsafe { &*base.wrapping_add(a) };
+        // SAFETY: The swap contract checks that the element at b is initialized and readable.
+        let y = unsafe { &*base.wrapping_add(b) };
+        ((F::key(x) as u32) << 24)
+            | ((F::swap_tag(x) as u32) << 16)
+            | ((F::key(y) as u32) << 8)
+            | (F::swap_tag(y) as u32)
     }
 
-    #[derive(kani::Arbitrary)]
-    struct NonCopyU8(u8);
+    pub(super) fn sorted_pair(pair: u32) -> u32 {
+        let rotated = pair.rotate_left(16);
+        if rotated >> 24 < pair >> 24 { rotated } else { pair }
+    }
 
-    const LARGE_ELEMENT_SIZE: usize = 87;
+    pub(super) fn sorted_halves<T, F: Comparator<T>>(v: &[T]) -> bool {
+        let mid = v.len().wrapping_shr(1);
+        is_sorted::<T, F>(v.as_ptr(), mid)
+            && is_sorted::<T, F>(v.as_ptr().wrapping_add(mid), v.len().wrapping_sub(mid))
+    }
 
-    #[derive(kani::Arbitrary)]
-    struct LargeNonCopy([u8; LARGE_ELEMENT_SIZE]);
+    pub(super) fn merge_length<T, F: Comparator<T>>(len: usize) -> bool {
+        len >= 2 && len <= SMALL_SORT_GENERAL_THRESHOLD && F::merge_length(len)
+    }
 
-    fn is_sorted_by_key<T, K: PartialOrd, F: Fn(&T) -> K>(v: &[T], key: F) -> bool {
-        let mut i = 1;
-        while i < v.len() {
-            if key(&v[i]) < key(&v[i - 1]) {
+    pub(super) fn merge_in_domain<T, F: Comparator<T>>(v: &[T], _: &F) -> bool {
+        if !matches!(F::model(), ComparatorModel::BitSpike | ComparatorModel::BitTail) {
+            return true;
+        }
+        let len = v.len();
+        let mid = len.wrapping_shr(1);
+        len >= 4
+            // SAFETY: For len >= 4, both 1 and mid + 1 index initialized elements of v.
+            && unsafe {
+                (F::key(&*v.as_ptr().wrapping_add(1)) != 0)
+                    & (F::key(&*v.as_ptr().wrapping_add(mid.wrapping_add(1))) != 0)
+            }
+    }
+
+    pub(super) fn elements_initialized_and_valid<T>(base: *const T, len: usize) -> bool {
+        if size_of::<T>() == 0 {
+            return len == 0 || can_dereference(base);
+        }
+        // Kani checks validity ranges for fixed arrays, but a slice alone misses
+        // invalid bool and NonZeroU8 values. Check up to four 8-element blocks and the tail.
+        let mut i = 0usize;
+        repeat!(4, {
+            if len.wrapping_sub(i) >= 8 {
+                if !can_dereference(base.wrapping_add(i).cast::<[T; 8]>()) {
+                    return false;
+                }
+                i = i.wrapping_add(8);
+            }
+        });
+        if len & 4 != 0 {
+            if !can_dereference(base.wrapping_add(i).cast::<[T; 4]>()) {
                 return false;
             }
-            i += 1;
+            i = i.wrapping_add(4);
         }
-        true
-    }
-
-    fn count_by_key<T, K: PartialEq, F: Fn(&T) -> K>(v: &[T], key: F, probe: &K) -> usize {
-        let mut count = 0;
-        let mut i = 0;
-        while i < v.len() {
-            count += (key(&v[i]) == *probe) as usize;
-            i += 1;
-        }
-        count
-    }
-
-    fn nondeterministic_cmp<T>(_: &T, _: &T) -> bool {
-        kani::any()
-    }
-
-    // ---------------------------------------------------------------------
-    // Safety contracts for the raw-pointer and public helper functions.
-    // ---------------------------------------------------------------------
-
-    macro_rules! gen_swap_if_less_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof_for_contract(swap_contract)]
-            fn $name() {
-                let mut values: [$ty; 13] = kani::any();
-                let a_pos = kani::any::<u8>() as usize;
-                let b_pos = kani::any::<u8>() as usize;
-                let mut is_less = LocalSafetyComparator::<$ty> {
-                    calls: 0,
-                    decision: kani::any(),
-                    random: false,
-                    marker: crate::marker::PhantomData,
-                };
-                unsafe {
-                    swap_contract(values.as_mut_ptr(), a_pos, b_pos, &mut is_less);
-                }
-                assert_eq!(is_less.calls, 1);
-
-                kani::cover(
-                    a_pos == 0 && b_pos == 12,
-                    "maximum real call-site distance is reachable",
-                );
+        if len & 2 != 0 {
+            if !can_dereference(base.wrapping_add(i).cast::<[T; 2]>()) {
+                return false;
             }
-        };
-    }
-
-    gen_swap_if_less_harness!(harness_swap_if_less_u8, u8);
-    gen_swap_if_less_harness!(harness_swap_if_less_u128, u128);
-
-    #[kani::proof]
-    fn harness_swap_if_less_unit() {
-        let mut values = [(); 13];
-        let a_pos = kani::any::<usize>();
-        let b_pos = kani::any::<usize>();
-
-        let mut is_less = nondeterministic_cmp::<()>;
-        unsafe {
-            swap_if_less(values.as_mut_ptr(), a_pos, b_pos, &mut is_less);
+            i = i.wrapping_add(2);
         }
-        kani::cover(a_pos == usize::MAX && b_pos == 0, "ZST swap accepts arbitrary positions");
+        len & 1 == 0 || can_dereference(base.wrapping_add(i))
     }
 
-    macro_rules! gen_sort4_stable_contract_harness {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof_for_contract(sort4_stable)]
-            fn $name() {
-                let input: [$ty; 4] = kani::any();
-                let mut output = [const { MaybeUninit::<$ty>::uninit() }; 4];
-                let mut is_less = LocalSafetyComparator::<$ty> {
-                    calls: 0,
-                    decision: false,
-                    random: true,
-                    marker: crate::marker::PhantomData,
-                };
-                unsafe {
-                    sort4_stable(input.as_ptr(), output.as_mut_ptr().cast::<$ty>(), &mut is_less);
-                }
-                assert_eq!(is_less.calls, 5);
-                kani::cover(true, "the real sort4 body returns with its closed callback frame");
-            }
-        };
+    pub(super) fn disjoint<T>(a: *const T, b: *const T, n: usize) -> bool {
+        size_of::<T>() == 0
+            || !same_allocation(a, b)
+            || crate::ub_checks::maybe_is_nonoverlapping(a.cast(), b.cast(), size_of::<T>(), n)
     }
 
-    gen_sort4_stable_contract_harness!(harness_sort4_stable_u8, u8);
-    gen_sort4_stable_contract_harness!(harness_sort4_stable_u128, u128);
-
-    #[kani::proof]
-    fn harness_sort4_stable_unit() {
-        let input = [(); 4];
-        let mut output = [const { MaybeUninit::<()>::uninit() }; 4];
-        let mut is_less = nondeterministic_cmp::<()>;
-        unsafe {
-            sort4_stable(input.as_ptr(), output.as_mut_ptr().cast::<()>(), &mut is_less);
+    pub(super) fn valid_position<T>(base: *mut T, pos: usize) -> bool {
+        let element = base.wrapping_add(pos);
+        if size_of::<T>() == 0 {
+            return !base.is_null() && base.is_aligned();
         }
-        kani::cover(true, "ZST sort4_stable call completes");
+        pos <= isize::MAX as usize / size_of::<T>()
+            && same_allocation(base, element)
+            && can_dereference(element)
+            && can_write(element)
     }
 
-    // SmallSort needs at most 17 elements, while the general sort frontends
-    // also call this helper for lengths up to 20. This safety-only root covers
-    // every current call site, including arbitrary comparison outcomes.
-    #[kani::proof]
-    #[kani::stub(super::insert_tail, insert_tail_safety_havoc)]
-    #[kani::unwind(34)]
-    fn harness_insertion_sort_shift_left() {
-        const MAX_LEN: usize = 32;
-        let mut backing: [i32; MAX_LEN] = kani::any();
-        let len = kani::any::<u8>() as usize;
-        kani::assume(len >= 1 && len <= MAX_LEN);
-
-        let offset = kani::any::<u8>() as usize;
-        kani::assume(offset >= 1 && offset <= len);
-
-        let mut is_less = WordSafety { probe: kani::any() };
-        insertion_sort_shift_left(&mut backing[..len], offset, &mut is_less);
-        assert!(crate::ub_checks::can_dereference(ptr::slice_from_raw_parts(
-            backing.as_ptr(),
-            len,
-        )));
-        kani::cover(len == MAX_LEN && offset == 1, "maximum insertion length returns");
-    }
-
-    #[kani::proof_for_contract(insert_tail_contract)]
-    #[kani::unwind(34)]
-    fn harness_insert_tail_safety() {
-        let mut values: [i32; 32] = kani::any();
-        let last = kani::any::<u8>() as usize;
-        kani::assume(1 <= last && last < values.len());
-        let mut cmp = WordSafety { probe: kani::any() };
-        unsafe {
-            insert_tail_contract(values.as_mut_ptr(), values.as_mut_ptr().add(last), &mut cmp);
+    pub(super) fn tail_len<T>(begin: *mut T, tail: *mut T) -> usize {
+        if size_of::<T>() == 0 {
+            return 2;
+        }
+        // valid_tail first checks same_allocation(begin, tail) and the element stride.
+        // Subtract pointer_offset values within that allocation to keep constant
+        // insertion positions constant in the DFCC write set.
+        let bytes = kani::mem::pointer_offset(tail).wrapping_sub(kani::mem::pointer_offset(begin));
+        match const { size_of::<T>() } {
+            1 => bytes.wrapping_add(1),
+            2 => bytes.wrapping_shr(1).wrapping_add(1),
+            4 => bytes.wrapping_shr(2).wrapping_add(1),
+            8 => bytes.wrapping_shr(3).wrapping_add(1),
+            16 => bytes.wrapping_shr(4).wrapping_add(1),
+            _ => 0,
         }
     }
 
-    #[kani::proof]
-    #[kani::unwind(2)]
-    fn harness_insertion_sort_shift_left_unit() {
-        let mut value = ();
-        let len = kani::any::<usize>();
-        let offset = kani::any::<usize>();
-        kani::assume(1 <= offset && offset <= len);
-        // A valid zero-sized slice needs no storage, regardless of its length.
-        let values = unsafe { slice::from_raw_parts_mut(&mut value, len) };
-        let mut cmp = nondeterministic_cmp::<()>;
-        insertion_sort_shift_left(values, offset, &mut cmp);
-        kani::cover(len == usize::MAX && offset == len, "ZST insertion accepts arbitrary lengths");
+    pub(super) fn valid_tail<T>(begin: *mut T, tail: *mut T) -> bool {
+        const {
+            assert!(size_of::<T>() == 0 || size_of::<T>().is_power_of_two());
+        }
+        if begin.is_null() || !begin.is_aligned() || !tail.is_aligned() {
+            return false;
+        }
+        if size_of::<T>() == 0 {
+            return begin == tail;
+        }
+        same_allocation(begin, tail)
+            && tail.addr() > begin.addr()
+            && (tail.addr().wrapping_sub(begin.addr()) & size_of::<T>().wrapping_sub(1)) == 0
+            && can_write(ptr::slice_from_raw_parts_mut(begin, tail_len(begin, tail)))
     }
 
-    #[kani::proof]
-    fn harness_has_efficient_in_place_swap() {
-        assert!(has_efficient_in_place_swap::<()>());
-        assert!(has_efficient_in_place_swap::<u8>());
-        assert!(has_efficient_in_place_swap::<u16>());
-        assert!(has_efficient_in_place_swap::<u32>());
-        assert!(has_efficient_in_place_swap::<u64>());
-        assert!(!has_efficient_in_place_swap::<u128>());
-        assert!(!has_efficient_in_place_swap::<[u8; 9]>());
-        assert!(has_efficient_in_place_swap::<Cell<u32>>());
+    #[derive(Clone, Copy, Eq, PartialEq)]
+    #[repr(transparent)]
+    struct BitTagged(u8);
+
+    impl BitTagged {
+        const MASK: u8 = 0b11;
+
+        const fn from_parts(key: bool, tag: bool) -> Self {
+            Self(((key as u8) << 1) | (tag as u8))
+        }
+
+        fn key(self) -> bool {
+            self.0 & 2 != 0
+        }
+
+        fn tag(self) -> bool {
+            self.0 & 1 != 0
+        }
     }
 
-    // This oracle fixture has distinct ordering and payload fields, so the
-    // independent count check below can detect changes to an ignored payload.
-    #[derive(Clone, Copy, PartialEq, Eq, kani::Arbitrary)]
+    impl kani::Arbitrary for BitTagged {
+        fn any() -> Self {
+            Self(kani::any::<u8>() & Self::MASK)
+        }
+
+        fn any_array<const N: usize>() -> [Self; N] {
+            samples()
+        }
+    }
+
+    #[derive(Clone, Copy, Eq)]
+    #[repr(C)]
     struct Tagged {
         key: u8,
         tag: u8,
     }
 
-    // Emit covers only for representative roots. A false constant condition
-    // still creates an unreachable cover in the pinned Kani, so use macro
-    // selection instead of repeating a cover in every fixed-size case.
-    macro_rules! representative_return_cover {
-        (insert_span_byte_17, $moves:expr) => {
-            kani::cover($moves, "maximal insertion moves the last value to the front");
-        };
-        (insertion_window_byte_17, $offset:expr) => {
-            kani::cover($offset == 1, "maximal complete insertion sort returns");
-        };
-        ($name:ident, $len:expr) => {};
-        (swap13_case_00_12) => {
-            kani::cover(true, "complete prefix contract returns");
-        };
-        (insert_span_cell_17) => {
-            kani::cover(true, "the maximal Cell insertion span returns");
-        };
-        (insert_span_wide_17) => {
-            kani::cover(true, "the maximal wide insertion span returns");
-        };
-        (insert_span_bytes_17) => {
-            kani::cover(true, "the maximal bytes insertion span returns");
-        };
-        (insert_span_noncopy_17) => {
-            kani::cover(true, "the maximal noncopy insertion span returns");
-        };
-        ($name:ident) => {};
-    }
+    impl kani::Arbitrary for Tagged {
+        fn any() -> Self {
+            Self { key: kani::any(), tag: kani::any() }
+        }
 
-    #[kani::proof_for_contract(super::sort4_stable)]
-    #[kani::unwind(34)]
-    fn modular_sort4_byte_regions() {
-        let values: [u8; 4] = kani::any();
-        let mut source_storage = [const { MaybeUninit::<u8>::uninit() }; 32];
-        let mut output = [const { MaybeUninit::<u8>::uninit() }; 48];
-        let source = kani::any::<u8>() as usize;
-        let dest = kani::any::<u8>() as usize;
-        kani::assume(source <= 28 && dest <= 44);
-        let mut cmp = ByteOrder { probe: kani::any() };
-        unsafe {
-            let source_base = source_storage.as_mut_ptr().add(source).cast::<u8>();
-            ptr::copy_nonoverlapping(values.as_ptr(), source_base, 4);
-            super::sort4_stable(source_base, output.as_mut_ptr().add(dest).cast(), &mut cmp)
-        };
-    }
-    #[kani::proof_for_contract(super::sort4_stable)]
-    #[kani::unwind(34)]
-    fn modular_sort4_wide() {
-        let values: [u128; 4] = kani::any();
-        let mut output = [const { MaybeUninit::<u128>::uninit() }; 4];
-        let mut cmp = WideOrder { probe: kani::any() };
-        unsafe { super::sort4_stable(values.as_ptr(), output.as_mut_ptr().cast(), &mut cmp) };
-    }
-    #[kani::proof_for_contract(super::sort4_stable)]
-    #[kani::unwind(34)]
-    fn modular_sort4_bytes() {
-        let values: [[u8; 17]; 4] = kani::any();
-        let mut output = [const { MaybeUninit::<[u8; 17]>::uninit() }; 4];
-        let mut cmp = BytesOrder { probe: kani::any() };
-        unsafe { super::sort4_stable(values.as_ptr(), output.as_mut_ptr().cast(), &mut cmp) };
-    }
-    #[kani::proof_for_contract(super::sort4_stable)]
-    #[kani::unwind(34)]
-    fn modular_sort4_noncopy_regions() {
-        let values: [NonCopyU8; 4] = kani::any();
-        let mut source_storage = [const { MaybeUninit::<NonCopyU8>::uninit() }; 32];
-        let mut output = [const { MaybeUninit::<NonCopyU8>::uninit() }; 48];
-        let source = kani::any::<u8>() as usize;
-        let dest = kani::any::<u8>() as usize;
-        kani::assume(source <= 28 && dest <= 44);
-        let mut cmp = NonCopyOrder { probe: kani::any() };
-        unsafe {
-            let source_base = source_storage.as_mut_ptr().add(source).cast::<NonCopyU8>();
-            ptr::copy_nonoverlapping(values.as_ptr(), source_base, 4);
-            super::sort4_stable(source_base, output.as_mut_ptr().add(dest).cast(), &mut cmp)
-        };
-    }
-    // Each type keeps the whole functional insertion domain, with arbitrary
-    // values in exact regions of every span2..17. Constant geometry avoids
-    // combining all start/end offsets into one SAT instance.
-    macro_rules! typed_insert_span_cases {
-        ($ty:ty, $cmp:ident, $make:expr, $bound:literal;
-            $($name:ident: $len:literal),+ $(,)?) => {
-            const _: () = {
-                let lengths = [$($len),+];
-                assert!(lengths.len() == 16);
-                let mut i = 0;
-                while i < lengths.len() { assert!(lengths[i] == i + 2); i += 1; }
-            };
-            $(
-                #[kani::proof_for_contract(insert_tail_contract)]
-                #[kani::unwind($bound)]
-                fn $name() {
-                    assert!(<$cmp as Comparator<$ty>>::modelled());
-                    assert!(<$cmp as Comparator<$ty>>::tracks_order());
-                    assert!(<$cmp as Comparator<$ty>>::tracks_count());
-                    let mut values: [$ty; $len] = crate::array::from_fn(|_| $make);
-                    let mut cmp = $cmp { probe: kani::any() };
-                    let base = values.as_mut_ptr();
-                    unsafe { insert_tail_contract(base, base.add($len - 1), &mut cmp) };
-                    representative_return_cover!($name);
-                }
-            )+
-        };
-    }
-    typed_insert_span_cases!(Cell<u8>, CellOrder, Cell::new(kani::any()), 34;
-        insert_span_cell_02: 2,
-        insert_span_cell_03: 3,
-        insert_span_cell_04: 4,
-        insert_span_cell_05: 5,
-        insert_span_cell_06: 6,
-        insert_span_cell_07: 7,
-        insert_span_cell_08: 8,
-        insert_span_cell_09: 9,
-        insert_span_cell_10: 10,
-        insert_span_cell_11: 11,
-        insert_span_cell_12: 12,
-        insert_span_cell_13: 13,
-        insert_span_cell_14: 14,
-        insert_span_cell_15: 15,
-        insert_span_cell_16: 16,
-        insert_span_cell_17: 17,
-    );
-    typed_insert_span_cases!(u128, WideOrder, kani::any::<u128>(), 34;
-        insert_span_wide_02: 2,
-        insert_span_wide_03: 3,
-        insert_span_wide_04: 4,
-        insert_span_wide_05: 5,
-        insert_span_wide_06: 6,
-        insert_span_wide_07: 7,
-        insert_span_wide_08: 8,
-        insert_span_wide_09: 9,
-        insert_span_wide_10: 10,
-        insert_span_wide_11: 11,
-        insert_span_wide_12: 12,
-        insert_span_wide_13: 13,
-        insert_span_wide_14: 14,
-        insert_span_wide_15: 15,
-        insert_span_wide_16: 16,
-        insert_span_wide_17: 17,
-    );
-    typed_insert_span_cases!([u8; 17], BytesOrder, kani::any::<[u8; 17]>(), 34;
-        insert_span_bytes_02: 2,
-        insert_span_bytes_03: 3,
-        insert_span_bytes_04: 4,
-        insert_span_bytes_05: 5,
-        insert_span_bytes_06: 6,
-        insert_span_bytes_07: 7,
-        insert_span_bytes_08: 8,
-        insert_span_bytes_09: 9,
-        insert_span_bytes_10: 10,
-        insert_span_bytes_11: 11,
-        insert_span_bytes_12: 12,
-        insert_span_bytes_13: 13,
-        insert_span_bytes_14: 14,
-        insert_span_bytes_15: 15,
-        insert_span_bytes_16: 16,
-        insert_span_bytes_17: 17,
-    );
-    typed_insert_span_cases!(NonCopyU8, NonCopyOrder, NonCopyU8(kani::any()), 34;
-        insert_span_noncopy_02: 2,
-        insert_span_noncopy_03: 3,
-        insert_span_noncopy_04: 4,
-        insert_span_noncopy_05: 5,
-        insert_span_noncopy_06: 6,
-        insert_span_noncopy_07: 7,
-        insert_span_noncopy_08: 8,
-        insert_span_noncopy_09: 9,
-        insert_span_noncopy_10: 10,
-        insert_span_noncopy_11: 11,
-        insert_span_noncopy_12: 12,
-        insert_span_noncopy_13: 13,
-        insert_span_noncopy_14: 14,
-        insert_span_noncopy_15: 15,
-        insert_span_noncopy_16: 16,
-        insert_span_noncopy_17: 17,
-    );
-
-    #[kani::proof_for_contract(super::sort8_stable)]
-    #[kani::stub_verified(super::sort4_stable)]
-    #[kani::stub_verified(super::bidirectional_merge)]
-    #[kani::unwind(50)]
-    fn modular_sort8_byte() {
-        let values: [u8; 8] = kani::any();
-        let mut source_storage = [MaybeUninit::<u8>::uninit(); 32];
-        let mut scratch = [MaybeUninit::<u8>::uninit(); 48];
-        let source = kani::any::<u8>() as usize;
-        let dest = kani::any::<u8>() as usize;
-        let temporary = kani::any::<u8>() as usize;
-        kani::assume(source <= 24 && dest <= 40 && temporary <= 40);
-        kani::assume(dest + 8 <= temporary || temporary + 8 <= dest);
-        let mut cmp = ByteOrder { probe: kani::any() };
-        unsafe {
-            let source_base = source_storage.as_mut_ptr().add(source).cast::<u8>();
-            ptr::copy_nonoverlapping(values.as_ptr(), source_base, 8);
-            let base = scratch.as_mut_ptr().cast::<u8>();
-            super::sort8_stable(source_base, base.add(dest), base.add(temporary), &mut cmp);
+        fn any_array<const N: usize>() -> [Self; N] {
+            samples()
         }
     }
 
-    #[kani::proof]
-    fn full_value_oracle_detects_changed_payload() {
-        let before = Tagged { key: kani::any(), tag: kani::any() };
-        let after = Tagged { key: before.key, tag: before.tag ^ 1 };
-        assert_eq!(before.key, after.key);
-        assert_eq!(count_by_key(&[before], |x| *x, &before), 1);
-        assert_eq!(count_by_key(&[after], |x| *x, &before), 0);
-    }
-    #[kani::proof]
-    #[kani::unwind(34)]
-    fn count_model_matches_reference() {
-        let values: [u8; 32] = kani::any();
-        let len = kani::any::<u8>() as usize;
-        kani::assume(len <= 32);
-        let cmp = ByteOrder { probe: kani::any() };
-        assert!(<ByteOrder as Comparator<u8>>::modelled());
-        assert_eq!(
-            count(values.as_ptr(), len, &cmp),
-            count_by_key(&values[..len], |x| *x, &cmp.probe)
-        );
-        assert_eq!(sorted(values.as_ptr(), len, &cmp), is_sorted_by_key(&values[..len], |x| *x));
-        kani::cover(len == 32, "both observations agree over the complete domain");
+    impl PartialEq for Tagged {
+        fn eq(&self, other: &Self) -> bool {
+            (self.key == other.key) & (self.tag == other.tag)
+        }
     }
 
-    // Forwarding contracts execute the real trait dispatch. The current Kani
-    // pin cannot attach contracts to specialization defaults (#5116) or resolve
-    // their method-level comparator generics (#4908). These adapters keep the
-    // complete selected length domain; their bodies do not implement sorting.
-    // These entry contracts require both order and full-value tracking; the
-    // one-property diagnostic comparators cannot make an entry proof vacuous.
-    #[safety::ensures(|_| count((v as *const [T]).cast::<T>(), ptr::metadata(v as *const [T]), is_less)
-        == old(count((v as *const [T]).cast::<T>(), ptr::metadata(v as *const [T]), is_less)))]
-    #[safety::ensures(|_| sorted((v as *const [T]).cast::<T>(), ptr::metadata(v as *const [T]), is_less))]
-    #[safety::requires(<F as Comparator<T>>::modelled()
-        && <F as Comparator<T>>::tracks_order()
-        && <F as Comparator<T>>::tracks_count())]
-    #[safety::requires(ptr::metadata(v as *const [T]) <= <T as StableSmallSortTypeImpl>::small_sort_threshold())]
-    #[safety::requires(<T as StableSmallSortTypeImpl>::small_sort_threshold() == SMALL_SORT_FALLBACK_THRESHOLD
-        || ptr::metadata(v as *const [T]) < 2 || scratch.len() >= ptr::metadata(v as *const [T]) + 16)]
-    #[kani::modifies(v, scratch, comparator_frame(is_less, (v as *const [T]).cast::<T>()))]
-    fn stable_entry<T, F: FnMut(&T, &T) -> bool>(
-        v: &mut [T],
-        scratch: &mut [MaybeUninit<T>],
-        is_less: &mut F,
-    ) {
-        <T as StableSmallSortTypeImpl>::small_sort(v, scratch, is_less);
+    #[derive(Clone, Copy, kani::Arbitrary)]
+    #[repr(align(16))]
+    struct WideBitTagged(BitTagged);
+
+    fn intact_padding<const N: usize>(bytes: &[u8; N]) -> bool {
+        const {
+            assert!(N == 15 || N == 84);
+        }
+        let base = bytes.as_ptr();
+        // SAFETY: byte arrays have alignment one. Two overlapping words cover
+        // 0..15. Five full blocks and a final overlapping block cover 0..84.
+        unsafe {
+            if N == 15 {
+                let pad = u64::from_ne_bytes([0xA5; 8]);
+                return (u64::from_ne_bytes(*base.cast::<[u8; 8]>()) == pad)
+                    & (u64::from_ne_bytes(*base.wrapping_add(7).cast::<[u8; 8]>()) == pad);
+            }
+            let pad = u128::from_ne_bytes([0xA5; 16]);
+            (u128::from_ne_bytes(*base.cast::<[u8; 16]>()) == pad)
+                & (u128::from_ne_bytes(*base.wrapping_add(16).cast::<[u8; 16]>()) == pad)
+                & (u128::from_ne_bytes(*base.wrapping_add(32).cast::<[u8; 16]>()) == pad)
+                & (u128::from_ne_bytes(*base.wrapping_add(48).cast::<[u8; 16]>()) == pad)
+                & (u128::from_ne_bytes(*base.wrapping_add(64).cast::<[u8; 16]>()) == pad)
+                & (u128::from_ne_bytes(*base.wrapping_add(68).cast::<[u8; 16]>()) == pad)
+        }
     }
 
-    #[safety::ensures(|_| count((v as *const [T]).cast::<T>(), ptr::metadata(v as *const [T]), is_less)
-        == old(count((v as *const [T]).cast::<T>(), ptr::metadata(v as *const [T]), is_less)))]
-    #[safety::ensures(|_| sorted((v as *const [T]).cast::<T>(), ptr::metadata(v as *const [T]), is_less))]
-    #[safety::requires(<F as Comparator<T>>::modelled()
-        && <F as Comparator<T>>::tracks_order()
-        && <F as Comparator<T>>::tracks_count())]
-    #[safety::requires(ptr::metadata(v as *const [T]) <= <T as UnstableSmallSortTypeImpl>::small_sort_threshold())]
-    #[kani::modifies(v, comparator_frame(is_less, (v as *const [T]).cast::<T>()))]
-    fn unstable_entry<T, F: FnMut(&T, &T) -> bool>(v: &mut [T], is_less: &mut F) {
-        <T as UnstableSmallSortTypeImpl>::small_sort(v, is_less);
+    // On these domains the full value is determined by the two end fields. Check the
+    // fixed middle separately on all outputs, independently of the chosen probe.
+    pub(super) fn padding_preserved<T, F: Comparator<T>>(v: &[T], _: &F) -> bool {
+        use ComparatorModel::*;
+        !matches!(F::model(), Bytes17 | LargeCopy | LargeNonCopy | TaggedTwoBit)
+            || F::input_in_domain(v)
     }
 
-    #[safety::ensures(|_| count((v as *const [T]).cast::<T>(), ptr::metadata(v as *const [T]), is_less)
-        == old(count((v as *const [T]).cast::<T>(), ptr::metadata(v as *const [T]), is_less)))]
-    #[safety::ensures(|_| sorted((v as *const [T]).cast::<T>(), ptr::metadata(v as *const [T]), is_less))]
-    #[safety::requires(<F as Comparator<T>>::modelled()
-        && <F as Comparator<T>>::tracks_order()
-        && <F as Comparator<T>>::tracks_count())]
-    #[safety::requires(ptr::metadata(v as *const [T]) <= <T as UnstableSmallSortFreezeTypeImpl>::small_sort_threshold())]
-    #[kani::modifies(v, comparator_frame(is_less, (v as *const [T]).cast::<T>()))]
-    fn unstable_freeze_entry<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
-        v: &mut [T],
-        is_less: &mut F,
-    ) {
-        <T as UnstableSmallSortFreezeTypeImpl>::small_sort(v, is_less);
+    macro_rules! padded_bit_tagged {
+        ($element:ident, $bytes:literal) => {
+            #[derive(Clone, Copy)]
+            #[repr(C)]
+            struct $element {
+                head: BitTagged,
+                fixed_pad: [u8; $bytes],
+                tail_tag: bool,
+            }
+
+            impl kani::Arbitrary for $element {
+                fn any() -> Self {
+                    Self { head: kani::any(), fixed_pad: kani::any(), tail_tag: kani::any() }
+                }
+
+                fn any_array<const N: usize>() -> [Self; N] {
+                    samples()
+                }
+            }
+
+            impl $element {
+                fn sample() -> Self {
+                    Self { head: kani::any(), fixed_pad: [0xA5; $bytes], tail_tag: kani::any() }
+                }
+            }
+        };
     }
 
-    // Only this concrete instantiation has the complete matrix of proofs below.
-    // A new element or comparator type must establish its own contract proof.
-    trait Network13Domain {
-        fn supported() -> bool;
+    padded_bit_tagged!(Bytes17BitTagged, 15);
+    padded_bit_tagged!(LargeCopyBitTagged, 84);
+    #[repr(align(64))]
+    struct NonCopyUnit;
+
+    impl kani::Arbitrary for NonCopyUnit {
+        fn any() -> Self {
+            Self
+        }
+
+        fn any_array<const N: usize>() -> [Self; N] {
+            [const { Self }; N]
+        }
     }
-    impl<T, F> Network13Domain for (T, F) {
-        default fn supported() -> bool {
+    #[derive(kani::Arbitrary)]
+    struct NonCopyBitTagged(BitTagged);
+    #[repr(transparent)]
+    struct LargeNonCopyBitTagged(LargeCopyBitTagged);
+
+    #[repr(align(4))]
+    struct DropCounter {
+        id: u8,
+        key: u8,
+        tag: u8,
+    }
+
+    static DROPS: AtomicU32 = AtomicU32::new(0);
+
+    impl Drop for DropCounter {
+        fn drop(&mut self) {
+            let bit = 1u32 << self.id;
+            let seen = DROPS.fetch_or(bit, Ordering::Relaxed);
+            kani::internal::check(seen & bit == 0, "each original id is dropped at most once");
+        }
+    }
+
+    // Every nontrivial Tagged scratch length needs a matching merge proof.
+    fn tagged_length(len: usize) -> bool {
+        matches!(len, 0..=4 | 7..=9 | 12 | 13 | 16..=18)
+    }
+
+    fn tagged_merge_length(len: usize) -> bool {
+        len >= 2 && tagged_length(len)
+    }
+
+    fn tagged_two_bit_merge_length(len: usize) -> bool {
+        matches!(len, 7..=9 | 12 | 13 | 16..=18)
+    }
+
+    fn full_merge_length(len: usize) -> bool {
+        len >= 2 && len <= SMALL_SORT_GENERAL_THRESHOLD
+    }
+
+    fn bit_spike_merge_length(len: usize) -> bool {
+        matches!(len, 18..=SMALL_SORT_NETWORK_THRESHOLD)
+    }
+
+    fn bit_tail_merge_length(len: usize) -> bool {
+        matches!(len, 21..=SMALL_SORT_GENERAL_THRESHOLD)
+    }
+
+    fn drop_input(v: &[DropCounter]) -> bool {
+        v.iter()
+            .enumerate()
+            .all(|(i, value)| value.id as usize == i && matches!(value.key, 12 | 219))
+    }
+
+    fn wide_input(v: &[WideBitTagged]) -> bool {
+        if v.len() != 16 {
+            return false;
+        }
+        let base = v.as_ptr();
+        // SAFETY: v.len() == 16, so offsets 0..16 are in bounds.
+        unsafe {
+            (*base).0.key()
+                & !(*base.wrapping_add(1)).0.key()
+                & !(*base.wrapping_add(2)).0.key()
+                & !(*base.wrapping_add(3)).0.key()
+                & !(*base.wrapping_add(4)).0.key()
+                & !(*base.wrapping_add(5)).0.key()
+                & !(*base.wrapping_add(6)).0.key()
+                & !(*base.wrapping_add(7)).0.key()
+                & !(*base.wrapping_add(8)).0.key()
+                & !(*base.wrapping_add(9)).0.key()
+                & !(*base.wrapping_add(10)).0.key()
+                & !(*base.wrapping_add(11)).0.key()
+                & !(*base.wrapping_add(12)).0.key()
+                & !(*base.wrapping_add(13)).0.key()
+                & !(*base.wrapping_add(14)).0.key()
+                & !(*base.wrapping_add(15)).0.key()
+        }
+    }
+
+    fn bytes17_merge_length(len: usize) -> bool {
+        len == 16
+    }
+
+    // The predicates also check the outputs of the restricted models. A fixed
+    // probe witnesses equality of full values within each domain.
+    fn all_in_domain<T>(v: &[T], test: impl Fn(&T) -> bool) -> bool {
+        let mut i = 0usize;
+        let mut valid = true;
+        while i < v.len() {
+            // SAFETY: i is an index of v.
+            valid &= test(unsafe { &*v.as_ptr().wrapping_add(i) });
+            i = i.wrapping_add(1);
+        }
+        valid
+    }
+
+    fn bytes17_input(v: &[Bytes17BitTagged]) -> bool {
+        all_in_domain(v, |x| intact_padding(&x.fixed_pad))
+    }
+
+    fn large_copy_input(v: &[LargeCopyBitTagged]) -> bool {
+        let mut i = 0usize;
+        let mut valid = true;
+        let mut zeros = 0u8;
+        while i < v.len() {
+            // SAFETY: i is an index of v.
+            unsafe {
+                let elem = &*v.as_ptr().wrapping_add(i);
+                valid &= intact_padding(&elem.fixed_pad);
+                zeros = zeros.wrapping_add(!elem.head.key() as u8);
+            }
+            i = i.wrapping_add(1);
+        }
+        valid && (v.len() <= 12 || zeros <= 1)
+    }
+
+    fn large_non_copy_input(v: &[LargeNonCopyBitTagged]) -> bool {
+        all_in_domain(v, |x| intact_padding(&x.0.fixed_pad))
+    }
+
+    fn tagged_two_bit_input(v: &[Tagged]) -> bool {
+        let len = v.len();
+        if len > 18 {
+            return all_in_domain(v, |x| (x.key < 4) & (x.tag < 2));
+        }
+        let base = v.as_ptr();
+        let mut bad = 0u8;
+        let mut i = 0usize;
+        repeat!(18, {
+            if i < len {
+                // SAFETY: i < len is in bounds of v.
+                unsafe {
+                    let x = &*base.wrapping_add(i);
+                    bad |= (x.key & !3) | (x.tag & !1);
+                }
+                i = i.wrapping_add(1);
+            }
+        });
+        let _ = i;
+        bad == 0
+    }
+
+    fn cell_input(v: &[Cell<u8>]) -> bool {
+        all_in_domain(v, |x| x.get() < 4)
+    }
+
+    fn bit_spike_input(v: &[BitTagged]) -> bool {
+        let base = v.as_ptr();
+        let len = v.len();
+        let mut zeros = 0u8;
+        let mut i = 0usize;
+        repeat!(8, {
+            if i.wrapping_add(3) < len {
+                // SAFETY: i through i + 3 are in bounds.
+                unsafe {
+                    zeros = zeros
+                        .wrapping_add(!(*base.wrapping_add(i)).key() as u8)
+                        .wrapping_add(!(*base.wrapping_add(i.wrapping_add(1))).key() as u8)
+                        .wrapping_add(!(*base.wrapping_add(i.wrapping_add(2))).key() as u8)
+                        .wrapping_add(!(*base.wrapping_add(i.wrapping_add(3))).key() as u8);
+                }
+                i = i.wrapping_add(4);
+            }
+        });
+        if i < len {
+            // SAFETY: The guard puts i in bounds of v.
+            zeros = zeros.wrapping_add(!unsafe { *base.wrapping_add(i) }.key() as u8);
+        }
+        if i.wrapping_add(1) < len {
+            zeros = zeros.wrapping_add(
+                // SAFETY: The guard puts i + 1 in bounds of v.
+                !unsafe { *base.wrapping_add(i.wrapping_add(1)) }.key() as u8,
+            );
+        }
+        if i.wrapping_add(2) < len {
+            zeros = zeros.wrapping_add(
+                // SAFETY: The guard puts i + 2 in bounds of v.
+                !unsafe { *base.wrapping_add(i.wrapping_add(2)) }.key() as u8,
+            );
+        }
+        zeros <= 1
+    }
+
+    fn bit_spike_samples<const N: usize>(len: usize) -> [BitTagged; N] {
+        const { assert!(N <= 32) };
+        let mut out: [BitTagged; N] = samples();
+        let zero_at = length::<0, N>();
+        kani::assume(zero_at <= len);
+        kani::cover(zero_at == len, "spike zero position reaches slice end");
+        let base = out.as_mut_ptr();
+        let mut i = 0usize;
+        repeat!(32, {
+            if i < N {
+                // SAFETY: i < N is in bounds of out.
+                unsafe {
+                    let tag = (*base.wrapping_add(i)).tag();
+                    base.wrapping_add(i).write(BitTagged::from_parts(i != zero_at, tag));
+                }
+                i = i.wrapping_add(1);
+            }
+        });
+        out
+    }
+
+    fn bit_tail_input(v: &[BitTagged]) -> bool {
+        let base = v.as_ptr().cast::<u8>();
+        let len = v.len();
+        // SAFETY: BitTagged is repr(transparent) over u8 with alignment 1.
+        // The reads cover 0..8 for Sort8 or 0..len for the longer lengths.
+        unsafe {
+            if len == 8 {
+                return u64::from_ne_bytes(*base.cast::<[u8; 8]>()) == u64::from_ne_bytes([2u8; 8]);
+            }
+            if (17..=SMALL_SORT_GENERAL_THRESHOLD).contains(&len) {
+                let expected = u128::from_ne_bytes([2u8; 16]);
+                return (u128::from_ne_bytes(*base.cast::<[u8; 16]>()) == expected)
+                    & (u128::from_ne_bytes(
+                        *base.wrapping_add(len.wrapping_sub(17)).cast::<[u8; 16]>(),
+                    ) == expected)
+                    & (*base.wrapping_add(len.wrapping_sub(1)) <= BitTagged::MASK);
+            }
             false
         }
     }
-    impl Network13Domain for (u8, ByteOrder) {
-        fn supported() -> bool {
-            true
+
+    fn bit_tail_samples<const N: usize>() -> [BitTagged; N] {
+        const { assert!(N >= 1 && N <= 32) };
+        let mut out = [BitTagged::from_parts(true, false); N];
+        if N >= 17 {
+            out[N - 1] = kani::any();
         }
-    }
-    fn network13_domain<T, F>(_: *const T, _: *const F) -> bool {
-        <(T, F) as Network13Domain>::supported()
+        out
     }
 
-    // The network reuses this whole-prefix preservation fact. Proving it once
-    // avoids asking each network proof to reconstruct a sum of 13 counters
-    // after every two-element exchange.
-    #[safety::ensures(|_| count(base, 13, is_less as *const F)
-        == old(count(base, 13, is_less as *const F)))]
-    #[safety::ensures(|_| key_at(base, a, is_less as *const F)
-        == old(min_key(base, a, b, is_less as *const F)))]
-    #[safety::ensures(|_| key_at(base, b, is_less as *const F)
-        == old(max_key(base, a, b, is_less as *const F)))]
-    #[safety::requires(network13_domain(base, is_less as *const F))]
-    #[safety::requires(a < b && b < 13)]
-    #[safety::requires(crate::ub_checks::can_dereference(ptr::slice_from_raw_parts(base, 13)))]
-    #[safety::requires(crate::ub_checks::can_write(ptr::slice_from_raw_parts_mut(base, 13)))]
-    #[kani::modifies(base.wrapping_add(a), base.wrapping_add(b))]
-    unsafe fn swap13_contract<T, F: FnMut(&T, &T) -> bool>(
-        base: *mut T,
-        a: usize,
-        b: usize,
-        is_less: &mut F,
-    ) {
-        unsafe { super::swap_if_less(base, a, b, is_less) }
-    }
-
-    // Separate the ordinary function substitution from the verified-contract
-    // substitution: the pinned Kani otherwise recursively redirects the call
-    // inside the contract wrapper back to that same wrapper.
-    unsafe fn use_swap13_contract<T, F: FnMut(&T, &T) -> bool>(
-        base: *mut T,
-        a: usize,
-        b: usize,
-        is_less: &mut F,
-    ) {
-        unsafe { swap13_contract(base, a, b, is_less) }
-    }
-
-    // All ordered position pairs are checked separately, with arbitrary values.
-    // Fixed positions let the verifier cancel the untouched count terms. The
-    // compile-time enumeration check makes omission of a pair a build error.
-    macro_rules! swap13_cases {
-        ($($name:ident: ($a:literal, $b:literal)),+ $(,)?) => {
-            const _: () = {
-                let pairs = [$(($a, $b)),+];
-                assert!(pairs.len() == 13 * 12 / 2);
-                let mut i = 0;
-                let mut a = 0;
-                while a < 13 {
-                    let mut b = a + 1;
-                    while b < 13 {
-                        assert!(pairs[i].0 == a && pairs[i].1 == b);
-                        i += 1;
-                        b += 1;
-                    }
-                    a += 1;
-                }
-            };
-            $(
-                #[kani::proof_for_contract(swap13_contract)]
-                #[kani::unwind(34)]
-                fn $name() {
-                    let mut values: [u8; 13] = kani::any();
-                    let mut cmp = ByteOrder { probe: kani::any() };
-                    unsafe { swap13_contract(values.as_mut_ptr(), $a, $b, &mut cmp) };
-                    representative_return_cover!($name);
-                }
-            )+
+    macro_rules! order {
+        // For boolean keys, expose the two inputs directly to constant propagation.
+        (@lt Bits, $a:ident, $b:ident) => { !$a.key() & $b.key() };
+        (@lt BitSpike, $a:ident, $b:ident) => { !$a.key() & $b.key() };
+        (@lt BitTail, $a:ident, $b:ident) => { !$a.key() && $b.key() };
+        (@lt Wide, $a:ident, $b:ident) => { !$a.0.key() && $b.0.key() };
+        (@lt LargeCopy, $a:ident, $b:ident) => { !$a.head.key() && $b.head.key() };
+        (@lt $other:ident, $a:ident, $b:ident) => { Self::key($a) < Self::key($b) };
+        (@matches $probe:expr, $value:expr) => { $value == $probe };
+        // Comparing existing fields avoids borrowing a new tuple at each position.
+        (@matches $probe:expr, $head:expr, $tail:expr) => {
+            ($head == $probe.0) & ($tail == $probe.1)
         };
-    }
-    swap13_cases!(
-        swap13_case_00_01: (0, 1),
-        swap13_case_00_02: (0, 2),
-        swap13_case_00_03: (0, 3),
-        swap13_case_00_04: (0, 4),
-        swap13_case_00_05: (0, 5),
-        swap13_case_00_06: (0, 6),
-        swap13_case_00_07: (0, 7),
-        swap13_case_00_08: (0, 8),
-        swap13_case_00_09: (0, 9),
-        swap13_case_00_10: (0, 10),
-        swap13_case_00_11: (0, 11),
-        swap13_case_00_12: (0, 12),
-        swap13_case_01_02: (1, 2),
-        swap13_case_01_03: (1, 3),
-        swap13_case_01_04: (1, 4),
-        swap13_case_01_05: (1, 5),
-        swap13_case_01_06: (1, 6),
-        swap13_case_01_07: (1, 7),
-        swap13_case_01_08: (1, 8),
-        swap13_case_01_09: (1, 9),
-        swap13_case_01_10: (1, 10),
-        swap13_case_01_11: (1, 11),
-        swap13_case_01_12: (1, 12),
-        swap13_case_02_03: (2, 3),
-        swap13_case_02_04: (2, 4),
-        swap13_case_02_05: (2, 5),
-        swap13_case_02_06: (2, 6),
-        swap13_case_02_07: (2, 7),
-        swap13_case_02_08: (2, 8),
-        swap13_case_02_09: (2, 9),
-        swap13_case_02_10: (2, 10),
-        swap13_case_02_11: (2, 11),
-        swap13_case_02_12: (2, 12),
-        swap13_case_03_04: (3, 4),
-        swap13_case_03_05: (3, 5),
-        swap13_case_03_06: (3, 6),
-        swap13_case_03_07: (3, 7),
-        swap13_case_03_08: (3, 8),
-        swap13_case_03_09: (3, 9),
-        swap13_case_03_10: (3, 10),
-        swap13_case_03_11: (3, 11),
-        swap13_case_03_12: (3, 12),
-        swap13_case_04_05: (4, 5),
-        swap13_case_04_06: (4, 6),
-        swap13_case_04_07: (4, 7),
-        swap13_case_04_08: (4, 8),
-        swap13_case_04_09: (4, 9),
-        swap13_case_04_10: (4, 10),
-        swap13_case_04_11: (4, 11),
-        swap13_case_04_12: (4, 12),
-        swap13_case_05_06: (5, 6),
-        swap13_case_05_07: (5, 7),
-        swap13_case_05_08: (5, 8),
-        swap13_case_05_09: (5, 9),
-        swap13_case_05_10: (5, 10),
-        swap13_case_05_11: (5, 11),
-        swap13_case_05_12: (5, 12),
-        swap13_case_06_07: (6, 7),
-        swap13_case_06_08: (6, 8),
-        swap13_case_06_09: (6, 9),
-        swap13_case_06_10: (6, 10),
-        swap13_case_06_11: (6, 11),
-        swap13_case_06_12: (6, 12),
-        swap13_case_07_08: (7, 8),
-        swap13_case_07_09: (7, 9),
-        swap13_case_07_10: (7, 10),
-        swap13_case_07_11: (7, 11),
-        swap13_case_07_12: (7, 12),
-        swap13_case_08_09: (8, 9),
-        swap13_case_08_10: (8, 10),
-        swap13_case_08_11: (8, 11),
-        swap13_case_08_12: (8, 12),
-        swap13_case_09_10: (9, 10),
-        swap13_case_09_11: (9, 11),
-        swap13_case_09_12: (9, 12),
-        swap13_case_10_11: (10, 11),
-        swap13_case_10_12: (10, 12),
-        swap13_case_11_12: (11, 12),
-    );
-
-    macro_rules! swap_profile_contract {
-        ($name:ident, $cmp:ident) => {
-            #[kani::proof_for_contract(swap_contract)]
-            fn $name() {
-                let mut values: [u8; 32] = kani::any();
-                let start = kani::any::<u8>() as usize;
-                let a = kani::any::<u8>() as usize;
-                let b = kani::any::<u8>() as usize;
-                kani::assume(start < 32 && a < 32 - start && b < 32 - start);
-                let mut cmp = $cmp { probe: kani::any() };
-                unsafe { swap_contract(values.as_mut_ptr().add(start), a, b, &mut cmp) };
-            }
-        };
-    }
-    swap_profile_contract!(swap_sorted_profile, ByteSorted);
-    swap_profile_contract!(swap_permutation_profile, BytePermutation);
-
-    // Executable abstraction of one compare-exchange. The refinement root below
-    // checks the real branchless implementation against this branch form for
-    // every u8 input, decision, relative position and interior allocation base.
-    // Only the u8 network consumers may select this abstraction.
-    trait SwapModelElement: Sized {
-        unsafe fn exchange<F: FnMut(&Self, &Self) -> bool>(
-            base: *mut Self,
-            a: usize,
-            b: usize,
-            is_less: &mut F,
-        );
-    }
-    impl<T> SwapModelElement for T {
-        default unsafe fn exchange<F: FnMut(&T, &T) -> bool>(
-            _: *mut T,
-            _: usize,
-            _: usize,
-            _: &mut F,
-        ) {
-            kani::safety_check(false, "the compare-exchange refinement covers only u8");
-        }
-    }
-    impl SwapModelElement for u8 {
-        unsafe fn exchange<F: FnMut(&u8, &u8) -> bool>(
-            base: *mut u8,
-            a: usize,
-            b: usize,
-            is_less: &mut F,
-        ) {
-            unsafe {
-                let left = base.add(a);
-                let right = base.add(b);
-                // Match the real primitive's ordering: invoke the comparator
-                // before loading the values that will be exchanged.
-                let exchange = is_less(&*right, &*left);
-                let x = *left;
-                let y = *right;
-                *left = if exchange { y } else { x };
-                *right = if exchange { x } else { y };
-            }
-        }
-    }
-
-    // Kani requires the original generic signature. The default implementation
-    // rejects every type outside the u8 refinement domain.
-    unsafe fn swap_branch_model<T, F: FnMut(&T, &T) -> bool>(
-        base: *mut T,
-        a: usize,
-        b: usize,
-        is_less: &mut F,
-    ) {
-        unsafe { <T as SwapModelElement>::exchange(base, a, b, is_less) }
-    }
-
-    #[kani::proof]
-    #[kani::unwind(34)]
-    fn swap_branch_refines_real_u8() {
-        let input: [u8; 32] = kani::any();
-        let mut actual = input;
-        let mut model = input;
-        let start = kani::any::<u8>() as usize;
-        let a = kani::any::<u8>() as usize;
-        let b = kani::any::<u8>() as usize;
-        kani::assume(start < 32 && a < 32 - start && b < 32 - start);
-        let decision: bool = kani::any();
-        let actual_base = actual.as_mut_ptr().wrapping_add(start);
-        let model_base = model.as_mut_ptr().wrapping_add(start);
-        let mut actual_calls = 0u8;
-        let mut model_calls = 0u8;
-        unsafe {
-            super::swap_if_less(actual_base, a, b, &mut |lhs: &u8, rhs: &u8| {
-                assert!(ptr::eq(lhs, actual_base.wrapping_add(b)));
-                assert!(ptr::eq(rhs, actual_base.wrapping_add(a)));
-                assert_eq!(*lhs, input[start + b]);
-                assert_eq!(*rhs, input[start + a]);
-                actual_calls += 1;
-                decision
-            });
-            swap_branch_model::<u8, _>(model_base, a, b, &mut |lhs: &u8, rhs: &u8| {
-                assert!(ptr::eq(lhs, model_base.wrapping_add(b)));
-                assert!(ptr::eq(rhs, model_base.wrapping_add(a)));
-                assert_eq!(*lhs, input[start + b]);
-                assert_eq!(*rhs, input[start + a]);
-                model_calls += 1;
-                decision
-            });
-        }
-        assert_eq!(actual, model);
-        assert_eq!(actual_calls, 1);
-        assert_eq!(model_calls, 1);
-        kani::cover(
-            start == 1 && a == 0 && b == 30 && decision,
-            "the real and model exchanges return at an interior-base boundary",
-        );
-    }
-    // Separate ordinary substitution from verified-contract substitution.
-    unsafe fn use_insert_tail_contract<T, F: FnMut(&T, &T) -> bool>(
-        begin: *mut T,
-        tail: *mut T,
-        is_less: &mut F,
-    ) {
-        unsafe { insert_tail_contract(begin, tail, is_less) }
-    }
-
-    // Preserve the count of the entire initialized window, even though one
-    // insertion touches only its prefix. A sized frame avoids rebuilding a
-    // variable-length slice and a prefix-count identity in every outer step.
-    #[safety::ensures(|_| count((v as *const [T; N]).cast::<T>(), N, cmp as *const F)
-        == old(count((v as *const [T; N]).cast::<T>(), N, cmp as *const F)))]
-    #[safety::ensures(|_| sorted((v as *const [T; N]).cast::<T>(), last + 1, cmp as *const F))]
-    #[safety::requires(N <= 17 && 1 <= last && last < N)]
-    #[safety::requires(<F as Comparator<T>>::modelled())]
-    #[safety::requires(sorted(v.as_ptr(), last, cmp as *const F))]
-    #[kani::modifies(v)]
-    fn insert_window<T, F: FnMut(&T, &T) -> bool, const N: usize>(
-        v: &mut [T; N],
-        last: usize,
-        cmp: &mut F,
-    ) {
-        unsafe { super::insert_tail(v.as_mut_ptr(), v.as_mut_ptr().add(last), cmp) }
-    }
-
-    // Byte and Cell proofs share the same window/outer-loop construction.
-    // Keep elementwise Cell initialization: it generates every input value.
-    macro_rules! insertion_window_case {
-        ($window:ident, $sort:ident, $adapter:ident, $cmp:ident,
-            $ty:ty, $values:expr, $n:literal, $bound:literal) => {
-            #[kani::proof_for_contract(insert_window)]
-            #[kani::stub(super::insert_tail, use_insert_tail_contract)]
-            #[kani::stub_verified(insert_tail_contract)]
-            #[kani::unwind($bound)]
-            fn $window() {
-                let mut values: [$ty; $n] = $values;
-                let last = kani::any::<u8>() as usize;
-                kani::assume(1 <= last && last < $n);
-                let mut cmp = $cmp { probe: kani::any() };
-                insert_window(&mut values, last, &mut cmp);
+        ($name:ident, $model:ident, $element:ty, $probe:ty, |$x:ident| $key:expr, $value:expr $(, $tail:expr)?
+            $(; merge = $merge:path)? $(; input = $input:path)? $(; tag = |$element_arg:ident| $tag:expr)?) => {
+            #[repr(C)]
+            struct $name {
+                state: bool,
+                probe: $probe,
             }
 
-            unsafe fn $adapter<T, F: FnMut(&T, &T) -> bool>(
-                begin: *mut T,
-                tail: *mut T,
-                cmp: &mut F,
-            ) {
-                let last = inclusive_len(begin, tail).wrapping_sub(1);
-                unsafe { insert_window(&mut *begin.cast::<[T; $n]>(), last, cmp) }
-            }
-
-            #[kani::proof_for_contract(super::insertion_sort_shift_left)]
-            #[kani::stub(super::insert_tail, $adapter)]
-            #[kani::stub_verified(insert_window)]
-            #[kani::unwind($bound)]
-            fn $sort() {
-                let mut values: [$ty; $n] = $values;
-                let offset = kani::any::<u8>() as usize;
-                kani::assume(1 <= offset && offset <= $n);
-                let mut cmp = $cmp { probe: kani::any() };
-                super::insertion_sort_shift_left(&mut values, offset, &mut cmp);
-                representative_return_cover!($sort, offset);
-            }
-        };
-    }
-
-    // Every nonempty length in SmallSort's insertion domain is enumerated.
-    // The first proof uses the smallest allocation for that span; the second lifts its prefix
-    // count to the complete window; the third verifies the real outer loop for
-    // every starting offset. No element values are bounded beyond their type.
-    macro_rules! insertion_window_cases {
-        ($($span:ident, $window:ident, $sort:ident, $adapter:ident: $n:literal, $bound:literal);+ $(;)?) => {
-            const _: () = {
-                let lengths = [$($n),+];
-                let bounds = [$($bound),+];
-                assert!(lengths.len() == 16);
-                let mut i = 0;
-                while i < lengths.len() {
-                    assert!(lengths[i] == i + 2);
-                    assert!(bounds[i] == lengths[i] + 1);
-                    i += 1;
+            impl $name {
+                fn new(probe: $probe) -> Self {
+                    Self { state: false, probe }
                 }
-            };
-            $(
-                #[kani::proof_for_contract(insert_tail_contract)]
-                #[kani::unwind(18)]
-                fn $span() {
-                    let mut values: [u8; $n] = kani::any();
-                    let mut cmp = ByteOrder { probe: kani::any() };
-                    let _moves_to_front = values[$n - 1] < values[0];
-                    unsafe {
-                        insert_tail_contract(values.as_mut_ptr(), values.as_mut_ptr().add($n - 1), &mut cmp);
-                    }
-                    representative_return_cover!($span, _moves_to_front);
+            }
+
+            impl Comparator<$element> for $name {
+                fn model() -> ComparatorModel {
+                    ComparatorModel::$model
                 }
 
-                insertion_window_case!(
-                    $window, $sort, $adapter, ByteOrder, u8, kani::any(), $n, $bound
-                );
-            )+
-        };
-    }
-    insertion_window_cases!(
-        insert_span_byte_02, insert_window_byte_02, insertion_window_byte_02, use_insert_window_02: 2, 3;
-        insert_span_byte_03, insert_window_byte_03, insertion_window_byte_03, use_insert_window_03: 3, 4;
-        insert_span_byte_04, insert_window_byte_04, insertion_window_byte_04, use_insert_window_04: 4, 5;
-        insert_span_byte_05, insert_window_byte_05, insertion_window_byte_05, use_insert_window_05: 5, 6;
-        insert_span_byte_06, insert_window_byte_06, insertion_window_byte_06, use_insert_window_06: 6, 7;
-        insert_span_byte_07, insert_window_byte_07, insertion_window_byte_07, use_insert_window_07: 7, 8;
-        insert_span_byte_08, insert_window_byte_08, insertion_window_byte_08, use_insert_window_08: 8, 9;
-        insert_span_byte_09, insert_window_byte_09, insertion_window_byte_09, use_insert_window_09: 9, 10;
-        insert_span_byte_10, insert_window_byte_10, insertion_window_byte_10, use_insert_window_10: 10, 11;
-        insert_span_byte_11, insert_window_byte_11, insertion_window_byte_11, use_insert_window_11: 11, 12;
-        insert_span_byte_12, insert_window_byte_12, insertion_window_byte_12, use_insert_window_12: 12, 13;
-        insert_span_byte_13, insert_window_byte_13, insertion_window_byte_13, use_insert_window_13: 13, 14;
-        insert_span_byte_14, insert_window_byte_14, insertion_window_byte_14, use_insert_window_14: 14, 15;
-        insert_span_byte_15, insert_window_byte_15, insertion_window_byte_15, use_insert_window_15: 15, 16;
-        insert_span_byte_16, insert_window_byte_16, insertion_window_byte_16, use_insert_window_16: 16, 17;
-        insert_span_byte_17, insert_window_byte_17, insertion_window_byte_17, use_insert_window_17: 17, 18;
-    );
+                fn key($x: &$element) -> u8 {
+                    $key
+                }
 
-    #[kani::proof_for_contract(super::insertion_sort_shift_left)]
-    fn insertion_window_byte_01() {
-        let mut values: [u8; 1] = kani::any();
-        let mut cmp = ByteOrder { probe: kani::any() };
-        super::insertion_sort_shift_left(&mut values, 1, &mut cmp);
-    }
+                fn matches(&self, $x: &$element) -> bool {
+                    order!(@matches self.probe, $value $(, $tail)?)
+                }
 
-    #[kani::proof_for_contract(super::insertion_sort_shift_left)]
-    fn insertion_window_cell_01() {
-        let mut values = [Cell::new(kani::any())];
-        let mut cmp = CellOrder { probe: kani::any() };
-        super::insertion_sort_shift_left(&mut values, 1, &mut cmp);
-    }
-
-    // The non-Freeze entries use fallback insertion, whose complete domain is
-    // 0..=16. Lift the independently proved Cell insert_tail spans to sized
-    // windows before using their summaries in the unchanged outer loop.
-    macro_rules! cell_insertion_window_cases {
-        ($($window:ident, $sort:ident, $adapter:ident: $n:literal, $bound:literal);+ $(;)?) => {
-            const _: () = {
-                let lengths = [$($n),+];
-                assert!(lengths.len() == SMALL_SORT_FALLBACK_THRESHOLD - 1);
-                let mut i = 0;
-                while i < lengths.len() { assert!(lengths[i] == i + 2); i += 1; }
-            };
-            $(
-                insertion_window_case!(
-                    $window, $sort, $adapter, CellOrder, Cell<u8>,
-                    crate::array::from_fn(|_| Cell::new(kani::any())), $n, $bound
-                );
-            )+
-        };
-    }
-    cell_insertion_window_cases!(
-        insert_window_cell_02, insertion_window_cell_02, use_cell_window_02: 2, 3;
-        insert_window_cell_03, insertion_window_cell_03, use_cell_window_03: 3, 4;
-        insert_window_cell_04, insertion_window_cell_04, use_cell_window_04: 4, 5;
-        insert_window_cell_05, insertion_window_cell_05, use_cell_window_05: 5, 6;
-        insert_window_cell_06, insertion_window_cell_06, use_cell_window_06: 6, 7;
-        insert_window_cell_07, insertion_window_cell_07, use_cell_window_07: 7, 8;
-        insert_window_cell_08, insertion_window_cell_08, use_cell_window_08: 8, 9;
-        insert_window_cell_09, insertion_window_cell_09, use_cell_window_09: 9, 10;
-        insert_window_cell_10, insertion_window_cell_10, use_cell_window_10: 10, 11;
-        insert_window_cell_11, insertion_window_cell_11, use_cell_window_11: 11, 12;
-        insert_window_cell_12, insertion_window_cell_12, use_cell_window_12: 12, 13;
-        insert_window_cell_13, insertion_window_cell_13, use_cell_window_13: 13, 14;
-        insert_window_cell_14, insertion_window_cell_14, use_cell_window_14: 14, 15;
-        insert_window_cell_15, insertion_window_cell_15, use_cell_window_15: 15, 16;
-        insert_window_cell_16, insertion_window_cell_16, use_cell_window_16: 16, 17;
-    );
-
-    #[kani::proof_for_contract(super::small_sort_fallback)]
-    #[kani::stub_verified(super::insertion_sort_shift_left)]
-    #[kani::unwind(18)]
-    fn fallback_cell_contract() {
-        let mut values: [Cell<u8>; 16] = crate::array::from_fn(|_| Cell::new(kani::any()));
-        let len = kani::any::<u8>() as usize;
-        kani::assume(len <= 16);
-        let mut cmp = CellOrder { probe: kani::any() };
-        super::small_sort_fallback(&mut values[..len], &mut cmp);
-        kani::cover(len == 16, "non-Freeze fallback returns at its full threshold");
-    }
-
-    #[kani::proof_for_contract(stable_entry)]
-    #[kani::stub_verified(super::insertion_sort_shift_left)]
-    #[kani::unwind(18)]
-    fn entry_cell_stable() {
-        let mut values: [Cell<u8>; 16] = crate::array::from_fn(|_| Cell::new(kani::any()));
-        let len = kani::any::<u8>() as usize;
-        kani::assume(len <= 16);
-        let mut scratch: [MaybeUninit<Cell<u8>>; 0] = [];
-        let mut cmp = CellOrder { probe: kani::any() };
-        stable_entry(&mut values[..len], &mut scratch, &mut cmp);
-        kani::cover(len == 16, "stable non-Freeze dispatch returns at its full threshold");
-    }
-
-    #[kani::proof_for_contract(unstable_entry)]
-    #[kani::stub_verified(super::small_sort_fallback)]
-    #[kani::unwind(18)]
-    fn entry_cell_unstable() {
-        let mut values: [Cell<u8>; 16] = crate::array::from_fn(|_| Cell::new(kani::any()));
-        let len = kani::any::<u8>() as usize;
-        kani::assume(len <= 16);
-        let mut cmp = CellOrder { probe: kani::any() };
-        unstable_entry(&mut values[..len], &mut cmp);
-        kani::cover(len == 16, "unstable non-Freeze dispatch returns at its full threshold");
-    }
-
-    // A proof-local read region distinguishes a legal initialized prefix
-    // from other bytes in its larger backing allocation. Native insertion
-    // contract roots activate it; other roots leave it inactive.
-    static mut INSERT_READ_ACTIVE: bool = false;
-    static mut INSERT_READ_BEGIN: *const u8 = ptr::null();
-    static mut INSERT_READ_END: *const u8 = ptr::null();
-
-    fn check_insertion_read<T>(src: *const T, count: usize) {
-        unsafe {
-            if INSERT_READ_ACTIVE
-                && crate::ub_checks::same_allocation(src, INSERT_READ_BEGIN.cast::<T>())
-            {
-                kani::safety_check(
-                    crate::ub_checks::is_valid_allocation_size(size_of::<T>(), count),
-                    "insertion read length is representable",
-                );
-                let bytes = size_of::<T>() * count;
-                let start = src.addr();
-                let begin = INSERT_READ_BEGIN.addr();
-                let end = INSERT_READ_END.addr();
-                kani::safety_check(
-                    start >= begin && start <= end && bytes <= end - start,
-                    "insertion reads only its initialized prefix",
-                );
+                $(fn merge_length(len: usize) -> bool { $merge(len) })?
+                $(fn input_in_domain(v: &[$element]) -> bool { $input(v) })?
+                $(fn swap_tag($element_arg: &$element) -> u8 { $tag })?
             }
+
+            impl<'a, 'b> FnOnce<(&'a $element, &'b $element)> for $name {
+                type Output = bool;
+
+                extern "rust-call" fn call_once(mut self, args: (&'a $element, &'b $element)) -> bool {
+                    self.call_mut(args)
+                }
+            }
+
+            impl<'a, 'b> FnMut<(&'a $element, &'b $element)> for $name {
+                extern "rust-call" fn call_mut(&mut self, (a, b): (&'a $element, &'b $element)) -> bool {
+                    order!(@lt $model, a, b)
+                }
+            }
+        };
+    }
+
+    order!(UnitOrder, Unit, (), (), |x| { let _ = x; 0 }, *x; merge = full_merge_length);
+    order!(NonCopyUnitOrder, NonCopyUnit, NonCopyUnit, (), |x| { let _ = x; 0 }, (); merge = full_merge_length);
+    order!(BoolOrder, Bool, bool, bool, |x| *x as u8, *x);
+    order!(NonZeroOrder, NonZero, NonZeroU8, NonZeroU8, |x| x.get(), *x);
+    order!(BitOrder, Bits, BitTagged, BitTagged, |x| x.key() as u8, *x; merge = full_merge_length; tag = |x| x.tag() as u8);
+    order!(BitSpikeOrder, BitSpike, BitTagged, BitTagged, |x| x.key() as u8, *x; merge = bit_spike_merge_length; input = bit_spike_input; tag = |x| x.tag() as u8);
+    order!(BitTailOrder, BitTail, BitTagged, BitTagged, |x| x.key() as u8, *x; merge = bit_tail_merge_length; input = bit_tail_input; tag = |x| x.tag() as u8);
+    order!(TaggedOrder, Tagged, Tagged, Tagged, |x| x.key, *x; merge = tagged_merge_length; tag = |x| x.tag);
+    // The longer insertion and general scratch cases use four ordering classes and count both bytes.
+    order!(TaggedTwoBitOrder, TaggedTwoBit, Tagged, Tagged, |x| x.key, *x; merge = tagged_two_bit_merge_length; input = tagged_two_bit_input);
+    order!(WideOrder, Wide, WideBitTagged, BitTagged, |x| x.0.key() as u8, x.0; input = wide_input);
+    order!(Bytes17Order, Bytes17, Bytes17BitTagged, (BitTagged, bool), |x| x.head.key() as u8, x.head, x.tail_tag; merge = bytes17_merge_length; input = bytes17_input);
+    order!(LargeCopyOrder, LargeCopy, LargeCopyBitTagged, (BitTagged, bool), |x| x.head.key() as u8, x.head, x.tail_tag; input = large_copy_input);
+    order!(NonCopyOrder, NonCopy, NonCopyBitTagged, BitTagged, |x| x.0.key() as u8, x.0);
+    order!(LargeNonCopyOrder, LargeNonCopy, LargeNonCopyBitTagged, (BitTagged, bool),
+        |x| x.0.head.key() as u8, (x.0.head, x.0.tail_tag); input = large_non_copy_input);
+    order!(DropOrder, Drop, DropCounter, (u8, u8, u8), |x| x.key, (x.id, x.key, x.tag); input = drop_input);
+    // The low bit distinguishes values with equal keys in the ordered Cell model.
+    order!(CellOrder, Cell, Cell<u8>, u8, |x| x.get() >> 1, x.get(); input = cell_input);
+
+    // Each comparison returns an independent arbitrary result. The frame field stays unchanged.
+    #[repr(C)]
+    struct LocalSafety {
+        state: bool,
+    }
+
+    impl Comparator<bool> for LocalSafety {
+        fn model() -> ComparatorModel {
+            ComparatorModel::LocalBool
+        }
+
+        fn merge_length(len: usize) -> bool {
+            full_merge_length(len)
         }
     }
 
-    // Checked memory primitives retain every byte-level effect of the real
-    // operations, while making alignment/range/initialization obligations
-    // explicit safety properties (not ordinary panic assertions).
-    // No violation is assumed away. The refinement roots below have NO stubs.
-    unsafe fn checked_read<T>(src: *const T) -> T {
-        kani::safety_check(
-            crate::ub_checks::can_dereference(src),
-            "checked read requires an aligned initialized valid source",
-        );
-        check_insertion_read(src, 1);
-        let value = unsafe { crate::intrinsics::read_via_copy(src) };
-        kani::safety_check(
-            crate::ub_checks::can_dereference(ptr::addr_of!(value)),
-            "checked read returns an initialized valid value",
-        );
-        value
-    }
-
-    unsafe fn checked_copy<T>(src: *const T, dst: *mut T, count: usize) {
-        // The verified non-byte routes move one T at a time. Only the byte
-        // network performs a bulk copy. Reject any unproved wider call domain.
-        kani::safety_check(
-            count <= 32 && (size_of::<T>() <= 1 || count <= 1),
-            "checked copy stays in its proved byte or single-element domain",
-        );
-        kani::safety_check(
-            crate::ub_checks::is_valid_allocation_size(size_of::<T>(), count),
-            "checked copy has a representable byte length",
-        );
-        kani::safety_check(
-            crate::ub_checks::can_dereference(ptr::slice_from_raw_parts(src, count)),
-            "checked copy requires an aligned initialized valid source",
-        );
-        kani::safety_check(
-            crate::ub_checks::can_write(ptr::slice_from_raw_parts_mut(dst, count)),
-            "checked copy requires an aligned writable destination",
-        );
-        check_insertion_read(src, count);
-        unsafe { crate::intrinsics::copy(src, dst, count) };
-        kani::safety_check(
-            crate::ub_checks::can_dereference(ptr::slice_from_raw_parts(dst, count)),
-            "checked copy preserves initialized valid values",
-        );
-    }
-
-    unsafe fn checked_copy_nonoverlapping<T>(src: *const T, dst: *mut T, count: usize) {
-        kani::safety_check(
-            crate::ub_checks::is_valid_allocation_size(size_of::<T>(), count),
-            "checked nonoverlapping copy has a representable byte length",
-        );
-        kani::safety_check(
-            crate::ub_checks::maybe_is_nonoverlapping(
-                src.cast(),
-                dst.cast(),
-                size_of::<T>(),
-                count,
-            ),
-            "checked copy regions do not overlap",
-        );
-        // On disjoint regions memmove and memcpy have identical effects.
-        // Use the supported copy intrinsic after checking non-overlap, rather
-        // than suppressing valid-value instrumentation on copy_nonoverlapping.
-        unsafe { checked_copy(src, dst, count) };
-    }
-
-    fn checked_nondeterministic_cmp<T>(a: &T, b: &T) -> bool {
-        check_insertion_read(a as *const T, 1);
-        check_insertion_read(b as *const T, 1);
-        kani::safety_check(
-            crate::ub_checks::can_dereference(a as *const T),
-            "left comparison argument is aligned initialized and valid",
-        );
-        kani::safety_check(
-            crate::ub_checks::can_dereference(b as *const T),
-            "right comparison argument is aligned initialized and valid",
-        );
-        kani::any()
-    }
-
-    // Named callbacks make the scope of the bulk safety summary explicit.
-    // Their decisions are arbitrary; neither callback owns mutable state.
-    struct CheckedSafety<T>(crate::marker::PhantomData<T>);
-
-    impl<'a, 'b, T> FnOnce<(&'a T, &'b T)> for CheckedSafety<T> {
+    impl<'a, 'b, T> FnOnce<(&'a T, &'b T)> for LocalSafety {
         type Output = bool;
+
         extern "rust-call" fn call_once(mut self, args: (&'a T, &'b T)) -> bool {
             self.call_mut(args)
         }
     }
-    impl<'a, 'b, T> FnMut<(&'a T, &'b T)> for CheckedSafety<T> {
-        extern "rust-call" fn call_mut(&mut self, (a, b): (&'a T, &'b T)) -> bool {
-            checked_nondeterministic_cmp(a, b)
-        }
-    }
 
-    // Unlike a generic closure, this callback cannot hold mutable references
-    // to objects outside its own state and the algorithm's argument region.
-    struct LocalSafetyComparator<T> {
-        calls: u8,
-        decision: bool,
-        random: bool,
-        marker: crate::marker::PhantomData<T>,
-    }
-    impl<'a, 'b, T> FnOnce<(&'a T, &'b T)> for LocalSafetyComparator<T> {
-        type Output = bool;
-        extern "rust-call" fn call_once(mut self, args: (&'a T, &'b T)) -> bool {
-            self.call_mut(args)
-        }
-    }
-    impl<'a, 'b, T> FnMut<(&'a T, &'b T)> for LocalSafetyComparator<T> {
+    impl<'a, 'b, T> FnMut<(&'a T, &'b T)> for LocalSafety {
         extern "rust-call" fn call_mut(&mut self, _: (&'a T, &'b T)) -> bool {
-            self.calls = self.calls.wrapping_add(1);
-            if self.random { kani::any() } else { self.decision }
+            kani::any()
         }
     }
 
-    struct MutatingCellSafety;
+    #[repr(C)]
+    struct MutatingCellSafety {
+        state: bool,
+    }
+
+    impl Comparator<Cell<u8>> for MutatingCellSafety {
+        fn model() -> ComparatorModel {
+            ComparatorModel::MutatingCell
+        }
+    }
 
     impl<'a, 'b> FnOnce<(&'a Cell<u8>, &'b Cell<u8>)> for MutatingCellSafety {
         type Output = bool;
+
         extern "rust-call" fn call_once(mut self, args: (&'a Cell<u8>, &'b Cell<u8>)) -> bool {
             self.call_mut(args)
         }
     }
+
     impl<'a, 'b> FnMut<(&'a Cell<u8>, &'b Cell<u8>)> for MutatingCellSafety {
         extern "rust-call" fn call_mut(&mut self, (a, b): (&'a Cell<u8>, &'b Cell<u8>)) -> bool {
-            arbitrary_cell_compare(a, b)
+            a.set(kani::any());
+            b.set(b.get().wrapping_add(1));
+            self.state = !self.state;
+            kani::any()
         }
     }
 
-    // A valid Rust comparator can modify a captured Cell while leaving its
-    // closure object's bytes unchanged. Execute the real sort4 body with that
-    // callback, and check that the narrower reusable contract rejects its type.
-    // This is deliberately a plain proof: it consumes no sorting contract.
-    #[kani::proof]
-    fn comparator_frame_rejects_external_writes() {
-        let input: [u8; 4] = kani::any();
-        let mut output = [MaybeUninit::<u8>::uninit(); 4];
-        let external = Cell::new(kani::any::<u8>());
-        let before = external.get();
-        let mut cmp = |a: &u8, b: &u8| {
-            external.set(external.get().wrapping_add(1));
-            a < b
+    fn length<const LO: usize, const HI: usize>() -> usize {
+        const { assert!(LO <= HI && HI <= 32) };
+        let len = if LO == HI {
+            LO
+        } else {
+            let len = kani::any::<u8>() as usize;
+            kani::assume(LO <= len && len <= HI);
+            len
         };
-        assert!(!comparator_frame_domain(input.as_ptr(), &cmp, false));
-        assert!(!comparator_frame_domain(input.as_ptr(), &cmp, true));
-        let byte = ByteOrder { probe: kani::any() };
-        assert!(comparator_frame_domain(input.as_ptr(), &byte, false));
-        let checked = CheckedSafety::<u8>(crate::marker::PhantomData);
-        assert!(comparator_frame_domain(input.as_ptr(), &checked, false));
-        let cells = [Cell::new(0u8)];
-        let mutating = MutatingCellSafety;
-        assert!(comparator_frame_domain(cells.as_ptr(), &mutating, true));
-        assert!(!comparator_frame_domain(cells.as_ptr(), &mutating, false));
-        unsafe { super::sort4_stable(input.as_ptr(), output.as_mut_ptr().cast(), &mut cmp) };
-        assert_eq!(external.get(), before.wrapping_add(5));
+        kani::cover(LO <= len && len <= HI, "assumed length range is non-empty");
+        len
+    }
+
+    fn scratch_capacity(len: usize) -> usize {
+        let capacity = if len == SMALL_SORT_GENERAL_THRESHOLD {
+            SMALL_SORT_GENERAL_SCRATCH_LEN
+        } else {
+            let capacity = kani::any::<u8>() as usize;
+            let minimum = if len < 2 { 0 } else { len.wrapping_add(16) };
+            kani::assume(minimum <= capacity && capacity <= SMALL_SORT_GENERAL_SCRATCH_LEN);
+            capacity
+        };
         kani::cover(
-            true,
-            "a valid captured-write callback executes the real body outside the reusable contract",
+            capacity <= SMALL_SORT_GENERAL_SCRATCH_LEN,
+            "assumed scratch capacity range is non-empty",
+        );
+        capacity
+    }
+
+    fn zst_scratch<'a, T>(len: usize) -> &'a mut [MaybeUninit<T>] {
+        const {
+            assert!(size_of::<T>() == 0);
+        }
+        let capacity: usize = kani::any();
+        let minimum = if len < 2 { 0 } else { len.wrapping_add(16) };
+        kani::assume(minimum <= capacity);
+        kani::cover(
+            capacity > SMALL_SORT_GENERAL_SCRATCH_LEN,
+            "assumed zero-sized scratch capacity exceeds stack buffer",
+        );
+        // SAFETY: `MaybeUninit<T>` is zero-sized, so a properly aligned dangling pointer is
+        // valid for reads and writes of any slice length without allocation or address wrap.
+        unsafe { slice::from_raw_parts_mut(ptr::NonNull::dangling().as_ptr(), capacity) }
+    }
+
+    // Construct independent samples without an initial spare element or a drop guard.
+    fn samples_with<T, const N: usize>(mut element: impl FnMut(usize) -> T) -> [T; N] {
+        let mut result = MaybeUninit::<[T; N]>::uninit();
+        let base = result.as_mut_ptr().cast::<T>();
+        let mut i = 0usize;
+        while i < N {
+            // SAFETY: slots before i are initialized, slot i is in bounds and unwritten.
+            unsafe {
+                base.wrapping_add(i).write(element(i));
+            }
+            i = i.wrapping_add(1);
+        }
+        // SAFETY: each of the N slots was written exactly once.
+        unsafe { result.assume_init() }
+    }
+
+    fn samples<T: kani::Arbitrary, const N: usize>() -> [T; N] {
+        // Arbitrary::any_array also accepts lengths beyond the SmallSort contracts.
+        if N > 32 {
+            return samples_with(|_| T::any());
+        }
+        let mut result = MaybeUninit::<[T; N]>::uninit();
+        let base = result.as_mut_ptr().cast::<T>();
+        // SAFETY: the whole blocks and the 4/2/1 tail partition 0..N. Arrays
+        // have the alignment of T. Each slot gets its own independent value.
+        unsafe {
+            if N >= 8 {
+                base.cast::<[T; 8]>().write(kani::any::<Block<T>>().0);
+            }
+            if N >= 16 {
+                base.wrapping_add(8).cast::<[T; 8]>().write(kani::any::<Block<T>>().0);
+            }
+            if N >= 24 {
+                base.wrapping_add(16).cast::<[T; 8]>().write(kani::any::<Block<T>>().0);
+            }
+            if N >= 32 {
+                base.wrapping_add(24).cast::<[T; 8]>().write(kani::any::<Block<T>>().0);
+            }
+            if N & 4 != 0 {
+                base.wrapping_add(N & !7).cast::<[T; 4]>().write([
+                    T::any(),
+                    T::any(),
+                    T::any(),
+                    T::any(),
+                ]);
+            }
+            if N & 2 != 0 {
+                base.wrapping_add(N & !3).cast::<[T; 2]>().write([T::any(), T::any()]);
+            }
+            if N & 1 != 0 {
+                base.wrapping_add(N & !1).write(T::any());
+            }
+            result.assume_init()
+        }
+    }
+
+    fn tagged_two_bit_value() -> Tagged {
+        let bits = kani::any::<u8>();
+        Tagged { key: bits & 3, tag: (bits & 4 != 0) as u8 }
+    }
+
+    fn tagged_two_bit_probe<const KEY: u8>() -> Tagged {
+        const {
+            assert!(KEY < 4);
+        }
+        Tagged { key: KEY, tag: kani::any::<u8>() & 1 }
+    }
+
+    fn tagged_two_bit_samples<const N: usize>() -> [Tagged; N] {
+        const { assert!(N <= 18) };
+        let mut out: [Tagged; N] = samples();
+        let base = out.as_mut_ptr();
+        let mut i = 0usize;
+        repeat!(18, {
+            if i < N {
+                // SAFETY: i < N is in bounds of out.
+                unsafe {
+                    let slot = &mut *base.wrapping_add(i);
+                    slot.key &= 3;
+                    slot.tag &= 1;
+                }
+                i = i.wrapping_add(1);
+            }
+        });
+        let _ = i;
+        out
+    }
+
+    fn ordered_cell_samples<const N: usize>() -> [Cell<u8>; N] {
+        samples_with(|_| Cell::new(kani::any::<u8>() & 3))
+    }
+
+    impl kani::Arbitrary for Cell<u8> {
+        fn any() -> Self {
+            Cell::new(kani::any())
+        }
+    }
+
+    fn cell_samples<const N: usize>() -> [Cell<u8>; N] {
+        samples()
+    }
+
+    #[kani::proof_for_contract(<Cell<u8> as StableSmallSortTypeImpl>::small_sort)]
+    #[kani::stub_verified(insertion_sort_shift_left)]
+    #[kani::unwind(18)]
+    fn dispatch_stable_cell_00_16() {
+        let mut v = ordered_cell_samples::<16>();
+        let len = length::<0, 16>();
+        let mut scratch = [const { MaybeUninit::uninit() }; SMALL_SORT_GENERAL_SCRATCH_LEN];
+        <Cell<u8> as StableSmallSortTypeImpl>::small_sort(
+            &mut v[..len],
+            &mut scratch[..scratch_capacity(0)],
+            &mut CellOrder::new(kani::any::<u8>() & 3),
+        );
+        kani::cover(len == 16, "stable default returns at length 16");
+    }
+
+    #[kani::proof_for_contract(<Cell<u8> as UnstableSmallSortTypeImpl>::small_sort)]
+    #[kani::stub_verified(insertion_sort_shift_left)]
+    #[kani::unwind(18)]
+    fn dispatch_unstable_cell_00_16() {
+        let mut v = ordered_cell_samples::<16>();
+        let len = length::<0, 16>();
+        <Cell<u8> as UnstableSmallSortTypeImpl>::small_sort(
+            &mut v[..len],
+            &mut CellOrder::new(kani::any::<u8>() & 3),
+        );
+        kani::cover(len == 16, "unstable default returns at length 16");
+    }
+
+    #[kani::proof_for_contract(<Cell<u8> as StableSmallSortTypeImpl>::small_sort)]
+    #[kani::stub_verified(insertion_sort_shift_left)]
+    #[kani::unwind(18)]
+    fn dispatch_stable_mutating_cell() {
+        let len = length::<0, 16>();
+        let mut v: [Cell<u8>; 16] = cell_samples();
+        let mut scratch = [const { MaybeUninit::uninit() }; SMALL_SORT_GENERAL_SCRATCH_LEN];
+        <Cell<u8> as StableSmallSortTypeImpl>::small_sort(
+            &mut v[..len],
+            &mut scratch[..scratch_capacity(0)],
+            &mut MutatingCellSafety { state: kani::any() },
         );
     }
 
-    // All eight fixture types accept every initialized byte pattern and have
-    // no padding. Non-byte profiles cover the checked zero/one-element domain;
-    // byte profiles cover every copy count through 32. The checked call-site
-    // guard above prevents extending these results to an unproved copy count.
-    // Source/destination regions have minimal capacities; all values and all
-    // legal positions in those regions remain symbolic.
-    #[repr(C, align(16))]
-    struct MemoryFixture<const N: usize>([u8; N]);
-
-    // An independent arbitrary byte probe proves equality of the ENTIRE
-    // buffer, including untouched bytes. These roots have NO stubs: real
-    // ptr::read/copy/copy_nonoverlapping are compared with the checked versions.
-    // One byte and one non-byte witness cover the two distinct count domains;
-    // the other types use the same satisfiable bounds and initialized fixtures.
-    macro_rules! checked_memory_return_cover {
-        (checked_memory_byte, $count:ident, $src:ident, $dst:ident, $probe:ident) => {
-            kani::cover(
-                $count == 32 && $src == 0 && $dst == 16 && $probe == 47,
-                "the complete overlapping byte-copy domain returns",
-            );
-        };
-        (checked_memory_wide, $count:ident, $src:ident, $dst:ident, $probe:ident) => {
-            kani::cover(
-                $count == 1 && $src == 0 && $dst == 1 && $probe == 31,
-                "the complete single-element wide-copy domain returns",
-            );
-        };
-        ($name:ident, $count:ident, $src:ident, $dst:ident, $probe:ident) => {};
+    #[kani::proof_for_contract(<Cell<u8> as UnstableSmallSortTypeImpl>::small_sort)]
+    #[kani::stub_verified(insertion_sort_shift_left)]
+    #[kani::unwind(18)]
+    fn dispatch_unstable_mutating_cell() {
+        let len = length::<0, 16>();
+        let mut v: [Cell<u8>; 16] = cell_samples();
+        <Cell<u8> as UnstableSmallSortTypeImpl>::small_sort(
+            &mut v[..len],
+            &mut MutatingCellSafety { state: kani::any() },
+        );
     }
-    macro_rules! checked_memory_refinement {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof]
-            #[kani::unwind(50)]
-            fn $name() {
-                const CAP: usize = if size_of::<$ty>() <= 1 { 48 } else { 2 };
-                const BYTES: usize = CAP * size_of::<$ty>();
-                const STORAGE: usize = if BYTES == 0 { 16 } else { BYTES.div_ceil(16) * 16 };
-                const _: () = {
-                    assert!(align_of::<$ty>() <= 16);
-                    assert!(STORAGE <= u16::MAX as usize);
-                };
-                let input: [u8; STORAGE] = kani::any();
-                let before: [u8; STORAGE] = kani::any();
-                let mut actual = MemoryFixture(input);
-                let mut model = MemoryFixture(input);
-                let mut actual_out = MemoryFixture(before);
-                let mut model_out = MemoryFixture(before);
-                let count = if size_of::<$ty>() <= 1 {
-                    kani::any::<u8>() as usize
-                } else {
-                    kani::any::<bool>() as usize
-                };
-                let src = kani::any::<u8>() as usize;
-                let dst = kani::any::<u8>() as usize;
-                let index = kani::any::<u8>() as usize;
-                let probe = kani::any::<u16>() as usize;
-                kani::assume(
-                    count <= 32
-                        && count <= CAP
-                        && src <= CAP - count
-                        && dst <= CAP - count
-                        && index < CAP
-                        && probe < STORAGE,
+
+    macro_rules! stable_bits {
+        ($(($($entry:tt)*)),+ $(,)?) => {
+            $(stable_bits!($($entry)*);)+
+        };
+        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal $(, $at:literal)?) => {
+            #[kani::proof_for_contract(<BitTagged as StableSmallSortTypeImpl>::small_sort)]
+            #[kani::stub_verified(small_sort_general_with_scratch)]
+            #[kani::solver(minisat)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let mut v: [BitTagged; $hi] = samples();
+                let mut scratch = [MaybeUninit::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN];
+                let len = length::<$lo, $hi>();
+                <BitTagged as StableSmallSortTypeImpl>::small_sort(
+                    &mut v[..len], &mut scratch[..scratch_capacity(len)], &mut BitOrder::new(kani::any()),
                 );
-                let a = actual.0.as_mut_ptr().cast::<$ty>();
-                let m = model.0.as_mut_ptr().cast::<$ty>();
-                unsafe {
-                    let actual_value = ManuallyDrop::new(ptr::read(a.add(index)));
-                    let model_value = ManuallyDrop::new(checked_read(m.add(index)));
-                    if size_of::<$ty>() != 0 {
-                        let byte = probe % size_of::<$ty>().max(1);
-                        assert_eq!(
-                            ptr::read(ptr::addr_of!(actual_value).cast::<u8>().add(byte)),
-                            ptr::read(ptr::addr_of!(model_value).cast::<u8>().add(byte))
-                        );
-                    }
-                    ptr::copy(a.add(src), a.add(dst), count);
-                    checked_copy(m.add(src), m.add(dst), count);
-                }
-                unsafe {
-                    assert_eq!(
-                        ptr::read(a.cast::<u8>().add(probe)),
-                        ptr::read(m.cast::<u8>().add(probe))
-                    );
-                }
-                unsafe {
-                    ptr::copy_nonoverlapping(
-                        a.add(src),
-                        actual_out.0.as_mut_ptr().cast::<$ty>().add(dst),
-                        count,
-                    );
-                    checked_copy_nonoverlapping(
-                        m.add(src),
-                        model_out.0.as_mut_ptr().cast::<$ty>().add(dst),
-                        count,
-                    );
-                }
-                unsafe {
-                    assert_eq!(
-                        ptr::read(a.cast::<u8>().add(probe)),
-                        ptr::read(m.cast::<u8>().add(probe))
-                    );
-                }
-                assert_eq!(actual_out.0[probe], model_out.0[probe]);
-                checked_memory_return_cover!($name, count, src, dst, probe);
+                $(kani::cover(len == $at, "stable Freeze returns at length 32");)?
             }
         };
     }
-    checked_memory_refinement!(checked_memory_byte, u8);
-    checked_memory_refinement!(checked_memory_wide, u128);
-    checked_memory_refinement!(checked_memory_bytes17, [u8; 17]);
-    checked_memory_refinement!(checked_memory_noncopy, NonCopyU8);
-    checked_memory_refinement!(checked_memory_largecopy, [u8; LARGE_ELEMENT_SIZE]);
-    checked_memory_refinement!(checked_memory_largenoncopy, LargeNonCopy);
-    checked_memory_refinement!(checked_memory_cell, Cell<u8>);
-    checked_memory_refinement!(checked_memory_zst, ());
 
-    // Cell fixtures use elementwise construction: their array generator uses
-    // ptr::read, which this harness instruments for the insertion read region.
-    // Safety summaries have no ordering premise for these callbacks. Every
-    // legal prefix length and base offset is symbolic, while the read-region
-    // check forbids relying on the initialized remainder of the backing array.
-    macro_rules! safety_insert_contract_case {
-        ($name:ident, $ty:ty, $values:expr, $cmp:expr $(, $extra:meta)* $(; $limit:literal)?) => {
-            #[kani::proof_for_contract(insert_tail_contract)]
-            $(#[$extra])*
-            #[kani::stub(crate::ptr::read, checked_read)]
-            #[kani::stub(crate::ptr::copy, checked_copy)]
-            #[kani::stub(crate::ptr::copy_nonoverlapping, checked_copy_nonoverlapping)]
-            #[kani::unwind(34)]
-            fn $name() {
-                const MAX_SPAN: usize = safety_insert_contract_case!(@limit $( $limit )?);
-                let mut values: [$ty; 32] = $values;
-                let start = kani::any::<u8>() as usize;
-                let span = kani::any::<u8>() as usize;
-                kani::assume(2 <= span && span <= MAX_SPAN && start <= 32 - span);
-                let mut cmp = $cmp;
-                unsafe {
-                    let begin = values.as_mut_ptr().add(start);
-                    INSERT_READ_BEGIN = begin.cast();
-                    INSERT_READ_END = begin.add(span).cast();
-                    INSERT_READ_ACTIVE = true;
-                    insert_tail_contract(begin, begin.add(span - 1), &mut cmp);
-                    INSERT_READ_ACTIVE = false;
-                }
-                kani::cover(span == MAX_SPAN, "the full insertion safety domain returns");
+    stable_bits! {
+        (dispatch_stable_bits_00_01, 0, 1, 3),
+        (dispatch_stable_bits_02, 2, 2, 20),
+        (dispatch_stable_bits_03, 3, 3, 21),
+        (dispatch_stable_bits_04, 4, 4, 22),
+        (dispatch_stable_bits_05, 5, 5, 23),
+        (dispatch_stable_bits_06, 6, 6, 24),
+        (dispatch_stable_bits_07, 7, 7, 25),
+        (dispatch_stable_bits_08, 8, 8, 26),
+        (dispatch_stable_bits_09, 9, 9, 27),
+        (dispatch_stable_bits_10, 10, 10, 28),
+        (dispatch_stable_bits_11, 11, 11, 29),
+        (dispatch_stable_bits_12, 12, 12, 30),
+        (dispatch_stable_bits_13, 13, 13, 31),
+        (dispatch_stable_bits_14, 14, 14, 32),
+        (dispatch_stable_bits_15, 15, 15, 33),
+        (dispatch_stable_bits_16, 16, 16, 34),
+        (dispatch_stable_bits_17, 17, 17, 35),
+        (dispatch_stable_bits_18, 18, 18, 36),
+        (dispatch_stable_bits_19, 19, 19, 37),
+        (dispatch_stable_bits_20, 20, 20, 38),
+    }
+
+    macro_rules! dispatch_stable_tail {
+        ($(($($entry:tt)*)),+ $(,)?) => {
+            $(dispatch_stable_tail!($($entry)*);)+
+        };
+        ($harness:ident, $n:literal, $unwind:literal $(, $at:literal)?) => {
+            #[kani::proof_for_contract(<BitTagged as StableSmallSortTypeImpl>::small_sort)]
+            #[kani::stub_verified(small_sort_general_with_scratch)]
+            #[kani::solver(z3)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let mut v = bit_tail_samples::<$n>();
+                let tail = v[$n - 1];
+                let mut scratch = [MaybeUninit::uninit(); $n + 16];
+                <BitTagged as StableSmallSortTypeImpl>::small_sort(
+                    &mut v,
+                    &mut scratch,
+                    &mut BitTailOrder::new(kani::any()),
+                );
+                kani::cover(
+                    !tail.key() && v[0] == tail && v[$n - 1].key(),
+                    "tail false key moves from last slot to front",
+                );
+                $(kani::cover(v.len() == $at, "stable Freeze returns at length 32");)?
             }
         };
-        (@limit) => { 17 };
-        (@limit $limit:literal) => { $limit };
-    }
-    safety_insert_contract_case!(
-        safety_insert_byte_contract,
-        u8,
-        kani::any(),
-        CheckedSafety::<u8>(crate::marker::PhantomData)
-    );
-    safety_insert_contract_case!(
-        safety_insert_wide_contract,
-        u128,
-        kani::any(),
-        CheckedSafety::<u128>(crate::marker::PhantomData)
-    );
-    safety_insert_contract_case!(
-        safety_insert_bytes17_contract,
-        [u8; 17],
-        kani::any(),
-        CheckedSafety::<[u8; 17]>(crate::marker::PhantomData)
-    );
-    safety_insert_contract_case!(
-        safety_insert_noncopy_contract,
-        NonCopyU8,
-        kani::any(),
-        CheckedSafety::<NonCopyU8>(crate::marker::PhantomData)
-    );
-    safety_insert_contract_case!(
-        safety_insert_largecopy_contract,
-        [u8; LARGE_ELEMENT_SIZE],
-        kani::any(),
-        CheckedSafety::<[u8; LARGE_ELEMENT_SIZE]>(crate::marker::PhantomData)
-    );
-    safety_insert_contract_case!(
-        safety_insert_largenoncopy_contract,
-        LargeNonCopy,
-        kani::any(),
-        CheckedSafety::<LargeNonCopy>(crate::marker::PhantomData)
-    );
-    safety_insert_contract_case!(
-        safety_insert_cell_contract,
-        Cell<u8>,
-        crate::array::from_fn(|_| Cell::new(kani::any())),
-        MutatingCellSafety
-    );
-
-    // Check that each bulk overapproximation satisfies the same frame and
-    // validity contract independently of the real-helper roots above.
-    safety_insert_contract_case!(
-        safety_bulk_byte_contract,
-        u8,
-        kani::any(),
-        CheckedSafety::<u8>(crate::marker::PhantomData),
-        kani::stub(super::insert_tail, insert_tail_safety_havoc)
-    );
-    safety_insert_contract_case!(
-        safety_bulk_wide_contract,
-        u128,
-        kani::any(),
-        CheckedSafety::<u128>(crate::marker::PhantomData),
-        kani::stub(super::insert_tail, insert_tail_safety_havoc)
-    );
-    safety_insert_contract_case!(
-        safety_bulk_bytes17_contract,
-        [u8; 17],
-        kani::any(),
-        CheckedSafety::<[u8; 17]>(crate::marker::PhantomData),
-        kani::stub(super::insert_tail, insert_tail_safety_havoc)
-    );
-    safety_insert_contract_case!(
-        safety_bulk_noncopy_contract,
-        NonCopyU8,
-        kani::any(),
-        CheckedSafety::<NonCopyU8>(crate::marker::PhantomData),
-        kani::stub(super::insert_tail, insert_tail_safety_havoc)
-    );
-    safety_insert_contract_case!(
-        safety_bulk_largecopy_contract,
-        [u8; LARGE_ELEMENT_SIZE],
-        kani::any(),
-        CheckedSafety::<[u8; LARGE_ELEMENT_SIZE]>(crate::marker::PhantomData),
-        kani::stub(super::insert_tail, insert_tail_safety_havoc)
-    );
-    safety_insert_contract_case!(
-        safety_bulk_largenoncopy_contract,
-        LargeNonCopy,
-        kani::any(),
-        CheckedSafety::<LargeNonCopy>(crate::marker::PhantomData),
-        kani::stub(super::insert_tail, insert_tail_safety_havoc)
-    );
-    safety_insert_contract_case!(
-        safety_bulk_cell_contract,
-        Cell<u8>,
-        crate::array::from_fn(|_| Cell::new(kani::any())),
-        MutatingCellSafety,
-        kani::stub(super::insert_tail, insert_tail_safety_havoc)
-    );
-
-    // The public insertion helper also accepts larger slices. Establish the
-    // full Cell prefix domain before its outer-loop proof reuses this summary.
-    safety_insert_contract_case!(
-        safety_insert_cell_full_contract, Cell<u8>,
-        crate::array::from_fn(|_| Cell::new(kani::any())), MutatingCellSafety ; 32
-    );
-    safety_insert_contract_case!(
-        safety_bulk_cell_full_contract, Cell<u8>,
-        crate::array::from_fn(|_| Cell::new(kani::any())), MutatingCellSafety,
-        kani::stub(super::insert_tail, insert_tail_safety_havoc) ; 32
-    );
-
-    unsafe fn use_safety_insert_contract<T, F: FnMut(&T, &T) -> bool>(
-        begin: *mut T,
-        tail: *mut T,
-        cmp: &mut F,
-    ) {
-        let span = inclusive_len(begin, tail);
-        kani::safety_check(
-            size_of::<T>() != 0 && 2 <= span && span <= 32,
-            "insertion consumer stays within the proved safety domain",
-        );
-        // Each concrete profile checks its own proved maximum (17 or 32).
-        // Contract preconditions are mandatory safety obligations here;
-        // should_panic must not accept a failed contract assertion.
-        kani::safety_check(
-            insertion_region(begin, tail)
-                && comparator_frame_domain(begin, cmp as *const F, true)
-                && insertion_domain(begin, span, cmp as *const F)
-                && sorted(begin, span - 1, cmp as *const F),
-            "insertion safety summary preconditions hold at the real call site",
-        );
-        // The real helper's checked contract roots above establish the frame
-        // and validity used here. Every initialized prefix is possible in the
-        // bulk summary, so it overapproximates every real insertion outcome.
-        // No ordering or permutation fact is assumed by these safety roots.
-        unsafe { <(T, F) as SafetyInsertHavoc<T, F>>::write_prefix(begin, tail, cmp) }
     }
 
-    // Arbitrary comparison answers may cause the real merge to panic. Only
-    // the native memory-safety roots for merge routes use should_panic: Kani
-    // still requires every non-panic safety property to pass. Harness checks
-    // use safety_check so they cannot be accepted as an expected panic.
-    // Functional contract roots use ordinary proof_for_contract and retain
-    // every sorting assertion. Panic unwind recovery is not modeled by Kani.
+    dispatch_stable_tail! {
+        (dispatch_stable_tail_21, 21, 38),
+        (dispatch_stable_tail_22, 22, 39),
+        (dispatch_stable_tail_23, 23, 40),
+        (dispatch_stable_tail_24, 24, 41),
+        (dispatch_stable_tail_25, 25, 42),
+        (dispatch_stable_tail_26, 26, 43),
+        (dispatch_stable_tail_27, 27, 44),
+        (dispatch_stable_tail_28, 28, 45),
+        (dispatch_stable_tail_29, 29, 46),
+        (dispatch_stable_tail_30, 30, 47),
+        (dispatch_stable_tail_31, 31, 48),
+        (dispatch_stable_tail_32, 32, 49, 32),
+    }
+
+    #[kani::proof_for_contract(<BitTagged as UnstableSmallSortTypeImpl>::small_sort)]
+    #[kani::stub_verified(<BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(14)]
+    fn dispatch_unstable_bits_00_12() {
+        let mut v: [BitTagged; 12] = samples();
+        let len = length::<0, 12>();
+        <BitTagged as UnstableSmallSortTypeImpl>::small_sort(
+            &mut v[..len],
+            &mut BitOrder::new(kani::any()),
+        );
+    }
+
+    #[kani::proof_for_contract(<BitTagged as UnstableSmallSortTypeImpl>::small_sort)]
+    #[kani::stub_verified(<BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(34)]
+    fn dispatch_unstable_spike_13_32() {
+        let len = length::<13, 32>();
+        let mut v = bit_spike_samples::<32>(len);
+        <BitTagged as UnstableSmallSortTypeImpl>::small_sort(
+            &mut v[..len],
+            &mut BitSpikeOrder::new(kani::any()),
+        );
+        kani::cover(len == 32, "unstable Freeze returns at length 32");
+    }
+
+    #[kani::proof_for_contract(<BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::stub_verified(small_sort_network)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(14)]
+    fn dispatch_freeze_copy_bits_00_12() {
+        let mut v: [BitTagged; 12] = samples();
+        let len = length::<0, 12>();
+        <BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
+            &mut v[..len],
+            &mut BitOrder::new(kani::any()),
+        );
+    }
+
+    #[kani::proof_for_contract(<BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::stub_verified(small_sort_network)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(34)]
+    fn dispatch_freeze_copy_spike_13_32() {
+        let len = length::<13, 32>();
+        let mut v = bit_spike_samples::<32>(len);
+        <BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
+            &mut v[..len],
+            &mut BitSpikeOrder::new(kani::any()),
+        );
+        kani::cover(len == 32, "Freeze Copy network returns at length 32");
+    }
+
+    #[kani::proof_for_contract(<() as StableSmallSortTypeImpl>::small_sort)]
+    #[kani::stub_verified(small_sort_general_with_scratch)]
+    #[kani::unwind(19)]
+    fn dispatch_stable_unit() {
+        let mut v = [(); 32];
+        let len = length::<0, 32>();
+        <() as StableSmallSortTypeImpl>::small_sort(
+            &mut v[..len],
+            zst_scratch(len),
+            &mut UnitOrder::new(()),
+        );
+        kani::cover(len == 32, "stable unit sort returns at length 32");
+    }
+
+    #[kani::proof_for_contract(<() as UnstableSmallSortTypeImpl>::small_sort)]
+    #[kani::stub_verified(<() as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::unwind(19)]
+    fn dispatch_unstable_unit() {
+        let mut v = [(); 17];
+        let len = length::<0, 17>();
+        <() as UnstableSmallSortTypeImpl>::small_sort(&mut v[..len], &mut UnitOrder::new(()));
+    }
+
+    #[kani::proof_for_contract(<() as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::stub_verified(small_sort_network)]
+    #[kani::unwind(19)]
+    fn dispatch_freeze_copy_unit() {
+        let mut v = [(); 17];
+        let len = length::<0, 17>();
+        <() as UnstableSmallSortFreezeTypeImpl>::small_sort(&mut v[..len], &mut UnitOrder::new(()));
+    }
+
+    #[kani::proof_for_contract(<NonCopyUnit as StableSmallSortTypeImpl>::small_sort)]
+    #[kani::stub_verified(small_sort_general_with_scratch)]
+    #[kani::unwind(3)]
+    fn dispatch_stable_non_copy_unit_00_32() {
+        let mut v = [const { NonCopyUnit }; SMALL_SORT_GENERAL_THRESHOLD];
+        let len = length::<0, 32>();
+        <NonCopyUnit as StableSmallSortTypeImpl>::small_sort(
+            &mut v[..len],
+            zst_scratch(len),
+            &mut NonCopyUnitOrder::new(()),
+        );
+        kani::cover(len == 32, "stable non-Copy ZST sort returns at length 32");
+    }
+
+    #[kani::proof_for_contract(<NonCopyUnit as UnstableSmallSortTypeImpl>::small_sort)]
+    #[kani::stub_verified(<NonCopyUnit as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::unwind(3)]
+    fn dispatch_unstable_non_copy_unit_00_32() {
+        let mut v = [const { NonCopyUnit }; SMALL_SORT_GENERAL_THRESHOLD];
+        let len = length::<0, 32>();
+        <NonCopyUnit as UnstableSmallSortTypeImpl>::small_sort(
+            &mut v[..len],
+            &mut NonCopyUnitOrder::new(()),
+        );
+        kani::cover(len == 32, "unstable non-Copy ZST sort returns at length 32");
+    }
+
+    #[kani::proof_for_contract(<NonCopyUnit as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::stub_verified(small_sort_general)]
+    #[kani::unwind(3)]
+    fn dispatch_freeze_default_non_copy_unit_00_32() {
+        let mut v = [const { NonCopyUnit }; SMALL_SORT_GENERAL_THRESHOLD];
+        let len = length::<0, 32>();
+        <NonCopyUnit as UnstableSmallSortFreezeTypeImpl>::small_sort(
+            &mut v[..len],
+            &mut NonCopyUnitOrder::new(()),
+        );
+        kani::cover(len == 32, "Freeze default non-Copy ZST sort returns at length 32");
+    }
+
+    fn non_copy_values() -> [NonCopyBitTagged; 8] {
+        samples_with(|_| NonCopyBitTagged(kani::any()))
+    }
+
+    #[kani::proof_for_contract(small_sort_general)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(10)]
+    fn scratch_general_non_copy() {
+        small_sort_general(&mut non_copy_values(), &mut NonCopyOrder::new(kani::any()));
+    }
+
+    #[kani::proof_for_contract(<NonCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::stub_verified(small_sort_general)]
+    #[kani::unwind(10)]
+    fn dispatch_freeze_default_general() {
+        let mut v = non_copy_values();
+        <NonCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
+            &mut v,
+            &mut NonCopyOrder::new(kani::any()),
+        );
+    }
+
+    #[kani::proof_for_contract(<LargeNonCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::unwind(9)]
+    fn dispatch_freeze_default_fallback() {
+        let mut v: [LargeNonCopyBitTagged; 7] =
+            samples_with(|_| LargeNonCopyBitTagged(LargeCopyBitTagged::sample()));
+        let len = length::<0, 7>();
+        <LargeNonCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
+            &mut v[..len],
+            &mut LargeNonCopyOrder::new(kani::any()),
+        );
+    }
+
+    fn wide_values() -> [WideBitTagged; 16] {
+        let one = |first: bool| WideBitTagged(BitTagged::from_parts(first, kani::any()));
+        [
+            one(true),
+            one(false),
+            one(false),
+            one(false),
+            one(false),
+            one(false),
+            one(false),
+            one(false),
+            one(false),
+            one(false),
+            one(false),
+            one(false),
+            one(false),
+            one(false),
+            one(false),
+            one(false),
+        ]
+    }
+
+    #[kani::proof_for_contract(small_sort_general)]
+    #[kani::solver(z3)]
+    #[kani::unwind(18)]
+    fn scratch_general_wide() {
+        small_sort_general(&mut wide_values(), &mut WideOrder::new(kani::any()));
+    }
+
+    #[kani::proof_for_contract(<WideBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::stub_verified(small_sort_general)]
+    #[kani::unwind(18)]
+    fn dispatch_freeze_copy_wide() {
+        let mut v = wide_values();
+        <WideBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
+            &mut v,
+            &mut WideOrder::new(kani::any()),
+        );
+    }
+
+    fn bytes17_values() -> [Bytes17BitTagged; 16] {
+        samples_with(|_| Bytes17BitTagged::sample())
+    }
+
+    #[kani::proof_for_contract(sort4_stable)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(6)]
+    fn leaf_sort4_17() {
+        let input: [Bytes17BitTagged; 4] = samples_with(|_| Bytes17BitTagged::sample());
+        let mut dst = MaybeUninit::<[Bytes17BitTagged; 4]>::uninit();
+        // SAFETY: The input has four initialized elements and dst is a separate four-element
+        // buffer.
+        unsafe {
+            sort4_stable(
+                input.as_ptr(),
+                dst.as_mut_ptr().cast(),
+                &mut Bytes17Order::new(kani::any()),
+            )
+        };
+    }
+
+    #[kani::proof_for_contract(bidirectional_merge)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(18)]
+    fn merge_17_16() {
+        let input = bytes17_values();
+        let mut dst = MaybeUninit::<[Bytes17BitTagged; 16]>::uninit();
+        // SAFETY: The input has length 16 and dst is a separate buffer with room for 16 writes.
+        unsafe {
+            bidirectional_merge(
+                &input,
+                dst.as_mut_ptr().cast(),
+                &mut Bytes17Order::new(kani::any()),
+            )
+        };
+    }
+
+    #[kani::proof_for_contract(small_sort_general_with_scratch)]
+    #[kani::stub_verified(sort4_stable)]
+    #[kani::stub_verified(bidirectional_merge)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(18)]
+    fn scratch_17_16() {
+        let mut scratch = [MaybeUninit::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN];
+        small_sort_general_with_scratch(
+            &mut bytes17_values(),
+            &mut scratch[..scratch_capacity(16)],
+            &mut Bytes17Order::new(kani::any()),
+        );
+    }
+
+    #[kani::proof_for_contract(small_sort_general)]
+    #[kani::stub_verified(small_sort_general_with_scratch)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(34)]
+    fn scratch_general_17() {
+        small_sort_general(&mut bytes17_values(), &mut Bytes17Order::new(kani::any()));
+    }
+
+    #[kani::proof_for_contract(<Bytes17BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::stub_verified(small_sort_general)]
+    #[kani::unwind(18)]
+    fn dispatch_freeze_copy_17() {
+        let mut v = bytes17_values();
+        <Bytes17BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
+            &mut v,
+            &mut Bytes17Order::new(kani::any()),
+        );
+    }
+
+    fn large_copy_samples<const N: usize>(len: usize) -> [LargeCopyBitTagged; N] {
+        const { assert!(N <= 16) };
+        let pos = length::<0, N>();
+        kani::assume(pos <= len);
+        let zero_at = if N >= 13 { pos } else { 0 };
+        kani::cover(zero_at <= len, "large copy zero position is in range");
+        let mut result = MaybeUninit::<[LargeCopyBitTagged; N]>::uninit();
+        let base = result.as_mut_ptr().cast::<LargeCopyBitTagged>();
+        let mut i = 0usize;
+        repeat!(16, {
+            if i < N {
+                // SAFETY: each slot i < N is written once in bounds.
+                unsafe {
+                    let sample = if N >= 13 {
+                        LargeCopyBitTagged {
+                            head: BitTagged::from_parts(i != zero_at, kani::any()),
+                            fixed_pad: [0xA5; 84],
+                            tail_tag: kani::any(),
+                        }
+                    } else {
+                        LargeCopyBitTagged::sample()
+                    };
+                    base.wrapping_add(i).write(sample);
+                }
+                i = i.wrapping_add(1);
+            }
+        });
+        let _ = i;
+        // SAFETY: all N slots were initialized above.
+        unsafe { result.assume_init() }
+    }
+
+    macro_rules! large_copy_fallback {
+        ($harness:ident, $case:literal, $unwind:literal) => {
+            #[kani::proof_for_contract(<LargeCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                const LO: usize = FALLBACK_LENGTHS[$case].0;
+                const HI: usize = FALLBACK_LENGTHS[$case].1;
+                let mut v: [LargeCopyBitTagged; HI] = samples_with(|_| LargeCopyBitTagged::sample());
+                let len = length::<LO, HI>();
+                <LargeCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
+                    &mut v[..len],
+                    &mut LargeCopyOrder::new(kani::any()),
+                );
+            }
+        };
+    }
+
+    macro_rules! large_copy_spike_fallback {
+        ($harness:ident, $case:literal, $unwind:literal $(, $at:literal)?) => {
+            #[kani::proof_for_contract(<LargeCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+            #[kani::solver(minisat)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                const LO: usize = FALLBACK_LENGTHS[$case].0;
+                const HI: usize = FALLBACK_LENGTHS[$case].1;
+                let len = length::<LO, HI>();
+                let mut v: [LargeCopyBitTagged; HI] = large_copy_samples(len);
+                <LargeCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
+                    &mut v[..len],
+                    &mut LargeCopyOrder::new(kani::any()),
+                );
+                $(kani::cover(len == $at, "large Freeze Copy fallback returns at length 16");)?
+            }
+        };
+    }
+
+    large_copy_fallback!(dispatch_freeze_copy_86_00_07, 0, 9);
+    large_copy_fallback!(dispatch_freeze_copy_86_08_10, 1, 12);
+    large_copy_fallback!(dispatch_freeze_copy_86_11_12, 2, 14);
+    large_copy_spike_fallback!(dispatch_freeze_copy_86_13, 3, 15);
+    large_copy_spike_fallback!(dispatch_freeze_copy_86_14, 4, 16);
+    large_copy_spike_fallback!(dispatch_freeze_copy_86_15, 5, 17);
+    large_copy_spike_fallback!(dispatch_freeze_copy_86_16, 6, 18, 16);
+
+    fn drop_values<const N: usize>() -> [DropCounter; N] {
+        samples_with(|i| DropCounter {
+            id: i as u8,
+            key: if kani::any() { 219 } else { 12 },
+            tag: kani::any(),
+        })
+    }
+
+    fn check_drops(expected_ids: u32) {
+        kani::internal::check(
+            DROPS.load(Ordering::Relaxed) == expected_ids,
+            "exactly the expected ids have been dropped",
+        );
+    }
+
+    macro_rules! stable_drop_counter {
+        ($harness:ident, $len:literal, $unwind:literal) => {
+            #[kani::proof_for_contract(<DropCounter as StableSmallSortTypeImpl>::small_sort)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                DROPS.store(0, Ordering::Relaxed);
+                let mut v: [DropCounter; $len] = drop_values();
+                let mut scratch = [const { MaybeUninit::uninit() }; $len + 16];
+                <DropCounter as StableSmallSortTypeImpl>::small_sort(
+                    &mut v,
+                    &mut scratch,
+                    &mut DropOrder::new(kani::any()),
+                );
+                check_drops(0);
+                drop(v);
+                check_drops((1 << $len) - 1);
+            }
+        };
+    }
+
+    stable_drop_counter!(dispatch_stable_drop_counter_02, 2, 4);
+    stable_drop_counter!(dispatch_stable_drop_counter_08, 8, 10);
+
+    // Check the full lifecycle directly, including the postconditions of the sort.
+    #[kani::proof]
+    #[kani::unwind(18)]
+    fn dispatch_stable_drop_counter_16_lifecycle() {
+        DROPS.store(0, Ordering::Relaxed);
+        let mut v = drop_values::<16>();
+        let mut scratch = [const { MaybeUninit::uninit() }; 32];
+        let mut cmp = DropOrder::new(kani::any());
+        let before = probe_count(v.as_ptr(), v.len(), &cmp);
+        <DropCounter as StableSmallSortTypeImpl>::small_sort(&mut v, &mut scratch, &mut cmp);
+        check_drops(0);
+        assert!(is_sorted::<_, DropOrder>(v.as_ptr(), v.len()));
+        assert_eq!(probe_count(v.as_ptr(), v.len(), &cmp), before);
+        drop(v);
+        check_drops((1 << 16) - 1);
+        kani::cover(DROPS.load(Ordering::Relaxed) == (1 << 16) - 1, "all sixteen ids reach drop");
+    }
+
+    macro_rules! unstable_drop_counter {
+        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal, [$($n:literal),+]) => {
+            #[kani::proof_for_contract(<DropCounter as UnstableSmallSortTypeImpl>::small_sort)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                DROPS.store(0, Ordering::Relaxed);
+                let mut v = drop_values::<$hi>();
+                let mut cmp = DropOrder::new(kani::any());
+                let len = length::<$lo, $hi>();
+                match len {
+                    $($n => <DropCounter as UnstableSmallSortTypeImpl>::small_sort(&mut v[..$n], &mut cmp),)+
+                    _ => unreachable!(),
+                }
+                check_drops(0);
+                drop(v);
+                check_drops((1 << $hi) - 1);
+            }
+        };
+    }
+
+    unstable_drop_counter!(dispatch_unstable_drop_counter_02_04, 2, 4, 6, [2, 3, 4]);
+    unstable_drop_counter!(dispatch_unstable_drop_counter_05_06, 5, 6, 8, [5, 6]);
+    unstable_drop_counter!(dispatch_unstable_drop_counter_07, 7, 7, 9, [7]);
+    unstable_drop_counter!(dispatch_unstable_drop_counter_08, 8, 8, 10, [8]);
+
+    #[kani::proof]
+    fn bounds_thresholds() {
+        macro_rules! check {
+            ($ty:ty, $swap:literal, $stable:literal, $unstable:literal) => {
+                assert_eq!(has_efficient_in_place_swap::<$ty>(), $swap);
+                assert_eq!(<$ty as StableSmallSortTypeImpl>::small_sort_threshold(), $stable);
+                assert_eq!(<$ty as UnstableSmallSortTypeImpl>::small_sort_threshold(), $unstable);
+            };
+        }
+        check!((), true, 32, 32);
+        check!(bool, true, 32, 32);
+        check!(NonZeroU8, true, 32, 32);
+        check!([u8; 2], true, 32, 32);
+        check!([u8; 4], true, 32, 32);
+        check!([u8; 8], true, 32, 32);
+        check!([u8; 9], false, 32, 32);
+        check!(WideBitTagged, false, 32, 32);
+        check!(Bytes17BitTagged, false, 32, 32);
+        check!([u8; 85], false, 32, 32);
+        check!([u8; 86], false, 32, 16);
+        check!(Cell<u8>, true, 16, 16);
+        check!(NonCopyBitTagged, true, 32, 32);
+        check!(LargeNonCopyBitTagged, false, 32, 16);
+        check!(LargeCopyBitTagged, false, 32, 16);
+
+        #[repr(align(64))]
+        #[derive(Clone, Copy)]
+        struct Aligned {
+            _byte: u8,
+        }
+        check!(Aligned, false, 32, 32);
+        assert_eq!(size_of::<WideBitTagged>(), 16);
+        assert_eq!(size_of::<Bytes17BitTagged>(), 17);
+        assert_eq!(mem::offset_of!(Bytes17BitTagged, tail_tag), 16);
+        assert_eq!(mem::offset_of!(LargeCopyBitTagged, tail_tag), 85);
+        assert_eq!(size_of::<LargeCopyBitTagged>(), 86);
+        assert_eq!(size_of::<LargeNonCopyBitTagged>(), 86);
+        assert_eq!(size_of::<Aligned>(), 64);
+        assert_eq!(size_of::<DropCounter>(), 4);
+        assert_eq!(<[u8; 85] as UnstableSmallSortFreezeTypeImpl>::small_sort_threshold(), 32);
+        assert_eq!(<[u8; 86] as UnstableSmallSortFreezeTypeImpl>::small_sort_threshold(), 16);
+        assert_eq!(
+            <NonCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort_threshold(),
+            32
+        );
+        assert_eq!(
+            <LargeNonCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort_threshold(),
+            16
+        );
+        kani::cover(
+            <[u8; 85] as UnstableSmallSortFreezeTypeImpl>::small_sort_threshold()
+                > <[u8; 86] as UnstableSmallSortFreezeTypeImpl>::small_sort_threshold(),
+            "the Freeze threshold drops at 86 bytes",
+        );
+    }
+
+    // The public unstable sort callers filter ZSTs on purpose. See
+    // library/core/src/slice/sort/unstable/mod.rs:27-29, 72-74 and rust-lang/rust#165041.
+    // At lengths of at least 18, the internal pointer test cannot distinguish the halves.
+    // Execute the same dispatch and region reassignment twice to check that the right region
+    // has the same pointer and length after each subsequent step.
+    fn unit_cycle<F: FnMut(&(), &()) -> bool>(v: &mut [()], cmp: &mut F) -> usize {
+        let len = v.len();
+        let mid = len / 2;
+        let base = v.as_mut_ptr();
+        // SAFETY: The first mid elements belong to the original exclusive slice.
+        let mut region = unsafe { slice::from_raw_parts_mut(base, mid) };
+
+        for step in 0..3 {
+            assert_eq!(region.len(), if step == 0 { mid } else { len - mid });
+            let presorted = if region.len() >= 13 {
+                sort13_optimal(region, cmp);
+                13
+            } else if region.len() >= 9 {
+                sort9_optimal(region, cmp);
+                9
+            } else {
+                1
+            };
+            insertion_sort_shift_left(region, presorted, cmp);
+            assert_eq!(region.as_ptr(), base);
+            // SAFETY: The previous region is no longer used. The suffix from mid to len is in
+            // bounds.
+            region = unsafe { slice::from_raw_parts_mut(base.add(mid), len - mid) };
+            assert_eq!((region.as_ptr(), region.len()), (base as *const (), len - mid));
+        }
+        region.len()
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn bounds_unit_cycle_18() {
+        let right_len = unit_cycle(&mut [(); 18], &mut UnitOrder::new(()));
+        kani::cover(right_len == 9, "unit cycle reaches the right half of length nine");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn bounds_unit_cycle_25() {
+        let right_len = unit_cycle(&mut [(); 25], &mut UnitOrder::new(()));
+        kani::cover(right_len == 13, "unit cycle reaches the right half of length thirteen");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn bounds_unit_cycle_all_lengths() {
+        let len = length::<18, 32>();
+        let right_len = unit_cycle(&mut [(); 32][..len], &mut LocalSafety { state: false });
+        kani::cover(len == 32 && right_len == 16, "unit cycle reaches the maximum length");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn bounds_external_capture() {
+        let mut v: [Cell<u8>; 8] = cell_samples();
+        let mut comparisons = 0u8;
+        let captured = Cell::new(kani::any::<u8>());
+        <Cell<u8> as StableSmallSortTypeImpl>::small_sort(&mut v, &mut [], &mut |a, b| {
+            comparisons += 1;
+            let value = captured.get();
+            a.set(value);
+            captured.set(value.wrapping_add(1));
+            a.get() < b.get()
+        });
+        assert!((7..=28).contains(&comparisons));
+        kani::cover(comparisons > 7, "the mutating comparator takes more than seven comparisons");
+    }
+
     #[kani::proof]
     #[kani::should_panic]
-    fn order_violation_panics_without_memory_errors() {
-        super::panic_on_ord_violation();
-    }
-
-    fn arbitrary_cell_compare(a: &Cell<u8>, b: &Cell<u8>) -> bool {
-        check_insertion_read(a as *const Cell<u8>, 1);
-        check_insertion_read(b as *const Cell<u8>, 1);
-        kani::safety_check(
-            crate::ub_checks::can_dereference(a as *const Cell<u8>),
-            "left Cell comparison argument is valid",
+    #[kani::unwind(4)]
+    fn bounds_short_scratch_aborts() {
+        let mut v = [false, true];
+        small_sort_general_with_scratch(
+            &mut v,
+            &mut [MaybeUninit::uninit(); 17],
+            &mut BoolOrder::new(false),
         );
-        kani::safety_check(
-            crate::ub_checks::can_dereference(b as *const Cell<u8>),
-            "right Cell comparison argument is valid",
-        );
-        a.set(kani::any());
-        b.set(kani::any());
-        kani::any()
-    }
-
-    // The public helpers also accept non-Freeze elements and callbacks that
-    // mutate their Cell arguments. Check the real bodies, independently of
-    // the pure comparator summaries used for sorting correctness.
-    #[kani::proof_for_contract(swap_contract)]
-    #[kani::unwind(15)]
-    #[kani::stub(crate::ptr::read, checked_read)]
-    #[kani::stub(crate::ptr::copy, checked_copy)]
-    #[kani::stub(crate::ptr::copy_nonoverlapping, checked_copy_nonoverlapping)]
-    fn safety_swap_cell() {
-        // Contract checking does not reliably preserve static initial values.
-        // This proof checks the full pair, not a private insertion prefix.
-        unsafe { INSERT_READ_ACTIVE = false };
-        let mut values: [Cell<u8>; 13] = crate::array::from_fn(|_| Cell::new(kani::any()));
-        let a = kani::any::<u8>() as usize;
-        let b = kani::any::<u8>() as usize;
-        kani::assume(a < 13 && b < 13);
-        let mut cmp = MutatingCellSafety;
-        unsafe { swap_contract(values.as_mut_ptr(), a, b, &mut cmp) };
-        kani::cover(a == b, "a mutating comparator accepts coincident swap positions");
-    }
-
-    #[kani::proof_for_contract(super::insertion_sort_shift_left)]
-    #[kani::unwind(34)]
-    #[kani::stub(super::insert_tail, use_safety_insert_contract)]
-    #[kani::stub(crate::ptr::read, checked_read)]
-    #[kani::stub(crate::ptr::copy, checked_copy)]
-    #[kani::stub(crate::ptr::copy_nonoverlapping, checked_copy_nonoverlapping)]
-    fn safety_insertion_cell() {
-        // The independently checked leaf roots own the prefix observer.
-        unsafe { INSERT_READ_ACTIVE = false };
-        let mut values: [Cell<u8>; 32] = crate::array::from_fn(|_| Cell::new(kani::any()));
-        let len = kani::any::<u8>() as usize;
-        let offset = kani::any::<u8>() as usize;
-        kani::assume(1 <= offset && offset <= len && len <= 32);
-        let mut cmp = MutatingCellSafety;
-        super::insertion_sort_shift_left(&mut values[..len], offset, &mut cmp);
-        kani::cover(len == 32 && offset == 1, "mutating insertion returns at its full bound");
-    }
-
-    // Source writes through Cell are permitted by the actual unsafe API.
-    // This root does not substitute the narrower frame proved for the pure
-    // comparators in sort4's reusable functional contract proofs.
-    #[kani::proof]
-    #[kani::stub(crate::ptr::read, checked_read)]
-    #[kani::stub(crate::ptr::copy, checked_copy)]
-    #[kani::stub(crate::ptr::copy_nonoverlapping, checked_copy_nonoverlapping)]
-    fn safety_sort4_cell() {
-        unsafe { INSERT_READ_ACTIVE = false };
-        let values: [Cell<u8>; 4] = crate::array::from_fn(|_| Cell::new(kani::any()));
-        let mut output = [const { MaybeUninit::<Cell<u8>>::uninit() }; 4];
-        let mut cmp = arbitrary_cell_compare;
-        unsafe { super::sort4_stable(values.as_ptr(), output.as_mut_ptr().cast(), &mut cmp) };
-        assert!(crate::ub_checks::can_dereference(ptr::slice_from_raw_parts(
-            output.as_ptr().cast::<Cell<u8>>(),
-            4
-        )));
-    }
-
-    // The general unit path still calls insert_tail. Its positions coincide,
-    // every copy has zero bytes, and it invokes the comparator exactly once.
-    // Check the real helper separately, then preserve that call in the model.
-    // The nonzero-element insertion contract does not cover this case.
-    trait ZstInsertElement: Sized {
-        unsafe fn insert<F: FnMut(&Self, &Self) -> bool>(
-            begin: *mut Self,
-            tail: *mut Self,
-            cmp: &mut F,
-        );
-    }
-    impl<T> ZstInsertElement for T {
-        default unsafe fn insert<F: FnMut(&T, &T) -> bool>(_: *mut T, _: *mut T, _: &mut F) {
-            kani::safety_check(false, "the ZST insertion refinement covers only unit");
-        }
-    }
-    impl ZstInsertElement for () {
-        unsafe fn insert<F: FnMut(&(), &()) -> bool>(begin: *mut (), tail: *mut (), cmp: &mut F) {
-            kani::safety_check(
-                begin == tail
-                    && crate::ub_checks::can_dereference(begin)
-                    && crate::ub_checks::can_write(begin),
-                "unit insertion has valid coincident positions",
-            );
-            let _ = cmp(unsafe { &*tail }, unsafe { &*begin });
-        }
-    }
-    unsafe fn use_zst_insert_summary<T, F: FnMut(&T, &T) -> bool>(
-        begin: *mut T,
-        tail: *mut T,
-        cmp: &mut F,
-    ) {
-        unsafe { <T as ZstInsertElement>::insert(begin, tail, cmp) }
     }
 
     #[kani::proof]
-    #[kani::unwind(2)]
-    #[kani::stub(crate::ptr::read, checked_read)]
-    #[kani::stub(crate::ptr::copy, checked_copy)]
-    #[kani::stub(crate::ptr::copy_nonoverlapping, checked_copy_nonoverlapping)]
-    fn zst_insertion_refines_real() {
-        let mut actual = [(); 32];
-        let mut model = [(); 32];
-        let start = kani::any::<u8>() as usize;
-        let distance = kani::any::<u8>() as usize;
-        kani::assume(start <= 32 && distance <= 32 - start);
-        let decision: bool = kani::any();
-        let mut actual_calls = 0u8;
-        let mut model_calls = 0u8;
-        unsafe {
-            let actual_begin = actual.as_mut_ptr().add(start);
-            let actual_tail = actual_begin.add(distance);
-            let model_begin = model.as_mut_ptr().add(start);
-            let model_tail = model_begin.add(distance);
-            kani::safety_check(
-                actual_begin == actual_tail && model_begin == model_tail,
-                "all unit offsets retain their original positions",
-            );
-            super::insert_tail(actual_begin, actual_tail, &mut |a, b| {
-                assert!(ptr::eq(a, actual_tail));
-                assert!(ptr::eq(b, actual_begin));
-                actual_calls += 1;
-                decision
-            });
-            use_zst_insert_summary(model_begin, model_tail, &mut |a, b| {
-                assert!(ptr::eq(a, model_tail));
-                assert!(ptr::eq(b, model_begin));
-                model_calls += 1;
-                decision
-            });
+    #[kani::should_panic]
+    #[kani::unwind(4)]
+    fn bounds_invalid_insertion_offset_aborts() {
+        let offset = if kani::any() { 0 } else { 2 };
+        insertion_sort_shift_left(&mut [false], offset, &mut BoolOrder::new(false));
+    }
+
+    const MERGE_LENGTHS: [(usize, usize); 14] = [
+        (2, 8),
+        (9, 16),
+        (17, 18),
+        (19, 20),
+        (21, 22),
+        (23, 24),
+        (25, 25),
+        (26, 26),
+        (27, 27),
+        (28, 28),
+        (29, 29),
+        (30, 30),
+        (31, 31),
+        (32, 32),
+    ];
+    const NETWORK_LENGTHS: [(usize, usize); 23] = [
+        (0, 2),
+        (3, 4),
+        (5, 6),
+        (7, 8),
+        (9, 12),
+        (13, 14),
+        (15, 16),
+        (17, 17),
+        (18, 18),
+        (19, 19),
+        (20, 20),
+        (21, 21),
+        (22, 22),
+        (23, 23),
+        (24, 24),
+        (25, 25),
+        (26, 26),
+        (27, 27),
+        (28, 28),
+        (29, 29),
+        (30, 30),
+        (31, 31),
+        (32, 32),
+    ];
+    const FALLBACK_LENGTHS: [(usize, usize); 7] =
+        [(0, 7), (8, 10), (11, 12), (13, 13), (14, 14), (15, 15), (16, 16)];
+
+    const fn check_partition(ranges: &[(usize, usize)], minimum: usize, maximum: usize) {
+        let mut i = 0;
+        let mut next = minimum;
+        while i < ranges.len() {
+            let (lo, hi) = ranges[i];
+            assert!(lo == next && hi >= lo && hi <= maximum);
+            next = hi + 1;
+            i += 1;
         }
-        assert_eq!(actual_calls, 1);
-        assert_eq!(model_calls, actual_calls);
-        kani::cover(decision && distance == 32, "the real unit insertion loop returns");
+        assert!(next == maximum + 1);
     }
 
-    macro_rules! native_dispatch_safety {
-        ($name:ident, $trait_name:ident, $ty:ty, $make:expr, $max:literal, $bound:literal, $cmp:expr $(, $expected:meta)* $(; $fixed:tt)?) => {
-            #[kani::proof]
-            $(#[$expected])*
-            #[kani::stub(crate::ptr::read, checked_read)]
-            #[kani::stub(crate::ptr::copy, checked_copy)]
-            #[kani::stub(crate::ptr::copy_nonoverlapping, checked_copy_nonoverlapping)]
-            #[kani::unwind($bound)]
-            fn $name() {
-                let mut values: [$ty; $max] = kani::any();
-                let len = native_dispatch_safety!(@length $( $fixed )?);
-                kani::assume(len <= $max);
-                kani::safety_check(<$ty as $trait_name>::small_sort_threshold() == $max, "the native dispatch uses its expected threshold");
-                let mut cmp = $cmp;
-                native_dispatch_safety!(@call $trait_name, $ty, values, len, cmp);
-                kani::safety_check(crate::ub_checks::can_dereference(ptr::slice_from_raw_parts(values.as_ptr(), len)), "the native dispatch preserves initialized valid elements");
-                native_dispatch_safety!(@cover len, $max $(, $fixed)?);
-            }
-        };
-        (@length) => { kani::any::<u8>() as usize };
-        (@length $fixed:literal) => { $fixed };
-        (@cover $len:ident, $max:literal) => {
-            kani::cover($len == $max, "native dispatch returns at its full threshold");
-        };
-        (@cover $len:ident, $max:literal, 32) => {
-            kani::cover($len == $max, "fixed-length safety matrix reaches its full threshold");
-        };
-        (@cover $len:ident, $max:literal, $fixed:literal) => {};
-        (@call StableSmallSortTypeImpl, $ty:ty, $values:ident, $len:ident, $cmp:ident) => {
-            let mut scratch = [const { MaybeUninit::<$ty>::uninit() }; SMALL_SORT_GENERAL_SCRATCH_LEN];
-            <$ty as StableSmallSortTypeImpl>::small_sort(&mut $values[..$len], &mut scratch, &mut $cmp);
-        };
-        (@call $trait_name:ident, $ty:ty, $values:ident, $len:ident, $cmp:ident) => {
-            <$ty as $trait_name>::small_sort(&mut $values[..$len], &mut $cmp);
-        };
-    }
+    const _: () = {
+        check_partition(&MERGE_LENGTHS, 2, 32);
+        check_partition(&NETWORK_LENGTHS, 0, 32);
+        check_partition(&FALLBACK_LENGTHS, 0, 16);
+    };
 
-    // Primitive functional proofs cover all lengths separately. These native
-    // executions cover the remaining specialization and element-size branches,
-    // without inheriting summaries proved for another element or comparator.
-    native_dispatch_safety!(
-        safety_stable_byte,
-        StableSmallSortTypeImpl,
-        u8,
-        kani::any(),
-        32,
-        34,
-        CheckedSafety::<u8>(crate::marker::PhantomData),
-        kani::should_panic,
-        kani::stub(super::insert_tail, use_safety_insert_contract)
-    );
-    native_dispatch_safety!(
-        safety_stable_bytes17,
-        StableSmallSortTypeImpl,
-        [u8; 17],
-        kani::any(),
-        32,
-        34,
-        CheckedSafety::<[u8; 17]>(crate::marker::PhantomData),
-        kani::should_panic,
-        kani::stub(super::insert_tail, use_safety_insert_contract)
-    );
-    native_dispatch_safety!(
-        safety_stable_cell,
-        StableSmallSortTypeImpl,
-        Cell<u8>,
-        Cell::new(kani::any()),
-        16,
-        18,
-        MutatingCellSafety,
-        kani::stub(super::insert_tail, use_safety_insert_contract)
-    );
-    native_dispatch_safety!(
-        safety_stable_zst,
-        StableSmallSortTypeImpl,
-        (),
-        (),
-        32,
-        34,
-        checked_nondeterministic_cmp::<()>,
-        kani::stub(super::insert_tail, use_zst_insert_summary)
-    );
-    native_dispatch_safety!(
-        safety_unstable_cell,
-        UnstableSmallSortTypeImpl,
-        Cell<u8>,
-        Cell::new(kani::any()),
-        16,
-        18,
-        MutatingCellSafety,
-        kani::stub(super::insert_tail, use_safety_insert_contract)
-    );
-
-    native_dispatch_safety!(
-        safety_unstable_wide,
-        UnstableSmallSortTypeImpl,
-        u128,
-        kani::any(),
-        32,
-        34,
-        CheckedSafety::<u128>(crate::marker::PhantomData),
-        kani::should_panic,
-        kani::stub(super::insert_tail, use_safety_insert_contract)
-    );
-    native_dispatch_safety!(
-        safety_unstable_bytes17,
-        UnstableSmallSortTypeImpl,
-        [u8; 17],
-        kani::any(),
-        32,
-        34,
-        CheckedSafety::<[u8; 17]>(crate::marker::PhantomData),
-        kani::should_panic,
-        kani::stub(super::insert_tail, use_safety_insert_contract)
-    );
-    native_dispatch_safety!(
-        safety_unstable_noncopy,
-        UnstableSmallSortTypeImpl,
-        NonCopyU8,
-        NonCopyU8(kani::any()),
-        32,
-        34,
-        CheckedSafety::<NonCopyU8>(crate::marker::PhantomData),
-        kani::should_panic,
-        kani::stub(super::insert_tail, use_safety_insert_contract)
-    );
-    native_dispatch_safety!(
-        safety_unstable_largecopy,
-        UnstableSmallSortTypeImpl,
-        [u8; LARGE_ELEMENT_SIZE],
-        kani::any(),
-        16,
-        18,
-        CheckedSafety::<[u8; LARGE_ELEMENT_SIZE]>(crate::marker::PhantomData),
-        kani::stub(super::insert_tail, use_safety_insert_contract)
-    );
-    native_dispatch_safety!(
-        safety_unstable_largenoncopy,
-        UnstableSmallSortTypeImpl,
-        LargeNonCopy,
-        LargeNonCopy(kani::any()),
-        16,
-        18,
-        CheckedSafety::<LargeNonCopy>(crate::marker::PhantomData),
-        kani::stub(super::insert_tail, use_safety_insert_contract)
-    );
-
-    native_dispatch_safety!(
-        safety_freeze_wide,
-        UnstableSmallSortFreezeTypeImpl,
-        u128,
-        kani::any(),
-        32,
-        34,
-        CheckedSafety::<u128>(crate::marker::PhantomData),
-        kani::should_panic,
-        kani::stub(super::insert_tail, use_safety_insert_contract)
-    );
-    native_dispatch_safety!(
-        safety_freeze_bytes17,
-        UnstableSmallSortFreezeTypeImpl,
-        [u8; 17],
-        kani::any(),
-        32,
-        34,
-        CheckedSafety::<[u8; 17]>(crate::marker::PhantomData),
-        kani::should_panic,
-        kani::stub(super::insert_tail, use_safety_insert_contract)
-    );
-    native_dispatch_safety!(
-        safety_freeze_noncopy,
-        UnstableSmallSortFreezeTypeImpl,
-        NonCopyU8,
-        NonCopyU8(kani::any()),
-        32,
-        34,
-        CheckedSafety::<NonCopyU8>(crate::marker::PhantomData),
-        kani::should_panic,
-        kani::stub(super::insert_tail, use_safety_insert_contract)
-    );
-    native_dispatch_safety!(
-        safety_freeze_largecopy,
-        UnstableSmallSortFreezeTypeImpl,
-        [u8; LARGE_ELEMENT_SIZE],
-        kani::any(),
-        16,
-        18,
-        CheckedSafety::<[u8; LARGE_ELEMENT_SIZE]>(crate::marker::PhantomData),
-        kani::stub(super::insert_tail, use_safety_insert_contract)
-    );
-    native_dispatch_safety!(
-        safety_freeze_largenoncopy,
-        UnstableSmallSortFreezeTypeImpl,
-        LargeNonCopy,
-        LargeNonCopy(kani::any()),
-        16,
-        18,
-        CheckedSafety::<LargeNonCopy>(crate::marker::PhantomData),
-        kani::stub(super::insert_tail, use_safety_insert_contract)
-    );
-
-    // Every valid network length is a separate proof. A constant midpoint
-    // lets CBMC discharge the outer loop's two-iteration bound before it
-    // expands impossible repetitions. No unwinding assertion is disabled.
-    macro_rules! network_safety_lengths {
-        // Keep lengths as tokens so the nested cover macro can match 32.
-        ($(($len:tt, $unstable:ident, $freeze:ident $(, $panic:meta)?)),+ $(,)?) => {
-            const _: () = {
-                let lengths = [$($len),+];
-                assert!(lengths.len() == SMALL_SORT_NETWORK_THRESHOLD + 1);
-                let mut i = 0;
-                while i < lengths.len() {
-                    assert!(lengths[i] == i);
-                    i += 1;
-                }
-            };
-            $(
-                native_dispatch_safety!(
-                    $unstable, UnstableSmallSortTypeImpl, u8, kani::any(), 32, 34,
-                    CheckedSafety::<u8>(crate::marker::PhantomData),
-                    kani::stub(super::insert_tail, use_safety_insert_contract),
-                    kani::stub(super::swap_if_less, swap_branch_model)
-                    $(, $panic)? ; $len
-                );
-                native_dispatch_safety!(
-                    $freeze, UnstableSmallSortFreezeTypeImpl, u8, kani::any(), 32, 34,
-                    CheckedSafety::<u8>(crate::marker::PhantomData),
-                    kani::stub(super::insert_tail, use_safety_insert_contract),
-                    kani::stub(super::swap_if_less, swap_branch_model)
-                    $(, $panic)? ; $len
-                );
-            )+
-        };
-    }
-    network_safety_lengths!(
-        (0, safety_unstable_byte_len_00, safety_freeze_byte_len_00),
-        (1, safety_unstable_byte_len_01, safety_freeze_byte_len_01),
-        (2, safety_unstable_byte_len_02, safety_freeze_byte_len_02),
-        (3, safety_unstable_byte_len_03, safety_freeze_byte_len_03),
-        (4, safety_unstable_byte_len_04, safety_freeze_byte_len_04),
-        (5, safety_unstable_byte_len_05, safety_freeze_byte_len_05),
-        (6, safety_unstable_byte_len_06, safety_freeze_byte_len_06),
-        (7, safety_unstable_byte_len_07, safety_freeze_byte_len_07),
-        (8, safety_unstable_byte_len_08, safety_freeze_byte_len_08),
-        (9, safety_unstable_byte_len_09, safety_freeze_byte_len_09),
-        (10, safety_unstable_byte_len_10, safety_freeze_byte_len_10),
-        (11, safety_unstable_byte_len_11, safety_freeze_byte_len_11),
-        (12, safety_unstable_byte_len_12, safety_freeze_byte_len_12),
-        (13, safety_unstable_byte_len_13, safety_freeze_byte_len_13),
-        (14, safety_unstable_byte_len_14, safety_freeze_byte_len_14),
-        (15, safety_unstable_byte_len_15, safety_freeze_byte_len_15),
-        (16, safety_unstable_byte_len_16, safety_freeze_byte_len_16),
-        (17, safety_unstable_byte_len_17, safety_freeze_byte_len_17),
-        (18, safety_unstable_byte_len_18, safety_freeze_byte_len_18, kani::should_panic),
-        (19, safety_unstable_byte_len_19, safety_freeze_byte_len_19, kani::should_panic),
-        (20, safety_unstable_byte_len_20, safety_freeze_byte_len_20, kani::should_panic),
-        (21, safety_unstable_byte_len_21, safety_freeze_byte_len_21, kani::should_panic),
-        (22, safety_unstable_byte_len_22, safety_freeze_byte_len_22, kani::should_panic),
-        (23, safety_unstable_byte_len_23, safety_freeze_byte_len_23, kani::should_panic),
-        (24, safety_unstable_byte_len_24, safety_freeze_byte_len_24, kani::should_panic),
-        (25, safety_unstable_byte_len_25, safety_freeze_byte_len_25, kani::should_panic),
-        (26, safety_unstable_byte_len_26, safety_freeze_byte_len_26, kani::should_panic),
-        (27, safety_unstable_byte_len_27, safety_freeze_byte_len_27, kani::should_panic),
-        (28, safety_unstable_byte_len_28, safety_freeze_byte_len_28, kani::should_panic),
-        (29, safety_unstable_byte_len_29, safety_freeze_byte_len_29, kani::should_panic),
-        (30, safety_unstable_byte_len_30, safety_freeze_byte_len_30, kani::should_panic),
-        (31, safety_unstable_byte_len_31, safety_freeze_byte_len_31, kani::should_panic),
-        (32, safety_unstable_byte_len_32, safety_freeze_byte_len_32, kani::should_panic),
-    );
-
-    // Keep ordinary sorting-contract roots separate from cases that MUST
-    // panic. Alternating decisions consume the same merge half at both ends,
-    // regardless of the element values or the parity before the merge.
-    // A normal return is a safety-property failure, never an accepted panic.
-    macro_rules! expected_order_panic_cases {
-        ($name:ident, $entry:ident, $len:literal) => {
-            #[kani::proof]
-            #[kani::should_panic]
-            #[kani::unwind(34)]
-            #[kani::stub(crate::ptr::read, checked_read)]
-            #[kani::stub(crate::ptr::copy, checked_copy)]
-            #[kani::stub(crate::ptr::copy_nonoverlapping, checked_copy_nonoverlapping)]
-            fn $name() {
-                let mut values: [u8; $len] = kani::any();
-                let len = $len;
-                let mut next = true;
-                let mut cmp = |a: &u8, b: &u8| {
-                    kani::safety_check(crate::ub_checks::can_dereference(a as *const u8)
-                        && crate::ub_checks::can_dereference(b as *const u8), "panic comparator arguments remain valid");
-                    next = !next;
-                    next
-                };
-                native_dispatch_safety!(@call $entry, u8, values, len, cmp);
-                kani::safety_check(false, "alternating merge comparator must reach the real order-violation panic");
-            }
-        };
-    }
-    expected_order_panic_cases!(panic_stable_byte_02, StableSmallSortTypeImpl, 2);
-    expected_order_panic_cases!(panic_unstable_byte_32, UnstableSmallSortTypeImpl, 32);
-    expected_order_panic_cases!(panic_freeze_byte_32, UnstableSmallSortFreezeTypeImpl, 32);
-
-    // General sort initializes one new element before each insertion. Use
-    // exactly that initialized prefix as the sized frame; never borrow the
-    // still-uninitialized remainder of the scratch half.
-    unsafe fn use_initialized_prefix_window<T, F: FnMut(&T, &T) -> bool>(
-        begin: *mut T,
-        tail: *mut T,
-        cmp: &mut F,
-    ) {
-        macro_rules! prefix {
-            ($n:literal) => {{
-                let values = unsafe { &mut *begin.cast::<[T; $n]>() };
-                assert!(ptr::eq(unsafe { values.as_mut_ptr().add($n - 1) }, tail));
-                insert_window(values, $n - 1, cmp);
-            }};
-        }
-        match inclusive_len(begin, tail) {
-            2 => prefix!(2),
-            3 => prefix!(3),
-            4 => prefix!(4),
-            5 => prefix!(5),
-            6 => prefix!(6),
-            7 => prefix!(7),
-            8 => prefix!(8),
-            9 => prefix!(9),
-            10 => prefix!(10),
-            11 => prefix!(11),
-            12 => prefix!(12),
-            13 => prefix!(13),
-            14 => prefix!(14),
-            15 => prefix!(15),
-            16 => prefix!(16),
-            17 => prefix!(17),
-            _ => panic!("initialized prefix is outside the verified insertion domain"),
-        }
-    }
-
-    // Each length is a separate SAT instance, with the smallest valid input
-    // and scratch allocations. The compile-time enumeration covers 0..=32.
-    // There are no data assumptions: each root's closed length/scratch
-    // preconditions hold by construction, so one maximal return cover suffices.
-    macro_rules! parent_return_cover {
-        (last) => {
-            kani::cover(true, "the full SmallSort threshold returns");
-        };
-        (skip) => {};
-    }
-    macro_rules! byte_parent_length_cases {
-        ($($general:ident, $network:ident: $len:literal, $cover:ident);+ $(;)?) => {
-            const _: () = {
-                let lengths = [$($len),+];
-                assert!(lengths.len() == SMALL_SORT_GENERAL_THRESHOLD + 1);
-                let mut i = 0;
-                while i < lengths.len() { assert!(lengths[i] == i); i += 1; }
-            };
-            $(
-                #[kani::proof_for_contract(super::small_sort_general_with_scratch)]
-                #[kani::stub_verified(super::sort4_stable)]
-                #[kani::stub_verified(super::sort8_stable)]
-                #[kani::stub(super::insert_tail, use_initialized_prefix_window)]
-                #[kani::stub_verified(insert_window)]
-                #[kani::stub_verified(super::bidirectional_merge)]
-                #[kani::unwind(50)]
-                fn $general() {
-                    let mut values: [u8; $len] = kani::any();
-                    const SCRATCH: usize = if $len < 2 { 0 } else { $len + 16 };
-                    let mut scratch = [MaybeUninit::<u8>::uninit(); SCRATCH];
-                    let mut cmp = ByteOrder { probe: kani::any() };
-                    super::small_sort_general_with_scratch(&mut values, &mut scratch, &mut cmp);
-                    parent_return_cover!($cover);
-                }
-
-                #[kani::proof_for_contract(super::small_sort_network)]
-                #[kani::stub_verified(super::sort9_optimal)]
-                #[kani::stub_verified(super::sort13_optimal)]
-                #[kani::stub_verified(super::insertion_sort_shift_left)]
-                #[kani::stub_verified(super::bidirectional_merge)]
-                #[kani::unwind(34)]
-                fn $network() {
-                    let mut values: [u8; $len] = kani::any();
-                    let mut cmp = ByteOrder { probe: kani::any() };
-                    super::small_sort_network(&mut values, &mut cmp);
-                    parent_return_cover!($cover);
-                }
-            )+
-        };
-    }
-    byte_parent_length_cases!(
-        general_scratch_byte_len_00, network_byte_len_00: 0, skip;
-        general_scratch_byte_len_01, network_byte_len_01: 1, skip;
-        general_scratch_byte_len_02, network_byte_len_02: 2, skip;
-        general_scratch_byte_len_03, network_byte_len_03: 3, skip;
-        general_scratch_byte_len_04, network_byte_len_04: 4, skip;
-        general_scratch_byte_len_05, network_byte_len_05: 5, skip;
-        general_scratch_byte_len_06, network_byte_len_06: 6, skip;
-        general_scratch_byte_len_07, network_byte_len_07: 7, skip;
-        general_scratch_byte_len_08, network_byte_len_08: 8, skip;
-        general_scratch_byte_len_09, network_byte_len_09: 9, skip;
-        general_scratch_byte_len_10, network_byte_len_10: 10, skip;
-        general_scratch_byte_len_11, network_byte_len_11: 11, skip;
-        general_scratch_byte_len_12, network_byte_len_12: 12, skip;
-        general_scratch_byte_len_13, network_byte_len_13: 13, skip;
-        general_scratch_byte_len_14, network_byte_len_14: 14, skip;
-        general_scratch_byte_len_15, network_byte_len_15: 15, skip;
-        general_scratch_byte_len_16, network_byte_len_16: 16, skip;
-        general_scratch_byte_len_17, network_byte_len_17: 17, skip;
-        general_scratch_byte_len_18, network_byte_len_18: 18, skip;
-        general_scratch_byte_len_19, network_byte_len_19: 19, skip;
-        general_scratch_byte_len_20, network_byte_len_20: 20, skip;
-        general_scratch_byte_len_21, network_byte_len_21: 21, skip;
-        general_scratch_byte_len_22, network_byte_len_22: 22, skip;
-        general_scratch_byte_len_23, network_byte_len_23: 23, skip;
-        general_scratch_byte_len_24, network_byte_len_24: 24, skip;
-        general_scratch_byte_len_25, network_byte_len_25: 25, skip;
-        general_scratch_byte_len_26, network_byte_len_26: 26, skip;
-        general_scratch_byte_len_27, network_byte_len_27: 27, skip;
-        general_scratch_byte_len_28, network_byte_len_28: 28, skip;
-        general_scratch_byte_len_29, network_byte_len_29: 29, skip;
-        general_scratch_byte_len_30, network_byte_len_30: 30, skip;
-        general_scratch_byte_len_31, network_byte_len_31: 31, skip;
-        general_scratch_byte_len_32, network_byte_len_32: 32, last;
-    );
-
-    #[kani::proof_for_contract(super::small_sort_fallback)]
-    #[kani::stub_verified(super::insertion_sort_shift_left)]
-    #[kani::unwind(18)]
-    fn fallback_byte_contract() {
-        let mut values: [u8; 16] = kani::any();
-        let len = kani::any::<u8>() as usize;
-        kani::assume(len <= 16);
-        let mut cmp = ByteOrder { probe: kani::any() };
-        super::small_sort_fallback(&mut values[..len], &mut cmp);
-        kani::cover(len == 16, "fallback_byte_contract returns at its full bound");
-    }
-
-    // The stack-owning helper has its own contract: proving its scratch-slice
-    // construction and the call below prevents a decorative, unproved contract.
-    #[kani::proof_for_contract(super::small_sort_general)]
-    #[kani::stub_verified(super::small_sort_general_with_scratch)]
-    #[kani::unwind(50)]
-    fn general_byte_contract() {
-        let mut values: [u8; 32] = kani::any();
-        let len = kani::any::<u8>() as usize;
-        kani::assume(len <= 32);
-        let mut cmp = ByteOrder { probe: kani::any() };
-        super::small_sort_general(&mut values[..len], &mut cmp);
-        kani::cover(len == 32, "general helper returns at its full threshold");
-    }
-
-    // These roots check the real specialized trait dispatch. Their verified
-    // callees carry the sorting and full-value permutation postconditions.
-    #[kani::proof_for_contract(stable_entry)]
-    #[kani::stub_verified(super::small_sort_general_with_scratch)]
-    #[kani::unwind(50)]
-    fn entry_byte_stable() {
-        let mut values: [u8; 32] = kani::any();
-        let len = kani::any::<u8>() as usize;
-        kani::assume(len <= 32);
-        let mut scratch = [MaybeUninit::<u8>::uninit(); 48];
-        let mut cmp = ByteOrder { probe: kani::any() };
-        stable_entry(&mut values[..len], &mut scratch, &mut cmp);
-        kani::cover(len == 32, "stable dispatch reaches its full threshold");
-    }
-
-    #[kani::proof_for_contract(unstable_entry)]
-    #[kani::stub_verified(super::small_sort_network)]
-    #[kani::unwind(34)]
-    fn entry_byte_unstable() {
-        let mut values: [u8; 32] = kani::any();
-        let len = kani::any::<u8>() as usize;
-        kani::assume(len <= 32);
-        let mut cmp = ByteOrder { probe: kani::any() };
-        unstable_entry(&mut values[..len], &mut cmp);
-        kani::cover(len == 32, "unstable dispatch reaches its full threshold");
-    }
-
-    #[kani::proof_for_contract(unstable_freeze_entry)]
-    #[kani::stub_verified(super::small_sort_network)]
-    #[kani::unwind(34)]
-    fn entry_byte_unstable_freeze() {
-        let mut values: [u8; 32] = kani::any();
-        let len = kani::any::<u8>() as usize;
-        kani::assume(len <= 32);
-        let mut cmp = ByteOrder { probe: kani::any() };
-        unstable_freeze_entry(&mut values[..len], &mut cmp);
-        kani::cover(len == 32, "freeze dispatch reaches its full threshold");
-    }
-
-    // A bulk implementation of the same nondeterministic write used by a
-    // safety-only contract. Every valid i32 prefix remains possible. This is
-    // an overapproximation of insert_tail, not an alternative sorting model.
-    // Restrict it to the pure nondeterministic comparator used in the two roots
-    // below; sorted/permutation proofs continue to use verified postconditions.
-    trait SafetyInsertHavoc<T, F> {
-        unsafe fn write_prefix(begin: *mut T, tail: *mut T, cmp: &mut F);
-    }
-    impl<T, F> SafetyInsertHavoc<T, F> for (T, F) {
-        default unsafe fn write_prefix(_: *mut T, _: *mut T, _: &mut F) {
-            kani::safety_check(false, "the safety havoc requires a verified concrete profile");
-        }
-    }
-
-    // Each listed type has no padding, accepts every initialized byte pattern,
-    // and has no destructor. This is deliberately not a generic T/F summary.
-    // Slice contract replacement uses fill_with(T::any), repeatedly expanding
-    // a loop at every insertion. A single arbitrary byte array supplies the
-    // identical set of prefix states without that repeated initialization.
-    macro_rules! bulk_safety_insert_profile {
-        ($ty:ty, $cmp:ty) => {
-            bulk_safety_insert_profile!($ty, $cmp, 17);
-        };
-        ($ty:ty, $cmp:ty, $limit:literal) => {
-            impl SafetyInsertHavoc<$ty, $cmp> for ($ty, $cmp) {
-                unsafe fn write_prefix(begin: *mut $ty, tail: *mut $ty, _: &mut $cmp) {
-                    let span = inclusive_len(begin, tail);
-                    kani::safety_check(
-                        2 <= span && span <= $limit && insertion_region(begin, tail),
-                        "bulk insertion writes exactly the verified initialized prefix",
-                    );
-                    const BYTES: usize = $limit * size_of::<$ty>();
-                    let arbitrary: [u8; BYTES] = kani::any();
-                    // SAFETY: the source has BYTES initialized bytes, and the
-                    // checked prefix is writable, disjoint, and no larger.
-                    unsafe {
-                        crate::intrinsics::copy_nonoverlapping(
-                            arbitrary.as_ptr(),
-                            begin.cast::<u8>(),
-                            span * size_of::<$ty>(),
-                        );
-                    }
-                }
-            }
-        };
-    }
-    bulk_safety_insert_profile!(u8, CheckedSafety<u8>);
-    bulk_safety_insert_profile!(u128, CheckedSafety<u128>);
-    bulk_safety_insert_profile!([u8; 17], CheckedSafety<[u8; 17]>);
-    bulk_safety_insert_profile!(NonCopyU8, CheckedSafety<NonCopyU8>);
-    bulk_safety_insert_profile!([u8; LARGE_ELEMENT_SIZE], CheckedSafety<[u8; LARGE_ELEMENT_SIZE]>);
-    bulk_safety_insert_profile!(LargeNonCopy, CheckedSafety<LargeNonCopy>);
-    bulk_safety_insert_profile!(Cell<u8>, MutatingCellSafety, 32);
-    impl SafetyInsertHavoc<i32, WordSafety> for (i32, WordSafety) {
-        unsafe fn write_prefix(begin: *mut i32, tail: *mut i32, _: &mut WordSafety) {
-            let len = inclusive_len(begin, tail);
-            kani::safety_check(
-                2 <= len && len <= 32 && insertion_region(begin, tail),
-                "i32 insertion havoc stays within its verified writable prefix",
-            );
-            let arbitrary: [i32; 32] = kani::any();
-            // The complete prefix is arbitrary and valid, and bytes outside
-            // that prefix are untouched. The original helper's safety contract
-            // is independently checked by harness_insert_tail_safety.
-            unsafe { ptr::copy_nonoverlapping(arbitrary.as_ptr(), begin, len) };
-        }
-    }
-    unsafe fn insert_tail_safety_havoc<T, F: FnMut(&T, &T) -> bool>(
-        begin: *mut T,
-        tail: *mut T,
-        cmp: &mut F,
-    ) {
-        unsafe { <(T, F) as SafetyInsertHavoc<T, F>>::write_prefix(begin, tail, cmp) }
-    }
-
-    #[kani::proof_for_contract(insert_tail_contract)]
-    #[kani::stub(super::insert_tail, insert_tail_safety_havoc)]
-    #[kani::unwind(34)]
-    fn harness_insert_tail_safety_model() {
-        let mut values: [i32; 32] = kani::any();
-        let last = kani::any::<u8>() as usize;
-        kani::assume(1 <= last && last < 32);
-        let mut cmp = WordSafety { probe: kani::any() };
-        unsafe {
-            insert_tail_contract(values.as_mut_ptr(), values.as_mut_ptr().add(last), &mut cmp)
-        };
-    }
-
-    // Scalar read/write models for the two one-element merge operations. The
-    // refinement root checks the unchanged helpers, including returned cursors,
-    // comparator state, and every byte outside the destination position.
-    trait MergeStepModel<T, F> {
-        unsafe fn up(
-            left: *const T,
-            right: *const T,
-            dst: *mut T,
-            cmp: &mut F,
-        ) -> (*const T, *const T, *mut T);
-        unsafe fn down(
-            left: *const T,
-            right: *const T,
-            dst: *mut T,
-            cmp: &mut F,
-        ) -> (*const T, *const T, *mut T);
-    }
-    impl<T, F> MergeStepModel<T, F> for (T, F) {
-        default unsafe fn up(
-            _: *const T,
-            _: *const T,
-            _: *mut T,
-            _: &mut F,
-        ) -> (*const T, *const T, *mut T) {
-            panic!("merge-step refinement supports only (u8, ByteOrder)");
-        }
-        default unsafe fn down(
-            _: *const T,
-            _: *const T,
-            _: *mut T,
-            _: &mut F,
-        ) -> (*const T, *const T, *mut T) {
-            panic!("merge-step refinement supports only (u8, ByteOrder)");
-        }
-    }
-    impl MergeStepModel<u8, ByteOrder> for (u8, ByteOrder) {
-        unsafe fn up(
-            left: *const u8,
-            right: *const u8,
-            dst: *mut u8,
-            cmp: &mut ByteOrder,
-        ) -> (*const u8, *const u8, *mut u8) {
-            unsafe {
-                assert!(left != dst.cast_const() && right != dst.cast_const());
-                let a = *left;
-                let b = *right;
-                let take_left = !cmp(&*right, &*left);
-                dst.write(if take_left { a } else { b });
-                (left.add(take_left as usize), right.add((!take_left) as usize), dst.add(1))
-            }
-        }
-        unsafe fn down(
-            left: *const u8,
-            right: *const u8,
-            dst: *mut u8,
-            cmp: &mut ByteOrder,
-        ) -> (*const u8, *const u8, *mut u8) {
-            unsafe {
-                assert!(left != dst.cast_const() && right != dst.cast_const());
-                let a = *left;
-                let b = *right;
-                let take_right = !cmp(&*right, &*left);
-                dst.write(if take_right { b } else { a });
-                (
-                    left.wrapping_sub((!take_right) as usize),
-                    right.wrapping_sub(take_right as usize),
-                    dst.sub(1),
-                )
-            }
-        }
-    }
-    unsafe fn merge_up_scalar<T, F: FnMut(&T, &T) -> bool>(
-        left: *const T,
-        right: *const T,
-        dst: *mut T,
-        cmp: &mut F,
-    ) -> (*const T, *const T, *mut T) {
-        unsafe { <(T, F) as MergeStepModel<T, F>>::up(left, right, dst, cmp) }
-    }
-    unsafe fn merge_down_scalar<T, F: FnMut(&T, &T) -> bool>(
-        left: *const T,
-        right: *const T,
-        dst: *mut T,
-        cmp: &mut F,
-    ) -> (*const T, *const T, *mut T) {
-        unsafe { <(T, F) as MergeStepModel<T, F>>::down(left, right, dst, cmp) }
-    }
-
-    #[kani::proof]
-    #[kani::unwind(34)]
-    fn merge_steps_refine_real_byte() {
-        let source: [u8; 32] = kani::any();
-        let before_source = source;
-        let before: [u8; 32] = kani::any();
-        let mut actual = before;
-        let mut model = before;
-        let a = kani::any::<u8>() as usize;
-        let b = kani::any::<u8>() as usize;
-        let d = kani::any::<u8>() as usize;
-        let backwards: bool = kani::any();
-        kani::assume(a < 32 && b < 32 && d < 32);
-        kani::assume(!backwards || d > 0);
-        let probe: u8 = kani::any();
-        let mut actual_cmp = ByteOrder { probe };
-        let mut model_cmp = ByteOrder { probe };
-        let base = source.as_ptr();
-        let (real_result, model_result);
-        unsafe {
-            if backwards {
-                real_result = super::merge_down(
-                    base.add(a),
-                    base.add(b),
-                    actual.as_mut_ptr().add(d),
-                    &mut actual_cmp,
-                );
-                model_result = merge_down_scalar(
-                    base.add(a),
-                    base.add(b),
-                    model.as_mut_ptr().add(d),
-                    &mut model_cmp,
-                );
-            } else {
-                real_result = super::merge_up(
-                    base.add(a),
-                    base.add(b),
-                    actual.as_mut_ptr().add(d),
-                    &mut actual_cmp,
-                );
-                model_result = merge_up_scalar(
-                    base.add(a),
-                    base.add(b),
-                    model.as_mut_ptr().add(d),
-                    &mut model_cmp,
-                );
-            }
-            assert!(ptr::eq(real_result.0, model_result.0));
-            assert!(ptr::eq(real_result.1, model_result.1));
-            let next = if backwards { d - 1 } else { d + 1 };
-            assert!(ptr::eq(real_result.2, actual.as_mut_ptr().add(next)));
-            assert!(ptr::eq(model_result.2, model.as_mut_ptr().add(next)));
-        }
-        assert_eq!(actual, model);
-        assert_eq!(source, before_source);
-        assert_eq!(actual_cmp.probe, probe);
-        assert_eq!(model_cmp.probe, probe);
+    fn merge_input<const N: usize>(len: usize) -> [BitTagged; N] {
+        const { assert!(N <= 32) };
+        // Every sorted half of boolean keys has a prefix of false values.
+        let mid = len.wrapping_shr(1);
+        let left_zeros = length::<0, 16>();
+        let right_zeros = length::<0, 16>();
+        kani::assume(left_zeros <= mid && right_zeros <= len.wrapping_sub(mid));
         kani::cover(
-            backwards && d == 31,
-            "the backwards real merge step returns at the destination boundary",
+            left_zeros == mid && right_zeros == len.wrapping_sub(mid),
+            "merge halves reach all-zero sorted inputs",
         );
-    }
-
-    #[kani::proof]
-    #[kani::unwind(50)]
-    fn merge_steps_refine_real_byte_regions() {
-        let before: [u8; 48] = kani::any();
-        let mut actual = before;
-        let mut model = before;
-        let a = kani::any::<u8>() as usize;
-        let b = kani::any::<u8>() as usize;
-        let d = kani::any::<u8>() as usize;
-        let backwards: bool = kani::any();
-        kani::assume(a < 48 && b < 48 && d < 48 && d != a && d != b);
-        kani::assume(!backwards || d > 0);
-        let probe: u8 = kani::any();
-        let mut actual_cmp = ByteOrder { probe };
-        let mut model_cmp = ByteOrder { probe };
-        let real_base = actual.as_mut_ptr();
-        let model_base = model.as_mut_ptr();
-        let left_is_min = before[a] <= before[b];
-        unsafe {
-            let (r, m) = if backwards {
-                (
-                    super::merge_down(
-                        real_base.add(a),
-                        real_base.add(b),
-                        real_base.add(d),
-                        &mut actual_cmp,
-                    ),
-                    merge_down_scalar(
-                        model_base.add(a),
-                        model_base.add(b),
-                        model_base.add(d),
-                        &mut model_cmp,
-                    ),
-                )
-            } else {
-                (
-                    super::merge_up(
-                        real_base.add(a),
-                        real_base.add(b),
-                        real_base.add(d),
-                        &mut actual_cmp,
-                    ),
-                    merge_up_scalar(
-                        model_base.add(a),
-                        model_base.add(b),
-                        model_base.add(d),
-                        &mut model_cmp,
-                    ),
-                )
-            };
-            let left_step = (if backwards { !left_is_min } else { left_is_min }) as usize;
-            let right_step = (if backwards { left_is_min } else { !left_is_min }) as usize;
-            let left_r = if backwards {
-                real_base.add(a).wrapping_sub(left_step)
-            } else {
-                real_base.add(a + left_step)
-            };
-            let left_m = if backwards {
-                model_base.add(a).wrapping_sub(left_step)
-            } else {
-                model_base.add(a + left_step)
-            };
-            let right_r = if backwards {
-                real_base.add(b).wrapping_sub(right_step)
-            } else {
-                real_base.add(b + right_step)
-            };
-            let right_m = if backwards {
-                model_base.add(b).wrapping_sub(right_step)
-            } else {
-                model_base.add(b + right_step)
-            };
-            let next = if backwards { d - 1 } else { d + 1 };
-            assert!(ptr::eq(r.0, left_r));
-            assert!(ptr::eq(m.0, left_m));
-            assert!(ptr::eq(r.1, right_r));
-            assert!(ptr::eq(m.1, right_m));
-            assert!(ptr::eq(r.2, real_base.add(next)));
-            assert!(ptr::eq(m.2, model_base.add(next)));
-        }
-        assert_eq!(actual, model);
-        assert_eq!(actual_cmp.probe, probe);
-        assert_eq!(model_cmp.probe, probe);
-        kani::cover(
-            backwards && a == 1 && b == 47 && d == 46,
-            "the disjoint same-allocation merge regions remain reachable",
-        );
-    }
-    /// Fixed backing capacity, with a symbolic live slice of 2..=32 elements.
-    /// Only the live prefix participates in the proof. Keeping its length in
-    /// the immutable input prevents a contract summary from changing it.
-    #[derive(kani::Arbitrary)]
-    struct MergeInput {
-        values: [u8; 32],
-        len: u8,
-    }
-    impl crate::ops::Deref for MergeInput {
-        type Target = [u8; 32];
-        fn deref(&self) -> &Self::Target {
-            &self.values
-        }
-    }
-    impl MergeInput {
-        fn len(&self) -> usize {
-            self.len as usize
-        }
-        fn mid(&self) -> usize {
-            self.len() / 2
-        }
-        fn valid(&self) -> bool {
-            2 <= self.len && self.len <= 32
-        }
-    }
-    fn any_merge_input() -> MergeInput {
-        let source: MergeInput = kani::any();
-        kani::assume(source.valid());
-        source
-    }
-
-    // A step-local conservation invariant for the two-ended merge. The proof
-    // counts consumed source occurrences, including overlaps. The independent
-    // ordering predicate establishes non-crossing for the pure byte comparator.
-    #[derive(Clone, Copy, PartialEq, Eq, kani::Arbitrary)]
-    struct MergeProgress {
-        left: u8,
-        right: u8,
-        left_end: u8,
-        right_end: u8,
-        front: u8,
-        back: u8,
-        last_front: u8,
-        last_back: u8,
-    }
-
-    impl MergeProgress {
-        fn valid(&self, len: usize) -> bool {
-            if !(2 <= len && len <= 32) {
-                return false;
-            }
-            let mid = len / 2;
-            self.left as usize <= mid
-                && mid <= self.right as usize
-                && self.right as usize <= len
-                && self.left_end as usize <= mid
-                && mid <= self.right_end as usize
-                && self.right_end as usize <= len
-                && self.front as usize <= len - mid
-                && self.back as usize <= mid
-                && (self.front == 0 || (self.last_front as usize) < len)
-                && (self.back == 0 || (self.last_back as usize) < len)
-                && self.left as usize + self.right as usize == mid + self.front as usize
-                && self.left_end as usize + self.right_end as usize
-                    == mid + len - self.back as usize
-        }
-    }
-
-    fn progress_after_up(source: &MergeInput, mut p: MergeProgress) -> MergeProgress {
-        let from_left = source[p.left as usize] <= source[p.right as usize];
-        p.last_front = if from_left { p.left } else { p.right };
-        p.left += from_left as u8;
-        p.right += (!from_left) as u8;
-        p.front += 1;
-        p
-    }
-
-    fn progress_after_down(source: &MergeInput, mut p: MergeProgress) -> MergeProgress {
-        let from_right = source[p.left_end as usize - 1] <= source[p.right_end as usize - 1];
-        p.last_back = if from_right { p.right_end - 1 } else { p.left_end - 1 };
-        p.left_end -= (!from_right) as u8;
-        p.right_end -= from_right as u8;
-        p.back += 1;
-        p
-    }
-
-    fn merge_written(output: &[MaybeUninit<u8>; 32], p: &MergeProgress, len: usize) -> bool {
-        p.valid(len)
-            && crate::ub_checks::can_dereference(ptr::slice_from_raw_parts(
-                output.as_ptr().cast::<u8>(),
-                p.front as usize,
-            ))
-            && crate::ub_checks::can_dereference(ptr::slice_from_raw_parts(
-                output.as_ptr().cast::<u8>().wrapping_add(len - p.back as usize),
-                p.back as usize,
-            ))
-    }
-
-    #[inline(never)]
-    fn source_contribution(
-        source: &MergeInput,
-        p: &MergeProgress,
-        probe: u8,
-        i: usize,
-        len: usize,
-    ) -> u8 {
-        if i >= len {
-            return 0;
-        }
-        let low = if i < source.mid() { p.left } else { p.right } as usize;
-        let high = if i < source.mid() { p.left_end } else { p.right_end } as usize;
-        if source[i] == probe { (i < low) as u8 + (i >= high) as u8 } else { 0 }
-    }
-
-    #[inline(never)]
-    fn output_contribution(
-        output: &[MaybeUninit<u8>; 32],
-        p: &MergeProgress,
-        probe: u8,
-        i: usize,
-        len: usize,
-    ) -> u8 {
-        if i < len && (i < p.front as usize || i >= len - p.back as usize) {
-            (unsafe { *output[i].assume_init_ref() } == probe) as u8
-        } else {
-            0
-        }
-    }
-
-    fn merge_conserved(
-        source: &MergeInput,
-        output: &[MaybeUninit<u8>; 32],
-        p: &MergeProgress,
-        cmp: &ByteOrder,
-    ) -> bool {
-        // Avoid nesting statement blocks inside every preceding sum term.
-        // Separate leaf functions leave the same arithmetic with a small MIR.
-        macro_rules! sum {
-            ($part:ident, $values:ident; $acc:expr;) => { $acc };
-            ($part:ident, $values:ident; $acc:expr; $i:literal $(, $rest:literal)*) => {
-                sum!($part, $values; ($acc).wrapping_add($part($values, p, cmp.probe, $i, source.len())); $($rest),*)
-            };
-        }
-        macro_rules! total {
-            ($part:ident, $values:ident) => {
-                sum!($part, $values; 0u8; 0, 1, 2, 3, 4, 5, 6, 7,
-                    8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
-                    20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31)
-            };
-        }
-        total!(source_contribution, source) == total!(output_contribution, output)
-    }
-
-    // The original index breaks equal-key ties exactly as the real merge does:
-    // up prefers the left half and down prefers the right half. It is only
-    // ghost state; the production comparator and its values are unchanged.
-    fn merge_rank(source: &MergeInput, i: u8) -> u16 {
-        ((source[i as usize] as u16) << 5) | i as u16
-    }
-
-    fn merge_ordered(
-        source: &MergeInput,
-        output: &[MaybeUninit<u8>; 32],
-        p: &MergeProgress,
-        cmp: &ByteOrder,
-    ) -> bool {
-        if p.left > p.left_end || p.right > p.right_end {
-            return false;
-        }
-        let mid = source.mid() as u8;
-        let len = source.len() as u8;
-        let base = output.as_ptr().cast::<u8>();
-        if !sorted(base, p.front as usize, cmp)
-            || !sorted(base.wrapping_add((len - p.back) as usize), p.back as usize, cmp)
-        {
-            return false;
-        }
-        if p.front > 0 {
-            let rank = merge_rank(source, p.last_front);
-            if merge_value(output, p.front - 1) != source[p.last_front as usize]
-                || (p.left > 0 && merge_rank(source, p.left - 1) > rank)
-                || (p.right > mid && merge_rank(source, p.right - 1) > rank)
-                || (p.left < mid && rank >= merge_rank(source, p.left))
-                || (p.right < len && rank >= merge_rank(source, p.right))
-            {
-                return false;
-            }
-        }
-        if p.back > 0 {
-            let rank = merge_rank(source, p.last_back);
-            if merge_value(output, len - p.back) != source[p.last_back as usize]
-                || (p.left_end > 0 && merge_rank(source, p.left_end - 1) >= rank)
-                || (p.right_end > mid && merge_rank(source, p.right_end - 1) >= rank)
-                || (p.left_end < mid && rank > merge_rank(source, p.left_end))
-                || (p.right_end < len && rank > merge_rank(source, p.right_end))
-            {
-                return false;
-            }
-        }
-        p.front == 0
-            || p.back == 0
-            || merge_rank(source, p.last_front) < merge_rank(source, p.last_back)
-    }
-
-    fn merge_invariant(
-        source: &MergeInput,
-        output: &[MaybeUninit<u8>; 32],
-        p: &MergeProgress,
-        cmp: &ByteOrder,
-    ) -> bool {
-        merge_written(output, p, source.len())
-            && merge_conserved(source, output, p, cmp)
-            && merge_ordered(source, output, p, cmp)
-    }
-
-    fn merge_value(output: &[MaybeUninit<u8>; 32], i: u8) -> u8 {
-        unsafe { *output[i as usize].assume_init_ref() }
-    }
-    fn up_value(source: &MergeInput, p: &MergeProgress) -> u8 {
-        source[p.left as usize].min(source[p.right as usize])
-    }
-    fn down_value(source: &MergeInput, p: &MergeProgress) -> u8 {
-        source[p.left_end as usize - 1].max(source[p.right_end as usize - 1])
-    }
-
-    #[safety::requires(p.valid(source.len()) && p.front == p.back && (p.front as usize) < source.mid())]
-    #[safety::requires(merge_invariant(source, output, &p, cmp))]
-    #[safety::requires(source.valid() && sorted_halves(source.as_ptr(), source.len(), cmp))]
-    #[safety::ensures(|next| merge_invariant(source, output, next, cmp))]
-    #[safety::ensures(|next| *next == progress_after_up(source, p))]
-    #[safety::ensures(|_| merge_value(output, p.front) == up_value(source, &p))]
-    #[kani::modifies(output.as_mut_ptr().wrapping_add(p.front as usize))]
-    fn counted_merge_up(
-        source: &MergeInput,
-        output: &mut [MaybeUninit<u8>; 32],
-        p: MergeProgress,
-        cmp: &mut ByteOrder,
-    ) -> MergeProgress {
-        let next = progress_after_up(source, p);
-        unsafe {
-            let actual = merge_up_scalar(
-                source.as_ptr().add(p.left as usize),
-                source.as_ptr().add(p.right as usize),
-                output.as_mut_ptr().cast::<u8>().add(p.front as usize),
-                cmp,
-            );
-            assert!(ptr::eq(actual.0, source.as_ptr().add(next.left as usize)));
-            assert!(ptr::eq(actual.1, source.as_ptr().add(next.right as usize)));
-            assert!(ptr::eq(actual.2, output.as_mut_ptr().cast::<u8>().add(next.front as usize)));
-        }
-        next
-    }
-
-    #[safety::requires(p.valid(source.len()) && p.front == p.back + 1 && (p.back as usize) < source.mid())]
-    #[safety::requires(merge_invariant(source, output, &p, cmp))]
-    #[safety::requires(source.valid() && sorted_halves(source.as_ptr(), source.len(), cmp))]
-    #[safety::ensures(|next| merge_invariant(source, output, next, cmp))]
-    #[safety::ensures(|next| *next == progress_after_down(source, p))]
-    #[safety::ensures(|_| merge_value(output, (source.len() as u8 - 1) - p.back) == down_value(source, &p))]
-    #[kani::modifies(output.as_mut_ptr().wrapping_add(source.len() - 1 - p.back as usize))]
-    fn counted_merge_down(
-        source: &MergeInput,
-        output: &mut [MaybeUninit<u8>; 32],
-        p: MergeProgress,
-        cmp: &mut ByteOrder,
-    ) -> MergeProgress {
-        let next = progress_after_down(source, p);
-        unsafe {
-            let actual = merge_down_scalar(
-                source.as_ptr().add(p.left_end as usize - 1),
-                source.as_ptr().add(p.right_end as usize - 1),
-                output.as_mut_ptr().cast::<u8>().add(source.len() - 1 - p.back as usize),
-                cmp,
-            );
-            assert!(ptr::eq(actual.0, source.as_ptr().add(next.left_end as usize).wrapping_sub(1)));
-            assert!(ptr::eq(
-                actual.1,
-                source.as_ptr().add(next.right_end as usize).wrapping_sub(1)
-            ));
-            assert!(ptr::eq(
-                actual.2,
-                output.as_mut_ptr().cast::<u8>().add(source.len() - 1 - next.back as usize)
-            ));
-        }
-        next
-    }
-
-    // Enumerate every iteration boundary. The data and all source cursors
-    // remain symbolic; only the two output lengths are fixed in each case.
-    macro_rules! counted_merge_case {
-        ($name:ident, $step:ident, $front:expr, $back:expr) => {
-            #[kani::proof_for_contract($step)]
-            #[kani::unwind(34)]
-            fn $name() {
-                let source = any_merge_input();
-                let initial: [u8; 32] = kani::any();
-                let p = MergeProgress { front: $front, back: $back, ..kani::any() };
-                kani::assume(p.valid(source.len()));
-                let mut output = [MaybeUninit::<u8>::uninit(); 32];
+        let mut out: [BitTagged; N] = samples();
+        let base = out.as_mut_ptr();
+        let mut i = 0usize;
+        repeat!(32, {
+            if i < N {
+                // SAFETY: i < N is in bounds of out.
                 unsafe {
-                    let dst = output.as_mut_ptr().cast::<u8>();
-                    ptr::copy_nonoverlapping(initial.as_ptr(), dst, $front as usize);
-                    ptr::copy_nonoverlapping(
-                        initial.as_ptr().add(source.len() - $back as usize),
-                        dst.add(source.len() - $back as usize),
-                        $back as usize,
-                    );
+                    let tag = (*base.wrapping_add(i)).tag();
+                    let key =
+                        if i < mid { i >= left_zeros } else { i.wrapping_sub(mid) >= right_zeros };
+                    base.wrapping_add(i).write(BitTagged::from_parts(key, tag));
                 }
-                let mut cmp = ByteOrder { probe: kani::any() };
-                $step(&source, &mut output, p, &mut cmp);
-                kani::cover(true, "dynamic merge step returns");
+                i = i.wrapping_add(1);
+            }
+        });
+        let _ = i;
+        out
+    }
+
+    macro_rules! bit_merge {
+        ($(($($entry:tt)*)),+ $(,)?) => {
+            $(bit_merge!($($entry)*);)+
+        };
+        ($harness:ident, $case:literal, $unwind:literal $(, $at:literal)?) => {
+            #[kani::proof_for_contract(bidirectional_merge)]
+            #[kani::solver(minisat)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                const LO: usize = MERGE_LENGTHS[$case].0;
+                const HI: usize = MERGE_LENGTHS[$case].1;
+                let len = length::<LO, HI>();
+                let input = merge_input::<HI>(len);
+                let mut dst = MaybeUninit::<[BitTagged; HI]>::uninit();
+                // SAFETY: The input has at least two elements and dst is a separate buffer with
+                // room for len writes.
+                unsafe {
+                    bidirectional_merge(&input[..len], dst.as_mut_ptr().cast(), &mut BitOrder::new(kani::any()))
+                };
+                $(kani::cover(len == $at, "merge returns at length 32");)?
             }
         };
     }
-    macro_rules! counted_merge_cases {
-        ($($up:ident, $down:ident: $k:literal);+ $(;)?) => {
-            const _: () = {
-                let steps = [$($k),+];
-                assert!(steps.len() == 16);
-                let mut i = 0;
-                while i < 16 { assert!(steps[i] == i); i += 1; }
-            };
-            $(
-                counted_merge_case!($up, counted_merge_up, $k, $k);
-                counted_merge_case!($down, counted_merge_down, $k + 1, $k);
-            )+
+
+    bit_merge! {
+        (merge_bits_02_08, 0, 10),
+        (merge_bits_09_16, 1, 18),
+        (merge_bits_17_18, 2, 20),
+        (merge_bits_19_20, 3, 22),
+        (merge_bits_21_22, 4, 24),
+        (merge_bits_23_24, 5, 26),
+        (merge_bits_25, 6, 27),
+        (merge_bits_26, 7, 28),
+        (merge_bits_27, 8, 29),
+        (merge_bits_28, 9, 30),
+        (merge_bits_29, 10, 31),
+        (merge_bits_30, 11, 32),
+        (merge_bits_31, 12, 33),
+        (merge_bits_32, 13, 34, 32),
+    }
+
+    fn restricted_merge_input<const N: usize>(len: usize) -> [BitTagged; N] {
+        const { assert!(N <= 32) };
+        let mid = len.wrapping_shr(1);
+        let left_first = kani::any::<bool>();
+        let right_first = kani::any::<bool>();
+        let mut out: [BitTagged; N] = samples();
+        let base = out.as_mut_ptr();
+        let mut i = 0usize;
+        repeat!(32, {
+            if i < N {
+                // SAFETY: i < N is in bounds of out.
+                unsafe {
+                    let tag = (*base.wrapping_add(i)).tag();
+                    let key = if i == 0 {
+                        left_first
+                    } else if i == mid {
+                        right_first
+                    } else {
+                        true
+                    };
+                    base.wrapping_add(i).write(BitTagged::from_parts(key, tag));
+                }
+                i = i.wrapping_add(1);
+            }
+        });
+        out
+    }
+
+    macro_rules! restricted_bit_merge {
+        ($(($($entry:tt)*)),+ $(,)?) => {
+            $(restricted_bit_merge!($($entry)*);)+
+        };
+        ($harness:ident, $cmp:ident, $lo:literal, $hi:literal, $unwind:literal) => {
+            #[kani::proof_for_contract(bidirectional_merge)]
+            #[kani::solver(minisat)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let len = length::<$lo, $hi>();
+                let input = restricted_merge_input::<$hi>(len);
+                let mut dst = MaybeUninit::<[BitTagged; $hi]>::uninit();
+                // SAFETY: The input has at least two elements and dst is a separate buffer with
+                // room for len writes.
+                unsafe {
+                    bidirectional_merge(
+                        &input[..len],
+                        dst.as_mut_ptr().cast(),
+                        &mut $cmp::new(kani::any()),
+                    )
+                };
+            }
         };
     }
-    counted_merge_cases!(
-        merge_step_up_00, merge_step_down_00: 0;
-        merge_step_up_01, merge_step_down_01: 1;
-        merge_step_up_02, merge_step_down_02: 2;
-        merge_step_up_03, merge_step_down_03: 3;
-        merge_step_up_04, merge_step_down_04: 4;
-        merge_step_up_05, merge_step_down_05: 5;
-        merge_step_up_06, merge_step_down_06: 6;
-        merge_step_up_07, merge_step_down_07: 7;
-        merge_step_up_08, merge_step_down_08: 8;
-        merge_step_up_09, merge_step_down_09: 9;
-        merge_step_up_10, merge_step_down_10: 10;
-        merge_step_up_11, merge_step_down_11: 11;
-        merge_step_up_12, merge_step_down_12: 12;
-        merge_step_up_13, merge_step_down_13: 13;
-        merge_step_up_14, merge_step_down_14: 14;
-        merge_step_up_15, merge_step_down_15: 15;
+
+    restricted_bit_merge! {
+        (merge_spike_18_23, BitSpikeOrder, 18, 23, 25),
+        (merge_spike_24_27, BitSpikeOrder, 24, 27, 29),
+        (merge_spike_28_31, BitSpikeOrder, 28, 31, 33),
+        (merge_spike_32, BitSpikeOrder, 32, 32, 34),
+        (merge_tail_21_23, BitTailOrder, 21, 23, 25),
+        (merge_tail_24_27, BitTailOrder, 24, 27, 29),
+        (merge_tail_28_31, BitTailOrder, 28, 31, 33),
+        (merge_tail_32, BitTailOrder, 32, 32, 34),
+    }
+
+    macro_rules! tagged_merge {
+        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
+            #[kani::proof_for_contract(bidirectional_merge)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let len = length::<$lo, $hi>();
+                kani::assume(tagged_merge_length(len));
+                let input: [Tagged; $hi] = samples();
+                let mut dst = MaybeUninit::<[Tagged; $hi]>::uninit();
+                // SAFETY: The input has at least two elements and dst is a separate buffer with
+                // room for len writes.
+                unsafe {
+                    bidirectional_merge(
+                        &input[..len],
+                        dst.as_mut_ptr().cast(),
+                        &mut TaggedOrder::new(kani::any()),
+                    )
+                };
+                kani::cover(len == $hi, "tagged merge length is reachable");
+            }
+        };
+    }
+
+    tagged_merge!(merge_tagged_02_09, 2, 9, 15);
+    tagged_merge!(merge_tagged_12_13, 12, 13, 16);
+    tagged_merge!(merge_tagged_16_18, 16, 18, 20);
+
+    macro_rules! tagged_two_bit_merge {
+        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
+            #[kani::proof_for_contract(bidirectional_merge)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let len = length::<$lo, $hi>();
+                kani::assume(tagged_two_bit_merge_length(len));
+                let input = tagged_two_bit_samples::<$hi>();
+                let mut dst = MaybeUninit::<[Tagged; $hi]>::uninit();
+                // SAFETY: The input has at least two elements and dst is a separate buffer with
+                // room for len writes.
+                unsafe {
+                    bidirectional_merge(
+                        &input[..len],
+                        dst.as_mut_ptr().cast(),
+                        &mut TaggedTwoBitOrder::new(tagged_two_bit_value()),
+                    )
+                };
+                kani::cover(len == $hi, "two-bit tagged merge length is reachable");
+            }
+        };
+    }
+
+    tagged_two_bit_merge!(merge_tagged_two_bit_07_13, 7, 13, 16);
+    tagged_two_bit_merge!(merge_tagged_two_bit_16_18, 16, 18, 20);
+
+    macro_rules! unordered_merge {
+        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
+            #[kani::proof_for_contract(bidirectional_merge)]
+            #[kani::solver(minisat)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let input: [bool; $hi] = samples();
+                let len = length::<$lo, $hi>();
+                let mut dst = MaybeUninit::<[bool; $hi]>::uninit();
+                // SAFETY: The input has at least two elements and dst is a separate buffer with
+                // room for len writes.
+                unsafe {
+                    bidirectional_merge(
+                        &input[..len],
+                        dst.as_mut_ptr().cast(),
+                        &mut LocalSafety { state: kani::any() },
+                    );
+                }
+            }
+        };
+    }
+
+    unordered_merge!(merge_unordered_02_16, 2, 16, 17);
+    unordered_merge!(merge_unordered_17_32, 17, 32, 33);
+
+    macro_rules! unit_merge {
+        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
+            #[kani::proof_for_contract(bidirectional_merge)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let input = [(); $hi];
+                let len = length::<$lo, $hi>();
+                let mut dst = MaybeUninit::<[(); $hi]>::uninit();
+                // SAFETY: The input has at least two elements. Unit elements occupy no bytes in
+                // either array.
+                unsafe {
+                    bidirectional_merge(
+                        &input[..len],
+                        dst.as_mut_ptr().cast(),
+                        &mut UnitOrder::new(()),
+                    )
+                };
+            }
+        };
+    }
+
+    unit_merge!(merge_unit_02_16, 2, 16, 10);
+    unit_merge!(merge_unit_17_32, 17, 32, 18);
+
+    macro_rules! non_copy_unit_merge {
+        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
+            #[kani::proof_for_contract(bidirectional_merge)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let input = [const { NonCopyUnit }; $hi];
+                let len = length::<$lo, $hi>();
+                let mut dst = MaybeUninit::<[NonCopyUnit; $hi]>::uninit();
+                // SAFETY: The input has at least two elements. Zero-sized elements occupy no bytes
+                // in either array.
+                unsafe {
+                    bidirectional_merge(
+                        &input[..len],
+                        dst.as_mut_ptr().cast(),
+                        &mut NonCopyUnitOrder::new(()),
+                    )
+                };
+            }
+        };
+    }
+
+    non_copy_unit_merge!(merge_non_copy_unit_02_16, 2, 16, 10);
+    non_copy_unit_merge!(merge_non_copy_unit_17_32, 17, 32, 18);
+
+    #[kani::proof]
+    #[kani::should_panic]
+    #[kani::unwind(4)]
+    fn bounds_merge_order_violation() {
+        let input = [false, true];
+        let mut dst = MaybeUninit::<[bool; 2]>::uninit();
+        let mut result = true;
+        // SAFETY: The input has length two and dst is a separate two-element buffer. The
+        // comparator tests the panic path.
+        unsafe {
+            bidirectional_merge(&input, dst.as_mut_ptr().cast(), &mut |_, _| {
+                result = !result;
+                result
+            })
+        };
+    }
+
+    // Calling the original function with constant lengths keeps both half-sorts concrete.
+    macro_rules! scratch_case {
+        ($(($($entry:tt)*)),+ $(,)?) => {
+            $(scratch_case!($($entry)*);)+
+        };
+        ($harness:ident, $ty:ty, $cmp:expr, $lo:literal, $hi:literal, $unwind:literal, [$($n:literal),+]
+            $(, $at:literal)?) => {
+            #[kani::proof_for_contract(small_sort_general_with_scratch)]
+            #[kani::stub_verified(sort4_stable)]
+            #[kani::stub_verified(sort8_stable)]
+            #[kani::stub_verified(insert_tail)]
+            #[kani::stub_verified(bidirectional_merge)]
+            #[kani::solver(minisat)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let mut input: [$ty; $hi] = samples();
+                let len = length::<$lo, $hi>();
+                let mut scratch = [MaybeUninit::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN];
+                let capacity = scratch_capacity(len);
+                let mut cmp = $cmp;
+                match len {
+                    $($n => small_sort_general_with_scratch(&mut input[..$n], &mut scratch[..capacity], &mut cmp),)+
+                    _ => unreachable!(),
+                }
+                $(kani::cover(len == $at, "general scratch dispatch or maximum length");)?
+            }
+        };
+    }
+
+    // Each half starts with a sorted run of one, four or eight elements.
+    // Expand the remaining insertions directly instead of rewriting the prefix each time.
+    macro_rules! scratch_inline_tail_case {
+        ($(($($entry:tt)*)),+ $(,)?) => {
+            $(scratch_inline_tail_case!($($entry)*);)+
+        };
+        ($harness:ident, $ty:ty, $cmp:expr, $lo:literal, $hi:literal, $unwind:literal, $sort:ident, [$($n:literal),+]
+            $(, $at:literal)?) => {
+            scratch_inline_tail_case!(
+                @impl $harness, $ty, $cmp, $lo, $hi, $unwind, $sort, minisat, [$($n),+] $(, $at)?
+            );
+        };
+        ($harness:ident, $ty:ty, $cmp:expr, $lo:literal, $hi:literal, $unwind:literal, $sort:ident, [$($n:literal),+]
+            $(, $at:literal)?; solver = $solver:ident) => {
+            scratch_inline_tail_case!(
+                @impl $harness, $ty, $cmp, $lo, $hi, $unwind, $sort, $solver, [$($n),+] $(, $at)?
+            );
+        };
+        (@impl $harness:ident, $ty:ty, $cmp:expr, $lo:literal, $hi:literal, $unwind:literal, $sort:ident, $solver:ident, [$($n:literal),+]
+            $(, $at:literal)?) => {
+            #[kani::proof_for_contract(small_sort_general_with_scratch)]
+            #[kani::stub_verified($sort)]
+            #[kani::stub_verified(bidirectional_merge)]
+            #[kani::solver($solver)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                const { assert!($lo >= 7 && ($hi < 16 || $lo >= 16) && size_of::<$ty>() <= 16); }
+                let mut input: [$ty; $hi] = samples();
+                let len = length::<$lo, $hi>();
+                let mut scratch = [MaybeUninit::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN];
+                let capacity = scratch_capacity(len);
+                let mut cmp = $cmp;
+                match len {
+                    $($n => small_sort_general_with_scratch(&mut input[..$n], &mut scratch[..capacity], &mut cmp),)+
+                    _ => unreachable!(),
+                }
+                $(kani::cover(len == $at, "general scratch dispatch or maximum length");)?
+            }
+        };
+    }
+
+    scratch_case! {
+        (scratch_bits_00_02, BitTagged, BitOrder::new(kani::any()), 0, 2, 4, [0, 1, 2]),
+        (scratch_bits_03_04, BitTagged, BitOrder::new(kani::any()), 3, 4, 5, [3, 4]),
+        (scratch_bits_05, BitTagged, BitOrder::new(kani::any()), 5, 5, 6, [5]),
+        (scratch_bits_06, BitTagged, BitOrder::new(kani::any()), 6, 6, 7, [6]),
+    }
+    scratch_inline_tail_case! {
+        (scratch_bits_07_08, BitTagged, BitOrder::new(kani::any()), 7, 8, 9, sort4_stable, [7, 8], 8),
+        (scratch_bits_09, BitTagged, BitOrder::new(kani::any()), 9, 9, 10, sort4_stable, [9]),
+        (scratch_bits_10, BitTagged, BitOrder::new(kani::any()), 10, 10, 11, sort4_stable, [10]),
+        (scratch_bits_11, BitTagged, BitOrder::new(kani::any()), 11, 11, 12, sort4_stable, [11]),
+        (scratch_bits_12, BitTagged, BitOrder::new(kani::any()), 12, 12, 13, sort4_stable, [12]),
+        (scratch_bits_13, BitTagged, BitOrder::new(kani::any()), 13, 13, 14, sort4_stable, [13]),
+        (scratch_bits_14, BitTagged, BitOrder::new(kani::any()), 14, 14, 15, sort4_stable, [14]),
+        (scratch_bits_15, BitTagged, BitOrder::new(kani::any()), 15, 15, 16, sort4_stable, [15]),
+        (scratch_bits_16, BitTagged, BitOrder::new(kani::any()), 16, 16, 17, sort8_stable, [16], 16),
+        (scratch_bits_17, BitTagged, BitOrder::new(kani::any()), 17, 17, 18, sort8_stable, [17]),
+        (scratch_bits_18, BitTagged, BitOrder::new(kani::any()), 18, 18, 19, sort8_stable, [18]),
+        (scratch_bits_19_20, BitTagged, BitOrder::new(kani::any()), 19, 20, 21, sort8_stable, [19, 20]),
+    }
+    macro_rules! scratch_tail_case {
+        ($(($($entry:tt)*)),+ $(,)?) => {
+            $(scratch_tail_case!($($entry)*);)+
+        };
+        ($harness:ident, $n:literal, $unwind:literal $(, $at:literal)?) => {
+            #[kani::proof_for_contract(small_sort_general_with_scratch)]
+            #[kani::stub_verified(sort8_stable)]
+            #[kani::stub_verified(bidirectional_merge)]
+            #[kani::solver(minisat)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let mut input = bit_tail_samples::<$n>();
+                let tail = input[$n - 1];
+                let mut scratch = [MaybeUninit::uninit(); $n + 16];
+                small_sort_general_with_scratch(
+                    &mut input,
+                    &mut scratch,
+                    &mut BitTailOrder::new(kani::any()),
+                );
+                kani::cover(
+                    !tail.key() && input[0] == tail && input[$n - 1].key(),
+                    "tail false key moves from last slot to front",
+                );
+                $(kani::cover(input.len() == $at, "general scratch dispatch or maximum length");)?
+            }
+        };
+    }
+
+    // The final insertion can shift every preceding element in the longer half.
+    scratch_tail_case! {
+        (scratch_tail_21, 21, 12),
+        (scratch_tail_22, 22, 12),
+        (scratch_tail_23, 23, 13),
+        (scratch_tail_24, 24, 13),
+        (scratch_tail_25, 25, 14),
+        (scratch_tail_26, 26, 14),
+        (scratch_tail_27, 27, 15),
+        (scratch_tail_28, 28, 15),
+        (scratch_tail_29, 29, 16),
+        (scratch_tail_30, 30, 16),
+        (scratch_tail_31, 31, 17),
+        (scratch_tail_32, 32, 17, 32),
+    }
+
+    #[kani::proof_for_contract(small_sort_general_with_scratch)]
+    #[kani::stub_verified(bidirectional_merge)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(8)]
+    fn scratch_tagged_07() {
+        let mut input = tagged_two_bit_samples::<7>();
+        let len = length::<7, 7>();
+        let mut scratch = [MaybeUninit::uninit(); 7 + 16];
+        small_sort_general_with_scratch(
+            &mut input[..len],
+            &mut scratch,
+            &mut TaggedTwoBitOrder::new(tagged_two_bit_value()),
+        );
+    }
+
+    macro_rules! scratch_tagged_two_bit {
+        ($harness:ident, $n:literal, $unwind:literal, $sort:ident) => {
+            #[kani::proof_for_contract(small_sort_general_with_scratch)]
+            #[kani::stub_verified($sort)]
+            #[kani::stub_verified(bidirectional_merge)]
+            #[kani::solver(minisat)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let mut input = tagged_two_bit_samples::<$n>();
+                let len = length::<$n, $n>();
+                let mut scratch = [MaybeUninit::uninit(); $n + 16];
+                small_sort_general_with_scratch(
+                    &mut input[..len],
+                    &mut scratch,
+                    &mut TaggedTwoBitOrder::new(tagged_two_bit_value()),
+                );
+            }
+        };
+    }
+
+    scratch_case! {
+        (scratch_tagged_00_02, Tagged, TaggedOrder::new(kani::any()), 0, 2, 4, [0, 1, 2]),
+        (scratch_tagged_03_04, Tagged, TaggedOrder::new(kani::any()), 3, 4, 5, [3, 4]),
+    }
+    scratch_tagged_two_bit!(scratch_tagged_08, 8, 9, sort4_stable);
+    scratch_tagged_two_bit!(scratch_tagged_09, 9, 10, sort4_stable);
+    scratch_tagged_two_bit!(scratch_tagged_12, 12, 13, sort4_stable);
+    scratch_tagged_two_bit!(scratch_tagged_13, 13, 14, sort4_stable);
+    scratch_tagged_two_bit!(scratch_tagged_16, 16, 17, sort8_stable);
+    scratch_tagged_two_bit!(scratch_tagged_17, 17, 18, sort8_stable);
+    scratch_tagged_two_bit!(scratch_tagged_18, 18, 19, sort8_stable);
+
+    scratch_case! {
+        (scratch_unordered_00_02, bool, LocalSafety { state: kani::any() }, 0, 2, 4, [0, 1, 2]),
+        (scratch_unordered_03, bool, LocalSafety { state: kani::any() }, 3, 3, 4, [3]),
+        (scratch_unordered_04, bool, LocalSafety { state: kani::any() }, 4, 4, 5, [4]),
+        (scratch_unordered_05, bool, LocalSafety { state: kani::any() }, 5, 5, 6, [5]),
+        (scratch_unordered_06, bool, LocalSafety { state: kani::any() }, 6, 6, 7, [6]),
+        (scratch_unordered_07, bool, LocalSafety { state: kani::any() }, 7, 7, 8, [7]),
+        (scratch_unordered_08, bool, LocalSafety { state: kani::any() }, 8, 8, 9, [8]),
+    }
+
+    macro_rules! unit_scratch {
+        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
+            #[kani::proof_for_contract(small_sort_general_with_scratch)]
+            #[kani::stub_verified(sort8_stable)]
+            #[kani::stub_verified(bidirectional_merge)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let mut v = [(); $hi];
+                let len = length::<$lo, $hi>();
+                small_sort_general_with_scratch(
+                    &mut v[..len],
+                    zst_scratch(len),
+                    &mut UnitOrder::new(()),
+                );
+            }
+        };
+    }
+
+    unit_scratch!(scratch_unit_00_07, 0, 7, 4);
+    unit_scratch!(scratch_unit_08_15, 8, 15, 5);
+    unit_scratch!(scratch_unit_16_24, 16, 24, 5);
+    unit_scratch!(scratch_unit_25_31, 25, 31, 9);
+    unit_scratch!(scratch_unit_32, 32, 32, 9);
+
+    macro_rules! non_copy_unit_scratch {
+        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal $(, $at:literal)?) => {
+            #[kani::proof_for_contract(small_sort_general_with_scratch)]
+            #[kani::stub_verified(sort4_stable)]
+            #[kani::stub_verified(sort8_stable)]
+            #[kani::stub_verified(bidirectional_merge)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let mut v = [const { NonCopyUnit }; $hi];
+                let len = length::<$lo, $hi>();
+                small_sort_general_with_scratch(
+                    &mut v[..len],
+                    zst_scratch(len),
+                    &mut NonCopyUnitOrder::new(()),
+                );
+                $(kani::cover(len == $at, "non-Copy ZST scratch sort returns at length 32");)?
+            }
+        };
+    }
+
+    non_copy_unit_scratch!(scratch_non_copy_unit_00_07, 0, 7, 4);
+    non_copy_unit_scratch!(scratch_non_copy_unit_08_15, 8, 15, 5);
+    non_copy_unit_scratch!(scratch_non_copy_unit_16_24, 16, 24, 5);
+    non_copy_unit_scratch!(scratch_non_copy_unit_25_32, 25, 32, 9, 32);
+
+    #[kani::proof_for_contract(small_sort_general)]
+    #[kani::stub_verified(small_sort_general_with_scratch)]
+    #[kani::unwind(3)]
+    fn scratch_general_non_copy_unit_00_32() {
+        let mut v = [const { NonCopyUnit }; SMALL_SORT_GENERAL_THRESHOLD];
+        let len = length::<0, 32>();
+        small_sort_general(&mut v[..len], &mut NonCopyUnitOrder::new(()));
+        kani::cover(len == 32, "general non-Copy ZST sort returns at length 32");
+    }
+
+    macro_rules! general_bits {
+        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
+            #[kani::proof_for_contract(small_sort_general)]
+            #[kani::stub_verified(small_sort_general_with_scratch)]
+            #[kani::solver(minisat)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let mut v: [BitTagged; $hi] = samples();
+                let len = length::<$lo, $hi>();
+                small_sort_general(&mut v[..len], &mut BitOrder::new(kani::any()));
+            }
+        };
+    }
+
+    general_bits!(scratch_general_bits_00_03, 0, 3, 21);
+    general_bits!(scratch_general_bits_04, 4, 4, 22);
+    general_bits!(scratch_general_bits_05, 5, 5, 23);
+    general_bits!(scratch_general_bits_06, 6, 6, 24);
+    general_bits!(scratch_general_bits_07, 7, 7, 25);
+
+    macro_rules! general_unordered {
+        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
+            #[kani::proof_for_contract(small_sort_general)]
+            #[kani::stub_verified(small_sort_general_with_scratch)]
+            #[kani::solver(minisat)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let mut v: [bool; $hi] = samples();
+                let len = length::<$lo, $hi>();
+                small_sort_general(&mut v[..len], &mut LocalSafety { state: kani::any() });
+            }
+        };
+    }
+
+    general_unordered!(scratch_general_unordered_00_02, 0, 2, 20);
+    general_unordered!(scratch_general_unordered_03, 3, 3, 21);
+    general_unordered!(scratch_general_unordered_04, 4, 4, 22);
+    general_unordered!(scratch_general_unordered_05, 5, 5, 23);
+    general_unordered!(scratch_general_unordered_06, 6, 6, 24);
+    general_unordered!(scratch_general_unordered_07, 7, 7, 25);
+    general_unordered!(scratch_general_unordered_08, 8, 8, 26);
+
+    // A symbolic half length can keep the second-region pointer test symbolic across
+    // every unwind. Pass each admissible length as a constant, and check the match
+    // exhaustively against the partition above.
+    macro_rules! network_case {
+        ($(($($entry:tt)*)),+ $(,)?) => {
+            $(network_case!($($entry)*);)+
+        };
+        ($harness:ident, $ty:ty, $cmp:expr, $case:literal, $unwind:literal, [$($n:literal),+]
+            $(, $at:literal => $description:literal)*) => {
+            #[kani::proof_for_contract(small_sort_network)]
+            #[kani::stub_verified(insertion_sort_shift_left)]
+            #[kani::stub_verified(sort9_optimal)]
+            #[kani::stub_verified(sort13_optimal)]
+            #[kani::stub_verified(bidirectional_merge)]
+            #[kani::solver(minisat)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                const LO: usize = NETWORK_LENGTHS[$case].0;
+                const HI: usize = NETWORK_LENGTHS[$case].1;
+                let mut v: [$ty; HI] = samples();
+                let len = length::<LO, HI>();
+                let mut cmp = $cmp;
+                match len {
+                    $($n => small_sort_network(&mut v[..$n], &mut cmp),)+
+                    _ => unreachable!(),
+                }
+                $(kani::cover(len == $at, $description);)*
+            }
+        };
+    }
+
+    network_case! {
+        (network_bits_00_02, BitTagged, BitOrder::new(kani::any()), 0, 4, [0, 1, 2]),
+        (network_bits_03_04, BitTagged, BitOrder::new(kani::any()), 1, 5, [3, 4]),
+        (network_bits_05_06, BitTagged, BitOrder::new(kani::any()), 2, 7, [5, 6]),
+        (network_bits_07_08, BitTagged, BitOrder::new(kani::any()), 3, 9, [7, 8]),
+    }
+    macro_rules! network_spike_case {
+        ($(($($entry:tt)*)),+ $(,)?) => {
+            $(network_spike_case!($($entry)*);)+
+        };
+        ($harness:ident, $case:literal, $unwind:literal, [$($n:literal),+]
+            $(, $at:literal => $description:literal)*) => {
+            #[kani::proof_for_contract(small_sort_network)]
+            #[kani::stub_verified(insertion_sort_shift_left)]
+            #[kani::stub_verified(sort9_optimal)]
+            #[kani::stub_verified(sort13_optimal)]
+            #[kani::stub_verified(bidirectional_merge)]
+            #[kani::solver(minisat)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                const LO: usize = NETWORK_LENGTHS[$case].0;
+                const HI: usize = NETWORK_LENGTHS[$case].1;
+                let len = length::<LO, HI>();
+                let mut v = bit_spike_samples::<HI>(len);
+                let mut cmp = BitSpikeOrder::new(kani::any());
+                match len {
+                    $($n => small_sort_network(&mut v[..$n], &mut cmp),)+
+                    _ => unreachable!(),
+                }
+                $(kani::cover(len == $at, $description);)*
+            }
+        };
+    }
+
+    network_case!(network_bits_09_12, BitTagged, BitOrder::new(kani::any()), 4, 13, [9, 10, 11, 12], 9 => "network reaches its dispatch boundary");
+    network_spike_case! {
+        (network_spike_13_14, 5, 15, [13, 14], 13 => "network selects sort13 for a single region"),
+        (network_spike_15_16, 6, 17, [15, 16]),
+        (network_spike_17, 7, 18, [17]),
+        (network_spike_18, 8, 19, [18], 18 => "network reaches its dispatch boundary"),
+        (network_spike_19, 9, 20, [19]),
+        (network_spike_20, 10, 21, [20]),
+        (network_spike_21, 11, 22, [21]),
+        (network_spike_22, 12, 23, [22]),
+        (network_spike_23, 13, 24, [23]),
+        (network_spike_24, 14, 25, [24]),
+        (network_spike_25, 15, 26, [25]),
+        (network_spike_26, 16, 27, [26]),
+        (network_spike_27, 17, 28, [27]),
+        (network_spike_28, 18, 29, [28]),
+        (network_spike_29, 19, 30, [29]),
+        (network_spike_30, 20, 31, [30]),
+        (network_spike_31, 21, 32, [31]),
+        (network_spike_32, 22, 33, [32], 32 => "network returns at length 32"),
+    }
+
+    network_case! {
+        (network_unordered_00_02, bool, LocalSafety { state: kani::any() }, 0, 4, [0, 1, 2]),
+        (network_unordered_03_04, bool, LocalSafety { state: kani::any() }, 1, 5, [3, 4]),
+        (network_unordered_05_06, bool, LocalSafety { state: kani::any() }, 2, 7, [5, 6]),
+        (network_unordered_07_08, bool, LocalSafety { state: kani::any() }, 3, 9, [7, 8]),
+        (network_unordered_09_12, bool, LocalSafety { state: kani::any() }, 4, 13, [9, 10, 11, 12]),
+        (network_unordered_13_14, bool, LocalSafety { state: kani::any() }, 5, 15, [13, 14]),
+        (network_unordered_15_16, bool, LocalSafety { state: kani::any() }, 6, 17, [15, 16]),
+        (network_unordered_17, bool, LocalSafety { state: kani::any() }, 7, 18, [17]),
+        (network_unordered_18, bool, LocalSafety { state: kani::any() }, 8, 19, [18]),
+        (network_unordered_19, bool, LocalSafety { state: kani::any() }, 9, 20, [19]),
+        (network_unordered_20, bool, LocalSafety { state: kani::any() }, 10, 21, [20]),
+        (network_unordered_21, bool, LocalSafety { state: kani::any() }, 11, 22, [21]),
+        (network_unordered_22, bool, LocalSafety { state: kani::any() }, 12, 23, [22]),
+        (network_unordered_23, bool, LocalSafety { state: kani::any() }, 13, 24, [23]),
+        (network_unordered_24, bool, LocalSafety { state: kani::any() }, 14, 25, [24]),
+        (network_unordered_25, bool, LocalSafety { state: kani::any() }, 15, 26, [25]),
+        (network_unordered_26, bool, LocalSafety { state: kani::any() }, 16, 27, [26]),
+        (network_unordered_27, bool, LocalSafety { state: kani::any() }, 17, 28, [27]),
+        (network_unordered_28, bool, LocalSafety { state: kani::any() }, 18, 29, [28]),
+        (network_unordered_29, bool, LocalSafety { state: kani::any() }, 19, 30, [29]),
+        (network_unordered_30, bool, LocalSafety { state: kani::any() }, 20, 31, [30]),
+        (network_unordered_31, bool, LocalSafety { state: kani::any() }, 21, 32, [31]),
+        (network_unordered_32, bool, LocalSafety { state: kani::any() }, 22, 33, [32]),
+    }
+
+    #[kani::proof_for_contract(small_sort_network)]
+    #[kani::stub_verified(insertion_sort_shift_left)]
+    #[kani::stub_verified(sort9_optimal)]
+    #[kani::stub_verified(sort13_optimal)]
+    #[kani::stub_verified(bidirectional_merge)]
+    // For 0..=17 the first region returns without entering a second iteration.
+    #[kani::unwind(2)]
+    fn network_unit() {
+        let mut v = [(); 17];
+        let len = length::<0, 17>();
+        small_sort_network(&mut v[..len], &mut UnitOrder::new(()));
+    }
+
+    // Only a bounded fixture is used for non-ZST insertion. For (), a usize-sized slice and
+    // offset are representable without storing any elements.
+    #[kani::proof_for_contract(insertion_sort_shift_left)]
+    #[kani::unwind(3)]
+    fn insertion_unit_unbounded() {
+        let len: usize = kani::any();
+        let offset: usize = kani::any();
+        kani::assume(0 < offset && offset <= len);
+        // SAFETY: The dangling pointer is aligned and non-null, and a slice of unit occupies zero
+        // bytes.
+        let v = unsafe { slice::from_raw_parts_mut(ptr::NonNull::<()>::dangling().as_ptr(), len) };
+        insertion_sort_shift_left(v, offset, &mut UnitOrder::new(()));
+        kani::cover(len == usize::MAX && offset == len, "unit slice and offset reach usize::MAX");
+    }
+
+    macro_rules! short_insertion {
+        ($harness:ident, $ty:ty, $samples:ident, $cmp:expr) => {
+            #[kani::proof_for_contract(insertion_sort_shift_left)]
+            #[kani::unwind(8)]
+            fn $harness() {
+                let mut v: [$ty; 6] = $samples();
+                let len = length::<1, 6>();
+                let offset = length::<1, 6>();
+                kani::assume(offset <= len);
+                insertion_sort_shift_left(&mut v[..len], offset, &mut $cmp);
+                kani::cover(
+                    len == 6 && offset == 6,
+                    "short insertion reaches full length and offset",
+                );
+            }
+        };
+    }
+
+    short_insertion!(insertion_nonzero_01_06, NonZeroU8, samples, NonZeroOrder::new(kani::any()));
+    short_insertion!(insertion_bits_01_06, BitTagged, samples, BitOrder::new(kani::any()));
+    short_insertion!(
+        insertion_mutating_cell_01_06,
+        Cell<u8>,
+        cell_samples,
+        MutatingCellSafety { state: kani::any() }
+    );
+
+    macro_rules! fixed_insertion {
+        ($(($($entry:tt)*)),+ $(,)?) => {
+            $(fixed_insertion!($($entry)*);)+
+        };
+        ($harness:ident, $element:ty, $samples:ident, $cmp:expr, $lo:literal, $hi:literal, $offset:literal, $unwind:literal) => {
+            #[kani::proof_for_contract(insertion_sort_shift_left)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let mut v: [$element; $hi] = $samples();
+                let len = length::<$lo, $hi>();
+                insertion_sort_shift_left(&mut v[..len], $offset, &mut $cmp);
+            }
+        };
+    }
+
+    fixed_insertion! {
+        (insertion_nonzero_07_08, NonZeroU8, samples, NonZeroOrder::new(kani::any()), 7, 8, 1, 9),
+        (insertion_bits_07_08, BitTagged, samples, BitOrder::new(kani::any()), 7, 8, 1, 9),
+        (insertion_bits_09_12, BitTagged, samples, BitOrder::new(kani::any()), 9, 12, 1, 13),
+        (insertion_bits_13_14, BitTagged, samples, BitOrder::new(kani::any()), 13, 14, 1, 15),
+        (insertion_bits_15_16, BitTagged, samples, BitOrder::new(kani::any()), 15, 16, 1, 17),
+        (insertion_bits_from_09, BitTagged, samples, BitOrder::new(kani::any()), 9, 12, 9, 13),
+        (insertion_bits_from_13, BitTagged, samples, BitOrder::new(kani::any()), 13, 17, 13, 18),
+    }
+
+    #[kani::proof_for_contract(insertion_sort_shift_left)]
+    #[kani::unwind(13)]
+    fn insertion_spike_from_09() {
+        let len = length::<9, 12>();
+        let mut v = bit_spike_samples::<12>(len);
+        insertion_sort_shift_left(&mut v[..len], 9, &mut BitSpikeOrder::new(kani::any()));
+    }
+
+    #[kani::proof_for_contract(insertion_sort_shift_left)]
+    #[kani::unwind(18)]
+    fn insertion_spike_from_13() {
+        let len = length::<13, 17>();
+        let mut v = bit_spike_samples::<17>(len);
+        insertion_sort_shift_left(&mut v[..len], 13, &mut BitSpikeOrder::new(kani::any()));
+    }
+
+    fixed_insertion! {
+        (
+            insertion_mutating_cell_07_08,
+            Cell<u8>,
+            cell_samples,
+            MutatingCellSafety { state: kani::any() },
+            7,
+            8,
+            1,
+            9
+        ),
+        (
+            insertion_mutating_cell_09_12,
+            Cell<u8>,
+            cell_samples,
+            MutatingCellSafety { state: kani::any() },
+            9,
+            12,
+            1,
+            13
+        ),
+        (
+            insertion_mutating_cell_13_14,
+            Cell<u8>,
+            cell_samples,
+            MutatingCellSafety { state: kani::any() },
+            13,
+            14,
+            1,
+            15
+        ),
+        (
+            insertion_mutating_cell_15,
+            Cell<u8>,
+            cell_samples,
+            MutatingCellSafety { state: kani::any() },
+            15,
+            15,
+            1,
+            16
+        ),
+        (
+            insertion_mutating_cell_16,
+            Cell<u8>,
+            cell_samples,
+            MutatingCellSafety { state: kani::any() },
+            16,
+            16,
+            1,
+            17
+        ),
+    }
+
+    fixed_insertion! {
+        (insertion_tagged_01_07, Tagged, samples, TaggedOrder::new(kani::any()), 1, 7, 1, 8),
+        (insertion_tagged_from_09, Tagged, samples, TaggedOrder::new(kani::any()), 9, 12, 9, 13),
+    }
+
+    fixed_insertion! {
+        (
+            insertion_tagged_08_10,
+            Tagged,
+            tagged_two_bit_samples,
+            TaggedTwoBitOrder::new(tagged_two_bit_value()),
+            8,
+            10,
+            1,
+            11
+        ),
+        (
+            insertion_tagged_11_12,
+            Tagged,
+            tagged_two_bit_samples,
+            TaggedTwoBitOrder::new(tagged_two_bit_value()),
+            11,
+            12,
+            1,
+            13
+        ),
+        (
+            insertion_tagged_13_14,
+            Tagged,
+            tagged_two_bit_samples,
+            TaggedTwoBitOrder::new(tagged_two_bit_value()),
+            13,
+            14,
+            1,
+            15
+        ),
+    }
+    // Split the full-value probe by key. Each case includes both possible tags.
+    fixed_insertion! {
+        (
+            insertion_tagged_15_key_0,
+            Tagged,
+            tagged_two_bit_samples,
+            TaggedTwoBitOrder::new(tagged_two_bit_probe::<0>()),
+            15,
+            15,
+            1,
+            16
+        ),
+        (
+            insertion_tagged_15_key_1,
+            Tagged,
+            tagged_two_bit_samples,
+            TaggedTwoBitOrder::new(tagged_two_bit_probe::<1>()),
+            15,
+            15,
+            1,
+            16
+        ),
+        (
+            insertion_tagged_15_key_2,
+            Tagged,
+            tagged_two_bit_samples,
+            TaggedTwoBitOrder::new(tagged_two_bit_probe::<2>()),
+            15,
+            15,
+            1,
+            16
+        ),
+        (
+            insertion_tagged_15_key_3,
+            Tagged,
+            tagged_two_bit_samples,
+            TaggedTwoBitOrder::new(tagged_two_bit_probe::<3>()),
+            15,
+            15,
+            1,
+            16
+        ),
+        (
+            insertion_tagged_16_key_0,
+            Tagged,
+            tagged_two_bit_samples,
+            TaggedTwoBitOrder::new(tagged_two_bit_probe::<0>()),
+            16,
+            16,
+            1,
+            17
+        ),
+        (
+            insertion_tagged_16_key_1,
+            Tagged,
+            tagged_two_bit_samples,
+            TaggedTwoBitOrder::new(tagged_two_bit_probe::<1>()),
+            16,
+            16,
+            1,
+            17
+        ),
+        (
+            insertion_tagged_16_key_2,
+            Tagged,
+            tagged_two_bit_samples,
+            TaggedTwoBitOrder::new(tagged_two_bit_probe::<2>()),
+            16,
+            16,
+            1,
+            17
+        ),
+        (
+            insertion_tagged_16_key_3,
+            Tagged,
+            tagged_two_bit_samples,
+            TaggedTwoBitOrder::new(tagged_two_bit_probe::<3>()),
+            16,
+            16,
+            1,
+            17
+        ),
+        (
+            insertion_tagged_from_13_to_15,
+            Tagged,
+            tagged_two_bit_samples,
+            TaggedTwoBitOrder::new(tagged_two_bit_value()),
+            13,
+            15,
+            13,
+            16
+        ),
+        (
+            insertion_tagged_from_13_to_17,
+            Tagged,
+            tagged_two_bit_samples,
+            TaggedTwoBitOrder::new(tagged_two_bit_value()),
+            16,
+            17,
+            13,
+            18
+        ),
+    }
+
+    fixed_insertion! {
+        (insertion_cell_01_08, Cell<u8>, ordered_cell_samples, CellOrder::new(kani::any::<u8>() & 3), 1, 8, 1, 9),
+        (
+            insertion_cell_09_12,
+            Cell<u8>,
+            ordered_cell_samples,
+            CellOrder::new(kani::any::<u8>() & 3),
+            9,
+            12,
+            1,
+            13
+        ),
+        (
+            insertion_cell_13_14,
+            Cell<u8>,
+            ordered_cell_samples,
+            CellOrder::new(kani::any::<u8>() & 3),
+            13,
+            14,
+            1,
+            15
+        ),
+        (insertion_cell_15, Cell<u8>, ordered_cell_samples, CellOrder::new(kani::any::<u8>() & 3), 15, 15, 1, 16),
+        (insertion_cell_16, Cell<u8>, ordered_cell_samples, CellOrder::new(kani::any::<u8>() & 3), 16, 16, 1, 17),
+    }
+
+    macro_rules! tagged_fallback {
+        ($harness:ident, $cmp:ident, $samples:ident, $probe:expr, $lo:literal, $hi:literal, $unwind:literal $(, $at:literal)?) => {
+            #[kani::proof_for_contract(small_sort_fallback)]
+            #[kani::stub_verified(insertion_sort_shift_left)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let mut v: [Tagged; $hi] = $samples();
+                let len = length::<$lo, $hi>();
+                small_sort_fallback(&mut v[..len], &mut $cmp::new($probe));
+                $(kani::cover(len == $at, "tagged fallback returns at length 16");)?
+            }
+        };
+    }
+
+    tagged_fallback!(insertion_fallback_tagged_00_07, TaggedOrder, samples, kani::any(), 0, 7, 9);
+    tagged_fallback!(
+        insertion_fallback_tagged_08_12,
+        TaggedTwoBitOrder,
+        tagged_two_bit_samples,
+        tagged_two_bit_value(),
+        8,
+        12,
+        14
+    );
+    tagged_fallback!(
+        insertion_fallback_tagged_13_16,
+        TaggedTwoBitOrder,
+        tagged_two_bit_samples,
+        tagged_two_bit_value(),
+        13,
+        16,
+        18,
+        16
+    );
+
+    #[kani::proof_for_contract(small_sort_fallback)]
+    #[kani::stub_verified(insertion_sort_shift_left)]
+    #[kani::unwind(17)]
+    fn insertion_fallback_cell_safety() {
+        let mut v: [Cell<u8>; 16] = cell_samples();
+        let len = length::<0, 16>();
+        small_sort_fallback(&mut v[..len], &mut MutatingCellSafety { state: kani::any() });
+    }
+
+    macro_rules! leaf_insert_tail_case {
+        ($name:ident, $ty:ty, $samples:ident, $cmp:expr, $n:literal, $unwind:literal $(, $solver:ident)?) => {
+            #[kani::proof_for_contract(insert_tail)]
+            $(#[kani::solver($solver)])?
+            #[kani::unwind($unwind)]
+            fn $name() {
+                let mut v: [$ty; $n] = $samples();
+                let len = length::<2, $n>();
+                let begin = v.as_mut_ptr();
+                assert_eq!(tail_len(begin, begin.wrapping_add(len - 1)), len);
+                // SAFETY: The initialized array prefix contains both endpoints, with len >= 2.
+                unsafe { insert_tail(begin, begin.add(len - 1), &mut $cmp) };
+            }
+        };
+    }
+
+    leaf_insert_tail_case!(
+        leaf_insert_tail_bits,
+        BitTagged,
+        samples,
+        BitOrder::new(kani::any()),
+        17,
+        18,
+        minisat
+    );
+
+    leaf_insert_tail_case!(
+        leaf_insert_tail_tagged,
+        Tagged,
+        samples,
+        TaggedOrder::new(kani::any()),
+        9,
+        10
+    );
+
+    leaf_insert_tail_case!(
+        leaf_insert_tail_nonzero,
+        NonZeroU8,
+        samples,
+        NonZeroOrder::new(kani::any()),
+        8,
+        9
+    );
+
+    #[kani::proof_for_contract(insert_tail)]
+    #[kani::unwind(4)]
+    fn leaf_insert_tail_unit() {
+        let mut v = ();
+        let begin = &raw mut v;
+        // SAFETY: The aligned pointer refers to an initialized unit, which occupies no bytes.
+        unsafe { insert_tail(begin, begin, &mut UnitOrder::new(())) };
+    }
+
+    leaf_insert_tail_case!(
+        leaf_insert_tail_mutating_cell,
+        Cell<u8>,
+        cell_samples,
+        MutatingCellSafety { state: kani::any() },
+        16,
+        17,
+        minisat
+    );
+
+    macro_rules! leaf_sort4_case {
+        ($name:ident, $input:expr $(=> $ty:ty)?, $buffer:expr, $cmp:expr) => {
+            #[kani::proof_for_contract(sort4_stable)]
+            #[kani::unwind(6)]
+            fn $name() {
+                let input $(: $ty)? = $input;
+                let mut dst = $buffer;
+                // SAFETY: The input has four initialized elements. Dst is separate, aligned
+                // storage for four writes.
+                unsafe { sort4_stable(input.as_ptr(), dst.as_mut_ptr().cast(), &mut $cmp) };
+            }
+        };
+    }
+
+    leaf_sort4_case!(
+        leaf_sort4_bits, samples() => [BitTagged; 4], MaybeUninit::<[BitTagged; 4]>::uninit(),
+        BitOrder::new(kani::any())
+    );
+
+    #[kani::proof_for_contract(sort4_stable)]
+    #[kani::unwind(6)]
+    fn leaf_sort4_tagged() {
+        let input: [Tagged; 4] = samples();
+        let mut dst = MaybeUninit::<[Tagged; 4]>::uninit();
+        // SAFETY: The input has four initialized elements and dst is a separate four-element
+        // buffer.
+        unsafe {
+            sort4_stable(
+                input.as_ptr(),
+                dst.as_mut_ptr().cast(),
+                &mut TaggedOrder::new(kani::any()),
+            )
+        };
+        kani::cover(
+            input[0].key == input[1].key && input[0].tag != input[1].tag,
+            "sort4 receives equal keys with distinct tags",
+        );
+    }
+
+    leaf_sort4_case!(leaf_sort4_bool, samples() => [bool; 4], [2u8; 4], BoolOrder::new(kani::any()));
+
+    #[kani::proof_for_contract(sort4_stable)]
+    #[kani::unwind(6)]
+    fn leaf_sort4_mutating_cell() {
+        let mut input: [Cell<u8>; 4] = cell_samples();
+        let mut dst = MaybeUninit::<[Cell<u8>; 4]>::uninit();
+        // SAFETY: The input has four initialized cells with mutable storage, and dst is a
+        // separate four-cell buffer.
+        unsafe {
+            sort4_stable(
+                input.as_mut_ptr(),
+                dst.as_mut_ptr().cast(),
+                &mut MutatingCellSafety { state: kani::any() },
+            )
+        };
+    }
+
+    // The bool fixtures start with an invalid byte in each output slot, so a missed write
+    // cannot pass the validity check.
+    #[kani::proof]
+    #[kani::stub_verified(sort4_stable)]
+    #[kani::unwind(6)]
+    fn leaf_sort4_replacement_bool() {
+        let input: [bool; 4] = samples();
+        let mut dst = [2u8; 4];
+        let dst = dst.as_mut_ptr().cast::<bool>();
+        // SAFETY: The input has four valid bools and the separate byte array has room and
+        // alignment for four bool writes.
+        unsafe { sort4_stable(input.as_ptr(), dst, &mut BoolOrder::new(kani::any())) };
+        assert!(elements_initialized_and_valid(dst, 4));
+        // SAFETY: The validity check established four initialized bools in the destination.
+        let output = unsafe { slice::from_raw_parts(dst, 4) };
+        kani::cover(!output[0] && output[3], "sort4 replacement can return both bool values");
+    }
+
+    macro_rules! leaf_sort8_case {
+        ($name:ident, $input:expr $(=> $ty:ty)?, $buffer:expr, $cmp:expr, $unwind:literal $(, $stub:ident)*) => {
+            #[kani::proof_for_contract(sort8_stable)]
+            $(#[kani::stub_verified($stub)])*
+            #[kani::unwind($unwind)]
+            fn $name() {
+                let mut input $(: $ty)? = $input;
+                let mut dst = $buffer;
+                let mut scratch = $buffer;
+                // SAFETY: The input has eight initialized elements. Dst and scratch are
+                // separate, aligned buffers for eight writes each.
+                unsafe {
+                    sort8_stable(
+                        input.as_mut_ptr(),
+                        dst.as_mut_ptr().cast(),
+                        scratch.as_mut_ptr().cast(),
+                        &mut $cmp,
+                    )
+                };
+            }
+        };
+    }
+
+    leaf_sort8_case!(
+        leaf_sort8_bits, samples() => [BitTagged; 8], MaybeUninit::<[BitTagged; 8]>::uninit(),
+        BitOrder::new(kani::any()), 10, sort4_stable
+    );
+
+    leaf_sort4_case!(
+        leaf_sort4_tagged_two_bit,
+        tagged_two_bit_samples::<4>(),
+        MaybeUninit::<[Tagged; 4]>::uninit(),
+        TaggedTwoBitOrder::new(tagged_two_bit_value())
+    );
+
+    leaf_sort8_case!(
+        leaf_sort8_tagged_two_bit,
+        tagged_two_bit_samples::<8>(),
+        MaybeUninit::<[Tagged; 8]>::uninit(),
+        TaggedTwoBitOrder::new(tagged_two_bit_value()),
+        10,
+        sort4_stable
+    );
+
+    leaf_sort8_case!(
+        leaf_sort8_tagged, samples() => [Tagged; 8], MaybeUninit::<[Tagged; 8]>::uninit(),
+        TaggedOrder::new(kani::any()), 10, sort4_stable
+    );
+
+    leaf_sort8_case!(leaf_sort8_bool, samples() => [bool; 8], [2u8; 8], BoolOrder::new(kani::any()), 10);
+
+    #[kani::proof]
+    #[kani::stub_verified(sort8_stable)]
+    #[kani::unwind(10)]
+    fn leaf_sort8_replacement_bool() {
+        let mut input: [bool; 8] = samples();
+        let mut dst = [2u8; 8];
+        let mut scratch = [2u8; 8];
+        let dst = dst.as_mut_ptr().cast::<bool>();
+        let scratch = scratch.as_mut_ptr().cast::<bool>();
+        // SAFETY: The input has eight valid bools. Each separate byte buffer has room and
+        // alignment for eight bool writes.
+        unsafe { sort8_stable(input.as_mut_ptr(), dst, scratch, &mut BoolOrder::new(kani::any())) };
+        assert!(elements_initialized_and_valid(dst, 8));
+        assert!(elements_initialized_and_valid(scratch, 8));
+        // SAFETY: The validity check established eight initialized bools in the destination.
+        let output = unsafe { slice::from_raw_parts(dst, 8) };
+        kani::cover(!output[0] && output[7], "sort8 replacement can return both bool values");
+    }
+
+    macro_rules! leaf_swap_case {
+        ($name:ident, $ty:ty, $samples:ident, $n:literal, $last:literal, $cmp:expr, $unwind:literal) => {
+            #[kani::proof_for_contract(swap_if_less)]
+            #[kani::unwind($unwind)]
+            fn $name() {
+                let mut v: [$ty; $n] = $samples();
+                let a = length::<0, $last>();
+                let b = length::<0, $last>();
+                // SAFETY: Both positions index initialized elements of the same exclusive array.
+                unsafe { swap_if_less(v.as_mut_ptr(), a, b, &mut $cmp) };
+            }
+        };
+    }
+
+    leaf_swap_case!(leaf_swap_bits, BitTagged, samples, 13, 12, BitOrder::new(kani::any()), 14);
+
+    leaf_swap_case!(leaf_swap_tagged, Tagged, samples, 13, 12, TaggedOrder::new(kani::any()), 14);
+
+    #[kani::proof_for_contract(swap_if_less)]
+    #[kani::unwind(5)]
+    fn leaf_swap_valid_nonzero() {
+        let mut v: [NonZeroU8; 4] = samples();
+        let a = length::<0, 3>();
+        let b = length::<0, 3>();
+        // SAFETY: Both positions index initialized elements of the same exclusive array.
+        unsafe { swap_if_less(v.as_mut_ptr(), a, b, &mut NonZeroOrder::new(kani::any())) };
+        assert!(elements_initialized_and_valid(v.as_ptr(), v.len()));
+    }
+
+    #[kani::proof_for_contract(swap_if_less)]
+    fn leaf_swap_unit_unbounded() {
+        let mut v = ();
+        // SAFETY: The pointer refers to an initialized unit. Every offset has the same address
+        // for a zero-sized element.
+        unsafe { swap_if_less(&raw mut v, kani::any(), kani::any(), &mut UnitOrder::new(())) };
+    }
+
+    leaf_swap_case!(
+        leaf_swap_mutating_cell,
+        Cell<u8>,
+        cell_samples,
+        4,
+        3,
+        MutatingCellSafety { state: kani::any() },
+        5
+    );
+
+    leaf_swap_case!(
+        leaf_swap_unordered,
+        bool,
+        samples,
+        13,
+        12,
+        LocalSafety { state: kani::any() },
+        14
+    );
+
+    leaf_insert_tail_case!(
+        leaf_insert_tail_unordered,
+        bool,
+        samples,
+        LocalSafety { state: kani::any() },
+        17,
+        18,
+        minisat
+    );
+
+    macro_rules! unordered_insertion {
+        ($(($($entry:tt)*)),+ $(,)?) => {
+            $(unordered_insertion!($($entry)*);)+
+        };
+        ($harness:ident, $lo:literal, $hi:literal, $offset:literal, $unwind:literal) => {
+            #[kani::proof_for_contract(insertion_sort_shift_left)]
+            #[kani::solver(minisat)]
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let mut v: [bool; $hi] = samples();
+                let len = length::<$lo, $hi>();
+                insertion_sort_shift_left(
+                    &mut v[..len],
+                    $offset,
+                    &mut LocalSafety { state: kani::any() },
+                );
+            }
+        };
+    }
+
+    unordered_insertion! {
+        (insertion_unordered_01_08, 1, 8, 1, 10),
+        (insertion_unordered_09_12, 9, 12, 9, 14),
+        (insertion_unordered_13_17, 13, 17, 13, 19),
+    }
+
+    leaf_sort4_case!(leaf_sort4_unordered, samples() => [bool; 4], [2u8; 4], LocalSafety { state: kani::any() });
+
+    leaf_sort8_case!(
+        leaf_sort8_unordered, samples() => [bool; 8], [2u8; 8], LocalSafety { state: kani::any() },
+        10, sort4_stable, bidirectional_merge
+    );
+
+    leaf_sort4_case!(
+        leaf_sort4_unit,
+        [(); 4],
+        MaybeUninit::<[(); 4]>::uninit(),
+        UnitOrder::new(())
+    );
+
+    leaf_sort4_case!(
+        leaf_sort4_non_copy_unit,
+        [const { NonCopyUnit }; 4],
+        MaybeUninit::<[NonCopyUnit; 4]>::uninit(),
+        NonCopyUnitOrder::new(())
+    );
+
+    leaf_sort8_case!(
+        leaf_sort8_unit,
+        [(); 8],
+        MaybeUninit::<[(); 8]>::uninit(),
+        UnitOrder::new(()),
+        10
+    );
+
+    leaf_sort8_case!(
+        leaf_sort8_non_copy_unit,
+        [const { NonCopyUnit }; 8],
+        MaybeUninit::<[NonCopyUnit; 8]>::uninit(),
+        NonCopyUnitOrder::new(()),
+        10
+    );
+    macro_rules! sort_prefix {
+        ($harness:ident, $sort:ident, $ty:ty, $cmp:expr, $lo:literal, $hi:literal, $unwind:literal $(, $solver:ident)? $(; $cover:literal)?) => {
+            #[kani::proof_for_contract($sort)]
+            $(#[kani::solver($solver)])?
+            #[kani::unwind($unwind)]
+            fn $harness() {
+                let mut v: [$ty; $hi] = samples();
+                let len = length::<$lo, $hi>();
+                $sort(&mut v[..len], &mut $cmp);
+                $(kani::cover(len == $lo, $cover);)?
+            }
+        };
+    }
+
+    sort_prefix!(leaf_sort9_bits, sort9_optimal, BitTagged, BitOrder::new(kani::any()), 9, 12, 13, minisat; "network prefix minimum length");
+    sort_prefix!(leaf_sort9_unordered, sort9_optimal, bool, LocalSafety { state: kani::any() }, 9, 12, 13, minisat; "network prefix minimum length");
+    sort_prefix!(leaf_sort9_unit, sort9_optimal, (), UnitOrder::new(()), 9, 12, 13; "network prefix minimum length");
+    sort_prefix!(leaf_sort13_unit, sort13_optimal, (), UnitOrder::new(()), 13, 17, 18; "network prefix minimum length");
+
+    leaf_sort8_case!(
+        leaf_sort8_tail,
+        bit_tail_samples::<8>(),
+        MaybeUninit::<[BitTagged; 8]>::uninit(),
+        BitTailOrder::new(kani::any()),
+        6
+    );
+
+    type UnorderedBitSafety = LocalSafety;
+
+    impl Comparator<BitTagged> for UnorderedBitSafety {
+        fn model() -> ComparatorModel {
+            ComparatorModel::LocalBool
+        }
+    }
+
+    macro_rules! sort8_shared_scratch {
+        ($(($($entry:tt)*)),+ $(,)?) => {
+            $(sort8_shared_scratch!($($entry)*);)+
+        };
+        ($harness:ident, $ty:ty, $input:expr, $backing:expr, $cmp:expr $(, $stub:ident)?) => {
+            #[kani::proof_for_contract(sort8_stable)]
+            $(#[kani::stub_verified($stub)])?
+            #[kani::unwind(10)]
+            fn $harness() {
+                let mut input: [$ty; 8] = $input;
+                let mut backing = $backing;
+                let base = backing.as_mut_ptr().cast::<$ty>();
+                let len = length::<16, 32>();
+                let (dst_off, scratch_off) = if kani::any() {
+                    (0, len)
+                } else {
+                    (len / 2, len + 8)
+                };
+                // SAFETY: The input is initialized and separate from backing. The two
+                // eight-element regions fit and are disjoint.
+                unsafe {
+                    sort8_stable(
+                        input.as_mut_ptr(),
+                        base.add(dst_off),
+                        base.add(scratch_off),
+                        &mut $cmp,
+                    );
+                }
+            }
+        };
+    }
+
+    sort8_shared_scratch! {
+        (
+            leaf_sort8_bits_shared_scratch,
+            BitTagged,
+            samples(),
+            [MaybeUninit::<BitTagged>::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN],
+            BitOrder::new(kani::any()),
+            sort4_stable
+        ),
+        (
+            leaf_sort8_tail_shared_scratch,
+            BitTagged,
+            bit_tail_samples::<8>(),
+            [MaybeUninit::<BitTagged>::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN],
+            BitTailOrder::new(kani::any())
+        ),
+        (
+            leaf_sort8_unordered_shared_scratch,
+            BitTagged,
+            samples(),
+            [MaybeUninit::<BitTagged>::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN],
+            UnorderedBitSafety { state: kani::any() }
+        ),
+        (
+            leaf_sort8_tagged_shared_scratch,
+            Tagged,
+            samples(),
+            [MaybeUninit::<Tagged>::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN],
+            TaggedOrder::new(kani::any()),
+            sort4_stable
+        ),
+        (
+            leaf_sort8_tagged_two_bit_shared_scratch,
+            Tagged,
+            tagged_two_bit_samples::<8>(),
+            [MaybeUninit::<Tagged>::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN],
+            TaggedTwoBitOrder::new(tagged_two_bit_value()),
+            sort4_stable
+        ),
+        (
+            leaf_sort8_unit_shared_scratch,
+            (),
+            [(); 8],
+            [MaybeUninit::<()>::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN],
+            UnitOrder::new(())
+        ),
+        (
+            leaf_sort8_bool_shared_scratch,
+            bool,
+            samples(),
+            [2u8; SMALL_SORT_GENERAL_SCRATCH_LEN],
+            BoolOrder::new(kani::any())
+        ),
+    }
+
+    #[kani::proof_for_contract(sort9_optimal)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(13)]
+    fn leaf_sort9_spike() {
+        let len = length::<9, 12>();
+        let mut v = bit_spike_samples::<12>(len);
+        sort9_optimal(&mut v[..len], &mut BitSpikeOrder::new(kani::any()));
+    }
+
+    macro_rules! leaf_sort13_case {
+        ($name:ident, $v:ident, { $($setup:tt)* }, $cmp:expr $(, $len:ident)?) => {
+            #[kani::proof_for_contract(sort13_optimal)]
+            #[kani::solver(z3)]
+            #[kani::unwind(1)]
+            fn $name() {
+                $($setup)*
+                leaf_sort13_case!(@run $v, $cmp $(, $len)?);
+            }
+        };
+        (@run $v:ident, $cmp:expr) => {
+            sort13_optimal(&mut $v, &mut $cmp)
+        };
+        (@run $v:ident, $cmp:expr, $len:ident) => {
+            let region = match $len {
+                14 => &mut $v[..14],
+                15 => &mut $v[..15],
+                16 => &mut $v[..16],
+                17 => &mut $v[..17],
+                _ => unreachable!(),
+            };
+            sort13_optimal(region, &mut $cmp)
+        };
+    }
+
+    leaf_sort13_case!(
+        leaf_sort13_spike_13,
+        v,
+        {
+            let mut v = bit_spike_samples::<13>(13);
+        },
+        BitSpikeOrder::new(kani::any())
+    );
+
+    leaf_sort13_case!(
+        leaf_sort13_spike_14_17,
+        v,
+        {
+            let len = length::<14, 17>();
+            let mut v = bit_spike_samples::<17>(len);
+            let mut cmp = BitSpikeOrder::new(kani::any());
+        },
+        cmp,
+        len
+    );
+
+    leaf_sort13_case!(
+        leaf_sort13_unordered_13,
+        v,
+        {
+            let mut v: [bool; 13] = samples();
+        },
+        LocalSafety { state: false }
+    );
+
+    leaf_sort13_case!(
+        leaf_sort13_unordered_14_17,
+        v,
+        {
+            let mut v: [bool; 17] = samples();
+            let len = length::<14, 17>();
+            let mut cmp = LocalSafety { state: false };
+        },
+        cmp,
+        len
     );
 
     #[kani::proof]
-    #[kani::unwind(34)]
-    fn merge_initial_invariant() {
-        let source = any_merge_input();
-        let output = [MaybeUninit::<u8>::uninit(); 32];
-        let cmp = ByteOrder { probe: kani::any() };
-        let p = initial_merge_progress(&source);
-        kani::assume(sorted_halves(source.as_ptr(), source.len(), &cmp));
-        assert!(merge_invariant(&source, &output, &p, &cmp));
-        kani::cover(source.len() == 32, "the complete initial merge invariant is reachable");
-    }
-    trait MergeStorage {
-        fn uninit_view(&mut self) -> &mut [MaybeUninit<u8>; 32];
-    }
-    impl MergeStorage for [u8; 32] {
-        fn uninit_view(&mut self) -> &mut [MaybeUninit<u8>; 32] {
-            // MaybeUninit has the same layout and accepts every initialized u8.
-            unsafe { &mut *(self as *mut [u8; 32]).cast::<[MaybeUninit<u8>; 32]>() }
-        }
-    }
-    fn initialized_merge_invariant(
-        source: &MergeInput,
-        output: &[u8; 32],
-        p: &MergeProgress,
-        cmp: &ByteOrder,
-    ) -> bool {
-        let view = unsafe { &*(output as *const [u8; 32]).cast::<[MaybeUninit<u8>; 32]>() };
-        p.valid(source.len())
-            && merge_conserved(source, view, p, cmp)
-            && merge_ordered(source, view, p, cmp)
+    #[kani::unwind(1)]
+    fn leaf_sort13_full_bits() {
+        let mut v: [BitTagged; 17] = samples();
+        let len = length::<13, 17>();
+        let mut cmp = BitOrder::new(kani::any());
+        let before = probe_count(v.as_ptr(), 13, &cmp);
+        sort13_optimal(&mut v[..len], &mut cmp);
+        assert!(is_sorted::<_, BitOrder>(v.as_ptr(), 13));
+        assert!(probe_count(v.as_ptr(), 13, &cmp) == before);
+        kani::cover(
+            len == 17 && !v[0].key() && v[12].key(),
+            "sort13 reaches length seventeen with mixed keys",
+        );
     }
 
-    #[safety::requires(p.valid(source.len()) && p.front == p.back && (p.front as usize) < source.mid())]
-    #[safety::requires(initialized_merge_invariant(source, output, &p, cmp))]
-    #[safety::requires(source.valid() && sorted_halves(source.as_ptr(), source.len(), cmp))]
-    #[safety::ensures(|next| initialized_merge_invariant(source, output, next, cmp))]
-    #[safety::ensures(|next| *next == progress_after_up(source, p))]
-    #[safety::ensures(|_| output[p.front as usize] == up_value(source, &p))]
-    #[kani::modifies(output.as_mut_ptr().wrapping_add(p.front as usize))]
-    fn typed_merge_up(
-        source: &MergeInput,
-        output: &mut [u8; 32],
-        p: MergeProgress,
-        cmp: &mut ByteOrder,
-    ) -> MergeProgress {
-        counted_merge_up(source, MergeStorage::uninit_view(output), p, cmp)
+    #[cfg(kani_smallsort_controls)]
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn negative_control_unsorted_output() {
+        let first = BitTagged::from_parts(false, true);
+        let second = BitTagged::from_parts(true, false);
+        let input = [first, second];
+        let output = [second, first];
+        let cmp = BitOrder::new(kani::any());
+        assert_eq!(probe_count(input.as_ptr(), 2, &cmp), probe_count(output.as_ptr(), 2, &cmp));
+        kani::cover(
+            cmp.matches(&first) && output[0].key() && !output[1].key(),
+            "the selected probe is present in the reversed output",
+        );
+        kani::internal::check(
+            is_sorted::<_, BitOrder>(output.as_ptr(), 2),
+            "the output is in key order",
+        );
     }
 
-    #[safety::requires(p.valid(source.len()) && p.front == p.back + 1 && (p.back as usize) < source.mid())]
-    #[safety::requires(initialized_merge_invariant(source, output, &p, cmp))]
-    #[safety::requires(source.valid() && sorted_halves(source.as_ptr(), source.len(), cmp))]
-    #[safety::ensures(|next| initialized_merge_invariant(source, output, next, cmp))]
-    #[safety::ensures(|next| *next == progress_after_down(source, p))]
-    #[safety::ensures(|_| output[source.len() - 1 - p.back as usize] == down_value(source, &p))]
-    #[kani::modifies(output.as_mut_ptr().wrapping_add(source.len() - 1 - p.back as usize))]
-    fn typed_merge_down(
-        source: &MergeInput,
-        output: &mut [u8; 32],
-        p: MergeProgress,
-        cmp: &mut ByteOrder,
-    ) -> MergeProgress {
-        counted_merge_down(source, MergeStorage::uninit_view(output), p, cmp)
+    #[cfg(kani_smallsort_controls)]
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn negative_control_invalid_bool() {
+        let mut dst = [0u8; 8];
+        dst[7] = 2 + u8::from(kani::any::<bool>());
+        kani::cover(dst[7] == 2, "the eighth bool slot can contain byte 2");
+        kani::internal::check(
+            elements_initialized_and_valid(dst.as_ptr().cast::<bool>(), 8),
+            "all eight bool slots contain valid bytes",
+        );
     }
 
-    #[kani::proof_for_contract(typed_merge_up)]
-    #[kani::stub_verified(counted_merge_up)]
-    #[kani::unwind(34)]
-    fn typed_merge_up_contract() {
-        let source = any_merge_input();
-        let mut output: [u8; 32] = kani::any();
-        let p: MergeProgress = kani::any();
-        let mut cmp = ByteOrder { probe: kani::any() };
-        typed_merge_up(&source, &mut output, p, &mut cmp);
-        kani::cover(true, "typed_merge_up_contract returns");
+    #[cfg(kani_smallsort_controls)]
+    #[kani::proof]
+    #[kani::stub_verified(sort4_stable)]
+    #[kani::unwind(6)]
+    fn negative_control_sort4_overlap() {
+        let mut v = [kani::any(), false, true, true];
+        let base = v.as_mut_ptr();
+        kani::cover(!v[0] && v[3], "mixed bool keys reach the overlapping sort4 call");
+        // SAFETY: The pointer has four initialized bools and room for four writes. The control
+        // deliberately violates disjointness.
+        unsafe { sort4_stable(base, base, &mut BoolOrder::new(false)) };
     }
 
-    #[kani::proof_for_contract(typed_merge_down)]
-    #[kani::stub_verified(counted_merge_down)]
-    #[kani::unwind(34)]
-    fn typed_merge_down_contract() {
-        let source = any_merge_input();
-        let mut output: [u8; 32] = kani::any();
-        let p: MergeProgress = kani::any();
-        let mut cmp = ByteOrder { probe: kani::any() };
-        typed_merge_down(&source, &mut output, p, &mut cmp);
-        kani::cover(true, "typed_merge_down_contract returns");
+    #[cfg(kani_smallsort_controls)]
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn negative_control_tag_multiplicity() {
+        let equal_key = kani::any();
+        let input = [Tagged { key: equal_key, tag: 0 }, Tagged { key: equal_key, tag: 1 }];
+        let output = [input[0], input[0]];
+        assert!(is_sorted::<_, TaggedOrder>(output.as_ptr(), 2));
+        let cmp = TaggedOrder::new(input[1]);
+        kani::cover(
+            equal_key == 27 && input[0].tag != input[1].tag && output[0].tag == output[1].tag,
+            "equal-key output duplicates one tag and omits the other",
+        );
+        kani::internal::check(
+            probe_count(input.as_ptr(), 2, &cmp) == probe_count(output.as_ptr(), 2, &cmp),
+            "each full value retains its multiplicity",
+        );
     }
 
-    fn initial_merge_progress(source: &MergeInput) -> MergeProgress {
-        MergeProgress {
-            left: 0,
-            right: source.mid() as u8,
-            left_end: source.mid() as u8,
-            right_end: source.len,
-            front: 0,
-            back: 0,
-            last_front: 0,
-            last_back: 0,
-        }
+    #[cfg(kani_smallsort_controls)]
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn negative_control_duplicate_drop() {
+        let key = kani::any();
+        DROPS.store(0, Ordering::Relaxed);
+        drop(DropCounter { id: 0, key, tag: 0 });
+        kani::cover(
+            key == 0 && DROPS.load(Ordering::Relaxed) == 1,
+            "the first drop of id zero is recorded",
+        );
+        drop(DropCounter { id: 0, key: 0, tag: 0 });
+        check_drops(1);
     }
 
-    fn last_source_index(p: &MergeProgress) -> u8 {
-        if p.left < p.left_end { p.left } else { p.right }
+    #[cfg(kani_smallsort_controls)]
+    #[kani::proof]
+    #[kani::stub_verified(bidirectional_merge)]
+    #[kani::unwind(17)]
+    fn negative_control_merge_domain() {
+        let v = [Tagged { key: kani::any(), tag: 0 }; 15];
+        let mut dst = MaybeUninit::<[Tagged; 15]>::uninit();
+        kani::cover(
+            v[0].key == 0 && !tagged_merge_length(v.len()),
+            "a sorted length-15 input reaches the restricted merge call",
+        );
+        // SAFETY: The input has length 15 and dst is a separate buffer with room for 15 writes.
+        // This control violates the modeled length domain.
+        unsafe { bidirectional_merge(&v, dst.as_mut_ptr().cast(), &mut TaggedOrder::new(v[0])) };
     }
-    fn progress_after_last(mut p: MergeProgress) -> MergeProgress {
-        let from_left = p.left < p.left_end;
-        p.last_front = last_source_index(&p);
-        p.left += from_left as u8;
-        p.right += (!from_left) as u8;
-        p.front += 1;
-        p
-    }
-
-    // An odd-length merge has exactly one source element left after its paired
-    // steps. Check its copy separately, including both choices of source half.
-    #[safety::requires(source.valid() && source.len() % 2 == 1)]
-    #[safety::requires(p.front as usize == source.mid() && p.back == p.front)]
-    #[safety::requires(initialized_merge_invariant(source, output, &p, cmp))]
-    #[safety::requires(sorted_halves(source.as_ptr(), source.len(), cmp))]
-    #[safety::requires(source.valid() && trace[2 * source.mid()] == p)]
-    #[safety::ensures(|next| initialized_merge_invariant(source, output, next, cmp))]
-    #[safety::ensures(|next| *next == progress_after_last(p))]
-    #[safety::ensures(|next| trace[source.len()] == *next)]
-    #[safety::ensures(|_| merge_trace_segment(source, output, trace, 2 * source.mid(), source.len()))]
-    #[kani::modifies(output.as_mut_ptr().wrapping_add(source.mid()), trace.as_mut_ptr().wrapping_add(source.len()))]
-    fn merge_last_element(
-        source: &MergeInput,
-        output: &mut [u8; 32],
-        p: MergeProgress,
-        cmp: &mut ByteOrder,
-        trace: &mut [MergeProgress; 33],
-    ) -> MergeProgress {
-        let next = progress_after_last(p);
-        output[p.front as usize] = source[next.last_front as usize];
-        trace[source.len()] = next;
-        next
-    }
-
-    #[kani::proof_for_contract(merge_last_element)]
-    #[kani::unwind(34)]
-    fn merge_last_element_contract() {
-        let source = any_merge_input();
-        let mut output: [u8; 32] = kani::any();
-        let mut trace: [MergeProgress; 33] = kani::any();
-        let p: MergeProgress = kani::any();
-        let mut cmp = ByteOrder { probe: kani::any() };
-        merge_last_element(&source, &mut output, p, &mut cmp, &mut trace);
-        kani::cover(true, "the odd-length final copy returns");
-    }
-
-    // Each certificate edge describes one actual scalar update, including its
-    // source cursors and the byte stored in the destination. Consumers check
-    // these facts rather than assuming an end-to-end reference result.
-    #[inline(never)]
-    fn merge_trace_edge(
-        source: &MergeInput,
-        output: &[u8; 32],
-        trace: &[MergeProgress; 33],
-        i: usize,
-    ) -> bool {
-        if !source.valid() || i >= source.len() {
-            return false;
-        }
-        let before = trace[i];
-        let after = trace[i + 1];
-        if !before.valid(source.len()) || !after.valid(source.len()) {
-            return false;
-        }
-        if i == 2 * source.mid() {
-            return source.len() % 2 == 1
-                && before.front as usize == source.mid()
-                && before.back == before.front
-                && after == progress_after_last(before)
-                && output[source.mid()] == source[after.last_front as usize];
-        }
-        if before.front as usize != (i + 1) / 2
-            || before.back as usize != i / 2
-            || after.front as usize != (i + 2) / 2
-            || after.back as usize != (i + 1) / 2
-        {
-            return false;
-        }
-        if i % 2 == 0 {
-            after == progress_after_up(source, before)
-                && output[before.front as usize] == source[after.last_front as usize]
-        } else {
-            after == progress_after_down(source, before)
-                && output[source.len() - 1 - before.back as usize]
-                    == source[after.last_back as usize]
-        }
-    }
-
-    fn merge_trace_segment(
-        source: &MergeInput,
-        output: &[u8; 32],
-        trace: &[MergeProgress; 33],
-        first: usize,
-        last: usize,
-    ) -> bool {
-        macro_rules! edge {
-            (($left:tt, $right:tt)) => {
-                edge!($left) && edge!($right)
-            };
-            ($i:literal) => {
-                $i < first || $i >= last || merge_trace_edge(source, output, trace, $i)
-            };
-        }
-        source.valid() && first <= last && last <= source.len() && fold_32!(edge)
-    }
-
-    fn traced_merge_up(
-        source: &MergeInput,
-        output: &mut [u8; 32],
-        p: MergeProgress,
-        cmp: &mut ByteOrder,
-        trace: &mut [MergeProgress; 33],
-    ) -> MergeProgress {
-        let next = typed_merge_up(source, output, p, cmp);
-        trace[p.front as usize + p.back as usize + 1] = next;
-        next
-    }
-
-    fn traced_merge_down(
-        source: &MergeInput,
-        output: &mut [u8; 32],
-        p: MergeProgress,
-        cmp: &mut ByteOrder,
-        trace: &mut [MergeProgress; 33],
-    ) -> MergeProgress {
-        let next = typed_merge_down(source, output, p, cmp);
-        trace[p.front as usize + p.back as usize + 1] = next;
-        next
-    }
-
-    // Re-express counters only after checking equality. This preserves the
-    // complete state, but exposes constant intervals in fixed-start proofs.
-    fn checked_progress(next: MergeProgress, front: u8, back: u8) -> MergeProgress {
-        assert!(next.front == front && next.back == back);
-        MergeProgress { front, back, ..next }
-    }
-
-    // A balanced proof tree prevents callers from expanding all 32 updates.
-    // Every node is checked independently, over arbitrary valid cursors and
-    // arbitrary data. Its children summarize only previously verified nodes.
-    macro_rules! merge_block {
-        ($name:ident, $proof:ident, $first:ident, $second:ident, $width:literal;
-            $($child:ident),+ $(,)?) => {
-            #[safety::requires(p.valid(source.len()) && p.front == p.back && (p.front as usize + $width) <= source.mid() && p.front % $width == 0)]
-            #[safety::requires(initialized_merge_invariant(source, output, &p, cmp))]
-            #[safety::requires(source.valid() && sorted_halves(source.as_ptr(), source.len(), cmp))]
-            #[safety::requires(p.front <= 16 && trace[2 * p.front as usize] == p)]
-            #[safety::ensures(|next| initialized_merge_invariant(source, output, next, cmp))]
-            #[safety::ensures(|next| next.front == p.front + $width && next.back == p.back + $width)]
-            #[safety::ensures(|next| next.front <= 16 && trace[2 * next.front as usize] == *next)]
-            #[safety::ensures(|_| merge_trace_segment(source, output, trace,
-                2 * p.front as usize, 2 * (p.front as usize + $width)))]
-            #[kani::modifies(
-                ptr::slice_from_raw_parts_mut(output.as_mut_ptr().wrapping_add(p.front as usize), $width),
-                ptr::slice_from_raw_parts_mut(output.as_mut_ptr().wrapping_add(source.len() - p.back as usize - $width), $width),
-                ptr::slice_from_raw_parts_mut(trace.as_mut_ptr().wrapping_add(2 * p.front as usize + 1), 2 * $width)
-            )]
-            fn $name(
-                source: &MergeInput,
-                output: &mut [u8; 32],
-                p: MergeProgress,
-                cmp: &mut ByteOrder,
-                trace: &mut [MergeProgress; 33],
-            ) -> MergeProgress {
-                let start = p;
-                let after_first = $first(source, output, p, cmp, trace);
-                let p = checked_progress(
-                    after_first,
-                    start.front + if $width == 1 { 1 } else { $width / 2 },
-                    start.back + if $width == 1 { 0 } else { $width / 2 },
-                );
-                let after_second = $second(source, output, p, cmp, trace);
-                checked_progress(after_second, start.front + $width, start.back + $width)
-            }
-
-        };
-    }
-    merge_block!(merge_block_01, merge_block_01_contract, traced_merge_up, traced_merge_down, 1;
-        typed_merge_up, typed_merge_down);
-    merge_block!(merge_block_02, merge_block_02_contract, merge_block_01, merge_block_01, 2;
-        merge_block_01);
-    merge_block!(merge_block_04, merge_block_04_contract, merge_block_02, merge_block_02, 4;
-        merge_block_02);
-    merge_block!(merge_block_08, merge_block_08_contract, merge_block_04, merge_block_04, 8;
-        merge_block_04);
-    merge_block!(merge_block_16, merge_block_16_contract, merge_block_08, merge_block_08, 16;
-        merge_block_08);
-
-    // Fixed starts cover every aligned call in the balanced tree. Keeping
-    // the trace interval constant avoids materializing all 32 edge branches.
-    macro_rules! merge_block_at {
-        ($block:ident, $proof:ident, $start:literal; [$($child:ident),+]) => {
-            #[kani::proof_for_contract($block)]
-            $(#[kani::stub_verified($child)])+
-            #[kani::unwind(34)]
-            fn $proof() {
-                let source = any_merge_input();
-                let mut output: [u8; 32] = kani::any();
-                let p = MergeProgress { front: $start, back: $start, ..kani::any() };
-                let mut trace: [MergeProgress; 33] = kani::any();
-                let mut cmp = ByteOrder { probe: kani::any() };
-                $block(&source, &mut output, p, &mut cmp, &mut trace);
-                // One return witness permits --no-assertion-reach-checks without
-                // relying on vacuous preconditions for this proof partition.
-                kani::cover(true, "certificate block returns");
-            }
-        };
-    }
-    macro_rules! merge_block_cases {
-        ($block:ident, $width:literal, $children:tt; $($proof:ident: $start:literal),+ $(,)?) => {
-            const _: () = {
-                let starts = [$($start),+];
-                assert!(starts.len() == 16 / $width);
-                let mut i = 0;
-                while i < starts.len() { assert!(starts[i] == i * $width); i += 1; }
-            };
-            $(merge_block_at!($block, $proof, $start; $children);)+
-        };
-    }
-    merge_block_cases!(merge_block_01, 1, [typed_merge_up, typed_merge_down];
-        merge_block_01_at_00: 0,
-        merge_block_01_at_01: 1,
-        merge_block_01_at_02: 2,
-        merge_block_01_at_03: 3,
-        merge_block_01_at_04: 4,
-        merge_block_01_at_05: 5,
-        merge_block_01_at_06: 6,
-        merge_block_01_at_07: 7,
-        merge_block_01_at_08: 8,
-        merge_block_01_at_09: 9,
-        merge_block_01_at_10: 10,
-        merge_block_01_at_11: 11,
-        merge_block_01_at_12: 12,
-        merge_block_01_at_13: 13,
-        merge_block_01_at_14: 14,
-        merge_block_01_at_15: 15
-    );
-    merge_block_cases!(merge_block_02, 2, [merge_block_01];
-        merge_block_02_at_00: 0,
-        merge_block_02_at_02: 2,
-        merge_block_02_at_04: 4,
-        merge_block_02_at_06: 6,
-        merge_block_02_at_08: 8,
-        merge_block_02_at_10: 10,
-        merge_block_02_at_12: 12,
-        merge_block_02_at_14: 14
-    );
-    merge_block_cases!(merge_block_04, 4, [merge_block_02];
-        merge_block_04_at_00: 0,
-        merge_block_04_at_04: 4,
-        merge_block_04_at_08: 8,
-        merge_block_04_at_12: 12
-    );
-    merge_block_cases!(merge_block_08, 8, [merge_block_04];
-        merge_block_08_at_00: 0,
-        merge_block_08_at_08: 8
-    );
-    merge_block_cases!(merge_block_16, 16, [merge_block_08];
-        merge_block_16_at_00: 0
-    );
-
-    #[safety::requires(source.valid() && sorted_halves(source.as_ptr(), source.len(), cmp))]
-    #[safety::ensures(|_| count((output as *const [u8; 32]).cast::<u8>(), source.len(), cmp as *const ByteOrder)
-        == count(source.as_ptr(), source.len(), cmp as *const ByteOrder))]
-    #[safety::ensures(|_| sorted((output as *const [u8; 32]).cast::<u8>(), source.len(), cmp as *const ByteOrder))]
-    #[safety::ensures(|_| crate::ub_checks::can_dereference(ptr::slice_from_raw_parts(
-        (output as *const [u8; 32]).cast::<u8>(), source.len())))]
-    #[safety::ensures(|_| merge_trace_segment(source, output, trace, 0, source.len()))]
-    #[safety::ensures(|_| trace[source.len()].front as usize == source.len() - source.mid()
-        && trace[source.len()].back as usize == source.mid()
-        && trace[source.len()].left == trace[source.len()].left_end
-        && trace[source.len()].right == trace[source.len()].right_end)]
-    #[safety::ensures(|_| trace[0] == initial_merge_progress(source))]
-    #[kani::modifies(output, trace)]
-    fn indexed_merge_contract(
-        source: &MergeInput,
-        output: &mut [u8; 32],
-        cmp: &mut ByteOrder,
-        trace: &mut [MergeProgress; 33],
-    ) {
-        let mut p = initial_merge_progress(source);
-        trace[0] = p;
-        // The binary decomposition covers every half length from 1 through 16.
-        // Earlier (larger) blocks leave a start aligned for every later block.
-        macro_rules! block {
-            ($width:literal, $run:ident) => {
-                if source.mid() - p.front as usize >= $width {
-                    let start = p;
-                    let next = $run(source, output, p, cmp, trace);
-                    p = checked_progress(next, start.front + $width, start.back + $width);
-                }
-            };
-        }
-        block!(16, merge_block_16);
-        block!(8, merge_block_08);
-        block!(4, merge_block_04);
-        block!(2, merge_block_02);
-        block!(1, merge_block_01);
-        assert!(p.front as usize == source.mid() && p.back == p.front);
-        if source.len() % 2 == 1 {
-            let _ = merge_last_element(source, output, p, cmp, trace);
-        }
-    }
-
-    // These partitions enumerate the entire contract domain. Keeping the live
-    // length constant avoids expanding every binary decomposition in one SAT
-    // instance; element values, cursors returned by summaries and probes remain
-    // symbolic. The compile-time check prevents a missing length.
-    macro_rules! indexed_merge_length_cases {
-        ($($name:ident: $len:literal),+ $(,)?) => {
-            const _: () = {
-                let lengths = [$($len),+];
-                assert!(lengths.len() == 31);
-                let mut i = 0;
-                while i < lengths.len() { assert!(lengths[i] == i + 2); i += 1; }
-            };
-            $(
-                #[kani::proof_for_contract(indexed_merge_contract)]
-                #[kani::stub_verified(merge_block_01)]
-                #[kani::stub_verified(merge_block_02)]
-                #[kani::stub_verified(merge_block_04)]
-                #[kani::stub_verified(merge_block_08)]
-                #[kani::stub_verified(merge_block_16)]
-                #[kani::stub_verified(merge_last_element)]
-                #[kani::unwind(34)]
-                fn $name() {
-                    let source = MergeInput { values: kani::any(), len: $len };
-                    let mut output: [u8; 32] = kani::any();
-                    let mut trace: [MergeProgress; 33] = kani::any();
-                    let mut cmp = ByteOrder { probe: kani::any() };
-                    indexed_merge_contract(&source, &mut output, &mut cmp, &mut trace);
-                    kani::cover(true, "the length partition returns");
-                }
-            )+
-        };
-    }
-    indexed_merge_length_cases!(
-        indexed_merge_length_02: 2,
-        indexed_merge_length_03: 3,
-        indexed_merge_length_04: 4,
-        indexed_merge_length_05: 5,
-        indexed_merge_length_06: 6,
-        indexed_merge_length_07: 7,
-        indexed_merge_length_08: 8,
-        indexed_merge_length_09: 9,
-        indexed_merge_length_10: 10,
-        indexed_merge_length_11: 11,
-        indexed_merge_length_12: 12,
-        indexed_merge_length_13: 13,
-        indexed_merge_length_14: 14,
-        indexed_merge_length_15: 15,
-        indexed_merge_length_16: 16,
-        indexed_merge_length_17: 17,
-        indexed_merge_length_18: 18,
-        indexed_merge_length_19: 19,
-        indexed_merge_length_20: 20,
-        indexed_merge_length_21: 21,
-        indexed_merge_length_22: 22,
-        indexed_merge_length_23: 23,
-        indexed_merge_length_24: 24,
-        indexed_merge_length_25: 25,
-        indexed_merge_length_26: 26,
-        indexed_merge_length_27: 27,
-        indexed_merge_length_28: 28,
-        indexed_merge_length_29: 29,
-        indexed_merge_length_30: 30,
-        indexed_merge_length_31: 31,
-        indexed_merge_length_32: 32,
-    );
-
-    static mut MERGE_TRACE_SOURCE: *const MergeInput = ptr::null();
-    static mut MERGE_TRACE_ACTUAL_SOURCE: *const u8 = ptr::null();
-    static mut MERGE_TRACE_EXPECTED: *const [MaybeUninit<u8>; 32] = ptr::null();
-    static mut MERGE_TRACE_STATES: *const [MergeProgress; 33] = ptr::null();
-    static mut MERGE_TRACE_OUTPUT: *mut u8 = ptr::null_mut();
-
-    unsafe fn merge_trace_output_index(dst: *mut u8) -> usize {
-        let offset = unsafe { dst.offset_from(MERGE_TRACE_OUTPUT) };
-        assert!(offset >= 0 && (offset as usize) < unsafe { (*MERGE_TRACE_SOURCE).len() });
-        offset as usize
-    }
-
-    trait TraceMergeStep<T, F> {
-        unsafe fn up(
-            left: *const T,
-            right: *const T,
-            dst: *mut T,
-            cmp: &mut F,
-        ) -> (*const T, *const T, *mut T);
-        unsafe fn down(
-            left: *const T,
-            right: *const T,
-            dst: *mut T,
-            cmp: &mut F,
-        ) -> (*const T, *const T, *mut T);
-    }
-    impl<T, F> TraceMergeStep<T, F> for (T, F) {
-        default unsafe fn up(
-            _: *const T,
-            _: *const T,
-            _: *mut T,
-            _: &mut F,
-        ) -> (*const T, *const T, *mut T) {
-            panic!("trace refinement supports only (u8, ByteOrder)");
-        }
-        default unsafe fn down(
-            _: *const T,
-            _: *const T,
-            _: *mut T,
-            _: &mut F,
-        ) -> (*const T, *const T, *mut T) {
-            panic!("trace refinement supports only (u8, ByteOrder)");
-        }
-    }
-    impl TraceMergeStep<u8, ByteOrder> for (u8, ByteOrder) {
-        unsafe fn up(
-            left: *const u8,
-            right: *const u8,
-            dst: *mut u8,
-            cmp: &mut ByteOrder,
-        ) -> (*const u8, *const u8, *mut u8) {
-            unsafe {
-                let i = 2 * merge_trace_output_index(dst);
-                assert!(i < 2 * (*MERGE_TRACE_SOURCE).mid());
-                let before = (*MERGE_TRACE_STATES)[i];
-                let after = (*MERGE_TRACE_STATES)[i + 1];
-                let source = MERGE_TRACE_ACTUAL_SOURCE;
-                assert!(ptr::eq(left, source.add(before.left as usize)));
-                assert!(ptr::eq(right, source.add(before.right as usize)));
-                assert!(ptr::eq(dst, MERGE_TRACE_OUTPUT.add(before.front as usize)));
-                let result = merge_up_scalar(left, right, dst, cmp);
-                assert!(ptr::eq(result.0, source.add(after.left as usize)));
-                assert!(ptr::eq(result.1, source.add(after.right as usize)));
-                assert!(ptr::eq(result.2, MERGE_TRACE_OUTPUT.add(after.front as usize)));
-                let expected = (*MERGE_TRACE_EXPECTED)[before.front as usize].assume_init();
-                assert_eq!(*dst, expected);
-                result
-            }
-        }
-        unsafe fn down(
-            left: *const u8,
-            right: *const u8,
-            dst: *mut u8,
-            cmp: &mut ByteOrder,
-        ) -> (*const u8, *const u8, *mut u8) {
-            unsafe {
-                let len = (*MERGE_TRACE_SOURCE).len();
-                let i = 2 * (len - 1 - merge_trace_output_index(dst)) + 1;
-                assert!(i < 2 * (*MERGE_TRACE_SOURCE).mid());
-                let before = (*MERGE_TRACE_STATES)[i];
-                let after = (*MERGE_TRACE_STATES)[i + 1];
-                let source = MERGE_TRACE_ACTUAL_SOURCE;
-                assert!(ptr::eq(left, source.add(before.left_end as usize).wrapping_sub(1)));
-                assert!(ptr::eq(right, source.add(before.right_end as usize).wrapping_sub(1)));
-                assert!(ptr::eq(
-                    dst,
-                    MERGE_TRACE_OUTPUT.add((*MERGE_TRACE_SOURCE).len() - 1 - before.back as usize)
-                ));
-                let result = merge_down_scalar(left, right, dst, cmp);
-                assert!(ptr::eq(result.0, source.add(after.left_end as usize).wrapping_sub(1)));
-                assert!(ptr::eq(result.1, source.add(after.right_end as usize).wrapping_sub(1)));
-                assert!(ptr::eq(
-                    result.2,
-                    MERGE_TRACE_OUTPUT.add((*MERGE_TRACE_SOURCE).len() - 1 - after.back as usize)
-                ));
-                let expected = (*MERGE_TRACE_EXPECTED)
-                    [(*MERGE_TRACE_SOURCE).len() - 1 - before.back as usize]
-                    .assume_init();
-                assert_eq!(*dst, expected);
-                result
-            }
-        }
-    }
-    unsafe fn merge_up_trace<T, F: FnMut(&T, &T) -> bool>(
-        left: *const T,
-        right: *const T,
-        dst: *mut T,
-        cmp: &mut F,
-    ) -> (*const T, *const T, *mut T) {
-        unsafe { <(T, F) as TraceMergeStep<T, F>>::up(left, right, dst, cmp) }
-    }
-    unsafe fn merge_down_trace<T, F: FnMut(&T, &T) -> bool>(
-        left: *const T,
-        right: *const T,
-        dst: *mut T,
-        cmp: &mut F,
-    ) -> (*const T, *const T, *mut T) {
-        unsafe { <(T, F) as TraceMergeStep<T, F>>::down(left, right, dst, cmp) }
-    }
-
-    macro_rules! native_merge_length_cases {
-        ($($name:ident: $len:literal),+ $(,)?) => {
-            const _: () = {
-                let lengths = [$($len),+];
-                assert!(lengths.len() == 31);
-                let mut i = 0;
-                while i < lengths.len() { assert!(lengths[i] == i + 2); i += 1; }
-            };
-            $(
-                #[kani::proof_for_contract(super::bidirectional_merge)]
-                #[kani::stub_verified(indexed_merge_contract)]
-                #[kani::stub(super::merge_up, merge_up_trace)]
-                #[kani::stub(super::merge_down, merge_down_trace)]
-                #[kani::unwind(34)]
-                fn $name() {
-                    let source = MergeInput { values: kani::any(), len: $len };
-                    // Exact source and destination capacities make stray reads
-                    // or writes past the live slice visible to the verifier.
-                    let actual_source: [u8; $len] = crate::array::from_fn(|i| source[i]);
-                    let mut actual = [MaybeUninit::<u8>::uninit(); $len];
-                    let mut model: [u8; 32] = kani::any();
-                    let mut trace = [initial_merge_progress(&source); 33];
-                    let probe: u8 = kani::any();
-                    let mut actual_cmp = ByteOrder { probe };
-                    let mut model_cmp = ByteOrder { probe };
-                    kani::assume(sorted_halves(source.as_ptr(), source.len(), &actual_cmp));
-                    indexed_merge_contract(&source, &mut model, &mut model_cmp, &mut trace);
-                    unsafe {
-                        MERGE_TRACE_SOURCE = &source;
-                        MERGE_TRACE_ACTUAL_SOURCE = actual_source.as_ptr();
-                        MERGE_TRACE_EXPECTED = (&model as *const [u8; 32]).cast();
-                        MERGE_TRACE_STATES = &trace;
-                        MERGE_TRACE_OUTPUT = actual.as_mut_ptr().cast();
-                        super::bidirectional_merge(
-                            &actual_source,
-                            actual.as_mut_ptr().cast(),
-                            &mut actual_cmp,
-                        );
-                        let mut i = 0;
-                        while i < source.len() {
-                            assert_eq!(actual[i].assume_init(), model[i]);
-                            i += 1;
-                        }
-                    }
-                    assert_eq!(actual_cmp.probe, probe);
-                    assert_eq!(model_cmp.probe, probe);
-                    kani::cover(true, "the native length partition returns");
-                }
-            )+
-        };
-    }
-    native_merge_length_cases!(
-        indexed_merge_native_length_02: 2,
-        indexed_merge_native_length_03: 3,
-        indexed_merge_native_length_04: 4,
-        indexed_merge_native_length_05: 5,
-        indexed_merge_native_length_06: 6,
-        indexed_merge_native_length_07: 7,
-        indexed_merge_native_length_08: 8,
-        indexed_merge_native_length_09: 9,
-        indexed_merge_native_length_10: 10,
-        indexed_merge_native_length_11: 11,
-        indexed_merge_native_length_12: 12,
-        indexed_merge_native_length_13: 13,
-        indexed_merge_native_length_14: 14,
-        indexed_merge_native_length_15: 15,
-        indexed_merge_native_length_16: 16,
-        indexed_merge_native_length_17: 17,
-        indexed_merge_native_length_18: 18,
-        indexed_merge_native_length_19: 19,
-        indexed_merge_native_length_20: 20,
-        indexed_merge_native_length_21: 21,
-        indexed_merge_native_length_22: 22,
-        indexed_merge_native_length_23: 23,
-        indexed_merge_native_length_24: 24,
-        indexed_merge_native_length_25: 25,
-        indexed_merge_native_length_26: 26,
-        indexed_merge_native_length_27: 27,
-        indexed_merge_native_length_28: 28,
-        indexed_merge_native_length_29: 29,
-        indexed_merge_native_length_30: 30,
-        indexed_merge_native_length_31: 31,
-        indexed_merge_native_length_32: 32,
-    );
 }

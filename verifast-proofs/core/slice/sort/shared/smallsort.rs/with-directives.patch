@@ -1,0 +1,11 @@
+--- a/smallsort.rs
++++ b/smallsort.rs
+@@ -809,6 +809,8 @@
+                 break;
+             }
+         }
++        ptr::copy_nonoverlapping(gap_guard.src, gap_guard.dst, gap_guard.len);
++        mem::forget(gap_guard);
+     }
+ }
+ 

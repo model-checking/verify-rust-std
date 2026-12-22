@@ -1,0 +1,12 @@
+--- a/smallsort.rs
++++ b/smallsort.rs
+@@ -3584,7 +3584,8 @@
+ /*@
+ req thread_token(?t) &*& comparator::<T, F>(t, is_less, ?mode, ?less) &*& mode != SafetyNonFreeze &*&
+     [?ql](*left_src |-> ?left) &*& [?qr](*right_src |-> ?right) &*& dst[..1] |-?-> _ &*&
+-    pointer_within_limits(dst - 1) == true;
++    std::mem::size_of::<T>() != 0 &*&
++    ptr_provenance_min_addr((dst as pointer).provenance) == (dst as pointer).address;
+ @*/
+ /*@
+ ens thread_token(t) &*& comparator::<T, F>(t, is_less, mode, less) &*&
