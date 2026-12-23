@@ -4266,7 +4266,16 @@ impl<'a, T, const N: usize> Iterator for ArrayWindows<'a, T, N> {
     #[inline]
     fn nth(&mut self, n: usize) -> Option<Self::Item>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& <ArrayWindows<'a, T, N>>.own(t, c);
-    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <ArrayWindows<'a, T, N>>.own(t, c1) &*& <std::option::Option<&'a [T; N]>>.own(t, result);
+    // `self.next()` is checked against the contract of the trait method, which may unwind. On both paths the reborrow of `*self`
+    // for that call is ended only in the safety_proof (VeriFast runs no ghost code on the path after a panic): there `*self` is back.
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& ref_mut_end_token::<ArrayWindows<'a, T, N>>(?p, self) &*& *p |-> ?c1 &*& <ArrayWindows<'a, T, N>>.own(t, c1) &*& <std::option::Option<&'a [T; N]>>.own(t, result);
+    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& ref_mut_end_token::<ArrayWindows<'a, T, N>>(?p, self) &*& *p |-> ?c1 &*& <ArrayWindows<'a, T, N>>.own(t, c1);
+    /*@
+    safety_proof {
+        let r = call();
+        end_ref_mut_::<ArrayWindows<'a, T, N>>();
+    }
+    @*/
     {
         //@ open ArrayWindows_own::<'a, T, N>(t, c);
         let idx = n.min(self.v.len());
@@ -4275,7 +4284,6 @@ impl<'a, T, const N: usize> Iterator for ArrayWindows<'a, T, N> {
         //@ assert *self |-> ?c0;
         //@ close ArrayWindows_own::<'a, T, N>(t, c0);
         let r = self.next();
-        //@ end_ref_mut_::<Self>();
         r
     }
 
@@ -4325,16 +4333,30 @@ impl<'a, T, const N: usize> DoubleEndedIterator for ArrayWindows<'a, T, N> {
     #[inline]
     fn nth_back(&mut self, n: usize) -> Option<&'a [T; N]>
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& <ArrayWindows<'a, T, N>>.own(t, c);
-    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <ArrayWindows<'a, T, N>>.own(t, c1) &*& <std::option::Option<&'a [T; N]>>.own(t, result);
+    // `self.next_back()` is checked against the contract of the trait method, which may unwind. On both paths the reborrow of `*self`
+    // for that call is ended only in the safety_proof (VeriFast runs no ghost code on the path after a panic): there `*self` is back.
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& ref_mut_end_token::<ArrayWindows<'a, T, N>>(?p, self) &*& *p |-> ?c1 &*& <ArrayWindows<'a, T, N>>.own(t, c1) &*& <std::option::Option<&'a [T; N]>>.own(t, result);
+    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& ref_mut_end_token::<ArrayWindows<'a, T, N>>(?p, self) &*& *p |-> ?c1 &*& <ArrayWindows<'a, T, N>>.own(t, c1);
+    /*@
+    safety_proof {
+        let r = call();
+        end_ref_mut_::<ArrayWindows<'a, T, N>>();
+    }
+    @*/
     {
         //@ open ArrayWindows_own::<'a, T, N>(t, c);
-        let idx = self.v.len().saturating_sub(n);
+        // idx <= len, so `&v[..idx]` below cannot panic (it panics only if idx > len, see ../../TRUSTED-BASE.md).
+        let idx = {
+            let len = self.v.len();
+            //@ produce_limits(len);
+            len
+        }.saturating_sub(n);
+        //@ produce_limits(n);
         //@ close std::slice::whole_slice::<T>(c.v, std::slice::SharedPart('a, t, q));
         self.v = &self.v[..idx];
         //@ assert *self |-> ?c0;
         //@ close ArrayWindows_own::<'a, T, N>(t, c0);
         let r = self.next_back();
-        //@ end_ref_mut_::<Self>();
         r
     }
 }

@@ -92,11 +92,11 @@ A rule without a mark isn't a rule that somebody has checked: except for the lem
 - **`-skip_specless_fns`.** Only functions with a contract are verified. `verify.sh` checks that each of the 70 names in `functions.txt` was. The other 14 functions of
   the challenge, and helpers without a contract, are not checked for undefined behavior; the README lists the 14 with the reasons.
 - **`-ignore_unwind_paths`.** What happens after a panic isn't checked, and a failed overflow or `debug_assert!` check counts as an abort. `verify.sh`
-  then checks the 66 functions of `unwind-functions.txt` (and the 6 helpers of `unwind-helpers.txt`) without it, one at a time with `-focus` (and
-  `-allow_dead_code`, as everything else counts as dead code then); for those 66 this option gives up nothing. Their proofs rely on the `on_unwind_ens`
+  then checks the 68 functions of `unwind-functions.txt` (and the 6 helpers of `unwind-helpers.txt`) without it, one at a time with `-focus` (and
+  `-allow_dead_code`, as everything else counts as dead code then); for those 68 this option gives up nothing. Their proofs rely on the `on_unwind_ens`
   of the library contracts they call (section 5), among them the five of "Contracts that say when a call panics" there, and on that of `len` in
   `iter_len.rsspec` (section 1). The 33 of `Iter` and `IterMut` among them need the `T::IS_ZST` fix in the patch (README, "Paths after a panic").
-  For the other 4 of the 70, this option gives up the paths after a panic.
+  For the other 2 of the 70 (`fold` of `Iter` and `IterMut`), this option gives up the paths after a panic.
 - **`-track_ref_mut`.** VeriFast follows a `&mut` made from another `&mut` or from a raw pointer. The README ("Assumptions" 3) says what it doesn't cover.
 - There is no `-allow_assume` or `-trust_fn`, no `-allow_dead_code` outside the focused runs, and no `assume` or assumed body in `verified/`, other than the library's own Kani harnesses, which
   aren't compiled.
