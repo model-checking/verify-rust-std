@@ -468,6 +468,34 @@ lem Vec_inv<T, A>()
     close Vec(t, self_, alloc_id, ptr, capacity, length);
 }
 
+// The elements take at most isize::MAX bytes, and the allocator outlives A.
+lem Vec_inv_bytes<T, A>()
+    req Vec::<T, A>(?t, ?self_, ?alloc_id, ?ptr, ?capacity, ?length);
+    ens Vec::<T, A>(t, self_, alloc_id, ptr, capacity, length) &*&
+        lifetime_inclusion(lft_of_type::<A>(), alloc_id.lft) == true &*&
+        ptr != 0 &*& 0 <= length &*& length <= capacity &*&
+        if std::mem::size_of::<T>() == 0 { capacity == usize::MAX } else { capacity <= isize::MAX &*& length * std::mem::size_of::<T>() <= isize::MAX };
+{
+    open Vec(t, self_, alloc_id, ptr, capacity, length);
+    raw_vec::RawVec_inv2();
+    if std::mem::size_of::<T>() != 0 {
+        assert std::alloc::Layout::new::<T>().repeat(capacity) == some(pair(?allocLayout, ?stride));
+        std::alloc::Layout_repeat_some(std::alloc::Layout::new::<T>(), capacity);
+        std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
+        std::alloc::Layout_inv(allocLayout);
+        let size = std::mem::size_of::<T>();
+        if capacity != 0 {
+            mul_mono_l(size, stride, capacity - 1);
+            assert capacity * size == (capacity - 1) * size + size;
+            assert capacity * size <= allocLayout.size();
+        }
+        mul_mono_l(length, capacity, size);
+        is_power_of_2_pos(allocLayout.align());
+        div_rem_nonneg(isize::MAX, allocLayout.align());
+    }
+    close Vec(t, self_, alloc_id, ptr, capacity, length);
+}
+
 // Ownership of a vector: its buffer, the first `len` elements, each owned, and the uninitialized rest. Its variance
 // (Vec_own_mono) is proved.
 
@@ -1907,7 +1935,37 @@ impl<T, A: Allocator> Vec<T, A> {
     /// [`clear`]: Vec::clear
     /// [`drain`]: Vec::drain
     #[stable(feature = "rust1", since = "1.0.0")]
-    pub fn truncate(&mut self, len: usize) {
+    pub fn truncate(&mut self, len: usize)
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        *self |-> ?self0 &*& Vec::<T, A>(t, self0, ?alloc_id, ?ptr, ?capacity, ?length) &*&
+        if len >= length {
+            ens thread_token(t) &*& *self |-> self0 &*& Vec::<T, A>(t, self0, alloc_id, ptr, capacity, length)
+        } else {
+            array_at_lft(alloc_id.lft, ptr + len, length - len, ?vs) &*& foreach(vs, own(t)) &*&
+            ens thread_token(t) &*& *self |-> ?self1 &*& Vec::<T, A>(t, self1, alloc_id, ptr, capacity, len) &*&
+                array_at_lft_(alloc_id.lft, ptr + len, length - len, _)
+        };
+    @*/
+    //@ ens true;
+    /*@
+    safety_proof {
+        open <Vec<T, A>>.own(_t, ?self0);
+        assert Vec::<T, A>(_t, self0, ?alloc_id, ?ptr, ?capacity, ?length);
+        if len < length {
+            array_at_lft_split(ptr, len);
+            assert foreach(?vs, _);
+            foreach_split(vs, own(_t), len);
+        }
+        call();
+        if len < length {
+            array_at_lft__join(ptr + len);
+        }
+        assert Vec::<T, A>(_, ?self1, _, _, _, _);
+        close <Vec<T, A>>.own(_t, self1);
+    }
+    @*/
+    {
         // SAFETY: `BufWriter::flush_buf` assumes that this will not
         // de-initialize any elements of the spare capacity.
 
@@ -1919,13 +1977,33 @@ impl<T, A: Allocator> Vec<T, A> {
         //   such that no value will be dropped twice in case `drop_in_place`
         //   were to panic once (if it panics twice, the program aborts).
         unsafe {
+            //@ open Vec(t, self0, alloc_id, ptr, capacity, length);
+            //@ close Vec(t, self0, alloc_id, ptr, capacity, length);
+            //@ produce_limits(len);
+            //@ Vec_inv_bytes::<T, A>();
             if len >= self.len {
                 return;
             }
             let remaining_len = self.len - len;
+            //@ assert array_at_lft(_, ptr + len, length - len, ?vs);
+            //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
+            //@ if std::mem::size_of::<T>() != 0 { mul_mono_l(len, length, std::mem::size_of::<T>()); }
             let s = self.as_mut_ptr().add(len).cast_slice(remaining_len);
+            //@ open_points_to(self);
             self.len = len;
+            //@ let self2 = *self;
+            //@ close_points_to(self);
+            //@ open Vec(t, ?self1, alloc_id, ptr, capacity, length);
+            //@ close Vec(t, self2, alloc_id, ptr, capacity, len);
+            //@ close_points_to_slice_at_lft(s);
+            //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+            //@ let q = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
+            //@ open_points_to_at_lft(s, q);
+            //@ close <[T]>.own(t, slice_of_elems(vs));
             ptr::drop_in_place(s);
+            //@ close_points_to_at_lft_(s);
+            //@ lifetime_token_trade_back(q, alloc_id.lft);
+            //@ open_points_to_slice_at_lft_(s);
         }
     }
 
@@ -2148,10 +2226,37 @@ impl<T, A: Allocator> Vec<T, A> {
     #[lint::as_ptr]
     #[lint::never_returns_null_ptr]
     #[inline]
-    pub const fn as_mut_ptr(&mut self) -> *mut T {
+    pub const fn as_mut_ptr(&mut self) -> *mut T
+    //@ req *self |-> ?self0 &*& Vec::<T, A>(?t, self0, ?alloc_id, ?ptr, ?capacity, ?length);
+    //@ ens *self |-> ?self1 &*& Vec::<T, A>(t, self1, alloc_id, ptr, capacity, length) &*& result == ptr;
+    /*@
+    safety_proof {
+        open <Vec<T, A>>.own(_t, ?self0);
+        call();
+        close <Vec<T, A>>.own(_t, *self);
+    }
+    @*/
+    {
         // We shadow the slice method of the same name to avoid going through
         // `deref_mut`, which creates an intermediate reference.
-        self.buf.ptr()
+        //@ open Vec(t, self0, alloc_id, ptr, capacity, length);
+        //@ let k = begin_lifetime();
+        //@ open_points_to(self);
+        //@ close_points_to(&(*self).buf);
+        //@ raw_vec::share_RawVec(k, &(*self).buf);
+        //@ let buf_ref = precreate_ref(&(*self).buf);
+        //@ raw_vec::init_ref_RawVec_(buf_ref);
+        //@ open_frac_borrow(k, ref_initialized_(buf_ref), 1/2);
+        //@ open [?f]ref_initialized_::<raw_vec::RawVec<T, A>>(buf_ref)();
+        let r = self.buf.ptr();
+        //@ close [f]ref_initialized_::<raw_vec::RawVec<T, A>>(buf_ref)();
+        //@ close_frac_borrow(f, ref_initialized_(buf_ref));
+        //@ end_lifetime(k);
+        //@ raw_vec::end_share_RawVec(&(*self).buf);
+        //@ open_points_to(&(*self).buf);
+        //@ close_points_to(self);
+        //@ close Vec(t, *self, alloc_id, ptr, capacity, length);
+        r
     }
 
     /// Returns a `NonNull` pointer to the vector's buffer, or a dangling
