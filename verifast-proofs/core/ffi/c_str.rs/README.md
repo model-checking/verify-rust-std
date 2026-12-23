@@ -9,8 +9,9 @@ core-private `const_eval_select!`, `UsizeNoHighBitMinusOne`, `ByteStr` and `ub_c
   adds to VeriFast a model of a struct whose last field is a slice, such as CStr. VeriFast without it (cfc70522, its parent
   branch) refuses this proof.
 - `verify.sh` checks that `original/` is the library's file, that the code of `verified/` differs from it only as
-  `verified-differences.txt` says, and runs VeriFast with debug assertions on (392 statements) and off (385).
-- `../c_str.rs-negative/verify.sh`: 16 mutants, a false postcondition and a code bug for each proved function, all refused.
+  `verified-differences.txt` says, and runs VeriFast with debug assertions on (435 statements) and off (428).
+- `../c_str.rs-negative/verify.sh`: 20 mutants, a false postcondition and at least one code bug for each proved function, all
+  refused.
 - `.github/workflows/verifast-challenge-13.yml` runs the three.
 
 Target aarch64-unknown-linux-gnu (c_char is u8 there). Options `-skip_specless_fns -allow_dead_code`. The proof adds no
@@ -28,10 +29,10 @@ safe code can hold has bytes that satisfy the invariant.
 | Function | Kind | Status |
 |---|---|---|
 | `as_ptr` | safe | proved against its type |
-| `count_bytes` | safe | proved against its type |
-| `is_empty` | safe | proved against its type |
-| `from_bytes_with_nul_unchecked` | unsafe | proved: bytes with the invariant in, a set-up `&CStr` with those bytes out |
-| `from_ptr` | unsafe | proved, for its compile-time branch of `strlen` only (see below) |
+| `count_bytes` | safe | proved against its type, and `result == ptr_len(self) - 1` (the length without the nul) |
+| `is_empty` | safe | proved against its type, and `result == (ptr_len(self) - 1 == 0)` |
+| `from_bytes_with_nul_unchecked` | unsafe | proved: bytes with the invariant in, a set-up `&CStr` with those bytes out. The run-time (`else`) branch is proved in place; the `if const` branch, which the stand-in macro leaves out, is proved on a copy with the same contract |
+| `from_ptr` | unsafe | proved, but see below: it is not proved for any real execution end to end |
 | `strlen` | unsafe | the loop of its `if const` branch is proved; its run-time branch (C's `strlen`) is not |
 | `to_bytes_with_nul` | safe | its body proved on an unsafe copy, with a contract on the bytes; not against its type |
 | `to_bytes` | safe | the same |
@@ -39,6 +40,10 @@ safe code can hold has bytes that satisfy the invariant.
 | `bytes`, `to_str`, `Index<RangeFrom>`, `CloneToUninit` | | not done |
 
 No bound on the length anywhere. Every function is verified with the paths after a panic (none of them may panic).
+
+`from_ptr`, as verified here, joins `strlen`'s compile-time loop to the run-time branch of `from_bytes_with_nul_unchecked`, so
+neither real execution (all at compile time, or all at run time) is proved end to end: at run time `strlen` calls C's `strlen`,
+which is not proved.
 
 ## How the code differs from the library's (`verified-differences.txt`)
 
@@ -49,8 +54,9 @@ No bound on the length anywhere. Every function is verified with the paths after
 - `as_ptr`, `count_bytes`, `is_empty`: the elided lifetime of `&self` is named `'a` (the same type; a contract has to name it),
   and the result is put in a local `r` that is then returned, so that ghost code can close the share after the last step.
 - The opening `{` of some functions is on its own line, after the contract.
-- Two unsafe methods, `to_bytes_with_nul__VeriFast_copy` and `to_bytes__VeriFast_copy`, with the library's bodies (to_bytes's copy
-  calls the copy of to_bytes_with_nul). `verify.sh` checks the bodies.
+- Three unsafe functions with the library's code: `to_bytes_with_nul__VeriFast_copy` and `to_bytes__VeriFast_copy` (to_bytes's
+  copy calls the copy of to_bytes_with_nul), and `from_bytes_with_nul_unchecked_compiletime__VeriFast_copy`, the `if const`
+  branch of from_bytes_with_nul_unchecked. `verify.sh` checks the bodies.
 
 ## Not done, and why
 

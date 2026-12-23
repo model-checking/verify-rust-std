@@ -99,7 +99,8 @@ patch -s -o "$TMP/patched" "$TMP/original" verified-differences.txt || stop "ver
 diff "$TMP/patched" "$TMP/verified" || stop "verified/ffi/c_str.rs differs from original/ in another way than verified-differences.txt says."
 echo "ok: the code differs from the library's only as verified-differences.txt says"
 
-# The two copies have the bodies of the library's methods; to_bytes's copy calls the copy of to_bytes_with_nul.
+# The copies have the bodies of the library's code: to_bytes_with_nul, to_bytes (its copy calls the copy of to_bytes_with_nul),
+# and the `if const` branch of from_bytes_with_nul_unchecked.
 body() { runtime_text "$1" | awk -v f="$2" 'index($0, "fn " f "(") || index($0, "fn " f "<") {p = 1; next} p && /^    }$/ {exit} p && /^        / {print}'; }
 body original/ffi/c_str.rs to_bytes_with_nul > "$TMP/body"
 [ "$(wc -l < "$TMP/body")" -ge 3 ] || stop "Not found in the library: to_bytes_with_nul"
@@ -107,12 +108,17 @@ body verified/ffi/c_str.rs to_bytes_with_nul__VeriFast_copy | diff "$TMP/body" -
 body original/ffi/c_str.rs to_bytes | sed 's/self\.to_bytes_with_nul()/self.to_bytes_with_nul__VeriFast_copy()/' > "$TMP/body"
 [ "$(wc -l < "$TMP/body")" -ge 2 ] || stop "Not found in the library: to_bytes"
 body verified/ffi/c_str.rs to_bytes__VeriFast_copy | diff "$TMP/body" - || stop "The copy of to_bytes differs from the library's body."
-echo "ok: the two copies have the library's bodies"
+const_branch() { runtime_text "$1" | awk 'index($0, "fn from_bytes_with_nul_unchecked(") {f = 1} f && /^            if const \{$/ {p = 1; next} p && /^            \} else \{$/ {exit} p {print}'; }
+const_branch original/ffi/c_str.rs > "$TMP/body"
+[ "$(wc -l < "$TMP/body")" -ge 8 ] || stop "Not found in the library: the if const branch of from_bytes_with_nul_unchecked"
+body verified/ffi/c_str.rs from_bytes_with_nul_unchecked_compiletime__VeriFast_copy | diff "$TMP/body" - || stop "The copy of the if const branch of from_bytes_with_nul_unchecked differs from the library's."
+echo "ok: the three copies have the library's bodies"
 
 # The functions of the challenge that are proved. The safe ones are checked against their types (no copy).
 FUNCTIONS="ffi::c_str::strlen
 ffi::c_str::CStr::from_ptr
 ffi::c_str::CStr::from_bytes_with_nul_unchecked
+ffi::c_str::CStr::from_bytes_with_nul_unchecked_compiletime__VeriFast_copy
 ffi::c_str::CStr::as_ptr
 ffi::c_str::CStr::count_bytes
 ffi::c_str::CStr::is_empty
@@ -124,7 +130,7 @@ ffi::c_str::init_ref_CStr"
 
 OUT=$TMP/out
 for DEBUG in on off; do
-  case $DEBUG in on) STATEMENTS=392 ;; off) STATEMENTS=385 ;; esac
+  case $DEBUG in on) STATEMENTS=435 ;; off) STATEMENTS=428 ;; esac
   RUSTC_ARGS="--edition 2024 -C panic=unwind -C debug-assertions=$DEBUG --extern safety=$SAFETY --target $VFTARGET"
   verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -allow_dead_code verified/lib.rs > "$OUT" 2>&1 || { tail -n 20 "$OUT"; stop "VeriFast refuses (debug assertions $DEBUG)."; }
   grep -q "^0 errors found ($STATEMENTS statements verified)" "$OUT" || stop "Not 0 errors and $STATEMENTS statements (debug assertions $DEBUG)."

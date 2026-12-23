@@ -159,6 +159,16 @@ lem cstr_no_nul_prefix(bs: list<u8>, i: i32)
     }
 }
 
+lem no_nul_nth(xs: list<u8>, i: i32)
+    req no_nul(xs) == true &*& 0 <= i &*& i < length(xs);
+    ens nth(i, xs) != 0;
+{
+    match xs {
+        nil => {}
+        cons(x, xs0) => { if i > 0 { no_nul_nth(xs0, i - 1); } }
+    }
+}
+
 // The first nul is the last byte.
 lem cstr_first_nul(bs: list<u8>, i: i32)
     req is_cstr(bs) == true &*& 0 <= i &*& i < length(bs) &*& no_nul(take(i, bs)) == true &*& nth(i, bs) == 0;
@@ -789,7 +799,7 @@ impl CStr {
     #[ensures(|result: &usize| *result + 1 == self.to_bytes_with_nul().len())]
     pub const fn count_bytes<'a>(&'a self) -> usize
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]CStr_share('a, t, self);
-    //@ ens thread_token(t) &*& [q]lifetime_token('a);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& result == ptr_len(self) - 1;
     //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
     {
         //@ let fp = cstr_open_share('a, t, self, q);
@@ -818,7 +828,7 @@ impl CStr {
     #[ensures(|result: &bool| *result == (self.to_bytes_with_nul().len() == 1))]
     pub const fn is_empty<'a>(&'a self) -> bool
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]CStr_share('a, t, self);
-    //@ ens thread_token(t) &*& [q]lifetime_token('a);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& result == (ptr_len(self) - 1 == 0);
     //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
     {
         //@ let fp = cstr_open_share('a, t, self, q);
@@ -827,6 +837,7 @@ impl CStr {
         //@ let p = precreate_slice_ref::<u8>(cstr_bytes_ptr(self), ptr_len(self));
         //@ cstr_init_bytes(p, cstr_bytes_ptr(self), ptr_len(self));
         //@ open [fp/2]array::<u8>(p, ptr_len(self), bs);
+        //@ match bs { nil => {} cons(b, bs0) => { if b != 0 { is_cstr_nonempty(bs0); } } }
         // SAFETY: We know there is at least one byte; for empty strings it
         // is the NUL terminator.
         // FIXME(const-hack): use get_unchecked
@@ -1432,6 +1443,47 @@ lem cstr_close_share(l: *CStr, fp: real)
 // value, and the share of a CStr fixes the values (see README.md, "Not done"). The bodies are the library's, except that to_bytes
 // calls the copy of to_bytes_with_nul (verify.sh checks this).
 impl CStr {
+    // The `if const` branch of from_bytes_with_nul_unchecked, which the stand-in const_eval_select! leaves out. The body is that
+    // branch's (verify.sh checks this); the contract is that of from_bytes_with_nul_unchecked.
+    const unsafe fn from_bytes_with_nul_unchecked_compiletime__VeriFast_copy(bytes: &[u8]) -> &CStr
+    //@ req [?f](bytes as *u8)[..bytes.len()] |-> ?bs &*& is_cstr(bs) == true &*& slice_ptr_valid::<u8>(bytes as *u8, bytes.len()) == true;
+    //@ ens std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), std::slice::SliceRead(f/4, bs)) &*& [f/4](bytes as *u8)[..bytes.len()] |-> bs &*& [f/2]cstr_bytes(result, bs) &*& ref_initialized(result) &*& ptr_len(result) == bytes.len();
+    //@ on_unwind_ens false;
+    {
+        //@ let x = bytes as *CStr;
+        //@ let p = precreate_ref(x);
+        //@ open_ref_init_perm_CStr(p);
+        //@ open_ref_init_perm_slice(&(*p).inner);
+        //@ cstr_init_bytes(cstr_bytes_ptr(p), cstr_bytes_ptr(x), bytes.len());
+        //@ close_ref_initialized_slice(&(*p).inner);
+        //@ close_ref_initialized_CStr(p, 1);
+        //@ leak cstr_end_tokens(_, _, _, _);
+        //@ assert ptr_provenance_min_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_min_addr(ref_origin_provenance((x as pointer).provenance));
+        //@ assert ptr_provenance_max_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_max_addr(ref_origin_provenance((x as pointer).provenance));
+        //@ close [f/2]cstr_bytes(p, bs);
+        //@ is_cstr_nonempty(bs);
+        //@ is_cstr_last(bs);
+        //@ close [f/4]std::slice::elems_or_empty::<u8>(bytes as *u8, bytes.len(), bs);
+        //@ close std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), std::slice::SliceRead(f/4, bs));
+                // Saturating so that an empty slice panics in the assert with a good
+                // message, not here due to underflow.
+                let mut i = bytes.len().saturating_sub(1);
+                assert!(!bytes.is_empty() && bytes[i] == 0, "input was not nul-terminated");
+                //@ assert lifetime_token(?fl);
+
+                // Ending nul byte exists, skip to the rest.
+                while i != 0 {
+                    //@ inv std::slice::slice_alive::<u8>(bytes as *u8, length(bs), std::slice::SliceRead(f/4, bs)) &*& [f/2]cstr_bytes(p, bs) &*& ref_initialized::<CStr>(p) &*& lifetime_token(fl) &*& ref_precreated_token::<CStr>(x, p) &*& [f/4](bytes as *u8)[..length(bs)] |-> bs &*& 0 < i &*& i < length(bs);
+                    i -= 1;
+                    //@ no_nul_nth(take(length(bs) - 1, bs), i);
+                    let byte = bytes[i];
+                    assert!(byte != 0, "input contained interior nul");
+                }
+
+                // SAFETY: See runtime cast comment below.
+                unsafe { &*(bytes as *const [u8] as *const CStr) }
+    }
+
     unsafe fn to_bytes_with_nul__VeriFast_copy(&self) -> &[u8]
     //@ req [_]cstr_bytes(self, ?bs);
     /*@

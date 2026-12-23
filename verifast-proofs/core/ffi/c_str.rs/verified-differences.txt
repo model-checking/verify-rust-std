@@ -105,11 +105,22 @@
  }
  #[must_use = "iterators are lazy and do nothing unless consumed"]
  #[unstable(feature = "cstr_bytes", issue = "112115")]
-@@ -417,6 +417,19 @@
+@@ -417,6 +417,30 @@
          fmt::Display::fmt(crate::byte_str::ByteStr::from_bytes(self.c_str.to_bytes()), f)
      }
  }
 +impl CStr {
++    const unsafe fn from_bytes_with_nul_unchecked_compiletime__VeriFast_copy(bytes: &[u8]) -> &CStr
++    {
++                let mut i = bytes.len().saturating_sub(1);
++                assert!(!bytes.is_empty() && bytes[i] == 0, "input was not nul-terminated");
++                while i != 0 {
++                    i -= 1;
++                    let byte = bytes[i];
++                    assert!(byte != 0, "input contained interior nul");
++                }
++                unsafe { &*(bytes as *const [u8] as *const CStr) }
++    }
 +    unsafe fn to_bytes_with_nul__VeriFast_copy(&self) -> &[u8]
 +    {
 +        let bytes = unsafe { &*((&raw const self.inner) as *const [u8]) };

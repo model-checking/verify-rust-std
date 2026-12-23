@@ -1,0 +1,12 @@
+Mutant: M-is_empty-ne
+Breaks: is_empty answers the opposite (not undefined behaviour); its postcondition refuses it.
+Function: ffi::c_str::CStr::is_empty
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -843,3 +843,3 @@
+         // FIXME(const-hack): use get_unchecked
+-        let r = unsafe { *self.inner.as_ptr() == 0 };
++        let r = unsafe { *self.inner.as_ptr() != 0 };
+         //@ close [fp/2]array::<u8>(p, ptr_len(self), bs);

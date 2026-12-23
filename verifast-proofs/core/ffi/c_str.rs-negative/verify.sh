@@ -34,7 +34,8 @@ for M in mutants/${1:-}*.patch; do
   [ -n "$FN" ] || stop "$NAME: no function named."
   rm -rf "$TMP/m"
   cp -R "$PROOF/verified" "$TMP/m"
-  patch -s -d "$TMP/m" -p1 < "$M" || stop "$NAME: the patch does not apply to ../c_str.rs/verified."
+  # No fuzz: a hunk must match its context exactly, or it could land in another function with the same lines.
+  patch -s -F 0 -d "$TMP/m" -p1 < "$M" || stop "$NAME: the patch does not apply to ../c_str.rs/verified."
   N=$((N + 1))
   if verifast -verbose 1 -rustc_args "$RUSTC_ARGS" $OPTIONS "$TMP/m/lib.rs" > "$TMP/out" 2>&1; then
     echo "FAIL $NAME: VeriFast accepts it"; FAILED=$((FAILED + 1)); continue
