@@ -1,0 +1,6 @@
+a21863fbda5f12b1528226054af48863ef11227482a249365cccf954709d24ad  ../../library/core/src/num/imp/bignum.rs
+66a02c44d72dfcc3ddae7e34a290e390dabaf98c5911b283d2d97f2f0075a44e  ../../library/core/src/num/imp/traits.rs
+12147c66681b7a50ada03ec9ba3d0e73b46913ab3c3f99d781db9d90b046828a  ../../library/core/src/num/imp/flt2dec/mod.rs
+2d109735cfff1317afd02e093012ee4d4c3b5bf39431da45f6afe99002b0f9b5  ../../library/core/src/num/imp/flt2dec/estimator.rs
+8d660f05040ecc0a8362d5c7eeceb03c9a5487bcd0777aece703e49aabb6277a  ../../library/core/src/num/imp/flt2dec/decoder.rs
+d71a024ed2a5215e3c847a89203e992e713942177cd04ffabc1b6981a7b40dfa  ../../library/core/src/num/imp/flt2dec/strategy/dragon.rs
