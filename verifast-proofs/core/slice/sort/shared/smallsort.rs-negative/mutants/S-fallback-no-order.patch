@@ -1,6 +1,6 @@
 Mutant: S-fallback-no-order
 Breaks: small_sort_fallback promises sorted elements for any relation, also one that is not an order. That is false: the proof must not prove it.
-Focus: slice/sort/shared/smallsort.rs:363
+Focus: slice/sort/shared/smallsort.rs:384
 Run: first
 Refused-by: verifast
 Expect: Cannot prove condition.

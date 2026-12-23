@@ -1,6 +1,6 @@
 Mutant: M-insertion-sort-skip-all
 Breaks: insertion_sort_shift_left inserts nothing. Memory-safe, but only v[..offset] is sorted.
-Focus: slice/sort/shared/smallsort.rs:2133
+Focus: slice/sort/shared/smallsort.rs:2253
 Run: first
 Refused-by: verifast
 Expect: Cannot prove condition.

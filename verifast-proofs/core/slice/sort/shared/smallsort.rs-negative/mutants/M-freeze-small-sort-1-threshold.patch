@@ -1,6 +1,6 @@
 Mutant: M-freeze-small-sort-1-threshold
 Breaks: the specialized small_sort of UnstableSmallSortFreezeTypeImpl picks the sorting network for fewer types.
-Focus: slice/sort/shared/smallsort.rs:308
+Focus: slice/sort/shared/smallsort.rs:327
 Run: first
 Refused-by: refinement-checker
 

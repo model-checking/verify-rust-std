@@ -1,6 +1,6 @@
 Mutant: M-general-with-scratch-more-scratch
 Breaks: small_sort_general_with_scratch asks for one more slot of scratch before it sorts.
-Focus: slice/sort/shared/smallsort.rs:557
+Focus: slice/sort/shared/smallsort.rs:589
 Run: first
 Refused-by: refinement-checker
 

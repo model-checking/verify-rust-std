@@ -7,12 +7,15 @@ The runtime code differs in one way: `verified/` names the results of some calls
 pointer, one slice, and the `()` of `insert_tail` in `insertion_sort_shift_left`.
 
 **This is a partial solution.** The challenge asks for two things: memory safety of seven functions, and contracts saying that the three
-`small_sort` functions sort. **Only the first is done for the three `small_sort` functions.** Three of the functions below them have a sorted
-contract: `insert_tail`, `insertion_sort_shift_left`, `small_sort_fallback`, `sort4_stable`, `bidirectional_merge` and `sort8_stable` (see "Sorted").
+`small_sort` functions sort. **The second is done for three of the six versions of `small_sort`:** both versions of
+`StableSmallSortTypeImpl::small_sort` and the default version of `UnstableSmallSortTypeImpl::small_sort` (for the default versions: for
+`Freeze` types). Not for `UnstableSmallSortFreezeTypeImpl::small_sort`, nor for the version of `UnstableSmallSortTypeImpl::small_sort` that
+calls it (see "What is not proved"). Below them, `insert_tail`, `insertion_sort_shift_left`, `small_sort_fallback`, `sort4_stable`,
+`bidirectional_merge`, `sort8_stable`, `small_sort_general_with_scratch` and `small_sort_general` have a sorted contract (see "Sorted").
 
 
 ## What is proved
-For any `T` and slices of any length (3118 statements, 0 errors), free of undefined behavior when the contract is met:
+For any `T` and slices of any length (3209 statements, 0 errors), free of undefined behavior when the contract is met:
 - `<T as StableSmallSortTypeImpl>::small_sort`, `<T as UnstableSmallSortTypeImpl>::small_sort` and
   `<T as UnstableSmallSortFreezeTypeImpl>::small_sort`, each in both of its impls (the default one and the specialized one);
 - `swap_if_less`, `insertion_sort_shift_left`, `sort4_stable` and `has_efficient_in_place_swap`.
@@ -26,7 +29,9 @@ afterwards, in some order. Not the unstable `small_sort` for `Freeze` types, whi
 `small_sort` versions promise it only for `Freeze` types, which Rust never uses them for.
 
 ## Sorted
-For a `Freeze` T, `insert_tail`, `insertion_sort_shift_left`, `small_sort_fallback`, `sort4_stable`, `bidirectional_merge` and `sort8_stable` also promise that the result is sorted, in this form.
+For a `Freeze` T, `insert_tail`, `insertion_sort_shift_left`, `small_sort_fallback`, `sort4_stable`, `bidirectional_merge`, `sort8_stable`,
+`small_sort_general_with_scratch`, `small_sort_general`, both versions of `StableSmallSortTypeImpl::small_sort` and the default version of
+`UnstableSmallSortTypeImpl::small_sort` also promise that the result is sorted, in this form.
 The caller chooses a relation `rel` (a ghost argument). The postcondition names the calls `cs` of the comparator during the call, one after the
 other, with the two values and the answer of each. It says: if every answer in `cs` is what `rel` says, and `rel` is an order on the elements (a
 strict weak order: asymmetric, and "not less than" is transitive), then the result is sorted by `rel` (no later element is less than an earlier
@@ -35,18 +40,24 @@ one). `insert_tail` asks for this of all elements but the last, and `insertion_s
 the order from that). Its proof needs no assumption that the two pointer pairs meet: the merge's own final check gives that, and the order
 comes from the front part being sorted and no greater than what the forward pointers have left, and the same for the back part.
 `merge_up` and `merge_down` say which call of the comparator they made. `sort8_stable` gets its order from its two `sort4_stable` and the merge.
-Together with the permutation that the contracts already promise, this is a sort. Nothing is assumed about the comparator: a caller that
+`small_sort_general_with_scratch` gets it from the two presorts (`sort8_stable`, `sort4_stable`, or one element), `insert_tail` for each
+further element of a half, and the merge. Its loops carry, for each half, a flag that is true if the part done so far is sorted, and a
+predicate `sorted_if` that holds the condition under which the flag holds. The `small_sort` versions pass the caller's relation on; a safe
+caller passes none. The default versions of `small_sort` promise the order only for `Freeze` types, and Rust uses the
+specialized versions for those, so of the `small_sort` versions only `StableSmallSortTypeImpl::small_sort#1` promises an order that a
+program meets. For other types a comparator can change the elements through a cell, and nothing is promised about the order.Together with the permutation that the contracts already promise, this is a sort. Nothing is assumed about the comparator: a caller that
 wants the sorted result has to show that the answers fit `rel`.
 
 The facts about a call come from VeriFast's contract of `FnMut::call_mut` (`fn_called`) and the lemma `std::ops::answered_intro`, both in
 `bin/rust/std/lib.rsspec` of the VeriFast named below, where they are marked as trusted. `answered_intro` says that a call with two references
 that point to fixed values for the whole call answered about those values. Of these functions, all but `bidirectional_merge` and `sort8_stable`, and also `merge_up` and `merge_down`, are checked with the paths after a panic,
-and so are the 73 lemmas added for this.
+and so are the 78 lemmas added for this.
 
 ## What is not proved
-- **Order, for the `small_sort` functions.** No contract of a `small_sort` says that the result is sorted. This part of the challenge isn't met.
-  Only `insert_tail`, `insertion_sort_shift_left`, `small_sort_fallback`, `sort4_stable`, `bidirectional_merge` and `sort8_stable` say it (see "Sorted"). Their callers pass no relation, so they
-  promise what they did before.
+- **Order, for `UnstableSmallSortFreezeTypeImpl::small_sort` (both versions) and the version of `UnstableSmallSortTypeImpl::small_sort` for
+  `Freeze` types.** VeriFast checks that the contract of a safe trait fn follows from the one that its signature gives, so the trait's contract
+  can't promise an order, and the version that calls it through the trait gets none. Also, the version for `Copy` types may use
+  `small_sort_network` (`sort9_optimal`, `sort13_optimal`), whose order isn't proved. They pass no relation to the functions they call.
 - **Panics, for most functions.** Only the functions in the first table below are checked for what happens after a panic. For the others nothing is
   promised then: not safety, and not that the same elements are still there. That includes four of the six versions of `small_sort`: all but the
   default ones for types that aren't `Freeze`.

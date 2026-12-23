@@ -1,6 +1,6 @@
 Mutant: M-sort4-stable-write-twice
 Breaks: sort4_stable writes the second-largest element over the second-smallest: one slot stays empty.
-Focus: slice/sort/shared/smallsort.rs:2483
+Focus: slice/sort/shared/smallsort.rs:2603
 Run: first
 Refused-by: verifast
 Expect: No matching heap chunks: [1]array<T>(ptr_add_(ptr_add_(dst, 2,

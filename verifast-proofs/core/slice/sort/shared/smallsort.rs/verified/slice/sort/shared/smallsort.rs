@@ -47,13 +47,17 @@ impl<T> StableSmallSortTypeImpl for T {
     /*@
     req thread_token(?t) &*& t == currentThread &*&
         array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
-        *is_less |-> ?f0 &*& <F>.own(t, f0);
+        *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
+        exists::<fix(T, T, bool)>(?rel); // any relation, chosen by the caller
     @*/
     /*@
     ens thread_token(t) &*&
         // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
         array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
-        *is_less |-> ?f1 &*& <F>.own(t, f1);
+        *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+        // cs: the comparator's calls in this sort. If rel fits their answers, and is an order on these values: sorted (for a Freeze T).
+        exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+        (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) || sorted_by(rel, vs1));
     @*/
     // As for insertion_sort_shift_left: shift_panicked gives all elements of v back, each once.
     /*@
@@ -69,17 +73,19 @@ impl<T> StableSmallSortTypeImpl for T {
     @*/
     /*@
     safety_proof {
+        close exists::<fix(T, T, bool)>(no_relation); // a safe caller doesn't choose a relation
         call();
         assert array::<T>(v as *T, ?n, _);
-        if n != v.len() { leak type_interp::<T>(); shift_panicked::<T>(_t, v as *T, v.len()); } // after a panic
+        if n != v.len() { leak type_interp::<T>(); shift_panicked::<T>(_t, v as *T, v.len()); } else { leak exists::<list<answer<F, T>>>(_); } // after a panic, or not
     }
     @*/
     {
         //@ perm_refl(vs);
+        //@ array_length(v as *T);
+        //@ open exists::<fix(T, T, bool)>(rel);
+        //@ if v.len() < 2 { short_sorted(rel, vs); close exists::<list<answer<F, T>>>(nil); } else { short_sorted(rel, take(1, vs)); close exists::<fix(T, T, bool)>(rel); }
         if v.len() >= 2 {
-            //@ close exists::<fix(T, T, bool)>(no_relation);
             insertion_sort_shift_left(v, 1, is_less);
-            //@ leak exists::<list<answer<F, T>>>(_);
         }
     }
 }
@@ -105,19 +111,25 @@ impl<T: FreezeMarker> StableSmallSortTypeImpl for T {
         array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
         array::<std::mem::MaybeUninit<T>>(scratch as *std::mem::MaybeUninit<T>, scratch.len(), _) &*&
         slice_ptr_valid::<std::mem::MaybeUninit<T>>(scratch as *std::mem::MaybeUninit<T>, scratch.len()) == true &*&
-        *is_less |-> ?f0 &*& <F>.own(t, f0);
+        *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
+        exists::<fix(T, T, bool)>(?rel); // any relation, chosen by the caller
     @*/
     /*@
     ens thread_token(t) &*&
         // The same elements as before, in some order. Stable quicksort relies on this: it keeps a copy of its pivot.
         array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& perm(vs1, vs) == true &*&
         array::<std::mem::MaybeUninit<T>>(scratch as *std::mem::MaybeUninit<T>, scratch.len(), _) &*&
-        *is_less |-> ?f1 &*& <F>.own(t, f1);
+        *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+        // cs: the comparator's calls in this sort. If rel fits their answers, and is an order on these values: sorted.
+        exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+        (!fits(rel, cs) || !order_on(rel, vs) || sorted_by(rel, vs1));
     @*/
     /*@
     safety_proof {
         leak foreach(_, own::<std::mem::MaybeUninit<T>>(_t));
+        close exists::<fix(T, T, bool)>(no_relation); // a safe caller doesn't choose a relation
         call();
+        leak exists::<list<answer<F, T>>>(_);
         assert array::<std::mem::MaybeUninit<T>>(_, _, ?ms);
         mu_all_own::<T>(_t, ms);
     }
@@ -154,13 +166,17 @@ impl<T> UnstableSmallSortTypeImpl for T {
     /*@
     req thread_token(?t) &*& t == currentThread &*&
         array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
-        *is_less |-> ?f0 &*& <F>.own(t, f0);
+        *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
+        exists::<fix(T, T, bool)>(?rel); // any relation, chosen by the caller
     @*/
     /*@
     ens thread_token(t) &*&
         // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
         array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
-        *is_less |-> ?f1 &*& <F>.own(t, f1);
+        *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+        // cs: the comparator's calls in this sort. If rel fits their answers, and is an order on these values: sorted (for a Freeze T).
+        exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+        (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) || sorted_by(rel, vs1));
     @*/
     // As for insertion_sort_shift_left: shift_panicked gives all elements of v back, each once.
     /*@
@@ -176,15 +192,14 @@ impl<T> UnstableSmallSortTypeImpl for T {
     @*/
     /*@
     safety_proof {
+        close exists::<fix(T, T, bool)>(no_relation); // a safe caller doesn't choose a relation
         call();
         assert array::<T>(v as *T, ?n, _);
-        if n != v.len() { leak type_interp::<T>(); shift_panicked::<T>(_t, v as *T, v.len()); } // after a panic
+        if n != v.len() { leak type_interp::<T>(); shift_panicked::<T>(_t, v as *T, v.len()); } else { leak exists::<list<answer<F, T>>>(_); } // after a panic, or not
     }
     @*/
     {
-        //@ close exists::<fix(T, T, bool)>(no_relation);
         small_sort_fallback(v, is_less);
-        //@ leak exists::<list<answer<F, T>>>(_);
     }
 }
 
@@ -221,7 +236,9 @@ impl<T: FreezeMarker> UnstableSmallSortTypeImpl for T {
 /// as found here <https://github.com/Voultapher/sort-research-rs/blob/438fad5d0495f65d4b72aa87f0b62fc96611dff3/ipnsort/src/smallsort.rs#L83C10-L83C36>.
 pub(crate) trait UnstableSmallSortFreezeTypeImpl: Sized + FreezeMarker {
     // Because this trait demands Freeze, VeriFast wants is_Freeze(Self) in the contract of each of its safe fns, also where no version uses it.
-    // A safe trait fn can't promise more than any safe version keeps, so nothing about the result.
+    // A safe trait fn can't promise more than any safe version keeps, so nothing about the result. VeriFast checks that the
+    // contract of a safe trait fn follows from the one its signature gives. So small_sort here can't promise an order either, nor can
+    // the version of UnstableSmallSortTypeImpl::small_sort that calls it.
     fn small_sort_threshold() -> usize;
     //@ req thread_token(?t) &*& t == currentThread &*& is_Freeze(typeid(Self)) == true;
     //@ ens thread_token(t);
@@ -272,7 +289,9 @@ impl<T: FreezeMarker> UnstableSmallSortFreezeTypeImpl for T {
     @*/
     {
         if (size_of::<T>() * SMALL_SORT_GENERAL_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE {
+            //@ close exists::<fix(T, T, bool)>(no_relation);
             small_sort_general(v, is_less);
+            //@ leak exists::<list<answer<F, T>>>(_);
         } else {
             //@ close exists::<fix(T, T, bool)>(no_relation);
             small_sort_fallback(v, is_less);
@@ -325,7 +344,9 @@ impl<T: FreezeMarker + CopyMarker> UnstableSmallSortFreezeTypeImpl for T {
         {
             small_sort_network(v, is_less);
         } else if (size_of::<T>() * SMALL_SORT_GENERAL_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE {
+            //@ close exists::<fix(T, T, bool)>(no_relation);
             small_sort_general(v, is_less);
+            //@ leak exists::<list<answer<F, T>>>(_);
         } else {
             //@ close exists::<fix(T, T, bool)>(no_relation);
             small_sort_fallback(v, is_less);
@@ -414,13 +435,24 @@ fn small_sort_general<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(v: &mut [T], is
 /*@
 req thread_token(?t) &*& t == currentThread &*& is_Freeze(typeid(T)) == true &*&
     array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
-    *is_less |-> ?f0 &*& <F>.own(t, f0);
+    *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
+    exists::<fix(T, T, bool)>(?rel); // any relation, chosen by the caller
 @*/
 /*@
 ens thread_token(t) &*&
     // The same elements as before, in some order.
     array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& perm(vs1, vs) == true &*&
-    *is_less |-> ?f1 &*& <F>.own(t, f1);
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    // cs: the comparator's calls. If rel fits their answers and is an order on these values: sorted.
+    exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+    (!fits(rel, cs) || !order_on(rel, vs) || sorted_by(rel, vs1));
+@*/
+/*@
+safety_proof {
+    close exists::<fix(T, T, bool)>(no_relation); // a safe caller doesn't choose a relation
+    call();
+    leak exists::<list<answer<F, T>>>(_);
+}
 @*/
 {
     let mut stack_array = MaybeUninit::<[T; SMALL_SORT_GENERAL_SCRATCH_LEN]>::uninit();
@@ -565,29 +597,38 @@ req thread_token(?t) &*& t == currentThread &*& is_Freeze(typeid(T)) == true &*&
     array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
     array::<std::mem::MaybeUninit<T>>(scratch as *std::mem::MaybeUninit<T>, scratch.len(), _) &*&
     slice_ptr_valid::<std::mem::MaybeUninit<T>>(scratch as *std::mem::MaybeUninit<T>, scratch.len()) == true &*&
-    *is_less |-> ?f0 &*& <F>.own(t, f0);
+    *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
+    exists::<fix(T, T, bool)>(?rel); // any relation, chosen by the caller
 @*/
 /*@
 ens thread_token(t) &*&
     // The same elements as before, in some order.
     array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& perm(vs1, vs) == true &*&
     array::<std::mem::MaybeUninit<T>>(scratch as *std::mem::MaybeUninit<T>, scratch.len(), _) &*&
-    *is_less |-> ?f1 &*& <F>.own(t, f1);
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    // cs: the comparator's calls. If rel fits their answers and is an order on these values: sorted.
+    exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+    (!fits(rel, cs) || !order_on(rel, vs) || sorted_by(rel, vs1));
 @*/
 // The scratch slice goes back with other contents, so its ownership is made anew.
 /*@
 safety_proof {
     leak foreach(_, own::<std::mem::MaybeUninit<T>>(_t));
+    close exists::<fix(T, T, bool)>(no_relation); // a safe caller doesn't choose a relation
     call();
+    leak exists::<list<answer<F, T>>>(_);
     assert array::<std::mem::MaybeUninit<T>>(_, _, ?ms);
     mu_all_own::<T>(_t, ms);
 }
 @*/
 {
     //@ produce_type_interp::<T>();
+    //@ open exists::<fix(T, T, bool)>(rel);
     let len = v.len();
     if len < 2 {
         //@ perm_refl(vs);
+        //@ short_sorted(rel, vs);
+        //@ close exists::<list<answer<F, T>>>(nil);
         //@ leak type_interp::<T>();
         return;
     }
@@ -612,6 +653,10 @@ safety_proof {
         // The elements of the two halves.
         //@ let u1 = take(half, vs);
         //@ let u2 = drop(half, vs);
+        // When the order part of the contract applies.
+        //@ let ok = order_on(rel, vs);
+        //@ all_in_take(half, vs);
+        //@ all_in_drop(half, vs);
         // Each half is opened and closed by itself, so two pieces with the same address are never open at the same time.
         /*@
         {
@@ -643,29 +688,34 @@ safety_proof {
             }
             @*/
             // SAFETY: scratch_base is valid and has enough space.
-            //@ close exists::<fix(T, T, bool)>(no_relation);
+            //@ close exists::<fix(T, T, bool)>(rel);
             sort8_stable(v_base, scratch_base, scratch_base.add(len), is_less);
-            //@ leak exists::<list<answer<F, T>>>(_);
+            //@ open exists::<list<answer<F, T>>>(?ca);
+            //@ assert *is_less |-> ?ga;
             /*@
             {
                 to_raw(v_base, 8);
-                half_close(t, v_base, scratch_base, half, 8, u1);
+                half_close_sorted(t, v_base, scratch_base, half, 8, u1, vs, rel, ca);
                 to_raw(scratch_base + len, 8);
                 half_open(t, v_base + half, scratch_base + half, len - half, 8);
             }
             @*/
-            //@ close exists::<fix(T, T, bool)>(no_relation);
+            //@ close exists::<fix(T, T, bool)>(rel);
             sort8_stable(
                 v_base.add(len_div_2),
                 scratch_base.add(len_div_2),
                 scratch_base.add(len + 8),
                 is_less,
             );
-            //@ leak exists::<list<answer<F, T>>>(_);
+            //@ open exists::<list<answer<F, T>>>(?cb);
             /*@
             {
                 to_raw(v_base + half, 8);
-                half_close(t, v_base + half, scratch_base + half, len - half, 8, u2);
+                assert *is_less |-> ?gb;
+                calls_append::<F, T>(f0, ca, ga, cb, gb);
+                half_close_sorted(t, v_base + half, scratch_base + half, len - half, 8, u2, vs, rel, cb);
+                sorted_if_two::<F, T>(rel, ok, ca, cb);
+                close exists::<list<answer<F, T>>>(append(ca, cb));
                 to_raw(scratch_base + len + 8, 8);
                 raw_join(scratch_base + len + 8, 8, extra - 16);
                 raw_join(scratch_base + len, 8, extra - 8);
@@ -681,9 +731,10 @@ safety_proof {
             }
             @*/
             // SAFETY: scratch_base is valid and has enough space.
-            //@ close exists::<fix(T, T, bool)>(no_relation);
+            //@ close exists::<fix(T, T, bool)>(rel);
             sort4_stable(v_base, scratch_base, is_less);
-            //@ leak exists::<list<answer<F, T>>>(_);
+            //@ open exists::<list<answer<F, T>>>(?ca);
+            //@ assert *is_less |-> ?ga;
             /*@
             {
                 cells4_close(v_base);
@@ -691,23 +742,27 @@ safety_proof {
                 assert scratch_base[..4] |-> ?ds1;
                 own4_foreach(t, ds1);
                 list4_nth(take(4, u1));
-                half_close(t, v_base, scratch_base, half, 4, u1);
+                half_close_sorted(t, v_base, scratch_base, half, 4, u1, vs, rel, ca);
                 half_open(t, v_base + half, scratch_base + half, len - half, 4);
                 one_value4(v_base + half);
                 cells4_open(t, v_base + half);
             }
             @*/
-            //@ close exists::<fix(T, T, bool)>(no_relation);
+            //@ close exists::<fix(T, T, bool)>(rel);
             sort4_stable(v_base.add(len_div_2), scratch_base.add(len_div_2), is_less);
-            //@ leak exists::<list<answer<F, T>>>(_);
+            //@ open exists::<list<answer<F, T>>>(?cb);
             /*@
             {
                 cells4_close(v_base + half);
                 to_raw(v_base + half, 4);
                 assert (scratch_base + half)[..4] |-> ?ds2;
                 own4_foreach(t, ds2);
+                assert *is_less |-> ?gb;
+                calls_append::<F, T>(f0, ca, ga, cb, gb);
                 list4_nth(take(4, u2));
-                half_close(t, v_base + half, scratch_base + half, len - half, 4, u2);
+                half_close_sorted(t, v_base + half, scratch_base + half, len - half, 4, u2, vs, rel, cb);
+                sorted_if_two::<F, T>(rel, ok, ca, cb);
+                close exists::<list<answer<F, T>>>(append(ca, cb));
             }
             @*/
 
@@ -718,8 +773,9 @@ safety_proof {
             /*@
             {
                 to_raw(v_base, 1);
+                short_sorted(rel, take(1, u1));
                 perm_refl(take(1, u1));
-                half_close(t, v_base, scratch_base, half, 1, u1);
+                half_close(t, v_base, scratch_base, half, 1, u1, rel, true);
                 half_open(t, v_base + half, scratch_base + half, len - half, 1);
             }
             @*/
@@ -727,8 +783,12 @@ safety_proof {
             /*@
             {
                 to_raw(v_base + half, 1);
+                short_sorted(rel, take(1, u2));
                 perm_refl(take(1, u2));
-                half_close(t, v_base + half, scratch_base + half, len - half, 1, u2);
+                half_close(t, v_base + half, scratch_base + half, len - half, 1, u2, rel, true);
+                close sorted_if::<F, T>(rel, ok, nil, true);
+                close sorted_if::<F, T>(rel, ok, nil, true);
+                close exists::<list<answer<F, T>>>(nil);
             }
             @*/
 
@@ -740,30 +800,38 @@ safety_proof {
             /*@
             req iter |-> ?it &*& iter_1 |-?-> _ &*& <std::array::IntoIter<usize, 2>>.own(t, it) &*&
                 thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fi &*& <F>.own(t, fi) &*&
+                // The calls so far; if they fit rel and rel is an order, each half is sorted as far as it is done.
+                exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, fi) == true &*&
                 match std::array::IntoIter_rest(it) {
                     nil =>
-                        half_state::<T>(t, v_base, scratch_base, half, half, u1) &*&
-                        half_state::<T>(t, v_base + half, scratch_base + half, len - half, len - half, u2),
+                        half_state::<T>(t, v_base, scratch_base, half, half, u1, rel, ?s1) &*& sorted_if::<F, T>(rel, ok, cs, s1) &*&
+                        half_state::<T>(t, v_base + half, scratch_base + half, len - half, len - half, u2, rel, ?s2) &*&
+                        sorted_if::<F, T>(rel, ok, cs, s2),
                     cons(o1, rest1) =>
-                        half_state::<T>(t, v_base + half, scratch_base + half, presorted_len, len - half, u2) &*&
+                        half_state::<T>(t, v_base + half, scratch_base + half, presorted_len, len - half, u2, rel, ?s2) &*&
+                        sorted_if::<F, T>(rel, ok, cs, s2) &*&
                         match rest1 {
-                            nil => o1 == half &*& half_state::<T>(t, v_base, scratch_base, half, half, u1),
+                            nil => o1 == half &*& half_state::<T>(t, v_base, scratch_base, half, half, u1, rel, ?s1) &*&
+                                sorted_if::<F, T>(rel, ok, cs, s1),
                             cons(o2, rest2) => o1 == 0 &*& o2 == half &*& rest2 == nil &*&
-                                half_state::<T>(t, v_base, scratch_base, presorted_len, half, u1)
+                                half_state::<T>(t, v_base, scratch_base, presorted_len, half, u1, rel, ?s1) &*&
+                                sorted_if::<F, T>(rel, ok, cs, s1)
                         }
                 };
             ens iter |-> _ &*& iter_1 |-?-> _ &*& thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fe &*& <F>.own(t, fe) &*&
-                half_state::<T>(t, v_base, scratch_base, half, half, u1) &*&
-                half_state::<T>(t, v_base + half, scratch_base + half, len - half, len - half, u2);
+                exists::<list<answer<F, T>>>(?cs2) &*& calls::<F, T>(f0, cs2, fe) == true &*&
+                half_state::<T>(t, v_base, scratch_base, half, half, u1, rel, ?s1e) &*& sorted_if::<F, T>(rel, ok, cs2, s1e) &*&
+                half_state::<T>(t, v_base + half, scratch_base + half, len - half, len - half, u2, rel, ?s2e) &*&
+                sorted_if::<F, T>(rel, ok, cs2, s2e);
             @*/
             //@ let uo = if offset == 0 { u1 } else { u2 };
             /*@
             {
                 let i1 = if offset == 0 { presorted_len } else { half };
-                open half_state::<T>(t, v_base, scratch_base, i1, half, u1);
-                close half_state::<T>(t, v_base, scratch_base, i1, half, u1);
-                open half_state::<T>(t, v_base + half, scratch_base + half, presorted_len, len - half, u2);
-                close half_state::<T>(t, v_base + half, scratch_base + half, presorted_len, len - half, u2);
+                open half_state::<T>(t, v_base, scratch_base, i1, half, u1, rel, ?sa);
+                close half_state::<T>(t, v_base, scratch_base, i1, half, u1, rel, sa);
+                open half_state::<T>(t, v_base + half, scratch_base + half, presorted_len, len - half, u2, rel, ?sb);
+                close half_state::<T>(t, v_base + half, scratch_base + half, presorted_len, len - half, u2, rel, sb);
             }
             @*/
             // SAFETY: at this point dst is initialized with presorted_len elements.
@@ -776,12 +844,26 @@ safety_proof {
                 /*@
                 req iter_1 |-> ?ri &*& ri.end == desired_len &*& 1 <= ri.start &*& ri.start <= desired_len &*&
                     thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fj &*& <F>.own(t, fj) &*&
-                    half_state::<T>(t, src, dst, ri.start, desired_len, uo);
+                    exists::<list<answer<F, T>>>(?csi) &*& calls::<F, T>(f0, csi, fj) == true &*&
+                    all_in(uo, vs) == true &*&
+                    half_state::<T>(t, src, dst, ri.start, desired_len, uo, rel, ?s) &*& sorted_if::<F, T>(rel, ok, csi, s) &*&
+                    // The other half, which this loop does not touch.
+                    sorted_if::<F, T>(rel, ok, csi, ?so);
                 ens iter_1 |-> _ &*& thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fk &*& <F>.own(t, fk) &*&
-                    half_state::<T>(t, src, dst, desired_len, desired_len, uo);
+                    exists::<list<answer<F, T>>>(?csi2) &*& calls::<F, T>(f0, csi2, fk) == true &*&
+                    half_state::<T>(t, src, dst, desired_len, desired_len, uo, rel, ?s2) &*& sorted_if::<F, T>(rel, ok, csi2, s2) &*&
+                    sorted_if::<F, T>(rel, ok, csi2, so);
                 @*/
-                //@ open half_state::<T>(t, src, dst, i, desired_len, uo);
+                //@ open half_state::<T>(t, src, dst, i, desired_len, uo, rel, s);
+                //@ open exists::<list<answer<F, T>>>(csi);
                 //@ assert insert_seg::<T>(t, src + i, desired_len - i, ?rest) &*& insert_seg::<T>(t, dst, i, ?ds);
+                /*@
+                {
+                    open insert_seg::<T>(t, dst, i, ds);
+                    array_length(dst);
+                    close insert_seg::<T>(t, dst, i, ds);
+                }
+                @*/
                 /*@
                 {
                     iseg_split(t, src + i, desired_len - i, 1);
@@ -799,19 +881,37 @@ safety_proof {
                     open insert_seg::<T>(t, dst, i + 1, append(ds, take(1, rest)));
                 }
                 @*/
-                //@ close exists::<fix(T, T, bool)>(no_relation);
+                /*@
+                {
+                    // insert_tail's order: its elements are some of uo, so some of vs.
+                    take_front(ds, take(1, rest));
+                    insert_order(rel, vs, uo, ds, rest);
+                }
+                @*/
+                //@ close exists::<fix(T, T, bool)>(rel);
                 insert_tail(dst, dst.add(i), is_less);
-                //@ leak exists::<list<answer<F, T>>>(_);
+                //@ open exists::<list<answer<F, T>>>(?ci);
                 /*@
                 {
                     assert foreach(?ds1, own::<T>(t));
+                    assert *is_less |-> ?fn1;
+                    calls_append::<F, T>(f0, csi, fj, ci, fn1);
+                    fits_append(rel, csi, ci);
+                    open sorted_if::<F, T>(rel, ok, csi, s);
+                    sorted_if_more::<F, T>(csi, ci);
                     close insert_seg::<T>(t, dst, i + 1, ds1);
                     half_step(ds, rest, ds1, uo);
-                    close half_state::<T>(t, src, dst, i + 1, desired_len, uo);
+                    close half_state::<T>(t, src, dst, i + 1, desired_len, uo, rel, ok && fits(rel, append(csi, ci)));
+                    close sorted_if::<F, T>(rel, ok, append(csi, ci), ok && fits(rel, append(csi, ci)));
+                    close exists::<list<answer<F, T>>>(append(csi, ci));
                 }
                 @*/
             }
         }
+        //@ open exists::<list<answer<F, T>>>(?cl);
+        //@ open sorted_if::<F, T>(rel, ok, cl, ?se1);
+        //@ open sorted_if::<F, T>(rel, ok, cl, ?se2);
+        //@ assert *is_less |-> ?gl;
         /*@
         {
             half_finish(t, v_base, scratch_base, half);
@@ -820,6 +920,8 @@ safety_proof {
             assert insert_seg::<T>(t, scratch_base + half, len - half, ?d2);
             raw_join(v_base, half, len - half);
             perm_append(d1, u1, d2, u2);
+            take_front(d1, d2);
+            drop_append(half, d1, d2);
             iseg_join(t, scratch_base, half, len - half);
             open insert_seg::<T>(t, scratch_base, len, append(d1, d2));
             assert scratch_base[..len] |-> ?ss;
@@ -848,13 +950,13 @@ safety_proof {
         //@ let sp = merge_lend(k, t, scratch_base, len, ss);
         //@ let g = open_frac_borrow(k, sref_init::<T>(sp, len), 1/4);
         //@ open [g]sref_init::<T>(sp, len)();
-        //@ close exists::<fix(T, T, bool)>(no_relation);
+        //@ close exists::<fix(T, T, bool)>(rel);
         bidirectional_merge(
             slice::from_raw_parts(drop_guard.src, drop_guard.len),
             drop_guard.dst,
             is_less,
         );
-        //@ leak exists::<list<answer<F, T>>>(_);
+        //@ open exists::<list<answer<F, T>>>(?cm);
         //@ close [g]sref_init::<T>(sp, len)();
         //@ close_frac_borrow(g, sref_init::<T>(sp, len));
         //@ open_lifetime_intersection_token(1/2, k0, func_lft);
@@ -863,6 +965,24 @@ safety_proof {
         //@ merge_return(k, t, scratch_base, v_base, ss);
         //@ assert foreach(?vs1, own::<T>(t));
         //@ perm_trans(vs1, ss, vs);
+        /*@
+        {
+            // The calls of the presorting, the insertions and the merge, and the order.
+            assert *is_less |-> ?gm;
+            calls_append::<F, T>(f0, cl, gl, cm, gm);
+            fits_append(rel, cl, cm);
+            if ok && fits(rel, append(cl, cm)) {
+                if 0 < std::mem::size_of::<T>() {
+                    all_in_self(ss);
+                    all_in_perm(ss, ss, vs);
+                    order_sub_list(rel, ss, vs);
+                } else {
+                    zst_sorted(v_base, len, rel, vs);
+                }
+            }
+            close exists::<list<answer<F, T>>>(append(cl, cm));
+        }
+        @*/
         mem::forget(drop_guard);
         /*@
         {
@@ -4429,11 +4549,36 @@ lem take_drop_join<t>(n: i32, xs: list<t>)
 // ---- The two halves of small_sort_general_with_scratch.
 
 // i of the d elements at src have moved to dst. Those and the rest are together the elements us, in some order.
-pred half_state<T>(t: thread_id_t, src: *T, dst: *T, i: usize, d: usize, us: list<T>) =
+// If s, the part done so far is sorted by r.
+pred half_state<T>(t: thread_id_t, src: *T, dst: *T, i: usize, d: usize, us: list<T>, r: fix(T, T, bool), s: bool) =
     0 <= i &*& i <= d &*&
     src[..i] |-> _ &*& insert_seg::<T>(t, src + i, d - i, ?rest) &*&
     insert_seg::<T>(t, dst, i, ?ds) &*& (dst + i)[..d - i] |-> _ &*&
-    perm(append(ds, rest), us) == true;
+    perm(append(ds, rest), us) == true &*& (!s || sorted_by(r, ds));
+
+// If ok, and the calls cs fit r, then s. A predicate, so that the loop specs of small_sort_general_with_scratch carry no
+// disjunction: with them, the prover did not finish the outer loop's body.
+pred sorted_if<F, T>(r: fix(T, T, bool), ok: bool, cs: list<answer<F, T>>, s: bool) = !ok || !fits(r, cs) || s;
+
+// After the two presorts with the calls ca and cb: each half's flag, for all the calls so far.
+lem sorted_if_two<F, T>(r: fix(T, T, bool), ok: bool, ca: list<answer<F, T>>, cb: list<answer<F, T>>)
+    req true;
+    ens sorted_if::<F, T>(r, ok, append(ca, cb), ok && fits(r, ca)) &*& sorted_if::<F, T>(r, ok, append(ca, cb), ok && fits(r, cb));
+{
+    fits_append(r, ca, cb);
+    close sorted_if::<F, T>(r, ok, append(ca, cb), ok && fits(r, ca));
+    close sorted_if::<F, T>(r, ok, append(ca, cb), ok && fits(r, cb));
+}
+
+// More calls: if all of them fit, so did the first ones.
+lem sorted_if_more<F, T>(cs: list<answer<F, T>>, ds: list<answer<F, T>>)
+    req sorted_if::<F, T>(?r, ?ok, cs, ?s);
+    ens sorted_if::<F, T>(r, ok, append(cs, ds), s);
+{
+    open sorted_if::<F, T>(r, ok, cs, s);
+    fits_append(r, cs, ds);
+    close sorted_if::<F, T>(r, ok, append(cs, ds), s);
+}
 
 // insert_seg_split and insert_seg_join with every length named (see raw_split).
 lem iseg_split<T>(t: thread_id_t, p: *T, n: i32, i: i32)
@@ -4466,17 +4611,17 @@ lem half_open<T>(t: thread_id_t, src: *T, dst: *T, d: usize, p: usize)
 
 // The foreach comes first: it says which array at dst is meant. (For a zero-sized T, the extra scratch space can have the same
 // address and length.)
-lem half_close<T>(t: thread_id_t, src: *T, dst: *T, d: usize, p: usize, us: list<T>)
+lem half_close<T>(t: thread_id_t, src: *T, dst: *T, d: usize, p: usize, us: list<T>, r: fix(T, T, bool), s: bool)
     req src[..p] |-> _ &*& insert_seg::<T>(t, src + p, d - p, drop(p, us)) &*&
         foreach(?ds, own::<T>(t)) &*& array::<T>(dst, p, ds) &*& (dst + p)[..d - p] |-> _ &*& 0 <= p &*& p <= d &*&
-        length(us) == d &*& perm(ds, take(p, us)) == true;
-    ens half_state::<T>(t, src, dst, p, d, us);
+        length(us) == d &*& perm(ds, take(p, us)) == true &*& (!s || sorted_by(r, ds));
+    ens half_state::<T>(t, src, dst, p, d, us, r, s);
 {
     close insert_seg::<T>(t, dst, p, ds);
     perm_refl(drop(p, us));
     perm_append(ds, take(p, us), drop(p, us), drop(p, us));
     take_drop_join(p, us);
-    close half_state::<T>(t, src, dst, p, d, us);
+    close half_state::<T>(t, src, dst, p, d, us, r, s);
 }
 
 // One step of the inner loop: the first element of the rest joined ds, and insert_tail made ds1 of them.
@@ -4492,16 +4637,19 @@ lem half_step<t>(ds: list<t>, rest: list<t>, ds1: list<t>, us: list<t>)
 }
 
 lem half_finish<T>(t: thread_id_t, src: *T, dst: *T, d: usize)
-    req half_state::<T>(t, src, dst, d, d, ?us);
-    ens src[..d] |-> _ &*& insert_seg::<T>(t, dst, d, ?ds) &*& perm(ds, us) == true;
+    req half_state::<T>(t, src, dst, d, d, ?us, ?r, ?s);
+    ens src[..d] |-> _ &*& insert_seg::<T>(t, dst, d, ?ds) &*& perm(ds, us) == true &*& (!s || sorted_by(r, ds)) &*& length(ds) == d;
 {
-    open half_state::<T>(t, src, dst, d, d, us);
+    open half_state::<T>(t, src, dst, d, d, us, r, s);
     assert insert_seg::<T>(t, dst, d, ?ds);
     open insert_seg::<T>(t, src + d, 0, _);
     open array::<T>(src + d, 0, _);
     open foreach(nil, own::<T>(t));
     open array_::<T>(dst + d, 0, _);
     append_nil(ds);
+    open insert_seg::<T>(t, dst, d, ds);
+    array_length(dst);
+    close insert_seg::<T>(t, dst, d, ds);
 }
 
 // After the loop (and the odd-length step): dst's contents ds and the final consumed counts.
@@ -5036,6 +5184,48 @@ lem merge_odd_done<t>(r: fix(t, t, bool), l: list<t>, rr: list<t>, front: list<t
     sorted_append(r, front, cons(o, back));
     append_assoc(front, cons(o, nil), back);
 }
+
+lem order_sub2<t>(r: fix(t, t, bool), vs: list<t>, us: list<t>, ws: list<t>)
+    req order_on(r, vs) && all_in(us, vs) && all_in(ws, us);
+    ens order_on(r, ws) == true;
+{
+    all_in_trans(ws, us, vs);
+    order_sub_list(r, ws, vs);
+}
+
+// half_close after a presort of the first p elements of us, which are some of vs, with the calls c. The order facts stay in here,
+// so that the caller's proof has few of them (the prover did not finish the loops after the presort with them).
+lem half_close_sorted<F, T>(t: thread_id_t, src: *T, dst: *T, d: usize, p: usize, us: list<T>, vs: list<T>, r: fix(T, T, bool), c: list<answer<F, T>>)
+    req src[..p] |-> _ &*& insert_seg::<T>(t, src + p, d - p, drop(p, us)) &*&
+        foreach(?ds, own::<T>(t)) &*& array::<T>(dst, p, ds) &*& (dst + p)[..d - p] |-> _ &*& 0 <= p &*& p <= d &*&
+        length(us) == d &*& perm(ds, take(p, us)) == true &*& all_in(us, vs) == true &*&
+        (!fits(r, c) || !order_on(r, take(p, us)) || sorted_by(r, ds));
+    ens half_state::<T>(t, src, dst, p, d, us, r, order_on(r, vs) && fits(r, c));
+{
+    if order_on(r, vs) {
+        all_in_take(p, us);
+        order_sub2(r, vs, us, take(p, us));
+    }
+    half_close(t, src, dst, d, p, us, r, order_on(r, vs) && fits(r, c));
+}
+
+// The elements that insert_tail gets in the inner loop are some of us, so some of vs: an order on vs is one on them.
+lem insert_order<t>(r: fix(t, t, bool), vs: list<t>, us: list<t>, ds: list<t>, rest: list<t>)
+    req perm(append(ds, rest), us) == true &*& all_in(us, vs) == true;
+    ens !order_on(r, vs) || order_on(r, append(ds, take(1, rest)));
+{
+    if order_on(r, vs) {
+        let vt = append(ds, take(1, rest));
+        all_in_self(append(ds, rest));
+        all_in_perm(append(ds, rest), append(ds, rest), us);
+        all_in_self(ds);
+        all_in_take(1, rest);
+        all_in_append_mono(ds, take(1, rest), ds, rest);
+        all_in_trans(vt, append(ds, rest), us);
+        order_sub2(r, vs, us, vt);
+    }
+}
+
 @*/
 
 #[inline(always)]
