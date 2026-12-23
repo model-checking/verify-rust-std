@@ -1,0 +1,55 @@
+name: VeriFast Challenge 17
+
+# The proof of functions of core::slice (Challenge 17) needs a VeriFast with changes that are not yet in a release (see
+# verifast-proofs/core/slice/mod.rs/README.md), so it has a workflow of its own, which builds that VeriFast from source.
+# Once a VeriFast release has the changes, the proof can be called from check-verifast-proofs.sh, and this file and
+# build-verifast.sh can go.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'library/core/src/slice/mod.rs'
+      - 'library/core/src/ptr/const_ptr.rs'
+      - 'library/core/src/ptr/mut_ptr.rs'
+      - 'verifast-proofs/core/slice/mod.rs/**'
+      - 'verifast-proofs/core/slice/mod.rs-negative/**'
+      - '.github/workflows/verifast-challenge-17.yml'
+  push:
+    paths:
+      - 'library/core/src/slice/mod.rs'
+      - 'library/core/src/ptr/const_ptr.rs'
+      - 'library/core/src/ptr/mut_ptr.rs'
+      - 'verifast-proofs/core/slice/mod.rs/**'
+      - 'verifast-proofs/core/slice/mod.rs-negative/**'
+      - '.github/workflows/verifast-challenge-17.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: verifast-proofs/core/slice/mod.rs
+
+jobs:
+  core-slice:
+    name: Verify functions of core::slice (Challenge 17)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Build the pinned VeriFast
+        run: bash build-verifast.sh "$RUNNER_TEMP/verifast"
+
+      - name: Check the proof
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh
+
+      - name: Check that every mutant is refused
+        working-directory: verifast-proofs/core/slice/mod.rs-negative
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh

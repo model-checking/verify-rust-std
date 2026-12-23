@@ -1,0 +1,243 @@
+set -e
+
+# Proof of functions of library/core/src/slice/mod.rs (Challenge 17) in verified/lib.rs. It needs the VeriFast that README.md
+# names, which is not a release, so it is not yet called from check-verifast-proofs.sh. Put the `bin` directory of that VeriFast
+# on the PATH, and the `bin` directory of TOOLCHAIN before any other `rustc` (VeriFast's Rust front end loads that toolchain's
+# rustc_driver):
+#
+#   export PATH=<verifast>/bin:$HOME/.rustup/toolchains/nightly-2026-09-25-<host>/bin:$PATH
+#   bash verify.sh
+TOOLCHAIN=${TOOLCHAIN:-nightly-2026-09-25}
+
+cd "$(dirname "$0")"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+stop() { echo "::error::$1"; exit 1; }
+LIB=../../../../library/core/src
+
+# runtime_text takes out each ghost comment /*@ ... @*/ and each // comment, and nothing else of its line, then the empty
+# lines. It reads the file as rustc does: strings, raw strings, chars and nested /* */ comments, so a // or a /*@ in a
+# string is code. A line with code beside the /*@ that opens, or the @*/ that closes, a ghost comment over several lines
+# is refused (exit 1), as is a file that ends inside a comment or a string.
+RUNTIME_TEXT='
+BEGIN { depth = 0; ghost = 0; instr = 0; rawh = -1; bad = 0; sq = sprintf("%c", 39) }
+{
+  line = $0; n = length(line); out = ""; code = 0; opened = 0; closed = 0; i = 1
+  while (i <= n) {
+    c = substr(line, i, 1); c2 = substr(line, i, 2)
+    if (depth > 0) {
+      if (c2 == "/*") { depth++; if (!ghost) out = out c2; i += 2; continue }
+      if (c2 == "*/") {
+        depth--; if (!ghost) out = out c2; i += 2
+        if (depth == 0 && ghost) { ghost = 0; if (ghostline != NR) closed = 1 }
+        continue
+      }
+      if (!ghost) out = out c
+      i++; continue
+    }
+    if (instr) {
+      code = 1
+      if (rawh >= 0) {
+        h = ""; for (k = 0; k < rawh; k++) h = h "#"
+        if (c == "\"" && substr(line, i + 1, rawh) == h) { out = out c h; i += 1 + rawh; instr = 0; rawh = -1; continue }
+        out = out c; i++; continue
+      }
+      if (c == "\\") { out = out c2; i += 2; continue }
+      if (c == "\"") instr = 0
+      out = out c; i++; continue
+    }
+    if (c2 == "//") { sub(/[ \t]+$/, "", out); break }
+    if (substr(line, i, 3) == "/*@") { depth = 1; ghost = 1; ghostline = NR; i += 3; continue }
+    if (c2 == "/*") { depth = 1; ghost = 0; out = out c2; i += 2; continue }
+    if (c == "\"") { instr = 1; rawh = -1; out = out c; i++; code = 1; continue }
+    p = (i > 1) ? substr(line, i - 1, 1) : " "
+    if ((c == "r" || c == "b" || c == "c") && p !~ /[A-Za-z0-9_]/ && match(substr(line, i), /^[bc]?r#*"/)) {
+      tok = substr(line, i, RLENGTH); h = tok; gsub(/[^#]/, "", h)
+      out = out tok; i += RLENGTH; instr = 1; rawh = length(h); code = 1; continue
+    }
+    if (c == sq) {
+      if (substr(line, i + 1, 1) == "\\") {
+        j = index(substr(line, i + 3), sq)
+        tok = (j > 0) ? substr(line, i, j + 3) : c
+      } else {
+        k = i + 1; ch = substr(line, k, 1); k++
+        if (ch >= "\200") while (k <= n && substr(line, k, 1) >= "\200" && substr(line, k, 1) < "\300") k++
+        tok = (ch != "" && substr(line, k, 1) == sq) ? substr(line, i, k - i + 1) : c
+      }
+      out = out tok; i += length(tok); code = 1; continue
+    }
+    if (c !~ /[ \t]/) code = 1
+    out = out c; i++
+  }
+  if (ghost && ghostline == NR) opened = 1
+  if ((opened || closed) && code) { bad = 1; print "::error::code beside a ghost comment over several lines: " FILENAME ":" NR ": " line > "/dev/stderr" }
+  if (out !~ /^[ \t]*$/) print out
+}
+END { if (depth > 0 || instr) { bad = 1; print "::error::" FILENAME " ends inside a comment or a string" > "/dev/stderr" } exit bad }'
+runtime_text() { LC_ALL=C awk "$RUNTIME_TEXT" "$1"; }
+
+# A test of runtime_text. Code beside a ghost comment over several lines is refused, at either end. A @ in a ghost comment on
+# one line, and a // in a string, hide nothing.
+printf '%s\n' 'fn f() {' '    if n > 3 { loop { /*@ inv true; @*/ } } /*@' '    lemma();' '    @*/' '}' > "$TMP/plant.rs"
+if runtime_text "$TMP/plant.rs" > /dev/null 2>&1; then stop "runtime_text accepts code before a /*@ that opens a ghost comment over several lines."; fi
+printf '%s\n' 'fn f() {' '    /*@' '    lemma();' '    @*/ loop {}' '}' > "$TMP/plant.rs"
+if runtime_text "$TMP/plant.rs" > /dev/null 2>&1; then stop "runtime_text accepts code after a @*/ that closes a ghost comment over several lines."; fi
+printf '%s\n' '    let s = "a//b"; /*@ assert x@y; @*/ g(); // c' '    /*@ assert a@b; @*/' '    h();' > "$TMP/plant.rs"
+[ "$(runtime_text "$TMP/plant.rs")" = "$(printf '%s\n' '    let s = "a//b";  g();' '    h();')" ] || stop "runtime_text hides code after a @ in a ghost comment or a // in a string."
+echo "ok: runtime_text refuses code beside a ghost comment over several lines"
+
+# The compile inputs are exactly original/lib.rs and verified/lib.rs: no other file (a module, a spec file) is read.
+[ "$(cd original && find . -type f | LC_ALL=C sort)" = "./lib.rs" ] || stop "original/ has other files than lib.rs."
+[ "$(cd verified && find . -type f | LC_ALL=C sort)" = "./lib.rs" ] || stop "verified/ has other files than lib.rs."
+# Both are plain ASCII text: tab, newline and the printable characters, nothing else (no NUL, carriage return, other control
+# characters, or format characters such as those that change the direction of text).
+for F in original/lib.rs verified/lib.rs; do
+  if LC_ALL=C grep -n "$(printf '[^\t -~]')" "$F"; then stop "$F has a character other than tab, newline and printable ASCII."; fi
+done
+echo "ok: the compile inputs are original/lib.rs and verified/lib.rs, in plain ASCII"
+
+# The whole code of original/lib.rs is rebuilt here from the template below and the library, and the two have to be the same,
+# line for line, without comments. A template line `@@FILE|SIGNATURE` stands for the function of library/core/src/FILE whose
+# signature line is SIGNATURE (once in the file): its attributes (the `    #[` lines just above it; doc comments are comments)
+# and its text up to its closing `    }`. The rest of the template is the scaffolding: the crate attributes, the `use` lines of
+# the library's module that the functions need, and a copy of `assert_unsafe_precondition!` (core's is private to core; see
+# README.md). So original/lib.rs has no other item than these.
+cat > "$TMP/template" <<'EOF'
+#![no_std]
+#![allow(internal_features)]
+#![allow(dead_code)]
+#![allow(unexpected_cfgs)]
+#![allow(unstable_name_collisions)]
+#![feature(staged_api)]
+#![feature(rustc_attrs)]
+#![feature(core_intrinsics)]
+#![feature(panic_internals)]
+#![rustc_coherence_is_core]
+#![stable(feature = "rust1", since = "1.0.0")]
+mod ub_checks {
+    macro_rules! assert_unsafe_precondition {
+        ($kind:ident, $message:expr, ($($name:ident:$ty:ty = $arg:expr),*$(,)?) => $e:expr $(,)?) => {
+            {
+                #[rustc_no_mir_inline]
+                #[inline]
+                #[rustc_nounwind]
+                #[track_caller]
+                const fn precondition_check($($name:$ty),*) {
+                    if !$e {
+                        ::core::panicking::panic_nounwind($message);
+                    }
+                }
+                if crate::ub_checks::$kind() {
+                    precondition_check($($arg,)*);
+                }
+            }
+        };
+    }
+    pub(crate) use assert_unsafe_precondition;
+    pub(crate) use core::intrinsics::ub_checks as check_library_ub;
+}
+mod ptr {
+impl<T> *const T {
+@@ptr/const_ptr.rs|    pub const fn cast_array<const N: usize>(self) -> *const [T; N] {
+}
+impl<T> *mut T {
+@@ptr/mut_ptr.rs|    pub const fn cast_array<const N: usize>(self) -> *mut [T; N] {
+}
+}
+mod slice {
+use core::intrinsics::unchecked_sub;
+use core::slice::{from_raw_parts, from_raw_parts_mut};
+use crate::ub_checks::assert_unsafe_precondition;
+impl<T> [T] {
+@@slice/mod.rs|    pub const fn first_chunk<const N: usize>(&self) -> Option<&[T; N]> {
+@@slice/mod.rs|    pub const fn first_chunk_mut<const N: usize>(&mut self) -> Option<&mut [T; N]> {
+@@slice/mod.rs|    pub const unsafe fn split_at_unchecked(&self, mid: usize) -> (&[T], &[T]) {
+@@slice/mod.rs|    pub const unsafe fn split_at_mut_unchecked(&mut self, mid: usize) -> (&mut [T], &mut [T]) {
+}
+}
+EOF
+# fn_text SIGNATURE < FILE: the function, from the runtime text of a library file.
+fn_text() {
+  awk -v s="$1" '
+    { line[NR] = $0 }
+    index($0, s) == 1 && length($0) == length(s) { if (at) dup = 1; at = NR }
+    END {
+      if (!at || dup) exit 1
+      b = at; while (b > 1 && line[b - 1] ~ /^    #\[/) b--
+      for (i = b; i <= NR; i++) { print line[i]; if (i > at && line[i] == "    }") exit }
+      exit 1
+    }'
+}
+N=0
+while IFS= read -r L; do
+  case "$L" in
+    @@*)
+      FILE=${L#@@}; FILE=${FILE%%|*}; SIG=${L#*|}
+      runtime_text "$LIB/$FILE" > "$TMP/lib" || stop "runtime_text refuses library/core/src/$FILE."
+      fn_text "$SIG" < "$TMP/lib" > "$TMP/fn" || stop "Not once in library/core/src/$FILE, or without its end: $SIG"
+      [ "$(wc -l < "$TMP/fn")" -ge 3 ] || stop "Too short in library/core/src/$FILE: $SIG"
+      cat "$TMP/fn"; N=$((N + 1)) ;;
+    *) printf '%s\n' "$L" ;;
+  esac
+done < "$TMP/template" > "$TMP/expected"
+[ "$N" = 6 ] || stop "$N functions taken from the library instead of 6."
+check_text() { runtime_text "$1" > "$TMP/text" || return 1; diff "$TMP/expected" "$TMP/text"; }
+[ "${1:-}" = --print-expected ] && { cat "$TMP/expected"; exit 0; }
+
+# A test of check_text: a changed body, and an extra item, are refused.
+mkdir "$TMP/plant"
+awk '!d && index($0, "if self.len() < N {") { sub(/self.len\(\) < N/, "self.len() < N + 1"); d = 1 } { print }' original/lib.rs > "$TMP/plant/lib.rs"
+! cmp -s original/lib.rs "$TMP/plant/lib.rs" || stop "The plant of check_text changes nothing."
+if check_text "$TMP/plant/lib.rs" > /dev/null 2>&1; then stop "check_text accepts a changed body."; fi
+{ cat original/lib.rs; echo 'fn extra() {}'; } > "$TMP/plant/lib.rs"
+if check_text "$TMP/plant/lib.rs" > /dev/null 2>&1; then stop "check_text accepts an extra item."; fi
+echo "ok: check_text refuses a changed body and an extra item"
+
+check_text original/lib.rs || stop "The code of original/lib.rs is not the scaffolding above and the library's 6 functions."
+if grep -n '@' original/lib.rs; then stop "original/lib.rs has ghost code."; fi
+echo "ok: the whole code of original/lib.rs is the scaffolding and the library's 6 functions (attributes, signatures, bodies)"
+
+# Nothing is assumed in verified/lib.rs: no assume, no trusted function, no lemma without a body, no lem_auto.
+if grep -nE 'assume_correct|(^|[^_[:alnum:]])assume[ (]|-trust_fn|lem_auto|^ *(//@ *)?lem [^{]*;[ ]*$' verified/lib.rs; then stop "Something is assumed in verified/lib.rs."; fi
+echo "ok: nothing assumed"
+
+# The functions VeriFast must say it verifies. -skip_specless_fns skips a function without a contract, so each has to be listed.
+FNS='ptr::<impl *const T>::cast_array|ptr::<impl *mut T>::cast_array|slice::<impl [T]>::first_chunk|slice::<impl [T]>::first_chunk_mut|slice::<impl [T]>::split_at_unchecked|slice::<impl [T]>::split_at_mut_unchecked'
+# -allow_dead_code: VeriFast says that ub_checks() is false, so the code of assert_unsafe_precondition! is dead. VeriFast lists the
+# code it found dead; each listed line must be in the macro (mod ub_checks) or the condition of one of its uses, and nowhere else.
+UB_FIRST=$(grep -n '^mod ub_checks {$' verified/lib.rs | cut -d: -f1)
+UB_LAST=$(awk -v f="$UB_FIRST" 'NR > f && /^}$/ { print NR; exit }' verified/lib.rs)
+[ -n "$UB_FIRST" ] && [ -n "$UB_LAST" ] || stop "mod ub_checks not found in verified/lib.rs."
+OUT=$TMP/out
+for DEBUG in on off; do
+  RUSTC_ARGS="--edition 2024 -C panic=unwind -C debug-assertions=$DEBUG -C overflow-checks=$DEBUG"
+  verifast -verbose 1 -allow_dead_code -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths verified/lib.rs > "$OUT" 2>&1 || { tail -n 20 "$OUT"; stop "VeriFast refuses the proof (debug assertions $DEBUG)."; }
+  echo "VeriFast (debug assertions $DEBUG): $(grep '^0 errors found' "$OUT")"
+  grep -q '^0 errors found (354 statements verified)' "$OUT" || stop "Not 0 errors and 354 statements (debug assertions $DEBUG)."
+  # Without -allow_dead_code VeriFast lists the dead code, and fails for that reason only.
+  if verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths verified/lib.rs > "$TMP/deadrun" 2>&1; then
+    stop "VeriFast finds no dead code (debug assertions $DEBUG): the UB checks are expected to be dead."
+  fi
+  if grep -n ': error: ' "$TMP/deadrun"; then stop "VeriFast reports an error without -allow_dead_code (debug assertions $DEBUG)."; fi
+  grep -o '^verified/lib.rs([0-9]*,[0-9-]*): dead code$' "$TMP/deadrun" | sed -e 's/^verified\/lib.rs(\([0-9]*\),.*/\1/' | sort -un > "$TMP/dead"
+  [ -s "$TMP/dead" ] || stop "VeriFast lists no dead code (debug assertions $DEBUG): the UB checks are expected to be dead."
+  while read -r DL; do
+    if [ "$DL" -gt "$UB_FIRST" ] && [ "$DL" -lt "$UB_LAST" ]; then continue; fi
+    sed -n "${DL}p" verified/lib.rs | grep -q '^            (mid: usize = mid, len: usize = len) => mid <= len,$' && continue
+    stop "Dead code outside the UB checks (debug assertions $DEBUG), line $DL: $(sed -n "${DL}p" verified/lib.rs)"
+  done < "$TMP/dead"
+  echo "ok: the only dead code is that of the UB checks (debug assertions $DEBUG)"
+  M=0
+  IFS='|'
+  for FN in $FNS; do
+    grep -qF "Verifying function '$FN'" "$OUT" || stop "Not verified (debug assertions $DEBUG): $FN"
+    M=$((M + 1))
+  done
+  unset IFS
+  [ "$M" = 6 ] || stop "$M functions verified instead of 6."
+  echo "ok: the 6 functions are verified (debug assertions $DEBUG)"
+
+  refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$TMP/refinement" 2>&1 || { tail -n 20 "$TMP/refinement"; stop "verified/ does not refine original/ (debug assertions $DEBUG)."; }
+  grep '^No refinement errors found' "$TMP/refinement" || stop "The refinement checker did not report success (debug assertions $DEBUG)."
+done
+echo "ALL CHECKS PASSED"
