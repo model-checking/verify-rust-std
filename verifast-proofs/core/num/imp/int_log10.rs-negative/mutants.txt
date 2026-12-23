@@ -1,0 +1,56 @@
+# Mutants of ../int_log10.rs/verified/lib.rs. One per line: NAME, FUNCTION, LINE, OLD, NEW and WHAT IT BREAKS, separated by tabs
+# verify.sh replaces the first OLD on line LINE of verified/lib.rs by NEW (it stops if OLD is not there), and VeriFast has to refuse
+# the result while it verifies FUNCTION (num::imp::int_log10::FUNCTION). P: a false or off-by-one contract. M: a bug planted in the code.
+P-u8_impl-2-is-3	u8_impl	295	(100 <= val && result == 2)	(100 <= val && result == 3)	u8_impl claims 3 for 100..=255.
+P-u8_impl-0-is-1	u8_impl	295	(val < 10 && result == 0)	(val < 10 && result == 1)	u8_impl claims 1 for 0..=9 (off by one).
+M-u8_impl-c2	u8_impl	305	- 100;	- 99;	C2 is 413: 99 gives 2.
+P-less_than_5-4-is-5	less_than_5	330	(10000 <= val && result == 4)	(10000 <= val && result == 5)	less_than_5 claims 5 for 10000..=99999.
+P-less_than_5-1-is-2	less_than_5	330	val < 100 && result == 1)	val < 100 && result == 2)	less_than_5 claims 2 for 10..=99 (off by one).
+M-less_than_5-no-domain	less_than_5	329	//@ req val < 100000;	//@ req true;	Without its domain, the additions of less_than_5 overflow for large val.
+M-less_than_5-c3	less_than_5	337	- 1000;	- 1001;	C3 is 916503: 999 gives 3.
+P-u16_impl-4-is-3	u16_impl	380	(10000 <= val && result == 4)	(10000 <= val && result == 3)	u16_impl claims 3 for 10000..=65535.
+P-u16_impl-0-is-1	u16_impl	380	(val < 10 && result == 0)	(val < 10 && result == 1)	u16_impl claims 1 for 0..=9 (off by one).
+M-u16_impl-plus-one	u16_impl	382	less_than_5(val as u32)	less_than_5(val as u32 + 1)	u16_impl computes the logarithm of val + 1: 9 gives 1.
+P-u32_impl-5-is-6	u32_impl	389	val < 1000000) || result == 5)	val < 1000000) || result == 6)	u32_impl claims 6 for 100000..=999999 (off by one).
+P-u32_impl-bound	u32_impl	389	(!(10 <= val && val < 100) || result == 1)	(!(10 <= val && val < 101) || result == 1)	u32_impl claims 1 for 100 (a bound off by one).
+M-u32_impl-log4	u32_impl	395	log += 5;	log += 4;	u32_impl adds 4, not 5, after dividing by 100_000.
+P-u64_impl-12-is-13	u64_impl	405	val < 10000000000000) || result == 12)	val < 10000000000000) || result == 13)	u64_impl claims 13 for 10^12..10^13 (off by one).
+P-u64_impl-bound	u64_impl	405	(!(1000000000 <= val && val < 10000000000) ||	(!(1000000000 <= val && val < 10000000001) ||	u64_impl claims 9 for 10^10 (a bound off by one).
+M-u64_impl-div	u64_impl	410	val /= 10_000_000_000;	val /= 1_000_000_000;	u64_impl divides by 10^9 and adds 10.
+M-u64_impl-gt	u64_impl	415	if val >= 100_000 {	if val > 100_000 {	u64_impl passes 100_000 to less_than_5, outside its domain.
+P-u128_impl-35-is-34	u128_impl	427	val < 1000000000000000000000000000000000000) || result == 35)	val < 1000000000000000000000000000000000000) || result == 34)	u128_impl claims 34 for 10^35..10^36 (off by one).
+P-u128_impl-bound	u128_impl	427	(!(10000000000000000 <= val && val < 100000000000000000) ||	(!(10000000000000000 <= val && val < 100000000000000001) ||	u128_impl claims 16 for 10^17 (a bound off by one).
+M-u128_impl-log31	u128_impl	433	log += 32;	log += 31;	u128_impl adds 31, not 32, after dividing by 10^32.
+M-u128_impl-div	u128_impl	438	val /= 10_000_000_000_000_000;	val /= 1_000_000_000_000_000;	u128_impl divides by 10^15 and adds 16.
+P-u8-plus-one	u8	463	result) == true;	result + 1) == true;	The wrapper u8 claims a result one too high.
+P-u8-bound	u8	463	val.get(), result)	val.get() + 1, result)	The wrapper u8 claims the logarithm of val + 1: wrong for 9.
+M-u8-strict	u8	471	result <= const	result < const	The wrapper u8 asserts (assert_unchecked, undefined behavior if false) that the result is below the maximum's: false for the maximum.
+P-u16-plus-one	u16	478	result) == true;	result + 1) == true;	The wrapper u16 claims a result one too high.
+P-u16-bound	u16	478	val.get(), result)	val.get() + 1, result)	The wrapper u16 claims the logarithm of val + 1: wrong for 9.
+M-u16-strict	u16	486	result <= const	result < const	The wrapper u16 asserts (assert_unchecked, undefined behavior if false) that the result is below the maximum's: false for the maximum.
+P-u32-plus-one	u32	493	result) == true;	result + 1) == true;	The wrapper u32 claims a result one too high.
+P-u32-bound	u32	493	val.get(), result)	val.get() + 1, result)	The wrapper u32 claims the logarithm of val + 1: wrong for 9.
+M-u32-strict	u32	501	result <= const	result < const	The wrapper u32 asserts (assert_unchecked, undefined behavior if false) that the result is below the maximum's: false for the maximum.
+P-u64-plus-one	u64	508	result) == true;	result + 1) == true;	The wrapper u64 claims a result one too high.
+P-u64-bound	u64	508	val.get(), result)	val.get() + 1, result)	The wrapper u64 claims the logarithm of val + 1: wrong for 9.
+M-u64-strict	u64	516	result <= const	result < const	The wrapper u64 asserts (assert_unchecked, undefined behavior if false) that the result is below the maximum's: false for the maximum.
+P-u128-plus-one	u128	523	result) == true;	result + 1) == true;	The wrapper u128 claims a result one too high.
+P-u128-bound	u128	523	val.get(), result)	val.get() + 1, result)	The wrapper u128 claims the logarithm of val + 1: wrong for 9.
+M-u128-strict	u128	531	result <= const	result < const	The wrapper u128 asserts (assert_unchecked, undefined behavior if false) that the result is below the maximum's: false for the maximum.
+P-i8-one	i8	562	0 < val &&	1 < val &&	The wrapper i8 claims Some only for val > 1: false for 1.
+P-i8-none	i8	562	val <= 0,	val < 0,	The wrapper i8 claims None only for val < 0: false for 0.
+M-i8-zero	i8	565	if val > 0 {	if val >= 0 {	The wrapper i8 gives Some(0) for 0.
+P-i16-one	i16	586	0 < val &&	1 < val &&	The wrapper i16 claims Some only for val > 1: false for 1.
+P-i16-none	i16	586	val <= 0,	val < 0,	The wrapper i16 claims None only for val < 0: false for 0.
+M-i16-zero	i16	589	if val > 0 {	if val >= 0 {	The wrapper i16 gives Some(0) for 0.
+P-i32-one	i32	610	0 < val &&	1 < val &&	The wrapper i32 claims Some only for val > 1: false for 1.
+P-i32-none	i32	610	val <= 0,	val < 0,	The wrapper i32 claims None only for val < 0: false for 0.
+M-i32-zero	i32	613	if val > 0 {	if val >= 0 {	The wrapper i32 gives Some(0) for 0.
+P-i64-one	i64	634	0 < val &&	1 < val &&	The wrapper i64 claims Some only for val > 1: false for 1.
+P-i64-none	i64	634	val <= 0,	val < 0,	The wrapper i64 claims None only for val < 0: false for 0.
+M-i64-zero	i64	637	if val > 0 {	if val >= 0 {	The wrapper i64 gives Some(0) for 0.
+P-i128-one	i128	658	0 < val &&	1 < val &&	The wrapper i128 claims Some only for val > 1: false for 1.
+P-i128-none	i128	658	val <= 0,	val < 0,	The wrapper i128 claims None only for val < 0: false for 0.
+M-i128-zero	i128	661	if val > 0 {	if val >= 0 {	The wrapper i128 gives Some(0) for 0.
+P-panic-no-unwind	panic_for_nonpositive_argument	686	on_unwind_ens thread_token(t);	on_unwind_ens false;	panic_for_nonpositive_argument claims it does not panic.
+P-panic-false	panic_for_nonpositive_argument	686	on_unwind_ens thread_token(t);	on_unwind_ens thread_token(t) &*& 1 == 2;	The unwinding postcondition also says 1 == 2.
