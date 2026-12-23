@@ -1,0 +1,20 @@
+=== boxed.rs
+328c328
+<     #[rustc_assert_variance(covariant)] T: ?Sized,
+---
+>     T: ?Sized,
+1962,1963d1961
+<     #[lint::as_ptr]
+<     #[lint::never_returns_null_ptr]
+2011,2012d2008
+<     #[lint::as_ptr]
+<     #[lint::never_returns_null_ptr]
+2054d2049
+<     #[lint::as_ptr]
+=== boxed/convert.rs
+734c734
+<         if core::error::error_type_id::<T>(&this) == core::any::TypeId::of::<Dst>() {
+---
+>         if core::any::TypeId::of::<T>() == core::any::TypeId::of::<Dst>() {
+=== boxed/thin.rs
+=== boxed/iter.rs
