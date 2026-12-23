@@ -1,0 +1,12 @@
+Mutant: M-as_ptr-offset
+Breaks: as_ptr returns a pointer one byte past the start of the string.
+Function: ffi::c_str::CStr::as_ptr__VeriFast_copy
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1208,3 +1208,3 @@
+         //@ let p = bytes_slice_ref(cstr_bytes_ptr(self), ptr_len(self));
+-        self.inner.as_ptr()
++        self.inner.as_ptr().wrapping_add(1)
+     }

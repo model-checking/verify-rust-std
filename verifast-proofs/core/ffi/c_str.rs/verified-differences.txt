@@ -1,0 +1,76 @@
+--- original/ffi/c_str.rs (code only)
++++ verified/ffi/c_str.rs (code only)
+@@ -17,9 +17,7 @@
+ #[derive(Hash)]
+ #[derive_const(PartialEq, Eq)]
+ #[stable(feature = "core_c_str", since = "1.64.0")]
+-#[rustc_diagnostic_item = "cstr_type"]
+ #[rustc_has_incoherent_inherent_impls]
+-#[lang = "CStr"]
+ #[repr(transparent)]
+ pub struct CStr {
+     inner: [c_char],
+@@ -65,7 +63,7 @@
+ const impl Default for &CStr {
+     #[inline]
+     fn default() -> Self {
+-        c""
++        unsafe { CStr::from_bytes_with_nul_unchecked(b"\0") }
+     }
+ }
+ #[unstable(feature = "ub_checks", issue = "none")]
+@@ -337,22 +335,16 @@
+         && unsafe { *ptr.add(len) } == 0
+         && !(0..len).any(|i| unsafe { *ptr.add(i) } == 0)
+ })]
+-const unsafe fn strlen(ptr: *const c_char) -> UsizeNoHighBitMinusOne {
+-    const_eval_select!(
+-        @capture { s: *const c_char = ptr } -> UsizeNoHighBitMinusOne:
+-        if const {
++const unsafe fn strlen(ptr: *const c_char) -> UsizeNoHighBitMinusOne
++{
++    let s: *const c_char = ptr;
++    {
+             let mut len = 0;
+             while unsafe { *s.add(len) } != 0 {
+                 len += 1;
+             }
+             UsizeNoHighBitMinusOne::new(len).unwrap()
+-        } else {
+-            unsafe extern "C" {
+-                fn strlen(s: *const c_char) -> usize;
+-            }
+-            unsafe { UsizeNoHighBitMinusOne::new_unchecked(strlen(s)) }
+-        }
+-    )
++    }
+ }
+ #[must_use = "iterators are lazy and do nothing unless consumed"]
+ #[unstable(feature = "cstr_bytes", issue = "112115")]
+@@ -415,6 +407,26 @@
+ impl fmt::Display for Display<'_> {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         fmt::Display::fmt(crate::byte_str::ByteStr::from_bytes(self.c_str.to_bytes()), f)
++    }
++}
++impl CStr {
++    unsafe fn as_ptr__VeriFast_copy(&self) -> *const c_char
++    {
++        self.inner.as_ptr()
++    }
++    unsafe fn count_bytes__VeriFast_copy(&self) -> usize
++    {
++        unsafe { self.inner.len().unchecked_sub(1) }
++    }
++    unsafe fn is_empty__VeriFast_copy(&self) -> bool
++    {
++        unsafe { *self.inner.as_ptr() == 0 }
++    }
++    unsafe fn to_bytes_with_nul__VeriFast_copy(&self) -> &[u8]
++    {
++        let bytes = unsafe { &*((&raw const self.inner) as *const [u8]) };
++        unsafe { crate::hint::assert_unchecked(!bytes.is_empty()) };
++        bytes
+     }
+ }
+ #[cfg(kani)]

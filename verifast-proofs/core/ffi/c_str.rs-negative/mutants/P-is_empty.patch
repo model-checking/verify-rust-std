@@ -1,0 +1,12 @@
+Mutant: P-is_empty
+Breaks: The postcondition also says 1 == 2.
+Function: ffi::c_str::CStr::is_empty__VeriFast_copy
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1224,3 +1224,3 @@
+     //@ req [_]cstr_bytes(self, ?bs);
+-    //@ ens [_]cstr_bytes(self, bs) &*& result == (length(bs) == 1);
++    //@ ens [_]cstr_bytes(self, bs) &*& result == (length(bs) == 1) &*& 1 == 2;
+     //@ on_unwind_ens false;

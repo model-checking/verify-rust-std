@@ -1,0 +1,12 @@
+Mutant: P-strlen
+Breaks: The postcondition also says 1 == 2.
+Function: ffi::c_str::strlen
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1002,3 +1002,3 @@
+ //@ req [?f]ptr[..?n] |-> ?bs &*& is_cstr(bs) == true &*& n <= isize::MAX;
+-//@ ens [f]ptr[..n] |-> bs &*& result.0 == n - 1;
++//@ ens [f]ptr[..n] |-> bs &*& result.0 == n - 1 &*& 1 == 2;
+ //@ on_unwind_ens false;

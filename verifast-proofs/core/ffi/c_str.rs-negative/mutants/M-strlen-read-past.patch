@@ -1,0 +1,12 @@
+Mutant: M-strlen-read-past
+Breaks: The loop tests the byte after the one at len: at the nul at the end, that is one past the string.
+Function: ffi::c_str::strlen
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1013,3 +1013,3 @@
+             // SAFETY: Outer caller has provided a pointer to a valid C string.
+-            while unsafe { *s.add(len) } != 0 {
++            while unsafe { *s.add(len + 1) } != 0 {
+                 //@ inv num::niche_types::UsizeNoHighBitMinusOne_0_(ra, _) &*& [f]ptr[..len] |-> take(len, bs) &*& [f](*(ptr + len) |-> nth(len, bs)) &*& [f](ptr + len + 1)[..n - len - 1] |-> drop(len + 1, bs) &*& 0 <= len &*& len < n &*& nth(len, bs) != 0 &*& no_nul(take(len, bs)) == true;

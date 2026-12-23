@@ -1,0 +1,51 @@
+set -e
+
+# Negative tests of ../c_str.rs: every mutant in mutants/ must be refused by VeriFast while it verifies the function named in its
+# header. Same PATH as ../c_str.rs/verify.sh. Give a prefix (e.g. M-) to run some of them.
+VFTARGET=${VFTARGET:-aarch64-unknown-linux-gnu}
+
+cd "$(dirname "$0")"
+PROOF=../c_str.rs
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+stop() { echo "::error::$1"; exit 1; }
+
+rustc --crate-type proc-macro --out-dir "$TMP" "$PROOF/safety-stub/safety.rs"
+SAFETY=$(ls "$TMP"/libsafety.*)
+
+RUSTC_ARGS="--edition 2024 -C panic=unwind -C debug-assertions=on --extern safety=$SAFETY --target $VFTARGET"
+OPTIONS="-skip_specless_fns -allow_dead_code"
+
+# The proof without mutants has to pass with the same options; otherwise a mutant could fail for a reason of its own.
+verifast -verbose 1 -rustc_args "$RUSTC_ARGS" $OPTIONS "$PROOF/verified/lib.rs" > "$TMP/out" 2>&1 || { tail -n 20 "$TMP/out"; stop "The proof itself is refused."; }
+grep -q '^0 errors found' "$TMP/out" || stop "The proof itself does not report 0 errors."
+echo "ok: the proof without mutants passes"
+
+field() { sed -n "s/^$1: //p" "$2" | head -n 1; }
+
+N=0
+FAILED=0
+for M in mutants/${1:-}*.patch; do
+  [ -e "$M" ] || stop "No mutant matches ${1:-}."
+  NAME=$(field Mutant "$M"); BY=$(field Refused-by "$M"); FN=$(field Function "$M")
+  [ "mutants/$NAME.patch" = "$M" ] || stop "$M: the header names another mutant."
+  [ "$BY" = verifast ] || stop "$NAME: Refused-by is not verifast."
+  [ -n "$FN" ] || stop "$NAME: no function named."
+  rm -rf "$TMP/m"
+  cp -R "$PROOF/verified" "$TMP/m"
+  patch -s -d "$TMP/m" -p1 < "$M" || stop "$NAME: the patch does not apply to ../c_str.rs/verified."
+  N=$((N + 1))
+  if verifast -verbose 1 -rustc_args "$RUSTC_ARGS" $OPTIONS "$TMP/m/lib.rs" > "$TMP/out" 2>&1; then
+    echo "FAIL $NAME: VeriFast accepts it"; FAILED=$((FAILED + 1)); continue
+  fi
+  ERR=$(grep -m 1 ': error: ' "$TMP/out" | sed -e 's/^.*: error: //' | cut -c 1-100)
+  LAST=$(awk '/: error: / { exit } /Verifying function / { l = $0 } END { print l }' "$TMP/out")
+  if [ -z "$ERR" ] || ! printf '%s\n' "$LAST" | grep -qF -- "'$FN'"; then
+    echo "FAIL $NAME: refused for another reason: ${ERR:-no error line}; last function: ${LAST:-none}"; tail -n 5 "$TMP/out"
+    FAILED=$((FAILED + 1)); continue
+  fi
+  echo "ok   $NAME -- $ERR"
+done
+echo "$((N - FAILED)) of $N mutants refused"
+[ "$FAILED" = 0 ] || stop "$FAILED mutants were not refused as expected."
+echo "ALL NEGATIVE CHECKS PASSED"
