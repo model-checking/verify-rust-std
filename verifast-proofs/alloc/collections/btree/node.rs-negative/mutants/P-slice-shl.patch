@@ -1,0 +1,17 @@
+Mutant: P-slice-shl
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:6062
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -6065,7 +6065,7 @@
+     part_valid::<MaybeUninit<T>>(slice as *MaybeUninit<T>, slice.len());
+ @*/
+ /*@
+-ens (slice as *MaybeUninit<T>)[..slice.len() - distance] |-> drop(distance, vs) &*&
++ens 1 == 2 &*& (slice as *MaybeUninit<T>)[..slice.len() - distance] |-> drop(distance, vs) &*&
+     array::<MaybeUninit<T>>(slice as *MaybeUninit<T> + (slice.len() - distance), distance, _);
+ @*/
+ {

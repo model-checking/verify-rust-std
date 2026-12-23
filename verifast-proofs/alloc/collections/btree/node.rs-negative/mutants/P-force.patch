@@ -1,0 +1,17 @@
+Mutant: P-force
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:3728
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3733,7 +3733,7 @@
+     >
+     //@ req true;
+     /*@
+-    ens match result {
++    ens 1 == 2 &*& match result {
+             ForceResult::Leaf(leaf) => self.height == 0 &*& leaf.height == self.height &*& leaf.node == self.node,
+             ForceResult::Internal(internal) => self.height != 0 &*& internal.height == self.height &*& internal.node == self.node
+         };

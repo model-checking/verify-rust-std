@@ -1,0 +1,17 @@
+Mutant: M-slice-shl-copy-all
+Breaks: slice_shl moves all elements, starting `distance` places in, so it reads past the end of the slice.
+Focus: btree/node.rs:6062
+Refused-by: verifast
+Expect: No matching heap chunks: array_<u8>(
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -6078,7 +6078,7 @@
+     unsafe {
+         // VF: a block in the last argument, to put a ghost command after `slice.len()`
+         ptr::copy(slice_ptr.add(distance), slice_ptr, {
+-            let count = slice.len() - distance;
++            let count = slice.len();
+             //@ shl_start(slice_ptr, distance, c);
+             count
+         });

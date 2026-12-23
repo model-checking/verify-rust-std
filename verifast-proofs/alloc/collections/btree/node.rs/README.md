@@ -71,8 +71,8 @@ bash build-verifast.sh ~/vf-ch4 && PATH=~/vf-ch4/bin:$PATH VFTARGET=aarch64-unkn
 ```
 
 `.github/workflows/verifast-challenge-4.yml` runs the same two scripts. `verify.sh` stops with an error unless, with debug assertions on and off:
-`original/btree/node.rs` is the library's file and `mem.rs` differs only in the known line; VeriFast reports 0 errors (2228 statements with debug
-assertions on, 2172 off) and that it verified each of the 24; the refinement checker finds no errors in both steps; there is no `assume`.
+`original/btree/node.rs` is the library's file and `mem.rs` differs only in the known line; VeriFast reports 0 errors (3149 statements with debug
+assertions on, 3093 off) and that it verified each of the 28; the refinement checker finds no errors in both steps; there is no `assume`.
 
 The options for VeriFast: `-skip_specless_fns`, `-ignore_unwind_paths`, `-allow_dead_code`, and `-track_ref_mut` (a stricter check of mutable
 references).

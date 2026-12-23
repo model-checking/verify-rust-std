@@ -18,12 +18,12 @@ release 26.10, every mutant would fail, but for the wrong reason.
 
 ## The mutants
 
-**`P-*` (67): a false postcondition.** The postcondition of the function also says `1 == 2`. A proof that still passed would prove
-nothing. There is one for each function that VeriFast verifies with a body: the 24 functions of the challenge and the helpers,
+**`P-*` (77): a false postcondition.** The postcondition of the function also says `1 == 2`. A proof that still passed would prove
+nothing. There is one for each function that VeriFast verifies with a body: the 28 functions of the challenge and the helpers,
 specializations and wrappers that their proofs use. The proof has no assumed function bodies (`../node.rs/verify.sh` checks that),
 so none is left out. `-ignore_unwind_paths` is one of the options, so there are no mutants of postconditions after a panic.
 
-**`M-*` (8): a mutated body.**
+**`M-*` (15): a mutated body.**
 - `M-slice-remove-copy-one-more`: slice_remove moves one element more than there is, so it reads past the end of the slice. Refused by VeriFast.
 - `M-slice-remove-read-next`: slice_remove reads the element after the one it removes. Refused by VeriFast.
 - `M-push-with-handle-full`: push_with_handle lets a full leaf in, so it writes past the key and value arrays. Refused by VeriFast.
@@ -32,5 +32,12 @@ so none is left out. `-ignore_unwind_paths` is one of the options, so there are 
 - `M-last-kv-past-end`: last_kv makes a handle one past the last pair. Refused by VeriFast.
 - `M-slice-remove-weaker-debug-assert`: slice_remove checks a weaker condition than the original. The condition is never false under its precondition. Refused by the refinement checker.
 - `M-move-to-slice-weaker-assert`: move_to_slice checks a weaker condition than the original. The condition is never false under its precondition. Refused by the refinement checker.
+- `M-bulk-steal-left-weaker-assert`: bulk_steal_left lets the right child grow to `CAPACITY + 1`, so it writes past its key and value arrays. Refused by VeriFast.
+- `M-bulk-steal-right-weaker-assert`: bulk_steal_right lets `count` be one more than the right child has, so its new length is below zero. Refused by VeriFast.
+- `M-steal-left-edge-past-end`: steal_left makes a handle to an edge one further, which can be past the last edge of the right child. Refused by VeriFast.
+- `M-steal-right-edge-past-end`: steal_right makes a handle to an edge two further, which can be past the last edge of the left child. Refused by VeriFast.
+- `M-steal-left-edges-past-end`: the edge helper of bulk_steal_left shifts one edge more, past the edges of a full right child. Refused by VeriFast.
+- `M-slice-shl-copy-all`: slice_shl moves all elements, starting `distance` places in, so it reads past the end of the slice. Refused by VeriFast.
+- `M-slice-shr-copy-all`: slice_shr moves all elements `distance` places to the right, so it writes past the end of the slice. Refused by VeriFast.
 
 Each patch was made by changing one line and running `diff -u`. Its header says what it breaks.

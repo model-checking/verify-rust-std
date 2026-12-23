@@ -1,0 +1,17 @@
+Mutant: M-steal-left-edge-past-end
+Breaks: steal_left makes a handle to an edge one further, which can be past the last edge of the right child.
+Focus: btree/node.rs:5297
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove (2 + track_right_edge_idx) <= get_btree::node::LeafNode_len(rn1).)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -5326,7 +5326,7 @@
+         //@ open_points_to(&self);
+         //@ open_points_to(rp);
+         // ignore-tidy-undocumented-unsafe
+-        unsafe { Handle::new_edge(self.right_child, 1 + track_right_edge_idx) }
++        unsafe { Handle::new_edge(self.right_child, 2 + track_right_edge_idx) }
+         //@ close_points_to(rp);
+         //@ close_points_to(&self);
+     }

@@ -1,0 +1,17 @@
+Mutant: M-steal-left-edges-past-end
+Breaks: steal_left_edges__VeriFast_wrapper shifts one edge more, past the edges of a full right child.
+Focus: btree/node.rs:2724
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove get_std::ops::RangeTo_end(mk_std::ops::RangeTo((new_right_len + 2))) <= 12.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -2767,7 +2767,7 @@
+     //@ close_points_to(rpi);
+ 
+     // Make room for stolen edges.
+-    let right_edges = right.edge_area_mut__VeriFast_specialized_RangeTo(..new_right_len + 1);
++    let right_edges = right.edge_area_mut__VeriFast_specialized_RangeTo(..new_right_len + 2);
+     //@ assert internal_no_edges::<K, V>(_, ?a1, rpi, _);
+     //@ let r1 = right_edges as *MaybeUninit<NonNull<LeafNode<K, V>>>;
+     //@ let e1 = a1 as *MaybeUninit<NonNull<LeafNode<K, V>>>;
