@@ -1,0 +1,36 @@
+# Mutants of ../mod.rs/verified/lib.rs. One per line: NAME|FUNCTION|LINE|OLD|NEW|WHAT IT BREAKS
+# verify.sh replaces the first OLD on line LINE of verified/lib.rs by NEW (it stops if OLD is not there), and VeriFast has to refuse
+# the result while it verifies FUNCTION. In FUNCTION, CT, MT and NT stand for <*const T as ConstPtr<T>>, <*mut T as MutPtr<T>>
+# and <core::ptr::NonNull<T> as NonNullPtr<T>>.
+P-const-offset_from|CT::offset_from|94|//@ ens |//@ ens 1 == 2 &*& |The postcondition of <*const T>::offset_from also says 1 == 2: a proof that still passed would prove nothing.
+U-const-offset_from|CT::offset_from|95|std::mem::size_of::<T>() == 0;|false;|<*const T>::offset_from also claims that it never panics, but it panics for a zero-sized T: the paths after a panic must be checked.
+M-const-offset_from-no-zst-check|CT::offset_from|101|0 < pointee_size && |true && |<*const T>::offset_from no longer panics for a zero-sized T and calls ptr_offset_from with it, which is undefined behavior.
+P-const-copy_to|CT::copy_to|115|ens [f]|ens 1 == 2 &*& [f]|The postcondition of <*const T>::copy_to, for memory that does not overlap, also says 1 == 2. (Its postcondition is in the cases of its precondition: when a precondition has an `ens` in it, VeriFast checks that one, and neither checks nor gives to the caller the `ens` after `req`, which is only `true` here.)
+M-const-copy_to-into-self|CT::copy_to|138|copy(self, dest, count)|copy(self, self as *mut T, count)|<*const T>::copy_to writes into self, which it may only read.
+P-const-copy_to_nonoverlapping|CT::copy_to_nonoverlapping|145|//@ ens |//@ ens 1 == 2 &*& |The postcondition of <*const T>::copy_to_nonoverlapping also says 1 == 2.
+M-const-copy_to_nonoverlapping-into-self|CT::copy_to_nonoverlapping|149|copy_nonoverlapping(self, dest, count)|copy_nonoverlapping(self, self as *mut T, count)|<*const T>::copy_to_nonoverlapping writes into self, which it may only read, and which overlaps itself.
+P-mut-offset_from|MT::offset_from|166|//@ ens |//@ ens 1 == 2 &*& |The postcondition of <*mut T>::offset_from also says 1 == 2.
+M-mut-offset_from-wrong-origin|MT::offset_from|170|.offset_from(origin)|.offset_from(self)|<*mut T>::offset_from measures from self instead of origin: the result is 0.
+S-mut-offset_from-zst|MT::offset_from|160|req 0 < std::mem::size_of::<T>() &*&|req|The precondition of <*mut T>::offset_from no longer asks for a T that is not zero-sized. The body calls core's <*const T>::offset_from, which VeriFast reads as ptr_offset_from, so this must be refused: the call is not to the copy in ConstPtr, which would panic instead.
+P-mut-copy_to|MT::copy_to|182|ens [f]|ens 1 == 2 &*& [f]|The postcondition of <*mut T>::copy_to, for memory that does not overlap, also says 1 == 2.
+M-mut-copy_to-swapped|MT::copy_to|205|copy(self, dest, count)|copy(dest, self, count)|<*mut T>::copy_to copies the other way, into self, which it may only read.
+P-mut-copy_to_nonoverlapping|MT::copy_to_nonoverlapping|212|//@ ens |//@ ens 1 == 2 &*& |The postcondition of <*mut T>::copy_to_nonoverlapping also says 1 == 2.
+M-mut-copy_to_nonoverlapping-swapped|MT::copy_to_nonoverlapping|216|copy_nonoverlapping(self, dest, count)|copy_nonoverlapping(dest, self, count)|<*mut T>::copy_to_nonoverlapping copies the other way, into self, which it may only read.
+P-mut-copy_from|MT::copy_from|228|ens [f]|ens 1 == 2 &*& [f]|The postcondition of <*mut T>::copy_from, for memory that does not overlap, also says 1 == 2.
+M-mut-copy_from-into-src|MT::copy_from|251|copy(src, self, count)|copy(src, src as *mut T, count)|<*mut T>::copy_from writes into src, which it may only read.
+P-mut-copy_from_nonoverlapping|MT::copy_from_nonoverlapping|258|//@ ens |//@ ens 1 == 2 &*& |The postcondition of <*mut T>::copy_from_nonoverlapping also says 1 == 2.
+M-mut-copy_from_nonoverlapping-into-src|MT::copy_from_nonoverlapping|262|copy_nonoverlapping(src, self, count)|copy_nonoverlapping(src, src as *mut T, count)|<*mut T>::copy_from_nonoverlapping writes into src, which it may only read.
+P-mut-write_bytes|MT::write_bytes|269|//@ ens |//@ ens 1 == 2 &*& |The postcondition of <*mut T>::write_bytes also says 1 == 2.
+M-mut-write_bytes-past-start|MT::write_bytes|273|write_bytes(self, val, count)|write_bytes(self.add(1), val, count)|<*mut T>::write_bytes starts one element late, so it writes one element past the end.
+P-nonnull-offset_from|NT::offset_from|289|//@ ens |//@ ens 1 == 2 &*& |The postcondition of NonNull::offset_from also says 1 == 2.
+M-nonnull-offset_from-wrong-origin|NT::offset_from|293|.offset_from(origin.as_ptr())|.offset_from(self.as_ptr())|NonNull::offset_from measures from self instead of origin: the result is 0.
+P-nonnull-copy_to|NT::copy_to|305|ens [f]|ens 1 == 2 &*& [f]|The postcondition of NonNull::copy_to, for memory that does not overlap, also says 1 == 2.
+M-nonnull-copy_to-swapped|NT::copy_to|328|ptr::copy(self.as_ptr(), dest.as_ptr(), count)|ptr::copy(dest.as_ptr(), self.as_ptr(), count)|NonNull::copy_to copies the other way, into self, which it may only read.
+P-nonnull-copy_to_nonoverlapping|NT::copy_to_nonoverlapping|335|//@ ens |//@ ens 1 == 2 &*& |The postcondition of NonNull::copy_to_nonoverlapping also says 1 == 2.
+M-nonnull-copy_to_nonoverlapping-swapped|NT::copy_to_nonoverlapping|339|ptr::copy_nonoverlapping(self.as_ptr(), dest.as_ptr(), count)|ptr::copy_nonoverlapping(dest.as_ptr(), self.as_ptr(), count)|NonNull::copy_to_nonoverlapping copies the other way, into self, which it may only read.
+P-nonnull-copy_from|NT::copy_from|351|ens [f]|ens 1 == 2 &*& [f]|The postcondition of NonNull::copy_from, for memory that does not overlap, also says 1 == 2.
+M-nonnull-copy_from-swapped|NT::copy_from|374|ptr::copy(src.as_ptr(), self.as_ptr(), count)|ptr::copy(self.as_ptr(), src.as_ptr(), count)|NonNull::copy_from copies the other way, into src, which it may only read.
+P-nonnull-copy_from_nonoverlapping|NT::copy_from_nonoverlapping|381|//@ ens |//@ ens 1 == 2 &*& |The postcondition of NonNull::copy_from_nonoverlapping also says 1 == 2.
+M-nonnull-copy_from_nonoverlapping-swapped|NT::copy_from_nonoverlapping|385|ptr::copy_nonoverlapping(src.as_ptr(), self.as_ptr(), count)|ptr::copy_nonoverlapping(self.as_ptr(), src.as_ptr(), count)|NonNull::copy_from_nonoverlapping copies the other way, into src, which it may only read.
+P-nonnull-write_bytes|NT::write_bytes|392|//@ ens |//@ ens 1 == 2 &*& |The postcondition of NonNull::write_bytes also says 1 == 2.
+M-nonnull-write_bytes-past-start|NT::write_bytes|396|ptr::write_bytes(self.as_ptr(), val, count)|ptr::write_bytes(self.as_ptr().add(1), val, count)|NonNull::write_bytes starts one element late, so it writes one element past the end.
