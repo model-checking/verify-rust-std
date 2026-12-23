@@ -48,7 +48,18 @@ builds, that `verified/` refines `original/`. `verify.sh` also compares the text
 the library's (`verified-differences.txt`); that comparison refuses code beside a ghost comment over several lines,
 and tests itself on such a plant first.
 
-`../adapters.rs-negative/verify.sh`: 12 mutants, each refused in the function it changes.
+`../adapters.rs-negative/verify.sh`: 14 mutants, each refused in the function or lemma it changes.
+
+## StepBy (step_by.rs): groundwork only
+
+`verified/iter/adapters/step_by.rs` gives StepBy its type invariant `step_minus_one < usize::MAX` as a user `.own`, and a
+`.share` in which the inner iterator is shared as its type says and `step_minus_one` (with the invariant) and
+`first_take` are frozen. VeriFast's eight obligations for them (drop, own_mono, send, share_mono, share_full,
+share_upcast, init_ref, sync) are proved. No function of step_by.rs is verified yet: `original_step` needs contracts for
+`NonZero::new_unchecked` and `intrinsics::unchecked_add`, and `new` (which establishes the invariant) needs one for
+`SpecRangeSetup::setup`, whose integer-range impls then have to be proved too. step_by.rs is the library's file plus
+ghost code only. Its stand-ins in `lib.rs` are `range::RangeIter` (its field is private in the toolchain's core),
+`ub_checks::Invariant` and `iter::from_fn`.
 
 ## What is not proved
 

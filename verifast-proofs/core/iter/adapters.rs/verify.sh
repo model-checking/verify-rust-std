@@ -21,7 +21,7 @@ SAFETY=$(ls "$TMP"/libsafety.*)
 # `#[rustc_diagnostic_item = "Enumerate"]`, which only names the struct for rustc's lints, and which rustc refuses in a
 # crate other than core ("duplicate diagnostic item").
 LIB=../../../../library/core/src/iter/adapters
-for F in cloned copied fuse map skip; do
+for F in cloned copied fuse map skip step_by; do
   diff "original/iter/adapters/$F.rs" "$LIB/$F.rs" || stop "original/iter/adapters/$F.rs differs from library/core/src/iter/adapters/$F.rs."
 done
 diff "original/iter/adapters/enumerate.rs" "$LIB/enumerate.rs" > "$TMP/enumerate.diff" || true
@@ -103,7 +103,7 @@ printf '%s\n' '    let s = "a//b"; /*@ assert x@y; @*/ g(); // c' '    /*@ asser
 [ "$(runtime_text "$TMP/plant.rs")" = "$(printf '%s\n' '    let s = "a//b";  g();' '    h();')" ] || stop "runtime_text hides code after a @ in a ghost comment or a // in a string."
 echo "ok: runtime_text refuses code beside a ghost comment over several lines"
 
-for F in lib.rs iter/adapters/cloned.rs iter/adapters/copied.rs iter/adapters/enumerate.rs iter/adapters/fuse.rs iter/adapters/map.rs iter/adapters/skip.rs; do
+for F in lib.rs iter/adapters/cloned.rs iter/adapters/copied.rs iter/adapters/enumerate.rs iter/adapters/fuse.rs iter/adapters/map.rs iter/adapters/skip.rs iter/adapters/step_by.rs; do
   runtime_text "original/$F" > "$TMP/original" || stop "runtime_text refuses original/$F."
   runtime_text "verified/$F" > "$TMP/verified" || stop "runtime_text refuses verified/$F."
   awk -v f="=== $F" '/^=== / { p = ($0 == f); next } p { print }' verified-differences.txt > "$TMP/differences"
@@ -144,19 +144,30 @@ iter::adapters::zip::<I as iter::adapters::zip::SpecTrustedRandomAccess>::try_ge
 MAP="iter::adapters::map::<iter::adapters::map::Map<I, F> as core::iter::Iterator>::__iterator_get_unchecked"
 SKIP="iter::adapters::skip::<iter::adapters::skip::Skip<I> as core::iter::Iterator>::__iterator_get_unchecked"
 ENUMERATE="iter::adapters::enumerate::<iter::adapters::enumerate::Enumerate<I> as core::iter::Iterator>::__iterator_get_unchecked"
+# The obligations of StepBy's own and share predicates (its type invariant `step_minus_one < usize::MAX`).
+STEPBY="iter::adapters::step_by::StepBy_drop
+iter::adapters::step_by::StepBy_own_mono
+iter::adapters::step_by::StepBy_send
+iter::adapters::step_by::StepBy_share_mono
+iter::adapters::step_by::StepBy_share_full
+iter::adapters::step_by::init_ref_StepBy
+iter::adapters::step_by::StepBy_sync
+iter::adapters::step_by::StepBy_share_upcast"
 
 for DEBUG in on off; do
   BASE="--edition 2024 -C panic=unwind -C debug-assertions=$DEBUG -C overflow-checks=$DEBUG --extern safety=$SAFETY"
 
-  # One run: all six adapters, with the paths after a panic. With debug assertions on, the build has overflow checks, so
-  # `self.count + idx` in Enumerate (a fn with #[rustc_inherit_overflow_checks]) panics on overflow; with them off, it wraps.
+  # One run: all seven adapter files, with the paths after a panic. With debug assertions on, the build has overflow
+  # checks, so `self.count + idx` in Enumerate (a fn with #[rustc_inherit_overflow_checks]) panics on overflow; with them
+  # off, it wraps.
   RUSTC_ARGS=$BASE
   # Without overflow checks, Enumerate's overflow assert is not executed: one statement fewer.
-  if [ "$DEBUG" = on ]; then STATEMENTS=158; else STATEMENTS=157; fi
-  verify "zip helpers, Map, Skip, Enumerate, with panics" $STATEMENTS "$ZIP
+  if [ "$DEBUG" = on ]; then STATEMENTS=333; else STATEMENTS=332; fi
+  verify "zip helpers, Map, Skip, Enumerate, StepBy's own and share, with panics" $STATEMENTS "$ZIP
 $MAP
 $SKIP
-$ENUMERATE"
+$ENUMERATE
+$STEPBY"
   refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$TMP/refinement" 2>&1 || { tail -n 20 "$TMP/refinement"; stop "verified/ does not refine original/ (debug assertions $DEBUG)."; }
   grep '^No refinement errors found' "$TMP/refinement" || stop "The refinement checker did not report success (debug assertions $DEBUG)."
 done

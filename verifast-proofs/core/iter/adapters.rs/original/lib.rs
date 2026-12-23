@@ -29,6 +29,7 @@
 #![feature(const_destruct)]
 #![feature(try_blocks)]
 #![feature(try_trait_v2_residual)]
+#![feature(step_trait)]
 #![feature(maybe_uninit_array_assume_init)]
 #![stable(feature = "rust1", since = "1.0.0")]
 
@@ -48,6 +49,47 @@ mod mem { pub use core::mem::*; }
 mod num { pub use core::num::*; }
 mod ptr { pub use core::ptr::*; }
 mod slice { pub use core::slice::*; }
+
+/// core::range, with a stand-in for `RangeIter`, whose field step_by.rs reads (core-private there). Out of scope.
+mod range {
+    pub use core::range::*;
+    pub use self::stand_in::RangeIter;
+
+    mod stand_in {
+        use core::iter::Step;
+        use core::ops::Range;
+
+        #[derive(Clone, Debug)]
+        pub struct RangeIter<A>(pub(crate) Range<A>);
+
+        impl<A: Step> Iterator for RangeIter<A> {
+            type Item = A;
+            fn next(&mut self) -> Option<A> {
+                self.0.next()
+            }
+            fn size_hint(&self) -> (usize, Option<usize>) {
+                self.0.size_hint()
+            }
+        }
+
+        impl<A: Step> DoubleEndedIterator for RangeIter<A> {
+            fn next_back(&mut self) -> Option<A> {
+                self.0.next_back()
+            }
+        }
+
+        impl<A: Step> ExactSizeIterator for RangeIter<A> where Range<A>: ExactSizeIterator {}
+    }
+}
+
+/// The trait `Invariant` of this repository's core (ub_checks.rs), which the toolchain's core does not have.
+mod ub_checks {
+    #[unstable(feature = "ub_checks", issue = "none")]
+    pub trait Invariant {
+        /// Specify the type's safety invariants
+        fn is_safe(&self) -> bool;
+    }
+}
 
 /// core::ops, with stand-ins for its crate-private items: `ControlFlow` with `from_try` and `into_try`, and
 /// `NeverShortCircuit` (ops/control_flow.rs, ops/try_trait.rs; the same bodies, without `const`).
@@ -179,7 +221,7 @@ macro_rules! impl_fold_via_try_fold {
 mod iter {
     pub use core::iter::{
         FusedIterator, InPlaceIterable, TrustedFused, TrustedLen, TrustedRandomAccess,
-        TrustedRandomAccessNoCoerce, TrustedStep,
+        TrustedRandomAccessNoCoerce, TrustedStep, from_fn,
     };
 
     pub mod adapters {
@@ -226,5 +268,6 @@ mod iter {
         pub mod fuse;
         pub mod map;
         pub mod skip;
+        pub mod step_by;
     }
 }
