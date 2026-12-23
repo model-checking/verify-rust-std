@@ -16,13 +16,22 @@ core-private `const_eval_select!`, `UsizeNoHighBitMinusOne`, `ByteStr` and `ub_c
     `from_bytes_with_nul__VeriFast_copy` at its guard ("Taking the address of this expression is not supported").
 - `verify.sh` checks, before VeriFast runs:
   - that no file here or in `../c_str.rs-negative` is a symlink or has a control byte other than tab, line feed and carriage
-    return (a NUL ends a line for macOS's awk, which would hide what follows it from the checks);
+    return (a NUL ends a line for macOS's awk, which would hide what follows it from the checks), or a non-ASCII character
+    other than the six the library's file and this README have (— … U+FFFD and three emoji in comments), so a zero-width
+    space, a bidi control, a no-break space or any other format character is refused;
+  - that `safety-stub/` holds only `safety.rs`, with the SHA-256 written in verify.sh, and that rustc compiles the proc macro
+    from that one file. The proc macro (`#[requires]`, `#[ensures]`, returning the item unchanged) runs on strlen, from_ptr and
+    from_bytes_with_nul_unchecked, so a changed one could rewrite the bodies VeriFast verifies. Nothing else takes part in
+    compiling the crate: the two command lines are `rustc --crate-type proc-macro safety-stub/safety.rs` and
+    `verifast -rustc_args "… --extern safety=<that proc macro> …" verified/lib.rs`; there is no build script, no Cargo and no
+    other `--extern`; the rest is the pinned Rust toolchain and the pinned VeriFast tree;
   - that the lines of `verified/` and `safety-stub/` that hold the word `assume` or `assume_correct` are exactly those of
     `expected-assume-lines.txt` (any spelling: the word is found whatever is beside it, and no comment is taken out first);
   - that the whole text of `c_strlen__VeriFast_trusted`, and the definition of `is_cstr` that its contract uses, have the
-    SHA-256 written in verify.sh; then it tests these two checks on 18 planted changes (tab, two spaces, a line break,
-    `/**/`, a NUL in a comment, a second assume on a `kani::assume` line or on the `assume_correct` line, a comment's
-    assume swapped for a ghost one, another file, …);
+    SHA-256 written in verify.sh; then it tests these checks and the two below on 25 planted changes (tab, two spaces, a
+    line break, `/**/`, a NUL in a comment, a second assume on a `kani::assume` line or on the `assume_correct` line, a
+    comment's assume swapped for a ghost one, another file, a `#[requires]` that swaps from_ptr's body for `abort()`, a build
+    script beside the stub, a zero-width space inside `assume`, …);
   - that `original/` is the library's file, and that the code of every file of `verified/` differs from it only as
     `verified-differences.txt` says: `ffi/c_str.rs` against `original/ffi/c_str.rs` (each hunk exactly at the lines it
     names; `patch` is not used, as macOS's applies a hunk elsewhere without a word), and `lib.rs` (the crate root, 101 lines

@@ -11,6 +11,11 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 stop() { echo "::error::$1"; exit 1; }
 
+# The proc macro is built from the safety.rs that ../c_str.rs/verify.sh pins (a proc macro could rewrite the bodies VeriFast
+# verifies, and so make a mutant pass or fail for a reason of its own).
+PIN=$(sed -n 's/^SAFETY_STUB_SHA256=\([0-9a-f]\{64\}\)$/\1/p' "$PROOF/verify.sh")
+HASH=$(if command -v sha256sum > /dev/null; then sha256sum; else shasum -a 256; fi < "$PROOF/safety-stub/safety.rs" | awk '{ print $1 }')
+[ -n "$PIN" ] && [ "$HASH" = "$PIN" ] && [ "$(cd "$PROOF/safety-stub" && find . ! -type d)" = "./safety.rs" ] || stop "$PROOF/safety-stub/ is not the safety.rs that ../c_str.rs/verify.sh pins."
 rustc --crate-type proc-macro --out-dir "$TMP" "$PROOF/safety-stub/safety.rs"
 SAFETY=$(ls "$TMP"/libsafety.*)
 

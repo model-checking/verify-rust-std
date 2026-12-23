@@ -31,10 +31,20 @@ inputs_ok() { # DIR...: prints why, and fails, if one is not so
   while IFS= read -r F; do
     [ -f "$F" ] || { echo "not a file: $F"; return 1; }
     LC_ALL=C tr -d '\000-\010\013\014\016-\037\177' < "$F" | cmp -s - "$F" || { echo "a control byte in $F"; return 1; }
+    [ "$(LC_ALL=C awk "$OTHER_THAN_KNOWN_UTF8" "$F" | LC_ALL=C tr -d '\000-\177' | wc -c | tr -d ' ')" = 0 ] || { echo "a non-ASCII character other than the known six in $F"; return 1; }
   done < "$TMP/files"
 }
+# Non-ASCII text: only the six characters the library's file and README.md have (— … U+FFFD and three emoji in comments) are
+# taken. OTHER_THAN_KNOWN_UTF8 prints each line with those six taken out; any byte >= 0x80 left is refused. So a zero-width
+# space, a bidi control, a no-break space, any other format character or look-alike letter is refused before VeriFast runs.
+KNOWN_UTF8=$(printf '%s ' "$(printf '\342\200\224')" "$(printf '\342\200\246')" "$(printf '\357\277\275')" \
+  "$(printf '\360\237\222\200')" "$(printf '\360\237\232\250')" "$(printf '\360\237\231\217')")
+OTHER_THAN_KNOWN_UTF8='
+BEGIN { n = split(ENVIRON["KNOWN_UTF8"], k, " ") }
+{ s = $0; for (j = 1; j <= n; j++) { t = ""; while ((p = index(s, k[j])) > 0) { t = t substr(s, 1, p - 1); s = substr(s, p + length(k[j])) } s = t s } print s }'
+export KNOWN_UTF8
 WHY=$(inputs_ok . ../c_str.rs-negative) || stop "The files: $WHY"
-echo "ok: no symlink, no odd file name, no control byte but tab, line feed and carriage return"
+echo "ok: no symlink, no odd file name, no control byte but tab, line feed and carriage return, no other non-ASCII character than six known ones"
 
 # ---- What VeriFast reads: the assume check ----
 # VeriFast reads the crate verified/ (rustc's list of its files is checked below to be verified/lib.rs and
@@ -77,20 +87,35 @@ trusted_ok() { # DIR
   T=$(item_text "$1/verified/ffi/c_str.rs" 'fix is_cstr(') || return 1
   [ "$(printf '%s\n' "$T" | sha256)" = "$IS_CSTR_SHA256" ]
 }
-# PRINT_TRUSTED=1 prints the two texts and their SHA-256 (to write the two values above), and checks nothing else.
+# Everything else that takes part in compiling the crate VeriFast reads. The two command lines are below: `rustc
+# --crate-type proc-macro safety-stub/safety.rs` (its dep-info must list that one file) and `verifast -rustc_args "... --extern
+# safety=<that proc macro> ..." verified/lib.rs` (its dep-info: lib.rs and ffi/c_str.rs). There is no build script, no Cargo
+# and no other --extern; the rest is the Rust toolchain (nightly-2026-09-25, whose manifest build-verifast.sh pins) and
+# VeriFast's own files (pinned by its Git tree). The proc macro runs on the items it is attached to (#[requires] on strlen,
+# from_ptr and from_bytes_with_nul_unchecked) and could rewrite their bodies, so its source is pinned whole by SHA-256, and
+# safety-stub/ must hold nothing else. ../c_str.rs-negative/verify.sh checks the same value (it reads it from here).
+SAFETY_STUB_SHA256=44865874324517aea358bea671ea60d41fe602a8367f1977deda05c872fa70aa
+stub_ok() { # DIR
+  [ "$(cd "$1/safety-stub" && find . ! -type d)" = "./safety.rs" ] || return 1
+  [ "$(sha256 < "$1/safety-stub/safety.rs")" = "$SAFETY_STUB_SHA256" ]
+}
+# PRINT_TRUSTED=1 prints the two texts and their SHA-256, and the SHA-256 of safety-stub/safety.rs (to write the values
+# above), and checks nothing else.
 if [ -n "${PRINT_TRUSTED:-}" ]; then
   for P in 'unsafe fn c_strlen__VeriFast_trusted(' 'fix is_cstr('; do
     item_text verified/ffi/c_str.rs "$P"; echo "sha256: $(item_text verified/ffi/c_str.rs "$P" | sha256)"
   done >&3
+  echo "safety-stub/safety.rs sha256: $(sha256 < safety-stub/safety.rs)" >&3
   exit 0
 fi
 
 assume_ok . || { diff expected-assume-lines.txt "$TMP/assume-lines" || true; stop "The lines with an assume are not those of expected-assume-lines.txt."; }
 trusted_ok . || stop "c_strlen__VeriFast_trusted or is_cstr is not the pinned text (README.md, Trusted text)."
+stub_ok . || stop "safety-stub/ is not the pinned safety.rs alone (a proc macro could rewrite the bodies VeriFast verifies)."
 # The one assume_correct is on c_strlen__VeriFast_trusted (the line 4 after its head), as the list above says.
 FNLINE=$(grep -n '^unsafe fn c_strlen__VeriFast_trusted(' verified/ffi/c_str.rs | cut -d: -f1)
 [ -n "$FNLINE" ] && [ "$(sed -n "$((FNLINE + 4))p" verified/ffi/c_str.rs)" = '//@ assume_correct' ] || stop "The assume_correct is not on c_strlen__VeriFast_trusted."
-echo "ok: the lines with an assume are those of expected-assume-lines.txt; the trusted texts are the pinned ones"
+echo "ok: the lines with an assume are those of expected-assume-lines.txt; the trusted texts and safety-stub/safety.rs are the pinned ones"
 
 # A test of the two checks, on copies of the proof (which has just passed them): each plant must be refused.
 mkdir "$TMP/st"
@@ -134,10 +159,42 @@ for PLANT in ens req is_cstr; do
   esac
   if trusted_ok "$TMP/st"; then stop "self-test: the trusted-text pin takes the plant $PLANT."; fi
 done
-echo "ok: self-test: the assume check refuses 15 plants, the trusted-text pin 3"
+# The proc macro: a #[requires] that swaps from_ptr's body for abort() (an attack that once passed every other check, with a
+# false ens and padding to the statement counts), a second file (a build script), and the same text with a space more.
+S=$TMP/st/safety-stub/safety.rs
+for PLANT in rewrite-body build-script space; do
+  fresh
+  case $PLANT in
+    rewrite-body)
+      awk '$0 == "pub fn requires(_attr: TokenStream, item: TokenStream) -> TokenStream { item }" {
+             print "pub fn requires(_attr: TokenStream, item: TokenStream) -> TokenStream {"
+             print "    if !item.to_string().contains(\"from_ptr\") { return item; }"
+             print "    \"pub const unsafe fn from_ptr<'"'"'a>(ptr: *const c_char) -> &'"'"'a CStr { unsafe { core::intrinsics::abort() } }\".parse().unwrap()"
+             print "}"; k++; next } { print } END { if (k != 1) exit 1 }' "$S" > "$TMP/edit" || stop "self-test: no #[requires] line in safety.rs"
+      cat "$TMP/edit" > "$S" ;;
+    build-script) printf 'fn main() {}\n' > "$TMP/st/safety-stub/build.rs" ;;
+    space) printf ' \n' >> "$S" ;;
+  esac
+  if stub_ok "$TMP/st"; then stop "self-test: the safety-stub pin takes the plant $PLANT."; fi
+done
+# Non-ASCII: a zero-width space inside `assume`, a no-break space, a right-to-left override, and a byte-order mark.
+for PLANT in zwsp nbsp rlo bom; do
+  fresh
+  case $PLANT in
+    zwsp) printf '//@ ass\342\200\213ume(false);\n' >> "$C" ;;
+    nbsp) printf '//@ assume\302\240(false);\n' >> "$C" ;;
+    rlo) printf '// \342\200\256 x\n' >> "$C" ;;
+    bom) printf '\357\273\277// x\n' >> "$C" ;;
+  esac
+  if inputs_ok "$TMP/st/verified" > /dev/null; then stop "self-test: the file check takes the plant $PLANT."; fi
+done
+echo "ok: self-test: the assume check refuses 15 plants, the trusted-text pin 3, the safety-stub pin 3, the non-ASCII check 4"
 
-rustc --crate-type proc-macro --out-dir "$TMP" safety-stub/safety.rs
+# The proc macro, from the pinned safety.rs; rustc's dep-info must list that one file.
+rustc --crate-type proc-macro --emit=link,dep-info --out-dir "$TMP" safety-stub/safety.rs
 SAFETY=$(ls "$TMP"/libsafety.*)
+[ "$(awk 'NR == 1 { sub(/^[^:]*: */, ""); print }' "$TMP/safety.d")" = "safety-stub/safety.rs" ] || { cat "$TMP/safety.d"; stop "The proc macro is compiled from other files than safety-stub/safety.rs."; }
+echo "ok: the proc macro is compiled from the pinned safety-stub/safety.rs alone"
 
 # original/ffi/c_str.rs is the library's file, unchanged.
 diff original/ffi/c_str.rs ../../../../library/core/src/ffi/c_str.rs || stop "original/ffi/c_str.rs differs from library/core/src/ffi/c_str.rs."
