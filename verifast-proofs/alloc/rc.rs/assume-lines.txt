@@ -1,0 +1,3 @@
+verified/rc.rs: 1: /// would otherwise add a cost to all equality checks on refs. We assume that `Rc`s are used to
+verified/rc.rs: 1: // We insert an `assume` here to hint LLVM at an otherwise
+verified/rc.rs: 1: // We insert an `assume` here to hint LLVM at an otherwise

@@ -1,0 +1,162 @@
+=== lib.rs
+0a1,85
+> #![allow(dead_code)]
+> #![allow(unused_features)]
+> #![allow(internal_features)]
+> #![allow(incomplete_features)]
+> #![no_std]
+> #![stable(feature = "rust1", since = "1.0.0")]
+> #![feature(allocator_api)]
+> #![feature(allocator_ext)]
+> #![feature(allow_internal_unstable)]
+> #![feature(box_into_inner)]
+> #![feature(cast_maybe_uninit)]
+> #![feature(cell_get_cloned)]
+> #![feature(cfg_sanitize)]
+> #![feature(clone_to_uninit)]
+> #![feature(coerce_unsized)]
+> #![feature(const_clone)]
+> #![feature(const_cmp)]
+> #![feature(const_convert)]
+> #![feature(const_default)]
+> #![feature(const_destruct)]
+> #![feature(const_drop_in_place)]
+> #![feature(const_eval_select)]
+> #![feature(const_heap)]
+> #![feature(const_option_ops)]
+> #![feature(const_trait_impl)]
+> #![feature(const_try)]
+> #![feature(core_intrinsics)]
+> #![feature(deref_pure_trait)]
+> #![feature(diagnostic_on_move)]
+> #![feature(dispatch_from_dyn)]
+> #![feature(dropck_eyepatch)]
+> #![feature(ergonomic_clones)]
+> #![feature(error_generic_member_access)]
+> #![feature(exact_size_is_empty)]
+> #![feature(extend_one)]
+> #![feature(generic_atomic)]
+> #![feature(hasher_prefixfree_extras)]
+> #![feature(intrinsics)]
+> #![feature(legacy_receiver_trait)]
+> #![feature(likely_unlikely)]
+> #![feature(maybe_uninit_array_assume_init)]
+> #![feature(maybe_uninit_fill)]
+> #![feature(min_specialization)]
+> #![feature(negative_impls)]
+> #![feature(panic_internals)]
+> #![feature(pin_coerce_unsized_trait)]
+> #![feature(ptr_alignment_type)]
+> #![feature(ptr_cast_array)]
+> #![feature(ptr_cast_slice)]
+> #![feature(ptr_internals)]
+> #![feature(ptr_metadata)]
+> #![feature(register_tool)]
+> #![feature(rustc_attrs)]
+> #![feature(rustdoc_internals)]
+> #![feature(set_ptr_value)]
+> #![feature(share_trait)]
+> #![feature(sized_type_properties)]
+> #![feature(slice_from_ptr_range)]
+> #![feature(slice_internals)]
+> #![feature(slice_ptr_get)]
+> #![feature(specialization)]
+> #![feature(staged_api)]
+> #![feature(std_internals)]
+> #![feature(temporary_niche_types)]
+> #![feature(trivial_clone)]
+> #![feature(trusted_len)]
+> #![feature(try_blocks)]
+> #![feature(try_trait_v2)]
+> #![feature(try_trait_v2_residual)]
+> #![feature(ub_checks)]
+> #![feature(unsize)]
+> #![feature(unsized_fn_params)]
+> #![register_tool(lint)]
+> extern crate alloc as std;
+> #[stable(feature = "rust1", since = "1.0.0")]
+> pub use std::alloc as alloc;
+> #[stable(feature = "rust1", since = "1.0.0")]
+> pub use std::borrow as borrow;
+> #[stable(feature = "rust1", since = "1.0.0")]
+> pub use std::boxed as boxed;
+> #[stable(feature = "rust1", since = "1.0.0")]
+> pub use std::string as string;
+> #[stable(feature = "rust1", since = "1.0.0")]
+> pub use std::vec as vec;
+> pub mod rc;
+=== rc.rs
+37c37
+< struct RcInner<#[rustc_assert_variance(covariant)] T: ?Sized> {
+---
+> struct RcInner</* PREP: #[rustc_assert_variance(covariant)] */ T: ?Sized> {
+50c50
+< #[rustc_diagnostic_item = "Rc"]
+---
+> #[doc = "PREP: rustc_diagnostic_item = Rc"]
+59c59
+<     #[rustc_assert_variance(covariant)] T: ?Sized,
+---
+>     /* PREP: #[rustc_assert_variance(covariant)] */ T: ?Sized,
+101c101,102
+<     unsafe fn from_inner_in(ptr: NonNull<RcInner<T>>, alloc: A) -> Self {
+---
+>     unsafe fn from_inner_in(ptr: NonNull<RcInner<T>>, alloc: A) -> Self
+>     {
+105c106,107
+<     unsafe fn from_ptr_in(ptr: *mut RcInner<T>, alloc: A) -> Self {
+---
+>     unsafe fn from_ptr_in(ptr: *mut RcInner<T>, alloc: A) -> Self
+>     {
+485c487,488
+<     pub unsafe fn from_raw(ptr: *const T) -> Self {
+---
+>     pub unsafe fn from_raw(ptr: *const T) -> Self
+>     {
+535c538,539
+<     pub unsafe fn from_raw_in(ptr: *const T, alloc: A) -> Self {
+---
+>     pub unsafe fn from_raw_in(ptr: *const T, alloc: A) -> Self
+>     {
+589c593,594
+<     pub unsafe fn get_mut_unchecked(this: &mut Self) -> &mut T {
+---
+>     pub unsafe fn get_mut_unchecked(this: &mut Self) -> &mut T
+>     {
+1123c1128
+< #[rustc_diagnostic_item = "RcWeak"]
+---
+> #[doc = "PREP: rustc_diagnostic_item = RcWeak"]
+1157c1162,1163
+< pub(crate) fn is_dangling<T: ?Sized>(ptr: *const T) -> bool {
+---
+> pub(crate) fn is_dangling<T: ?Sized>(ptr: *const T) -> bool
+> {
+1167c1173,1174
+<     pub unsafe fn from_raw(ptr: *const T) -> Self {
+---
+>     pub unsafe fn from_raw(ptr: *const T) -> Self
+>     {
+1203c1210,1211
+<     pub unsafe fn from_raw_in(ptr: *const T, alloc: A) -> Self {
+---
+>     pub unsafe fn from_raw_in(ptr: *const T, alloc: A) -> Self
+>     {
+1318c1326
+<             intrinsics::abort_immediate();
+---
+>             intrinsics::abort();
+1338c1346
+<             intrinsics::abort_immediate();
+---
+>             intrinsics::abort();
+1380c1388,1389
+< unsafe fn data_offset<T: ?Sized>(ptr: *const T) -> usize {
+---
+> unsafe fn data_offset<T: ?Sized>(ptr: *const T) -> usize
+> {
+1384c1393,1394
+< fn data_offset_alignment(alignment: Alignment) -> usize {
+---
+> fn data_offset_alignment(alignment: Alignment) -> usize
+> {

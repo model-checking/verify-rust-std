@@ -1,0 +1,56 @@
+name: VeriFast Challenge 26
+
+# The proof of Challenge 26 (five unsafe functions of alloc::rc) needs a VeriFast with changes that are not yet in a release
+# (see verifast-proofs/alloc/rc.rs/README.md), so it has a workflow of its own, which builds that VeriFast from source.
+# Once a VeriFast release has the changes, the proof can be called from check-verifast-proofs.sh, and this file and
+# build-verifast.sh can go.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'library/alloc/src/rcs/rc.rs'
+      - 'verifast-proofs/check-proof.sh'
+      - 'verifast-proofs/alloc/rc.rs/**'
+      - 'verifast-proofs/alloc/rc.rs-negative/**'
+      - '.github/workflows/verifast-challenge-26.yml'
+  push:
+    paths:
+      - 'library/alloc/src/rcs/rc.rs'
+      - 'verifast-proofs/check-proof.sh'
+      - 'verifast-proofs/alloc/rc.rs/**'
+      - 'verifast-proofs/alloc/rc.rs-negative/**'
+      - '.github/workflows/verifast-challenge-26.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: verifast-proofs/alloc/rc.rs
+
+jobs:
+  alloc-rc:
+    name: Verify Rc::from_raw, Rc::from_raw_in, Weak::from_raw, Weak::from_raw_in and Rc::get_mut_unchecked
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Build the pinned VeriFast
+        run: bash build-verifast.sh "$RUNNER_TEMP/verifast"
+
+      - name: Add the target the proof is checked for
+        run: rustup target add --toolchain nightly-2026-09-25 aarch64-unknown-linux-gnu
+
+      - name: Check the proof
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh
+
+      - name: Check that every mutant is refused
+        working-directory: verifast-proofs/alloc/rc.rs-negative
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh

@@ -1,0 +1,28 @@
+# Mutants of ../rc.rs/verified/rc.rs. One per line: NAME|FUNCTION|LINE|OLD|NEW|WHAT IT BREAKS
+# verify.sh replaces the first OLD on line LINE of verified/rc.rs by NEW (it stops if OLD is not there), and VeriFast has to refuse
+# the result while it verifies FUNCTION. P = a false postcondition, M = a planted code bug, S = a weakened precondition.
+P-rc-from_raw|rc::Rc::<T>::from_raw|1558|//@ ens |//@ ens 1 == 2 &*& |The postcondition of Rc::from_raw also says 1 == 2: a proof that still passed would prove nothing.
+M-rc-from_raw-moved-ptr|rc::Rc::<T>::from_raw|1562|from_raw_in(ptr, Global)|from_raw_in(ptr.byte_sub(8), Global)|Rc::from_raw passes another pointer on: its precondition does not hold for it, and the block found is not the one of ptr.
+P-rc-from_raw_in|rc::Rc::<T, A>::from_raw_in|1848|//@ ens |//@ ens 1 == 2 &*& |The postcondition of Rc::from_raw_in also says 1 == 2.
+M-rc-from_raw_in-off-by-one|rc::Rc::<T, A>::from_raw_in|1856|ptr.byte_sub(offset)|ptr.byte_sub(offset + 1)|Rc::from_raw_in steps back one byte too far: not the block whose value is at ptr.
+M-rc-from_raw_in-no-step|rc::Rc::<T, A>::from_raw_in|1856|ptr.byte_sub(offset)|ptr.byte_sub(0)|Rc::from_raw_in does not step back at all: it would read the counters inside the value.
+P-get_mut_unchecked|rc::Rc::<T, A>::get_mut_unchecked|2164|//@ ens |//@ ens 1 == 2 &*& |The postcondition of get_mut_unchecked also says 1 == 2.
+S-get_mut_unchecked-no-bounds|rc::Rc::<T, A>::get_mut_unchecked|2163|&*& pointer_within_limits(&(*nnp.as_ptr()).value) == true;|;|The precondition of get_mut_unchecked no longer asks that the field value is within the address space: making the place is then not allowed.
+P-weak-from_raw|rc::Weak::<T>::from_raw|3518|ens if |ens 1 == 2 &*& if |The postcondition of Weak::from_raw also says 1 == 2.
+M-weak-from_raw-moved-ptr|rc::Weak::<T>::from_raw|3527|from_raw_in(ptr, Global)|from_raw_in(ptr.byte_sub(8), Global)|Weak::from_raw passes another pointer on.
+P-weak-from_raw_in|rc::Weak::<T, A>::from_raw_in|3701|ens result.alloc|ens 1 == 2 &*& result.alloc|The postcondition of Weak::from_raw_in also says 1 == 2.
+M-weak-from_raw_in-test-turned|rc::Weak::<T, A>::from_raw_in|3712|if is_dangling(ptr)|if !is_dangling(ptr)|Weak::from_raw_in steps back from the dangling value usize::MAX and keeps a real pointer as it is.
+M-weak-from_raw_in-no-step|rc::Weak::<T, A>::from_raw_in|3721|ptr.byte_sub(offset)|ptr.byte_sub(0)|Weak::from_raw_in does not step back for a pointer that is not dangling.
+P-from_inner_in|rc::Rc::<T, A>::from_inner_in|395|//@ ens |//@ ens 1 == 2 &*& |The postcondition of from_inner_in also says 1 == 2.
+P-from_inner_in-other-ptr|rc::Rc::<T, A>::from_inner_in|395|result.ptr == ptr|result.ptr != ptr|The postcondition of from_inner_in says the Rc does not hold ptr.
+P-from_ptr_in|rc::Rc::<T, A>::from_ptr_in|404|//@ ens |//@ ens 1 == 2 &*& |The postcondition of from_ptr_in also says 1 == 2.
+S-from_ptr_in-null|rc::Rc::<T, A>::from_ptr_in|403|ptr as usize != 0|true|from_ptr_in no longer asks for a pointer that is not null, and calls NonNull::new_unchecked with it.
+P-is_dangling|rc::is_dangling|3457|== usize::MAX)|== 0)|The postcondition of is_dangling says it tests for address 0.
+M-is_dangling-zero|rc::is_dangling|3460|== usize::MAX|== 0|is_dangling compares with 0 instead of usize::MAX.
+P-data_offset|rc::data_offset|4129|//@ ens |//@ ens 1 == 2 &*& |The postcondition of data_offset also says 1 == 2.
+M-data_offset-wrong-alignment|rc::data_offset|4139|Alignment::of_val_raw(ptr)|Alignment::of::<u8>()|data_offset computes the offset for the alignment of u8, not for that of the value.
+P-data_offset_alignment|rc::data_offset_alignment|4145|//@ ens |//@ ens 1 == 2 &*& |The postcondition of data_offset_alignment also says 1 == 2.
+M-data_offset_alignment-no-padding|rc::data_offset_alignment|4150|layout.size() + layout.padding_needed_for(alignment)|layout.size()|data_offset_alignment leaves out the padding before the value.
+P-inner_of_value_is_inverse|rc::inner_of_value_is_inverse|4108|ens inner_of_value|ens 1 == 2 &*& inner_of_value|The lemma's postcondition also says 1 == 2.
+M-inner_of_value_is_inverse-step|rc::inner_of_value_is_inverse|4113|align_up_unique(16, 8, 2);|align_up_unique(16, 8, 1);|A wrong step in the lemma's proof: 16 is not 8 times 1.
+S-data_offset-no-size-bound|rc::data_offset|4128|std::mem::size_of_val(ptr) <= isize::MAX|true|data_offset no longer asks that the value is at most isize::MAX bytes, which Alignment::of_val_raw needs.
