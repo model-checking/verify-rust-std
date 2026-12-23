@@ -1187,6 +1187,8 @@ mod verify {
     // position is a real content byte.
     #[kani::proof]
     #[kani::unwind(33)]
+    // MiniSat verifies this harness in about 60% of the time and 36% of the memory CaDiCaL needs.
+    #[kani::solver(minisat)]
     fn check_to_str() {
         const MAX_SIZE: usize = 32;
         let string: [u8; MAX_SIZE] = kani::any();
