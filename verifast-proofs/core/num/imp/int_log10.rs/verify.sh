@@ -1,8 +1,8 @@
 set -e
 
 # Proof of the functions of library/core/src/num/imp/int_log10.rs (Challenge 30): the helpers u8_impl, less_than_5, u16_impl,
-# u32_impl, u64_impl and u128_impl, the wrappers u8, u16, u32, u64, u128, i8, i16, i32, i64 and i128, and
-# panic_for_nonpositive_argument. It needs the VeriFast that README.md names, which is not a release, so it is not yet called from
+# u32_impl, u64_impl and u128_impl, the wrappers u8, u16, u32, u64, u128, usize, i8, i16, i32, i64 and i128, and
+# panic_for_nonpositive_argument: every function of the file. It needs the VeriFast that README.md names, which is not a release, so it is not yet called from
 # check-verifast-proofs.sh. Put the `bin` directory of that VeriFast on the PATH, and the `bin` directory of TOOLCHAIN before any
 # other `rustc` (VeriFast's Rust front end loads that toolchain's rustc_driver):
 #
@@ -21,12 +21,10 @@ LIB=../../../../../library/core/src/num/imp/int_log10.rs
 # ---- original/lib.rs: the library file, made into a crate ----
 #
 # The file of the library is copied into a module `crate::num::imp::int_log10`, so that its paths (`crate::num::NonZero`,
-# `crate::hint::assert_unchecked`, `pub(in crate::num)`) mean what they mean in core, with these changes, and no other:
-# - each invocation of the two macros `define_unsigned_ilog10!` and `define_signed_ilog10!` is replaced by its expansion: for each
-#   `ty => impl_fn,` of the invocation, the lines of the macro's body (taken from the library), with `$ty` and `$impl_fn` replaced
-#   and the indent of the body (8 spaces) taken off, and a blank line after each. The macro definitions stay.
-# - the function `usize` (its `#[inline]`, the function and the blank line after it) is left out: VeriFast cannot yet translate
-#   it (see README.md).
+# `crate::hint::assert_unchecked`, `pub(in crate::num)`) mean what they mean in core, with this change, and no other:
+# each invocation of the two macros `define_unsigned_ilog10!` and `define_signed_ilog10!` is replaced by its expansion: for each
+# `ty => impl_fn,` of the invocation, the lines of the macro's body (taken from the library), with `$ty` and `$impl_fn` replaced
+# and the indent of the body (8 spaces) taken off, and a blank line after each. The macro definitions stay.
 expand() {
   LC_ALL=C awk '
     function fail(m) { print "::error::" m > "/dev/stderr"; bad = 1; exit 1 }
@@ -63,24 +61,10 @@ expand() {
     { print }
     END { if (bad) exit 1; if (length(done) != 2) { print "::error::not both macros were invoked" > "/dev/stderr"; exit 1 } }'
 }
-without_usize() {
-  LC_ALL=C awk '
-    cut == 0 && $0 == "#[inline]" {
-      held = $0
-      if ((getline) <= 0) { print held; exit }
-      if (index($0, "pub(in crate::num) const fn usize(") == 1) { cut = 1; n++; next }
-      print held
-    }
-    cut == 1 { if ($0 == "}") cut = 2; next }
-    cut == 2 { cut = 0; if ($0 == "") next }
-    { print }
-    END { if (n != 1) { print "::error::the function usize was found " n " times" > "/dev/stderr"; exit 1 } }'
-}
 original_text() {
   printf '%s\n' '#![no_std]' '#![allow(unused_macros)]' '#![allow(dead_code)]' '' 'use core::hint;' '' 'mod num {' \
     '    pub use core::num::NonZero;' '' '    pub mod imp {' '' 'pub mod int_log10 {'
-  without_usize < "$LIB" > "$TMP/lib-without-usize" || return 1
-  expand < "$TMP/lib-without-usize" || return 1
+  expand < "$LIB" || return 1
   printf '%s\n' '}' '    }' '}'
 }
 if [ "${1:-}" = print-original ]; then original_text; exit; fi
@@ -94,7 +78,7 @@ echo "ok: the files are printable ASCII"
 
 original_text > "$TMP/original" || stop "The library's file is not as expected (see above)."
 cmp "$TMP/original" original/lib.rs || { diff "$TMP/original" original/lib.rs | head -n 20; stop "original/lib.rs is not the library's file, as described above."; }
-echo "ok: original/lib.rs is library/core/src/num/imp/int_log10.rs with its two macro invocations expanded and without usize"
+echo "ok: original/lib.rs is library/core/src/num/imp/int_log10.rs with its two macro invocations expanded"
 
 # runtime_text takes out each ghost comment /*@ ... @*/ and each // comment, and nothing else of its line, then the empty
 # lines. It reads the file as rustc does: strings, raw strings, chars and nested /* */ comments, so a // or a /*@ in a
@@ -172,7 +156,7 @@ echo "ok: runtime_text refuses code beside a ghost comment over several lines"
 norm() { LC_ALL=C awk '{ sub(/^[ \t]+/, "") } $0 == "{" && NR > 1 { prev = prev " {"; next } NR > 1 { print prev } { prev = $0 } END { if (NR) print prev }'; }
 
 # verified/lib.rs is original/lib.rs with ghost code, and with these four changes, each made once, and no other: the private
-# helper less_than_5 is `unsafe`, so that it can have the precondition val < 100_000 (outside it, its additions overflow), and
+# helper less_than_5 is `unsafe`, so that it can have the precondition val < 100_000 (outside it, its bit trick no longer gives the logarithm, and near 2^32 its additions overflow), and
 # its three calls are in `unsafe` blocks. The refinement checker (below) checks that this changes nothing that runs.
 cat > "$TMP/edits" <<'EOF'
 const fn less_than_5(val: u32) -> u32 {|const unsafe fn less_than_5(val: u32) -> u32 {
@@ -210,21 +194,21 @@ if grep -nE 'assume_correct|(^|[^_[:alnum:]])assume(_[a-z_]*)?\(|-trust_fn|trust
 [ "$(grep -c 'verifast_options' verified/lib.rs)" = 1 ] && [ "$(head -n 1 verified/lib.rs)" = '// verifast_options{skip_specless_fns}' ] || stop "verified/lib.rs sets a VeriFast option other than skip_specless_fns."
 echo "ok: nothing assumed"
 
-FNS='u8_impl less_than_5 u16_impl u32_impl u64_impl u128_impl u8 u16 u32 u64 u128 i8 i16 i32 i64 i128 panic_for_nonpositive_argument'
+FNS='u8_impl less_than_5 u16_impl u32_impl u64_impl u128_impl u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 panic_for_nonpositive_argument'
 OUT=$TMP/out
 for DEBUG in on off; do
   RUSTC_ARGS="--edition 2024 -C panic=unwind -C debug-assertions=$DEBUG"
   verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns verified/lib.rs > "$OUT" 2>&1 || { grep -v '^ *|\|^[0-9]* |' "$OUT" | tail -n 20; stop "VeriFast refuses the proof (debug assertions $DEBUG)."; }
   echo "VeriFast (debug assertions $DEBUG): $(grep '^0 errors found' "$OUT")"
-  grep -q '^0 errors found (496 statements verified)' "$OUT" || stop "Not 0 errors and 496 statements (debug assertions $DEBUG)."
-  # -skip_specless_fns skips a function without a contract. So each of the 17 has to be among those VeriFast says it verifies.
+  grep -q '^0 errors found (504 statements verified)' "$OUT" || stop "Not 0 errors and 504 statements (debug assertions $DEBUG)."
+  # -skip_specless_fns skips a function without a contract. So each of the 18 has to be among those VeriFast says it verifies.
   M=0
   for FN in $FNS; do
     grep -qF "Verifying function 'num::imp::int_log10::$FN'" "$OUT" || stop "Not verified (debug assertions $DEBUG): $FN"
     M=$((M + 1))
   done
-  [ "$M" = 17 ] || stop "$M functions verified instead of 17."
-  echo "ok: the 17 functions are verified (debug assertions $DEBUG)"
+  [ "$M" = 18 ] || stop "$M functions verified instead of 18."
+  echo "ok: the 18 functions are verified (debug assertions $DEBUG)"
 
   refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$TMP/refinement" 2>&1 || { grep -v '^Called from\|^Raised' "$TMP/refinement" | tail -n 20; stop "verified/ does not refine original/ (debug assertions $DEBUG)."; }
   grep '^No refinement errors found' "$TMP/refinement" || stop "The refinement checker did not report success (debug assertions $DEBUG)."

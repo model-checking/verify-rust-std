@@ -293,6 +293,7 @@ lem andxor_shr17(x: i32, y: i32, z: i32, w: i32)
 const fn u8_impl(val: u8) -> u32
 //@ req true;
 //@ ens (val < 10 && result == 0) || (10 <= val && val < 100 && result == 1) || (100 <= val && result == 2);
+//@ on_unwind_ens false;
 {
     let val = val as u32;
 
@@ -328,6 +329,7 @@ const fn u8_impl(val: u8) -> u32
 const unsafe fn less_than_5(val: u32) -> u32
 //@ req val < 100000;
 //@ ens (val < 10 && result == 0) || (10 <= val && val < 100 && result == 1) || (100 <= val && val < 1000 && result == 2) || (1000 <= val && val < 10000 && result == 3) || (10000 <= val && result == 4);
+//@ on_unwind_ens false;
 {
     // Similar to u8, when adding one of these constants to val,
     // we get two possible bit patterns above the low 17 bits,
@@ -378,6 +380,7 @@ const unsafe fn less_than_5(val: u32) -> u32
 const fn u16_impl(val: u16) -> u32
 //@ req true;
 //@ ens (val < 10 && result == 0) || (10 <= val && val < 100 && result == 1) || (100 <= val && val < 1000 && result == 2) || (1000 <= val && val < 10000 && result == 3) || (10000 <= val && result == 4);
+//@ on_unwind_ens false;
 {
     unsafe { less_than_5(val as u32) }
 }
@@ -387,6 +390,7 @@ const fn u16_impl(val: u16) -> u32
 const fn u32_impl(mut val: u32) -> u32
 //@ req true;
 //@ ens (!(val < 10) || result == 0) &*& (!(10 <= val && val < 100) || result == 1) &*& (!(100 <= val && val < 1000) || result == 2) &*& (!(1000 <= val && val < 10000) || result == 3) &*& (!(10000 <= val && val < 100000) || result == 4) &*& (!(100000 <= val && val < 1000000) || result == 5) &*& (!(1000000 <= val && val < 10000000) || result == 6) &*& (!(10000000 <= val && val < 100000000) || result == 7) &*& (!(100000000 <= val && val < 1000000000) || result == 8) &*& (!(1000000000 <= val) || result == 9);
+//@ on_unwind_ens false;
 {
     //@ let v0 = val;
     let mut log = 0;
@@ -403,6 +407,7 @@ const fn u32_impl(mut val: u32) -> u32
 const fn u64_impl(mut val: u64) -> u32
 //@ req true;
 //@ ens (!(val < 10) || result == 0) &*& (!(10 <= val && val < 100) || result == 1) &*& (!(100 <= val && val < 1000) || result == 2) &*& (!(1000 <= val && val < 10000) || result == 3) &*& (!(10000 <= val && val < 100000) || result == 4) &*& (!(100000 <= val && val < 1000000) || result == 5) &*& (!(1000000 <= val && val < 10000000) || result == 6) &*& (!(10000000 <= val && val < 100000000) || result == 7) &*& (!(100000000 <= val && val < 1000000000) || result == 8) &*& (!(1000000000 <= val && val < 10000000000) || result == 9) &*& (!(10000000000 <= val && val < 100000000000) || result == 10) &*& (!(100000000000 <= val && val < 1000000000000) || result == 11) &*& (!(1000000000000 <= val && val < 10000000000000) || result == 12) &*& (!(10000000000000 <= val && val < 100000000000000) || result == 13) &*& (!(100000000000000 <= val && val < 1000000000000000) || result == 14) &*& (!(1000000000000000 <= val && val < 10000000000000000) || result == 15) &*& (!(10000000000000000 <= val && val < 100000000000000000) || result == 16) &*& (!(100000000000000000 <= val && val < 1000000000000000000) || result == 17) &*& (!(1000000000000000000 <= val && val < 10000000000000000000) || result == 18) &*& (!(10000000000000000000 <= val) || result == 19);
+//@ on_unwind_ens false;
 {
     //@ let v0 = val;
     let mut log = 0;
@@ -425,6 +430,7 @@ const fn u64_impl(mut val: u64) -> u32
 const fn u128_impl(mut val: u128) -> u32
 //@ req true;
 //@ ens (!(val < 10) || result == 0) &*& (!(10 <= val && val < 100) || result == 1) &*& (!(100 <= val && val < 1000) || result == 2) &*& (!(1000 <= val && val < 10000) || result == 3) &*& (!(10000 <= val && val < 100000) || result == 4) &*& (!(100000 <= val && val < 1000000) || result == 5) &*& (!(1000000 <= val && val < 10000000) || result == 6) &*& (!(10000000 <= val && val < 100000000) || result == 7) &*& (!(100000000 <= val && val < 1000000000) || result == 8) &*& (!(1000000000 <= val && val < 10000000000) || result == 9) &*& (!(10000000000 <= val && val < 100000000000) || result == 10) &*& (!(100000000000 <= val && val < 1000000000000) || result == 11) &*& (!(1000000000000 <= val && val < 10000000000000) || result == 12) &*& (!(10000000000000 <= val && val < 100000000000000) || result == 13) &*& (!(100000000000000 <= val && val < 1000000000000000) || result == 14) &*& (!(1000000000000000 <= val && val < 10000000000000000) || result == 15) &*& (!(10000000000000000 <= val && val < 100000000000000000) || result == 16) &*& (!(100000000000000000 <= val && val < 1000000000000000000) || result == 17) &*& (!(1000000000000000000 <= val && val < 10000000000000000000) || result == 18) &*& (!(10000000000000000000 <= val && val < 100000000000000000000) || result == 19) &*& (!(100000000000000000000 <= val && val < 1000000000000000000000) || result == 20) &*& (!(1000000000000000000000 <= val && val < 10000000000000000000000) || result == 21) &*& (!(10000000000000000000000 <= val && val < 100000000000000000000000) || result == 22) &*& (!(100000000000000000000000 <= val && val < 1000000000000000000000000) || result == 23) &*& (!(1000000000000000000000000 <= val && val < 10000000000000000000000000) || result == 24) &*& (!(10000000000000000000000000 <= val && val < 100000000000000000000000000) || result == 25) &*& (!(100000000000000000000000000 <= val && val < 1000000000000000000000000000) || result == 26) &*& (!(1000000000000000000000000000 <= val && val < 10000000000000000000000000000) || result == 27) &*& (!(10000000000000000000000000000 <= val && val < 100000000000000000000000000000) || result == 28) &*& (!(100000000000000000000000000000 <= val && val < 1000000000000000000000000000000) || result == 29) &*& (!(1000000000000000000000000000000 <= val && val < 10000000000000000000000000000000) || result == 30) &*& (!(10000000000000000000000000000000 <= val && val < 100000000000000000000000000000000) || result == 31) &*& (!(100000000000000000000000000000000 <= val && val < 1000000000000000000000000000000000) || result == 32) &*& (!(1000000000000000000000000000000000 <= val && val < 10000000000000000000000000000000000) || result == 33) &*& (!(10000000000000000000000000000000000 <= val && val < 100000000000000000000000000000000000) || result == 34) &*& (!(100000000000000000000000000000000000 <= val && val < 1000000000000000000000000000000000000) || result == 35) &*& (!(1000000000000000000000000000000000000 <= val && val < 10000000000000000000000000000000000000) || result == 36) &*& (!(10000000000000000000000000000000000000 <= val && val < 100000000000000000000000000000000000000) || result == 37) &*& (!(100000000000000000000000000000000000000 <= val) || result == 38);
+//@ on_unwind_ens false;
 {
     //@ let v0 = val;
     let mut log = 0;
@@ -461,6 +467,7 @@ macro_rules! define_unsigned_ilog10 {
 pub(in crate::num) const fn u8(val: NonZero<u8>) -> u32
 //@ req <std::num::NonZero<u8>>.own(?t, val);
 //@ ens is_ilog(10, val.get(), result) == true;
+//@ on_unwind_ens false;
 {
     //@ leak <std::num::NonZero<u8>>.own(t, val);
     //@ std::num::NonZero_u8_limits(val);
@@ -476,6 +483,7 @@ pub(in crate::num) const fn u8(val: NonZero<u8>) -> u32
 pub(in crate::num) const fn u16(val: NonZero<u16>) -> u32
 //@ req <std::num::NonZero<u16>>.own(?t, val);
 //@ ens is_ilog(10, val.get(), result) == true;
+//@ on_unwind_ens false;
 {
     //@ leak <std::num::NonZero<u16>>.own(t, val);
     //@ std::num::NonZero_u16_limits(val);
@@ -491,6 +499,7 @@ pub(in crate::num) const fn u16(val: NonZero<u16>) -> u32
 pub(in crate::num) const fn u32(val: NonZero<u32>) -> u32
 //@ req <std::num::NonZero<u32>>.own(?t, val);
 //@ ens is_ilog(10, val.get(), result) == true;
+//@ on_unwind_ens false;
 {
     //@ leak <std::num::NonZero<u32>>.own(t, val);
     //@ std::num::NonZero_u32_limits(val);
@@ -506,6 +515,7 @@ pub(in crate::num) const fn u32(val: NonZero<u32>) -> u32
 pub(in crate::num) const fn u64(val: NonZero<u64>) -> u32
 //@ req <std::num::NonZero<u64>>.own(?t, val);
 //@ ens is_ilog(10, val.get(), result) == true;
+//@ on_unwind_ens false;
 {
     //@ leak <std::num::NonZero<u64>>.own(t, val);
     //@ std::num::NonZero_u64_limits(val);
@@ -521,6 +531,7 @@ pub(in crate::num) const fn u64(val: NonZero<u64>) -> u32
 pub(in crate::num) const fn u128(val: NonZero<u128>) -> u32
 //@ req <std::num::NonZero<u128>>.own(?t, val);
 //@ ens is_ilog(10, val.get(), result) == true;
+//@ on_unwind_ens false;
 {
     //@ leak <std::num::NonZero<u128>>.own(t, val);
     //@ std::num::NonZero_u128_limits(val);
@@ -531,6 +542,28 @@ pub(in crate::num) const fn u128(val: NonZero<u128>) -> u32
     unsafe { crate::hint::assert_unchecked(result <= const { u128_impl(u128::MAX) }) };
 
     result
+}
+
+#[inline]
+pub(in crate::num) const fn usize(val: NonZero<usize>) -> u32
+//@ req <std::num::NonZero<usize>>.own(?t, val);
+//@ ens is_ilog(10, val.get(), result) == true;
+//@ on_unwind_ens false;
+{
+    //@ leak <std::num::NonZero<usize>>.own(t, val);
+    //@ std::num::NonZero_usize_limits(val);
+    #[cfg(target_pointer_width = "16")]
+    let impl_fn = u16;
+
+    #[cfg(target_pointer_width = "32")]
+    let impl_fn = u32;
+
+    #[cfg(target_pointer_width = "64")]
+    let impl_fn = u64;
+
+    // SAFETY: We have selected the correct `impl_fn`, so the converting `val` to the argument is
+    // safe.
+    impl_fn(unsafe { NonZero::new_unchecked(val.get() as _) })
 }
 
 macro_rules! define_signed_ilog10 {
@@ -560,7 +593,7 @@ macro_rules! define_signed_ilog10 {
 pub(in crate::num) const fn i8(val: i8) -> Option<u32>
 //@ req thread_token(?t);
 //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => val <= 0, Option::Some(r) => 0 < val && is_ilog(10, val, r) };
-//@ on_unwind_ens thread_token(t);
+//@ on_unwind_ens false;
 {
     if val > 0 {
         let result = u8_impl(val.cast_unsigned());
@@ -584,7 +617,7 @@ pub(in crate::num) const fn i8(val: i8) -> Option<u32>
 pub(in crate::num) const fn i16(val: i16) -> Option<u32>
 //@ req thread_token(?t);
 //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => val <= 0, Option::Some(r) => 0 < val && is_ilog(10, val, r) };
-//@ on_unwind_ens thread_token(t);
+//@ on_unwind_ens false;
 {
     if val > 0 {
         let result = u16_impl(val.cast_unsigned());
@@ -608,7 +641,7 @@ pub(in crate::num) const fn i16(val: i16) -> Option<u32>
 pub(in crate::num) const fn i32(val: i32) -> Option<u32>
 //@ req thread_token(?t);
 //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => val <= 0, Option::Some(r) => 0 < val && is_ilog(10, val, r) };
-//@ on_unwind_ens thread_token(t);
+//@ on_unwind_ens false;
 {
     if val > 0 {
         let result = u32_impl(val.cast_unsigned());
@@ -632,7 +665,7 @@ pub(in crate::num) const fn i32(val: i32) -> Option<u32>
 pub(in crate::num) const fn i64(val: i64) -> Option<u32>
 //@ req thread_token(?t);
 //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => val <= 0, Option::Some(r) => 0 < val && is_ilog(10, val, r) };
-//@ on_unwind_ens thread_token(t);
+//@ on_unwind_ens false;
 {
     if val > 0 {
         let result = u64_impl(val.cast_unsigned());
@@ -656,7 +689,7 @@ pub(in crate::num) const fn i64(val: i64) -> Option<u32>
 pub(in crate::num) const fn i128(val: i128) -> Option<u32>
 //@ req thread_token(?t);
 //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => val <= 0, Option::Some(r) => 0 < val && is_ilog(10, val, r) };
-//@ on_unwind_ens thread_token(t);
+//@ on_unwind_ens false;
 {
     if val > 0 {
         let result = u128_impl(val.cast_unsigned());
