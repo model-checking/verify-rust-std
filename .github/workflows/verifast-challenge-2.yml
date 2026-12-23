@@ -1,0 +1,56 @@
+name: VeriFast Challenge 2
+
+# The proof of Challenge 2 (methods of core that call the intrinsic ptr_offset_from, and ptr::copy, ptr::copy_nonoverlapping
+# and ptr::write_bytes) needs a VeriFast with changes that are not yet in a release (see
+# verifast-proofs/core/intrinsics/mod.rs/README.md), so it has a workflow of its own, which builds that VeriFast from source.
+# Once a VeriFast release has the changes, the proof can be called from check-verifast-proofs.sh, and this file and
+# build-verifast.sh can go.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'library/core/src/ptr/const_ptr.rs'
+      - 'library/core/src/ptr/mut_ptr.rs'
+      - 'library/core/src/ptr/non_null.rs'
+      - 'verifast-proofs/core/intrinsics/mod.rs/**'
+      - 'verifast-proofs/core/intrinsics/mod.rs-negative/**'
+      - '.github/workflows/verifast-challenge-2.yml'
+  push:
+    paths:
+      - 'library/core/src/ptr/const_ptr.rs'
+      - 'library/core/src/ptr/mut_ptr.rs'
+      - 'library/core/src/ptr/non_null.rs'
+      - 'verifast-proofs/core/intrinsics/mod.rs/**'
+      - 'verifast-proofs/core/intrinsics/mod.rs-negative/**'
+      - '.github/workflows/verifast-challenge-2.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: verifast-proofs/core/intrinsics/mod.rs
+
+jobs:
+  core-intrinsics:
+    name: Verify the methods of core that call ptr_offset_from, ptr::copy, ptr::copy_nonoverlapping and ptr::write_bytes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Build the pinned VeriFast
+        run: bash build-verifast.sh "$RUNNER_TEMP/verifast"
+
+      - name: Check the proof
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh
+
+      - name: Check that every mutant is refused
+        working-directory: verifast-proofs/core/intrinsics/mod.rs-negative
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh
