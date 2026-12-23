@@ -204,10 +204,22 @@ echo "ok: nothing assumed"
 # The functions VeriFast must say it verifies. -skip_specless_fns skips a function without a contract, so each has to be listed.
 FNS='ptr::<impl *const T>::cast_array|ptr::<impl *mut T>::cast_array|slice::<impl [T]>::first_chunk|slice::<impl [T]>::first_chunk_mut|slice::<impl [T]>::split_at_unchecked|slice::<impl [T]>::split_at_mut_unchecked'
 # -allow_dead_code: VeriFast says that ub_checks() is false, so the code of assert_unsafe_precondition! is dead. VeriFast lists the
-# code it found dead; each listed line must be in the macro (mod ub_checks) or the condition of one of its uses, and nowhere else.
-UB_FIRST=$(grep -n '^mod ub_checks {$' verified/lib.rs | cut -d: -f1)
-UB_LAST=$(awk -v f="$UB_FIRST" 'NR > f && /^}$/ { print NR; exit }' verified/lib.rs)
-[ -n "$UB_FIRST" ] && [ -n "$UB_LAST" ] || stop "mod ub_checks not found in verified/lib.rs."
+# code it found dead. That list, each entry written as the text of its line and its columns, has to be exactly this: the call in the
+# macro, and the condition of each of the two uses (two pieces each). Any other dead code (say, a body that a false precondition
+# makes dead) is refused.
+cat > "$TMP/dead-expected" <<'EOF'
+17-36|                if crate::ub_checks::$kind() {
+21-50|                    precondition_check($($arg,)*);
+27-30|            (mid: usize = mid, len: usize = len) => mid <= len,
+27-30|            (mid: usize = mid, len: usize = len) => mid <= len,
+45-48|            (mid: usize = mid, len: usize = len) => mid <= len,
+45-48|            (mid: usize = mid, len: usize = len) => mid <= len,
+EOF
+# The code in verified/lib.rs is only in the crate's own file: no other source file can be read into it.
+if grep -nE 'include(_str|_bytes)?!|#\[path|^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*;' verified/lib.rs original/lib.rs; then
+  stop "A file reads another source file (include!, #[path] or mod x;)."
+fi
+echo "ok: no include!, #[path] or mod x;"
 OUT=$TMP/out
 for DEBUG in on off; do
   RUSTC_ARGS="--edition 2024 -C panic=unwind -C debug-assertions=$DEBUG -C overflow-checks=$DEBUG"
@@ -219,13 +231,13 @@ for DEBUG in on off; do
     stop "VeriFast finds no dead code (debug assertions $DEBUG): the UB checks are expected to be dead."
   fi
   if grep -n ': error: ' "$TMP/deadrun"; then stop "VeriFast reports an error without -allow_dead_code (debug assertions $DEBUG)."; fi
-  grep -o '^verified/lib.rs([0-9]*,[0-9-]*): dead code$' "$TMP/deadrun" | sed -e 's/^verified\/lib.rs(\([0-9]*\),.*/\1/' | sort -un > "$TMP/dead"
-  [ -s "$TMP/dead" ] || stop "VeriFast lists no dead code (debug assertions $DEBUG): the UB checks are expected to be dead."
-  while read -r DL; do
-    if [ "$DL" -gt "$UB_FIRST" ] && [ "$DL" -lt "$UB_LAST" ]; then continue; fi
-    sed -n "${DL}p" verified/lib.rs | grep -q '^            (mid: usize = mid, len: usize = len) => mid <= len,$' && continue
-    stop "Dead code outside the UB checks (debug assertions $DEBUG), line $DL: $(sed -n "${DL}p" verified/lib.rs)"
-  done < "$TMP/dead"
+  # Every line that says `dead code`, whatever its file, is listed; each must have the form verified/lib.rs(LINE,COLUMNS).
+  [ "$(grep -c 'dead code' "$TMP/deadrun")" = "$(grep -c '^verified/lib.rs([0-9]*,[0-9,-]*): dead code$' "$TMP/deadrun")" ] \
+    || stop "VeriFast reports dead code in another form or file (debug assertions $DEBUG)."
+  grep '^verified/lib.rs([0-9]*,[0-9,-]*): dead code$' "$TMP/deadrun" | sort -u \
+    | sed -e 's/^verified\/lib.rs(\([0-9]*\),\([0-9-]*\).*/\1 \2/' \
+    | while read -r DL COLS; do printf '%s|%s\n' "$COLS" "$(sed -n "${DL}p" verified/lib.rs)"; done | LC_ALL=C sort > "$TMP/dead"
+  LC_ALL=C sort "$TMP/dead-expected" | diff - "$TMP/dead" || stop "The dead code is not exactly that of the UB checks (debug assertions $DEBUG)."
   echo "ok: the only dead code is that of the UB checks (debug assertions $DEBUG)"
   M=0
   IFS='|'

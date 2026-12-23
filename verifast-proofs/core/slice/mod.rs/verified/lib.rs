@@ -427,7 +427,7 @@ impl<T> [T] {
     ens [q]lifetime_token(k) &*&
         match result {
             Option::None => self.len() < int_of_const(typeid(N)),
-            Option::Some(r) => int_of_const(typeid(N)) <= self.len() &*& [_](<[T; N]>.share)(k, t, r)
+            Option::Some(r) => int_of_const(typeid(N)) <= self.len() &*& [_](<[T; N]>.share)(k, t, r) &*& (r as *T as pointer).address == (self as *T as pointer).address
         };
     @*/
     //@ on_unwind_ens false;
@@ -462,7 +462,7 @@ impl<T> [T] {
     ens thread_token(t) &*& [q]lifetime_token(k) &*&
         match result {
             Option::None => self.len() < int_of_const(typeid(N)),
-            Option::Some(r) => int_of_const(typeid(N)) <= self.len() &*& full_borrow(k, <[T; N]>.full_borrow_content(t, r))
+            Option::Some(r) => int_of_const(typeid(N)) <= self.len() &*& full_borrow(k, <[T; N]>.full_borrow_content(t, r)) &*& (r as *T as pointer).address == (self as *T as pointer).address
         };
     @*/
     //@ on_unwind_ens false;
@@ -506,7 +506,9 @@ impl<T> [T] {
     //@ req [_](<[T]>.share)(?k, ?t, self) &*& [?q]lifetime_token(k) &*& mid <= self.len();
     /*@
     ens [q]lifetime_token(k) &*& [_](<[T]>.share)(k, t, result.0) &*& [_](<[T]>.share)(k, t, result.1) &*&
-        result.0.len() == mid &*& result.1.len() == self.len() - mid;
+        result.0.len() == mid &*& result.1.len() == self.len() - mid &*&
+        (result.0 as *T as pointer).address == (self as *T as pointer).address &*&
+        (result.1 as *T as pointer).address == ((self as *T + mid) as pointer).address;
     @*/
     //@ on_unwind_ens false;
     {
@@ -551,8 +553,10 @@ impl<T> [T] {
     /*@
     ens (result.0 as *T)[..mid] |-> take(mid, vs) &*& result.0.len() == mid &*&
         slice_mut_ends::<T>(result.0 as *T, self as *T, mid) &*&
+        (result.0 as *T as pointer).address == (self as *T as pointer).address &*&
         (result.1 as *T)[..self.len() - mid] |-> drop(mid, vs) &*& result.1.len() == self.len() - mid &*&
-        slice_mut_ends::<T>(result.1 as *T, self as *T + mid, self.len() - mid);
+        slice_mut_ends::<T>(result.1 as *T, self as *T + mid, self.len() - mid) &*&
+        (result.1 as *T as pointer).address == ((self as *T + mid) as pointer).address;
     @*/
     //@ on_unwind_ens false;
     {

@@ -6,10 +6,10 @@ assertions on and off, for any `T` and any `N` (no monomorphization), and for sl
 
 | Function | Kind | Contract, in short |
 |---|---|---|
-| `<[T]>::split_at_unchecked` | unsafe | `mid <= self.len()`, for a shared slice; returns two shared slices of `mid` and `len - mid` elements |
+| `<[T]>::split_at_unchecked` | unsafe | `mid <= self.len()`, for a shared slice; returns two shared slices of `mid` and `len - mid` elements, at the addresses of elements 0 and `mid` |
 | `<[T]>::split_at_mut_unchecked` | unsafe | `mid <= self.len()`, with the elements; they move to two new slices of `mid` and `len - mid` elements, at the same addresses, which can end to give them back (as for `slice::from_raw_parts_mut`) |
-| `<[T]>::first_chunk` | safe | its semantic type: `None` when `len < N`, else a shared `[T; N]` |
-| `<[T]>::first_chunk_mut` | safe | its semantic type: `None` when `len < N`, else a mutably borrowed `[T; N]` |
+| `<[T]>::first_chunk` | safe | its semantic type: `None` when `len < N`, else a shared `[T; N]` at the address of the first element |
+| `<[T]>::first_chunk_mut` | safe | its semantic type: `None` when `len < N`, else a mutably borrowed `[T; N]` at the address of the first element |
 | `<*const T>::cast_array`, `<*mut T>::cast_array` | safe | the result is `self` as a pointer to `[T; N]` |
 
 ## How the copies are made
@@ -58,6 +58,8 @@ functions have the contract of their type, so they are checked for every caller.
 - The specs that VeriFast's standard library has for the functions these bodies call (`slice::from_raw_parts`,
   `slice::from_raw_parts_mut`, `<[T]>::as_mut_ptr`, `<*const T>::add`, `<*const T>::cast`, `intrinsics::unchecked_sub`) are part of
   that VeriFast, not of this proof.
+- Which values the shared results hold: the contracts give lengths and addresses (and, for `split_at_mut_unchecked`, the values), as
+  safety needs; the refinement checker ties the code to the library's.
 - The other 33 functions of the challenge.
 
 ## The VeriFast
@@ -70,8 +72,12 @@ workflow `.github/workflows/verifast-challenge-17.yml` runs it, then `verify.sh`
 ## How to check
 
     bash build-verifast.sh /tmp/vf
-    PATH=/tmp/vf/bin:$PATH bash verify.sh
-    PATH=/tmp/vf/bin:$PATH bash ../mod.rs-negative/verify.sh
+    export PATH=/tmp/vf/bin:$HOME/.rustup/toolchains/nightly-2026-09-25-<host>/bin:$PATH
+    bash verify.sh
+    bash ../mod.rs-negative/verify.sh
+
+The toolchain's `bin` has to come before any other `rustc` and `cargo` (VeriFast's Rust front end loads that toolchain's
+rustc_driver). On GitHub's runner, rustup's proxies make this automatic.
 
 The negative suite (`../mod.rs-negative/mutants.txt`) has 20 mutants, at least two per function: a postcondition that also says
 something false, and bugs planted in the code or a weaker precondition. VeriFast must refuse each while it verifies that function.
