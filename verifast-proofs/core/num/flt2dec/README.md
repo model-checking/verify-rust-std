@@ -150,14 +150,14 @@ check Dragon's `format_shortest` and `format_exact` there.
 
 | Module | Functions verified also on the paths after a panic |
 |---|---|
-| `bignum.rs` | `from_small`, `from_u64`, `clone`, `mul_small`, `mul_pow2` and `Ord::cmp`, each for `Big64x20` and `Big8x3`; `from_u64` and `mul_pow2` say what their loops hold after a panic (G1, `on_unwind_ens` on a loop specification); `mul_small` gives back its open borrow, `Ord::cmp` what it has lent (its safety proof ends it); `from_small` and `clone` cannot panic |
+| `bignum.rs` | `from_small`, `from_u64`, `clone`, `mul_small`, `mul_pow2` and `Ord::cmp`, each for `Big64x20` and `Big8x3`; `from_u64` and `mul_pow2` say what their loops hold after a panic (G1, `on_unwind_ens` on a loop specification); `mul_small` gives back its open borrow, `Ord::cmp` what it has lent (its safety proof ends it); `from_small` and `clone` cannot panic; `div_rem_small`, for both: after a panic (`assert!(other > 0)`, `&mut self.base[..sz]`, or `full_div_rem` in its loop, which its loop specification's `on_unwind_ens` covers) an `on_unwind` block closes the borrow of `*self` again, and it gives back the lifetime token; `full_div_rem` of `FullOps` for `u8`, `u16`, `u32` and `u64`: panics only on a division by zero (`other == 0`) |
 | `diy_float.rs` | `Fp::mul`, `Fp::normalize`: cannot panic |
 | `flt2dec/estimator.rs` | `estimate_scaling_factor`: cannot panic |
 | `flt2dec/mod.rs` | `determine_sign`, `estimate_max_buf_len`: cannot panic; `digits_to_dec_str` and `digits_to_exp_str` (two of the 12): say what is held at each panic, and their safety proofs give the caller back what its types promise; `to_shortest_str`, `to_shortest_exp_str`, `to_exact_exp_str` and `to_exact_fixed_str` (four of the 12): after a panic they give back the thread token and the lifetime token of `'a`, ending what they hold with `on_unwind` blocks (T5), except where they write `parts` themselves: there they say what is held (`tos_at`), and their safety proofs end it (`tos_recover`) |
-| `strategy/dragon.rs` | `order_eq` and `order_lt` wrappers: cannot panic; `div_rem_upto_16`, and the `mul_pow2` and `mul_small` wrappers: say what is held after a panic; the `cmp` and `cmp_mul_small` wrappers: give back the thread token and their lifetime token (and `cmp_mul_small` its `*y`), ending their loans in `on_unwind` blocks (T5); `format_shortest` (one of the 12): gives back the thread token and the lifetime tokens of `'a` and of `d`'s share, with an `on_unwind` block at each of its 39 places that can panic (they end the loans and lifetimes open there, close `buf`'s borrow again and split the local big numbers into their fields, as VeriFast frees a local) |
-| `strategy/grisu.rs` | `max_pow10_no_more_than`: cannot panic; `cached_power`: panics only at its table's bounds check, and gives the thread token back; `format_shortest_opt` and `format_exact_opt` (two of the 12), with their safety proofs; `round_and_weed` (panics only on an empty buffer) and `possibly_round`, each checked together with the function it is nested in; `format_shortest` (one of the 12): after a panic in Dragon's fallback, what Dragon gives back; after one in `format_shortest_opt`, what that gives back, which its safety proof ends |
+| `strategy/dragon.rs` | `order_eq` and `order_lt` wrappers: cannot panic; `div_rem_upto_16`, and the `mul_pow2` and `mul_small` wrappers: say what is held after a panic; the `cmp` and `cmp_mul_small` wrappers: give back the thread token and their lifetime token (and `cmp_mul_small` its `*y`), ending their loans in `on_unwind` blocks (T5); `format_shortest` (one of the 12): gives back the thread token and the lifetime tokens of `'a` and of `d`'s share, with an `on_unwind` block at each of its 39 places that can panic (they end the loans and lifetimes open there, close `buf`'s borrow again and split the local big numbers into their fields, as VeriFast frees a local); `div_2pow10`: gives back the thread token and the lifetime token, as `div_rem_small` does (its loop says the same in its `on_unwind_ens`); `format_exact` (one of the 12): the same as `format_shortest`, with 32 `on_unwind` blocks, and an `on_unwind_ens` on each of its six blocks with a contract (see "Dragon's `format_exact`" below) |
+| `strategy/grisu.rs` | `max_pow10_no_more_than`: cannot panic; `cached_power`: panics only at its table's bounds check, and gives the thread token back; `format_shortest_opt` and `format_exact_opt` (two of the 12), with their safety proofs; `round_and_weed` (panics only on an empty buffer) and `possibly_round`, each checked together with the function it is nested in; `format_shortest` and `format_exact` (two of the 12): after a panic in Dragon's fallback, what Dragon gives back; after one in `format_shortest_opt` or `format_exact_opt`, what that gives back, which its safety proof ends |
 
-So 38 functions are verified also on the paths after a panic (`panic_fns.txt`), 10 of them of the 12.
+So 47 functions are verified also on the paths after a panic (`panic_fns.txt`), all 12 of the 12 among them.
 
 For Dragon's `format_shortest`, three lines of code are laid out over two lines (an `assert!` whose condition calls two methods, and two
 writes `buf[i] = MaybeUninit::new(..)`), and the final `buf[..i].assume_init_ref()` takes a binding first, as the argument of `round_up`
@@ -169,20 +169,25 @@ what the loop holds if it panics (`on_unwind_ens`, G1 in "The changed VeriFast")
 types. The second-run results of `mul_pow2__VeriFast_wrapper`, of Dragon's `format_shortest` and of Grisu's `format_shortest` used to rest
 on their unchecked `on_unwind_ens`; they no longer do.
 
-Not yet verified on the paths after a panic, and why:
-- Dragon's `format_exact` and Grisu's `format_exact` (which falls back to it): see "Dragon's `format_exact`" below.
-- `div_2pow10`, `div_rem_small` and `full_div_rem`: not tried in this run.
-
 **Dragon's `format_exact`.** Its proof splits the body into blocks with a `req`/`ens` contract (written as a `loop` that ends in
-`break`), to keep VeriFast's time down. Inside them are calls that can panic (`mul_pow10`, `add`, `ge`, `mul_small`, the `mul_pow2` and
-`cmp` wrappers, a write into `buf`). Without an `on_unwind_ens` clause on such a block, VeriFast refuses the path after the panic
-("Returning out of a requires-ensures loop is not yet supported"). Each block would need that clause, and about 40 places that can panic
-would each need an `on_unwind` block; the first run of `format_exact` alone already takes 1511 s. So it is not done yet.
+`break`), to keep VeriFast's time down. Inside them are calls that can panic (`mul_pow10`, `div_2pow10`, `add`, `ge`, `sub`, `mul_small`,
+`round_up`, the `mul_pow2` and `cmp_mul_small` wrappers, `&mut buf[..]`). Each of these blocks says in an `on_unwind_ens` clause (G1) what
+it gives back if a panic leaves it: the thread token, the lifetime token of `'a` (the `on_unwind` blocks inside close `buf`'s borrow
+again) and the big numbers in the form in which VeriFast frees a local. The four blocks of the digit loop and the last block also take
+`buf`'s open borrow and its digits in their `req` and `ens`, so that their `on_unwind` blocks can close it. As in `format_shortest`, two
+`assert!`s and the write `buf[i] = MaybeUninit::new(..)` are laid out over two lines; the index of that write can fail, since
+`(k - limit) as usize` wraps when `k - limit` overflows `i16`. The last block is told that `len <= buf.len()` (a ghost `open`/`close` of the
+digits' predicate before it shows that). The code is otherwise unchanged; the refinement checker checks that.
 
-**Negative tests.** `../flt2dec-negative/` holds 42 planted faults, each a patch to `verified/`: 24 false postconditions (one for each of
-the 12 functions and for 12 verified helpers) and 18 changed bodies. Its `verify.sh` checks that each one is refused: by VeriFast, or, for
-the four that change only what the code computes, by the refinement checker. All 42 are refused on this VeriFast. They are checked with
-the options of the first run; the second run has no negative tests yet.
+`div_rem_small` (`bignum.rs`) takes the range of its digits in a binding first (`let digits = &mut self.base[..sz]; for a in
+digits.iter_mut().rev()`), so that the `on_unwind` block of the index is for that one call. The refinement checker accepts it.
+
+**Negative tests.** `../flt2dec-negative/` holds 52 planted faults, each a patch to `verified/`: 24 false postconditions (one for each of
+the 12 functions and for 12 verified helpers) and 18 changed bodies, checked with the options of the first run; and 10 for the second run
+(field `Run: panic`, checked without `-ignore_unwind_paths`): a false `on_unwind_ens` and a planted fault on the paths after a panic for
+each of `full_div_rem`, `div_rem_small`, `div_2pow10`, Dragon's `format_exact` and Grisu's `format_exact`. Its `verify.sh` checks that each
+one is refused: by VeriFast, or, for the four that change only what the code computes, by the refinement checker. All 52 are refused on
+this VeriFast.
 
 ## The changed VeriFast
 Release 26.10 cannot check these files. The patch adds what is missing, and repairs soundness bugs that we found on the way. It has not been

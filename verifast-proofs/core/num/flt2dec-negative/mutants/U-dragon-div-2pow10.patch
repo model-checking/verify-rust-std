@@ -1,0 +1,18 @@
+Mutant: U-dragon-div-2pow10
+Breaks: the on_unwind_ens of div_2pow10 is made false (1 == 2): the second run must not prove it.
+Function: num::imp::flt2dec::strategy::dragon::div_2pow10
+Focus: num/imp/flt2dec/strategy/dragon.rs:101
+Run: panic
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/dragon.rs
++++ b/num/imp/flt2dec/strategy/dragon.rs
+@@ -102,7 +102,7 @@
+ //@ req thread_token(?t) &*& t == currentThread &*& full_borrow(?k, Big64x20_full_borrow_content(t, x)) &*& [?q]lifetime_token(k);
+ //@ ens thread_token(t) &*& full_borrow(k, Big64x20_full_borrow_content(t, result)) &*& [q]lifetime_token(k);
+ // After a panic in div_rem_small: what it gives back (the borrow of *x is closed and given up there).
+-//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
++//@ on_unwind_ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token(k);
+ //@ safety_proof { call(); }
+ {
+     //@ produce_lifetime_token_static();

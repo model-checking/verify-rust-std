@@ -1,7 +1,7 @@
 Mutant: M-dragon-shortest-more
 Breaks: Dragon format_shortest hands out one digit more than it wrote.
 Function: num::imp::flt2dec::strategy::dragon::format_shortest
-Focus: num/imp/flt2dec/strategy/dragon.rs:692
+Focus: num/imp/flt2dec/strategy/dragon.rs:695
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs

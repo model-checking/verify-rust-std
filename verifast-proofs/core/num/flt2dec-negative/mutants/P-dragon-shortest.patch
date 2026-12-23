@@ -1,7 +1,7 @@
 Mutant: P-dragon-shortest
 Breaks: the postcondition of num::imp::flt2dec::strategy::dragon::format_shortest is made false (1 == 2): the proof must not prove it.
 Function: num::imp::flt2dec::strategy::dragon::format_shortest
-Focus: num/imp/flt2dec/strategy/dragon.rs:692
+Focus: num/imp/flt2dec/strategy/dragon.rs:695
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs

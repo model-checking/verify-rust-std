@@ -11,7 +11,8 @@ of them is refused:
   keep it safe, so VeriFast accepts them. Only the comparison with `original-directives/` catches them.
 
 The options are those of the first run of `../flt2dec/verify.sh` (debug assertions off, `-ignore_unwind_paths`, the same 8 trusted
-functions), and step 2 of its refinement check. VeriFast takes about half an hour on the whole crate, so each
+functions), and step 2 of its refinement check. A mutant with the field `Run: panic` is checked with the options of the second run
+instead (the same, without `-ignore_unwind_paths`: the paths after a panic are checked). VeriFast takes about half an hour on the whole crate, so each
 VeriFast mutant is checked with `-focus` on the function it changes, given in the patch's `Focus` field. Every mutation replaces one
 line by one line, so that line is the first line of the function both with and without the mutant. Each function is first verified
 without mutants, with the same `-focus`.
@@ -26,10 +27,20 @@ of their own (`bash verify.sh '?-dragon-exact*'`; the other job sets `SKIP='?-dr
 **`P-*` (24): a false postcondition.** The postcondition of the function also says `1 == 2`. A proof that still passed would prove
 nothing. One for each of the 12 functions of the challenge, and for the 12 helpers that are verified with them (`determine_sign`,
 `estimate_max_buf_len`, Grisu's `max_pow10_no_more_than`, `round_and_weed` and `possibly_round`, and Dragon's `div_rem_upto_16`
-and six wrappers). There are no mutants of the postconditions after a panic (`on_unwind_ens`): the mutants are checked with the
-options of the first run, with `-ignore_unwind_paths`, so those postconditions are not checked here. The second run of
-`../flt2dec/verify.sh` (the functions in `panic_fns.txt`) has no negative tests here yet; planted faults in the `on_unwind_ens`
-clauses and `on_unwind` blocks of the functions added to it were checked by hand (each refused by the second run).
+and six wrappers).
+
+**`U-*` (5) and `W-*` (5): the second run (`Run: panic`).** A `U-` mutant makes a postcondition after a panic (`on_unwind_ens`)
+false; a `W-` mutant plants a fault on the paths after a panic. One of each for `full_div_rem`, `div_rem_small`, `div_2pow10`,
+Dragon's `format_exact` and Grisu's `format_exact`, the functions added to `panic_fns.txt` on 23 Dec. All are refused by VeriFast.
+- `U-full-div-rem`: says the divisor is not 0 after a panic (the panic is a division by zero).
+- `U-div-rem-small`, `U-dragon-div-2pow10`, `U-dragon-exact`, `U-grisu-exact`: the `on_unwind_ens` also says `1 == 2`.
+- `W-full-div-rem-divisor`: divides by `rhs - 1`, so it panics when the divisor is 1, which its `on_unwind_ens` does not allow.
+- `W-div-rem-small-assert`: after a panic at `assert!(other > 0)`, drops the lifetime token that it has to give back.
+- `W-dragon-div-2pow10-loop`: its loop claims to keep the borrow of `*x` after a panic in `div_rem_small`, which gives it up.
+- `W-dragon-exact-lent`: after a panic in the first `>=` of the digit loop, `scale8` is still lent.
+- `W-grisu-exact-site`: marks a panic in the Dragon fallback as one in `format_exact_opt`.
+The `on_unwind_ens` clauses and `on_unwind` blocks of the functions added to `panic_fns.txt` before 23 Dec were checked by hand
+with planted faults (each refused by the second run); they have no mutants here yet.
 
 **`M-*` (18): a mutated body.**
 - `M-dec-str-uninit`: digits_to_dec_str hands out 4 parts where it wrote 3: the 4th is uninitialized. Refused by VeriFast.

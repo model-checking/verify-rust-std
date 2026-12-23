@@ -1,0 +1,18 @@
+Mutant: W-grisu-exact-site
+Breaks: Grisu's format_exact marks a panic in the Dragon fallback as one in format_exact_opt (site class 11), whose state it does not have.
+Function: num::imp::flt2dec::strategy::grisu::format_exact
+Focus: num/imp/flt2dec/strategy/grisu.rs:1215
+Run: panic
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/grisu.rs
++++ b/num/imp/flt2dec/strategy/grisu.rs
+@@ -1313,7 +1313,7 @@
+             let d2 = unsafe { &*(d as *const Decoded) };
+             //@ close [fd2]ref_initialized_::<Decoded>(dr2)();
+             //@ close_frac_borrow(fd2, ref_initialized_(dr2));
+-            //@ close grisu_site(13);
++            //@ close grisu_site(11);
+             fallback(d2, buf, limit) /*@ { open grisu_site(13); } @*/
+         }
+     }

@@ -31,6 +31,7 @@ pub trait FullOps: Sized {
     -> (Self /* quotient */, Self /* remainder */);
     //@ req thread_token(?t) &*& t == currentThread &*& <Self>.own(t, self) &*& <Self>.own(t, other) &*& <Self>.own(t, borrow);
     //@ ens thread_token(t) &*& <(Self, Self)>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
 }
 
 /*@
@@ -89,6 +90,8 @@ macro_rules! impl_full_ops {
                 fn full_div_rem(self, other: $ty, borrow: $ty) -> ($ty, $ty)
                 //@ req thread_token(?t);
                 //@ ens thread_token(t) &*& <(Self, Self)>.own(t, result);
+                // It panics only on a division by zero (with debug assertions off).
+                //@ on_unwind_ens thread_token(t) &*& other == 0;
                 {
                     debug_assert!(borrow < other);
                     // This cannot overflow; the output is between `0` and `other * (2^nbits - 1)`.
@@ -601,18 +604,27 @@ macro_rules! define_bignum {
             pub fn div_rem_small(&mut self, other: $ty) -> (&mut $name, $ty)
             //@ req thread_token(?t) &*& t == currentThread &*& full_borrow(?k, <Self>.full_borrow_content(t, self)) &*& [?qk]lifetime_token(k);
             //@ ens thread_token(t) &*& full_borrow(k, <Self>.full_borrow_content(t, result.0)) &*& [qk]lifetime_token(k) &*& result.0 == self;
+            // After a panic (`assert!(other > 0)` or `&mut self.base[..sz]`), an on_unwind block closes the borrow of *self again
+            // and gives it up: the lifetime token is back. `full_div_rem` panics only when `other == 0`, which the assert! rules out.
+            //@ on_unwind_ens thread_token(t) &*& [qk]lifetime_token(k);
             /*@
             safety_proof {
-                let result = call();
-                close_ref_mut_own(_t, result.0);
-                close u64_own(_t, result.1 as u64);
-                close u8_own(_t, result.1 as u8);
-                close_tuple_2_own(_t, result);
+                let o = call();
+                match o {
+                    returning(result) => {
+                        close_ref_mut_own(_t, result.0);
+                        close u64_own(_t, result.1 as u64);
+                        close u8_own(_t, result.1 as u8);
+                        close_tuple_2_own(_t, result);
+                    }
+                    unwinding => {}
+                }
             }
             @*/
             {
                 use crate::num::imp::bignum::FullOps;
 
+                //@ on_unwind { leak full_borrow(k, _); }
                 assert!(other > 0);
 
                 //@ open_full_borrow(qk, k, <Self>.full_borrow_content(t, self));
@@ -641,7 +653,25 @@ macro_rules! define_bignum {
                 @*/
                 //@ if sz <= N { close array(P + sz, 0, nil); }
                 let mut borrow = 0;
-                for a in self.base[..sz].iter_mut().rev() {
+                // (The range index on a line of its own: it is the place that can panic here, and the on_unwind block is for it.)
+                /*@
+                on_unwind {
+                    if sz == 0 {
+                        open array(P, 0, _);
+                        open array(P, 0, _);
+                        open array(P, 0, _);
+                    } else if sz <= N {
+                        open array(P + sz, 0, _);
+                        array_join(P);
+                    }
+                    array_to_Array(&(*self).base);
+                    close <Self>.full_borrow_content(t, self)();
+                    close_full_borrow(<Self>.full_borrow_content(t, self));
+                    leak full_borrow(k, _);
+                }
+                @*/
+                let digits = &mut self.base[..sz];
+                for a in digits.iter_mut().rev() {
                     /*@
                     req thread_token(t) &*& iter.iter |-> ?it &*& 0 <= std::slice::IterMut_len(it) &*& std::slice::IterMut_len(it) <= sz &*& sz <= N &*&
                         std::slice::IterMut_ptr(it) == P &*&
@@ -650,8 +680,23 @@ macro_rules! define_bignum {
                         } else {
                             P[..std::slice::IterMut_len(it)] |-> ?_ &*& (P + std::slice::IterMut_len(it))[..sz - std::slice::IterMut_len(it)] |-> ?_ &*&
                             (P + sz)[..N - sz] |-> ?_
-                        };
-                    ens thread_token(t) &*& iter.iter |-> ?_ &*& P[..0] |-> ?_ &*& P[..sz] |-> ?_ &*& (P + sz)[..N - sz] |-> ?_;
+                        } &*&
+                        close_full_borrow_token(<Self>.full_borrow_content(t, self), qk, k) &*& (*self).size |-> sz &*&
+                        (if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                            num::imp::bignum::struct_Big64x20_padding(self as *num::imp::bignum::Big64x20)
+                        } else {
+                            num::imp::bignum::tests::struct_Big8x3_padding(self as *num::imp::bignum::tests::Big8x3)
+                        });
+                    ens thread_token(t) &*& iter.iter |-> ?_ &*& P[..0] |-> ?_ &*& P[..sz] |-> ?_ &*& (P + sz)[..N - sz] |-> ?_ &*&
+                        close_full_borrow_token(<Self>.full_borrow_content(t, self), qk, k) &*& (*self).size |-> sz &*&
+                        (if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                            num::imp::bignum::struct_Big64x20_padding(self as *num::imp::bignum::Big64x20)
+                        } else {
+                            num::imp::bignum::tests::struct_Big8x3_padding(self as *num::imp::bignum::tests::Big8x3)
+                        });
+                    // After a panic in full_div_rem (the trait's contract allows one): the on_unwind block below puts the digits
+                    // together again and closes the borrow; it is given up, and the lifetime token is back.
+                    on_unwind_ens thread_token(t) &*& iter.iter |-> ?_ &*& [qk]lifetime_token(k);
                     @*/
                     /*@
                     if std::slice::IterMut_len(it) == sz {
@@ -675,6 +720,18 @@ macro_rules! define_bignum {
                         close u8_own(t, cur as u8);
                         close u8_own(t, other as u8);
                         close u8_own(t, borrow as u8);
+                    }
+                    @*/
+                    /*@
+                    on_unwind {
+                        close array(P + (len - 1), 1, _);
+                        array_join(P + (len - 1));
+                        array_join(P);
+                        array_join(P);
+                        array_to_Array(&(*self).base);
+                        close <Self>.full_borrow_content(t, self)();
+                        close_full_borrow(<Self>.full_borrow_content(t, self));
+                        leak full_borrow(k, _);
                     }
                     @*/
                     let (q, r) = (*a).full_div_rem(other, borrow);

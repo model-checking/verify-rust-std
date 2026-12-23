@@ -101,6 +101,8 @@ pub fn mul_pow10(x: &mut Big, n: usize) -> &mut Big {
 fn div_2pow10(x: &mut Big, mut n: usize) -> &mut Big
 //@ req thread_token(?t) &*& t == currentThread &*& full_borrow(?k, Big64x20_full_borrow_content(t, x)) &*& [?q]lifetime_token(k);
 //@ ens thread_token(t) &*& full_borrow(k, Big64x20_full_borrow_content(t, result)) &*& [q]lifetime_token(k);
+// After a panic in div_rem_small: what it gives back (the borrow of *x is closed and given up there).
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
 //@ safety_proof { call(); }
 {
     //@ produce_lifetime_token_static();
@@ -109,6 +111,7 @@ fn div_2pow10(x: &mut Big, mut n: usize) -> &mut Big
         /*@
         req thread_token(t) &*& full_borrow(k, Big64x20_full_borrow_content(t, x)) &*& [q]lifetime_token(k);
         ens thread_token(t) &*& full_borrow(k, Big64x20_full_borrow_content(t, x)) &*& [q]lifetime_token(k);
+        on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
         @*/
         x.div_rem_small(POW10[largest]);
         n -= largest;
@@ -1215,31 +1218,53 @@ pub fn format_exact<'a>(
 ) -> (/*digits*/ &'a [u8], /*exp*/ i16)
 //@ req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a) &*& [_](<Decoded>.share)(?kd, t, d) &*& [?qd]lifetime_token(kd) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf));
 //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qd]lifetime_token(kd) &*& [_]array_share::<u8>('a, t, result.0 as *u8, result.0.len()) &*& slice_ptr_valid::<u8>(result.0 as *u8, result.0.len()) == true;
+// After a panic: the two lifetime tokens, as for format_shortest. At each place that can panic, an on_unwind block (T5) ends what is
+// lent there, closes the buffer's borrow again and frees the big numbers' memory in the form VeriFast frees a local. A panic inside
+// a block with a contract leaves it with what its on_unwind_ens (G1) says: the thread token, the token of 'a, and the big numbers
+// in that form.
+//@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qd]lifetime_token(kd);
 /*@
 safety_proof {
-    let result = call();
-    assert [?f]array_share::<u8>('a, _t, result.0 as *u8, result.0.len());
-    close [f]slice_share::<u8>()('a, _t, result.0);
-    leak [f]slice_share::<u8>()('a, _t, result.0);
-    share_ref_own::<'a, [u8]>(_t, result.0);
-    close i16_own(_t, result.1);
-    close_tuple_2_own::<&'a [u8], i16>(_t, result);
+    let o = call();
+    match o {
+        returning(result) => {
+            assert [?f]array_share::<u8>('a, _t, result.0 as *u8, result.0.len());
+            close [f]slice_share::<u8>()('a, _t, result.0);
+            leak [f]slice_share::<u8>()('a, _t, result.0);
+            share_ref_own::<'a, [u8]>(_t, result.0);
+            close i16_own(_t, result.1);
+            close_tuple_2_own::<&'a [u8], i16>(_t, result);
+        }
+        unwinding => {}
+    }
 }
 @*/
 {
     //@ open_Decoded(kd, t, d);
     //@ produce_limits(buf.len());
     //@ let p = buf as *u8;
+    //@ on_unwind { close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
     assert!(d.mant > 0);
+    //@ on_unwind { close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
     assert!(d.minus > 0);
+    //@ on_unwind { close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
     assert!(d.plus > 0);
-    assert!(d.mant.checked_add(d.plus).is_some());
-    assert!(d.mant.checked_sub(d.minus).is_some());
+    // (The condition on a line of its own: the calls in it are places that VeriFast counts as able to panic, and an on_unwind
+    // block is for the one place on the line after it.)
+    //@ on_unwind { close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
+    assert!(
+        d.mant.checked_add(d.plus).is_some()
+    );
+    //@ on_unwind { close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
+    assert!(
+        d.mant.checked_sub(d.minus).is_some()
+    );
 
     // estimate `k_0` from original inputs satisfying `10^(k_0-1) < v <= 10^(k_0+1)`.
     let mut k = estimate_scaling_factor(d.mant, d.exp);
 
     // `v = mant / scale`.
+    //@ on_unwind { close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
     let mut mant = Big::from_u64(d.mant);
     //@ leak Big64x20_own(t, _);
     //@ close_points_to(&mant);
@@ -1248,10 +1273,12 @@ safety_proof {
     //@ close_points_to(&scale);
     if d.exp < 0 {
         //@ big_mut(t, &scale);
+        //@ on_unwind { big_mut_unwound_whole(t, &scale); big_local_end(&scale); big_local_end(&mant); close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
         mul_pow2__VeriFast_wrapper(&mut scale, -d.exp as usize);
         //@ big_mut_done(&scale);
     } else {
         //@ big_mut(t, &mant);
+        //@ on_unwind { big_mut_unwound_whole(t, &mant); big_local_end(&mant); big_local_end(&scale); close_Decoded(d); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
         mul_pow2__VeriFast_wrapper(&mut mant, d.exp as usize);
         //@ big_mut_done(&mant);
     }
@@ -1263,14 +1290,20 @@ safety_proof {
         /*@
         req thread_token(t) &*& [qa]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& mant |-> ?_ &*& scale |-> ?_ &*& (*&sum).size |-?-> _ &*& (&(*&sum).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&sum);
         ens thread_token(t) &*& [qa]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& mant |-> ?_ &*& scale |-> ?_ &*& (*&sum).size |-?-> _ &*& (&(*&sum).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&sum);
+        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*&
+            (*&mant).size |-?-> _ &*& (&(*&mant).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&mant) &*&
+            (*&scale).size |-?-> _ &*& (&(*&scale).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale) &*&
+            (*&sum).size |-?-> _ &*& (&(*&sum).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&sum);
         @*/
         // divide `mant` by `10^k`. now `scale / 10 < mant <= scale * 10`.
         if k >= 0 {
             //@ big_mut(t, &scale);
+            //@ on_unwind { leak Big64x20_own(t, _); big_local_end(&mant); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
             mul_pow10__VeriFast_wrapper(&mut scale, k as usize);
             //@ big_mut_done(&scale);
         } else {
             //@ big_mut(t, &mant);
+            //@ on_unwind { leak Big64x20_own(t, _); big_local_end(&mant); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
             mul_pow10__VeriFast_wrapper(&mut mant, -k as usize);
             //@ big_mut_done(&mant);
         }
@@ -1301,10 +1334,12 @@ safety_proof {
             {
                 //@ let_lft 'b = k0;
                 //@ open_for_len::<u8>('a, t, buf);
+                //@ on_unwind { close_after_len::<u8>('a, t, buf); leak ref_precreated_token(&scale, _) &*& ref_precreated_token(&mant, _); end_lifetime(k0); end_lifetime(k0m); borrow_end(k0, Big64x20_full_borrow_content(t, &sum)); Big64x20_fbc_open(t, &sum); big_local_end(&sum); unlend_Big(k0, &scale); unlend_Big(k0m, &mant); big_local_end(&mant); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
                 let r = div_2pow10/*@::<'b>@*/(&mut sum, buf.len());
                 //@ close_after_len::<u8>('a, t, buf);
                 {
                     //@ let_lft 'c = k0m;
+                    //@ on_unwind { leak ref_precreated_token(&scale, _); end_lifetime(k0); end_lifetime(k0m); borrow_end(k0, Big64x20_full_borrow_content(t, &sum)); Big64x20_fbc_open(t, &sum); big_local_end(&sum); unlend_Big(k0, &scale); unlend_Big(k0m, &mant); big_local_end(&mant); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
                     let r = r.add/*@::<'b, 'c>@*/(&mant);
                     //@ full_borrow_into_frac(k0, Big64x20_full_borrow_content(t, r_1));
                     //@ close Big64x20_share(k0, t, r_1);
@@ -1318,6 +1353,7 @@ safety_proof {
                     let r = &*r;
                     //@ close [fr]ref_initialized_::<Big64x20>(rr)();
                     //@ close_frac_borrow(fr, ref_initialized_(rr));
+                    //@ on_unwind { end_lifetime(k0); end_lifetime(k0m); borrow_end(k0, Big64x20_full_borrow_content(t, &sum)); Big64x20_fbc_open(t, &sum); big_local_end(&sum); unlend_Big(k0, &scale); unlend_Big(k0m, &mant); big_local_end(&mant); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
                     fixup = ge__VeriFast_wrapper/*@::<'b>@*/(r, &scale);
                 }
             }
@@ -1336,6 +1372,7 @@ safety_proof {
             k += 1;
         } else {
             //@ big_mut(t, &mant);
+            //@ on_unwind { big_mut_unwound_split(t, &mant); big_local_end(&mant); big_local_end(&scale); leak full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)); }
             mul_small__VeriFast_wrapper(&mut mant, 10);
             //@ big_mut_done(&mant);
         }
@@ -1379,6 +1416,7 @@ safety_proof {
         //@ end_lifetime(kc1);
         //@ unlend_Big(kc1, &scale);
         //@ big_mut(t, &scale2);
+        //@ on_unwind { big_mut_unwound_whole(t, &scale2); big_local_end(&scale2); big_local_end(&mant); big_local_end(&scale); dragon_prefix_unwound('a, t, buf); }
         mul_pow2__VeriFast_wrapper(&mut scale2, 1);
         //@ big_mut_done(&scale2);
         let mut scale4;
@@ -1393,6 +1431,7 @@ safety_proof {
         //@ end_lifetime(kc2);
         //@ unlend_Big(kc2, &scale);
         //@ big_mut(t, &scale4);
+        //@ on_unwind { big_mut_unwound_whole(t, &scale4); big_local_end(&scale4); big_local_end(&scale2); big_local_end(&mant); big_local_end(&scale); dragon_prefix_unwound('a, t, buf); }
         mul_pow2__VeriFast_wrapper(&mut scale4, 2);
         //@ big_mut_done(&scale4);
         let mut scale8;
@@ -1407,6 +1446,7 @@ safety_proof {
         //@ end_lifetime(kc3);
         //@ unlend_Big(kc3, &scale);
         //@ big_mut(t, &scale8);
+        //@ on_unwind { big_mut_unwound_whole(t, &scale8); big_local_end(&scale8); big_local_end(&scale4); big_local_end(&scale2); big_local_end(&mant); big_local_end(&scale); dragon_prefix_unwound('a, t, buf); }
         mul_pow2__VeriFast_wrapper(&mut scale8, 3);
         //@ big_mut_done(&scale8);
 
@@ -1426,6 +1466,7 @@ safety_proof {
                     //@ lend_Big(kz, t, &mant);
                     {
                         //@ let_lft 'b = kz;
+                        //@ on_unwind { end_lifetime(kz); unlend_Big(kz, &mant); big_local_end(&mant); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
                         zero = is_zero__VeriFast_wrapper/*@::<'b>@*/(&mant);
                     }
                     //@ end_lifetime(kz);
@@ -1436,6 +1477,7 @@ safety_proof {
                         { // `iter` ends with its loop, as in the original
                         //@ prefix_for_len::<u8>(p, i);
                         let mut iter = IntoIterator::into_iter({
+                            //@ on_unwind { open len_held::<u8>(t, p, buf.len(), _, _, _); leak foreach(_, own::<u8>(t)); dragon_close_buf('a, t, buf); leak type_interp::<u8>(); big_local_end(&mant); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); }
                             let rest = &mut buf[i..len];
                             //@ begin_fill(p, i, len);
                             rest
@@ -1472,8 +1514,18 @@ safety_proof {
                     //@ assert true; // starts a new basic block
                     loop {
                         /*@
-                        req thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_;
-                        ens thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_;
+                        req thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_ &*&
+                            close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(t, buf), qa) &*&
+                            init_prefix::<u8>(t, p, buf.len(), i) &*& type_interp::<u8>();
+                        ens thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_ &*&
+                            close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(t, buf), qa) &*&
+                            init_prefix::<u8>(t, p, buf.len(), i) &*& type_interp::<u8>();
+                        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*&
+                            (*&mant).size |-?-> _ &*& (&(*&mant).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&mant) &*&
+                            (*&scale).size |-?-> _ &*& (&(*&scale).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale) &*&
+                            (*&scale2).size |-?-> _ &*& (&(*&scale2).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale2) &*&
+                            (*&scale4).size |-?-> _ &*& (&(*&scale4).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale4) &*&
+                            (*&scale8).size |-?-> _ &*& (&(*&scale8).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale8);
                         @*/
                         let ge8;
                         //@ let kg8 = begin_lifetime();
@@ -1481,6 +1533,7 @@ safety_proof {
                         //@ lend_Big(kg8, t, &scale8);
                         {
                             //@ let_lft 'b = kg8;
+                            //@ on_unwind { end_lifetime(kg8); unlend_Big(kg8, &mant); unlend_Big(kg8, &scale8); big_local_end(&mant); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
                             ge8 = ge__VeriFast_wrapper/*@::<'b>@*/(&mant, &scale8);
                         }
                         //@ end_lifetime(kg8);
@@ -1493,6 +1546,7 @@ safety_proof {
                             {
                                 //@ let_lft 'b = ks8;
                                 //@ produce_lifetime_token_static();
+                                //@ on_unwind { leak Big64x20_own(t, _); end_lifetime(ks8); unlend_Big(ks8, &scale8); big_local_end(&mant); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
                                 sub__VeriFast_wrapper/*@::<'b, 'static>@*/(&mut mant, &scale8);
                             }
                             //@ big_mut_done(&mant);
@@ -1505,8 +1559,18 @@ safety_proof {
                     //@ assert true; // starts a new basic block
                     loop {
                         /*@
-                        req thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_;
-                        ens thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_;
+                        req thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_ &*&
+                            close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(t, buf), qa) &*&
+                            init_prefix::<u8>(t, p, buf.len(), i) &*& type_interp::<u8>();
+                        ens thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_ &*&
+                            close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(t, buf), qa) &*&
+                            init_prefix::<u8>(t, p, buf.len(), i) &*& type_interp::<u8>();
+                        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*&
+                            (*&mant).size |-?-> _ &*& (&(*&mant).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&mant) &*&
+                            (*&scale).size |-?-> _ &*& (&(*&scale).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale) &*&
+                            (*&scale2).size |-?-> _ &*& (&(*&scale2).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale2) &*&
+                            (*&scale4).size |-?-> _ &*& (&(*&scale4).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale4) &*&
+                            (*&scale8).size |-?-> _ &*& (&(*&scale8).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale8);
                         @*/
                         let ge4;
                         //@ let kg4 = begin_lifetime();
@@ -1514,6 +1578,7 @@ safety_proof {
                         //@ lend_Big(kg4, t, &scale4);
                         {
                             //@ let_lft 'b = kg4;
+                            //@ on_unwind { end_lifetime(kg4); unlend_Big(kg4, &mant); unlend_Big(kg4, &scale4); big_local_end(&mant); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
                             ge4 = ge__VeriFast_wrapper/*@::<'b>@*/(&mant, &scale4);
                         }
                         //@ end_lifetime(kg4);
@@ -1526,6 +1591,7 @@ safety_proof {
                             {
                                 //@ let_lft 'b = ks4;
                                 //@ produce_lifetime_token_static();
+                                //@ on_unwind { leak Big64x20_own(t, _); end_lifetime(ks4); unlend_Big(ks4, &scale4); big_local_end(&mant); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
                                 sub__VeriFast_wrapper/*@::<'b, 'static>@*/(&mut mant, &scale4);
                             }
                             //@ big_mut_done(&mant);
@@ -1538,8 +1604,18 @@ safety_proof {
                     //@ assert true; // starts a new basic block
                     loop {
                         /*@
-                        req thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_;
-                        ens thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_;
+                        req thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_ &*&
+                            close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(t, buf), qa) &*&
+                            init_prefix::<u8>(t, p, buf.len(), i) &*& type_interp::<u8>();
+                        ens thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_ &*&
+                            close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(t, buf), qa) &*&
+                            init_prefix::<u8>(t, p, buf.len(), i) &*& type_interp::<u8>();
+                        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*&
+                            (*&mant).size |-?-> _ &*& (&(*&mant).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&mant) &*&
+                            (*&scale).size |-?-> _ &*& (&(*&scale).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale) &*&
+                            (*&scale2).size |-?-> _ &*& (&(*&scale2).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale2) &*&
+                            (*&scale4).size |-?-> _ &*& (&(*&scale4).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale4) &*&
+                            (*&scale8).size |-?-> _ &*& (&(*&scale8).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale8);
                         @*/
                         let ge2;
                         //@ let kg2 = begin_lifetime();
@@ -1547,6 +1623,7 @@ safety_proof {
                         //@ lend_Big(kg2, t, &scale2);
                         {
                             //@ let_lft 'b = kg2;
+                            //@ on_unwind { end_lifetime(kg2); unlend_Big(kg2, &mant); unlend_Big(kg2, &scale2); big_local_end(&mant); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
                             ge2 = ge__VeriFast_wrapper/*@::<'b>@*/(&mant, &scale2);
                         }
                         //@ end_lifetime(kg2);
@@ -1559,6 +1636,7 @@ safety_proof {
                             {
                                 //@ let_lft 'b = ks2;
                                 //@ produce_lifetime_token_static();
+                                //@ on_unwind { leak Big64x20_own(t, _); end_lifetime(ks2); unlend_Big(ks2, &scale2); big_local_end(&mant); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
                                 sub__VeriFast_wrapper/*@::<'b, 'static>@*/(&mut mant, &scale2);
                             }
                             //@ big_mut_done(&mant);
@@ -1571,8 +1649,18 @@ safety_proof {
                     //@ assert true; // starts a new basic block
                     loop {
                         /*@
-                        req thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_;
-                        ens thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_;
+                        req thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_ &*&
+                            close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(t, buf), qa) &*&
+                            init_prefix::<u8>(t, p, buf.len(), i) &*& type_interp::<u8>();
+                        ens thread_token(t) &*& mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_ &*&
+                            close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(t, buf), qa) &*&
+                            init_prefix::<u8>(t, p, buf.len(), i) &*& type_interp::<u8>();
+                        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*&
+                            (*&mant).size |-?-> _ &*& (&(*&mant).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&mant) &*&
+                            (*&scale).size |-?-> _ &*& (&(*&scale).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale) &*&
+                            (*&scale2).size |-?-> _ &*& (&(*&scale2).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale2) &*&
+                            (*&scale4).size |-?-> _ &*& (&(*&scale4).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale4) &*&
+                            (*&scale8).size |-?-> _ &*& (&(*&scale8).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale8);
                         @*/
                         let ge1;
                         //@ let kg1 = begin_lifetime();
@@ -1580,6 +1668,7 @@ safety_proof {
                         //@ lend_Big(kg1, t, &scale);
                         {
                             //@ let_lft 'b = kg1;
+                            //@ on_unwind { end_lifetime(kg1); unlend_Big(kg1, &mant); unlend_Big(kg1, &scale); big_local_end(&mant); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
                             ge1 = ge__VeriFast_wrapper/*@::<'b>@*/(&mant, &scale);
                         }
                         //@ end_lifetime(kg1);
@@ -1592,6 +1681,7 @@ safety_proof {
                             {
                                 //@ let_lft 'b = ks1;
                                 //@ produce_lifetime_token_static();
+                                //@ on_unwind { leak Big64x20_own(t, _); end_lifetime(ks1); unlend_Big(ks1, &scale); big_local_end(&mant); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
                                 sub__VeriFast_wrapper/*@::<'b, 'static>@*/(&mut mant, &scale);
                             }
                             //@ big_mut_done(&mant);
@@ -1604,9 +1694,14 @@ safety_proof {
                     debug_assert!(mant < scale);
                     debug_assert!(d < 10);
                     //@ init_prefix_try_next::<u8>(p, i);
-                    buf[i] = MaybeUninit::new(b'0' + d);
+                    // (Split, as in format_shortest: `MaybeUninit::new`, which cannot panic, would share the line with the index
+                    // check. The index can fail: `(k - limit) as usize` above wraps when `k - limit` overflows i16.)
+                    //@ on_unwind { big_local_end(&mant); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
+                    buf[i] =
+                        MaybeUninit::new(b'0' + d);
                     //@ init_prefix_wrote_byte(p, i);
                     //@ big_mut(t, &mant);
+                    //@ on_unwind { big_mut_unwound_split(t, &mant); big_local_end(&mant); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
                     mul_small__VeriFast_wrapper(&mut mant, 10);
                     //@ big_mut_done(&mant);
                 }
@@ -1627,6 +1722,7 @@ safety_proof {
     {
         //@ let_lft 'b = ko;
         //@ produce_lifetime_token_static();
+        //@ on_unwind { leak Big64x20_own(t, _); end_lifetime(ko); unlend_Big(ko, &mant); big_local_end(&mant); big_local_end(&scale); dragon_prefix_unwound('a, t, buf); }
         order = cmp_mul_small__VeriFast_wrapper/*@::<'b, 'static>@*/(&mant, &mut scale, 5);
     }
     //@ leak <Ordering>.own(t, _);
@@ -1636,11 +1732,16 @@ safety_proof {
     //@ open_points_to(&mant);
     //@ open_points_to(&scale);
     // A block with a contract: it also makes the rest of the proof independent of how `len` was computed.
+    //@ open init_prefix::<u8>(t, p, buf.len(), len);
+    //@ close init_prefix::<u8>(t, p, buf.len(), len); // len <= buf.len(), for the index checks in the block
     //@ assert true; // starts a new basic block
     loop {
         /*@
-        req thread_token(t) &*& order |-> ?_ &*& init_prefix::<u8>(t, p, buf.len(), len);
-        ens thread_token(t) &*& order |-> ?_ &*& init_prefix::<u8>(t, p, buf.len(), len);
+        req thread_token(t) &*& order |-> ?_ &*& init_prefix::<u8>(t, p, buf.len(), len) &*& len <= buf.len() &*&
+            close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(t, buf), qa) &*& type_interp::<u8>();
+        ens thread_token(t) &*& order |-> ?_ &*& init_prefix::<u8>(t, p, buf.len(), len) &*&
+            close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(t, buf), qa) &*& type_interp::<u8>();
+        on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& order |-> ?_;
         @*/
         //@ let kq = begin_lifetime();
         //@ lend_Ordering(kq, t, &order);
@@ -1700,7 +1801,12 @@ safety_proof {
             // but we've been requested a fixed number of digits, so do not alter the buffer...
             //@ prefix_for_len::<u8>(p, len);
             // SAFETY: we initialized that memory above.
+            // In the run with the paths after a panic, VeriFast gives `round_up`'s elided lifetime the value 'static and asks for a
+            // dummy fraction of its token (as in format_shortest).
+            //@ produce_lifetime_token_static();
+            //@ on_unwind { leak foreach(_, own::<u8>(t)); array_to_new(p); array_join(p as *MaybeUninit<u8>); dragon_close_buf('a, t, buf); leak type_interp::<u8>(); }
             if let Some(c) = round_up(unsafe {
+                //@ on_unwind { open len_held::<u8>(t, p, buf.len(), _, _, _); leak foreach(_, own::<u8>(t)); dragon_close_buf('a, t, buf); leak type_interp::<u8>(); }
                 let buf1 = &mut buf[..len];
                 //@ begin_mut_prefix(p, len);
                 buf1.assume_init_mut()

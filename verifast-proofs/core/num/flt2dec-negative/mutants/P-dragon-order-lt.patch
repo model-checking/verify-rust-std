@@ -1,7 +1,7 @@
 Mutant: P-dragon-order-lt
 Breaks: the postcondition of num::imp::flt2dec::strategy::dragon::order_lt__VeriFast_wrapper is made false (1 == 2): the proof must not prove it.
 Function: num::imp::flt2dec::strategy::dragon::order_lt__VeriFast_wrapper
-Focus: num/imp/flt2dec/strategy/dragon.rs:664
+Focus: num/imp/flt2dec/strategy/dragon.rs:667
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs

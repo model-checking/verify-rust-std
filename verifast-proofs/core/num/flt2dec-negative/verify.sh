@@ -32,8 +32,12 @@ TRUST=()
 while IFS= read -r FN; do [ -n "$FN" ] && TRUST+=(-trust_fn "$FN"); done < "$PROOF/trusted_fns.txt"
 ARGS="--edition 2024 -C target-feature=-neon -C overflow-checks=off${VFTARGET:+ --target $VFTARGET}"
 RUSTC_ARGS="$ARGS -C debug-assertions=off"
-vf() { # DIR FOCUS OUT
-  verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -wrapping_arithmetic \
+vf() { # DIR FOCUS OUT [RUN]
+  # RUN `panic` (the patch's Run field): the second run of ../flt2dec/verify.sh, with the paths after a panic checked (no
+  # -ignore_unwind_paths). Otherwise the first run.
+  local UNWIND=-ignore_unwind_paths
+  [ "${4:-}" = panic ] && UNWIND=
+  verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns $UNWIND -wrapping_arithmetic \
     -track_raw_ref_mut -allow_dead_code "${TRUST[@]}" -focus "$1/$2" "$1/lib.rs" > "$3" 2>&1
 }
 rc() { # DIR OUT: step 2 of the refinement check of ../flt2dec/verify.sh
@@ -60,19 +64,20 @@ echo "ok: the proof without mutants refines original-directives/"
 CLEAN=" "
 for M in $MUTANTS; do
   [ "$(field Refused-by "$M")" = verifast ] || continue
-  FOCUS=$(field Focus "$M"); FN=$(field Function "$M")
-  case "$CLEAN" in *" $FOCUS "*) continue ;; esac
-  vf "$PROOF/verified" "$FOCUS" "$TMP/out" || { tail -n 20 "$TMP/out"; stop "The proof itself is refused, -focus $FOCUS."; }
-  grep -q '^0 errors found' "$TMP/out" || stop "The proof itself does not report 0 errors, -focus $FOCUS."
+  FOCUS=$(field Focus "$M"); FN=$(field Function "$M"); RUN=$(field Run "$M")
+  case "$CLEAN" in *" $FOCUS@$RUN "*) continue ;; esac
+  vf "$PROOF/verified" "$FOCUS" "$TMP/out" "$RUN" || { tail -n 20 "$TMP/out"; stop "The proof itself is refused, -focus $FOCUS ${RUN:+(run $RUN)}."; }
+  grep -q '^0 errors found' "$TMP/out" || stop "The proof itself does not report 0 errors, -focus $FOCUS ${RUN:+(run $RUN)}."
   grep -qF "Verifying function '$FN'" "$TMP/out" || stop "-focus $FOCUS does not verify $FN."
-  echo "ok: without mutants, $FN passes (-focus $FOCUS)"
-  CLEAN="$CLEAN$FOCUS "
+  echo "ok: without mutants, $FN passes (-focus $FOCUS${RUN:+, run $RUN})"
+  CLEAN="$CLEAN$FOCUS@$RUN "
 done
 
 N=0
 FAILED=0
 for M in $MUTANTS; do
-  NAME=$(field Mutant "$M"); BY=$(field Refused-by "$M"); FN=$(field Function "$M"); FOCUS=$(field Focus "$M")
+  NAME=$(field Mutant "$M"); BY=$(field Refused-by "$M"); FN=$(field Function "$M"); FOCUS=$(field Focus "$M"); RUN=$(field Run "$M")
+  case "$RUN" in ""|panic) ;; *) stop "$NAME: Run is neither empty nor panic." ;; esac
   [ "mutants/$NAME.patch" = "$M" ] || stop "$M: the header names another mutant."
   rm -rf "$TMP/m"
   cp -R "$PROOF/verified" "$TMP/m"
@@ -81,7 +86,7 @@ for M in $MUTANTS; do
   case "$BY" in
     verifast)
       [ -n "$FN" ] && [ -n "$FOCUS" ] || stop "$NAME: no function or no focus named."
-      if vf "$TMP/m" "$FOCUS" "$TMP/out"; then
+      if vf "$TMP/m" "$FOCUS" "$TMP/out" "$RUN"; then
         echo "FAIL $NAME: VeriFast accepts it"; FAILED=$((FAILED + 1)); continue
       fi
       ERR=$(grep -m 1 ': error: ' "$TMP/out" | sed -e 's/^.*: error: //' | cut -c 1-100)

@@ -1,0 +1,18 @@
+Mutant: U-grisu-exact
+Breaks: the on_unwind_ens of num::imp::flt2dec::strategy::grisu::format_exact is made false (1 == 2): the second run must not prove it.
+Function: num::imp::flt2dec::strategy::grisu::format_exact
+Focus: num/imp/flt2dec/strategy/grisu.rs:1215
+Run: panic
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/grisu.rs
++++ b/num/imp/flt2dec/strategy/grisu.rs
+@@ -1222,7 +1222,7 @@
+ // After a panic in the fallback (site class 13): the tokens. After a panic in format_exact_opt: buf's borrow is open,
+ // the laundered slice x (its own panic state, see there) has not ended; the safety proof ends both.
+ /*@
+-on_unwind_ens thread_token(t) &*& grisu_site(?s) &*&
++on_unwind_ens 1 == 2 &*& thread_token(t) &*& grisu_site(?s) &*&
+     if s == 13 {
+         [qa]lifetime_token('a) &*& [qd]lifetime_token(kd)
+     } else {

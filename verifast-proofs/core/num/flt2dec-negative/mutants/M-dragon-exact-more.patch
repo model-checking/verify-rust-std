@@ -1,7 +1,7 @@
 Mutant: M-dragon-exact-more
 Breaks: Dragon format_exact hands out one digit more than it wrote.
 Function: num::imp::flt2dec::strategy::dragon::format_exact
-Focus: num/imp/flt2dec/strategy/dragon.rs:1211
+Focus: num/imp/flt2dec/strategy/dragon.rs:1214
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
