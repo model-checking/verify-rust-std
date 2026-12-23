@@ -1,0 +1,12 @@
+Mutant: P-advance_by-post
+Breaks: advance_by claims that it always advanced by all n steps (Ok), which is false if fewer than n elements remain.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::advance_by
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -1153,3 +1153,3 @@
+     //@ req thread_token(?t) &*& *self |-> ?self0 &*& <IntoIter<T, A>>.own(t, self0);
+-    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1) &*& <std::result::Result<(), std::num::NonZero<usize>>>.own(t, result);
++    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1) &*& <std::result::Result<(), std::num::NonZero<usize>>>.own(t, result) &*& match result { Result::Ok(u) => true, Result::Err(e) => false };
+     //@ on_unwind_ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1);

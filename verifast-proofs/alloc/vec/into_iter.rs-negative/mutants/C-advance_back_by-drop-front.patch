@@ -1,0 +1,12 @@
+Mutant: C-advance_back_by-drop-front
+Breaks: advance_back_by drops the first step_size elements, which the iterator still owns, instead of the last ones (a double drop later).
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::DoubleEndedIterator>::advance_back_by
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -1526,3 +1526,3 @@
+         } else {
+-            self.end.cast::<T>().cast_mut().cast_slice(step_size)
++            self.ptr.as_ptr().cast_slice(step_size)
+         };

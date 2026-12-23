@@ -1,6 +1,6 @@
 Mutant: P-size_hint-post
-Breaks: The postcondition of size_hint says the count is one more than the number of elements.
-Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::size_hint
+Breaks: The postcondition of size_hint says the count is one more than the number of elements. VeriFast verifies as_slice first, which calls len and so size_hint, and makes a slice of the count it is given: that is refused (no precreated slice of that length).
+Function: vec::into_iter::IntoIter::<T, A>::as_slice
 Refused-by: verifast
 
 --- a/vec/into_iter.rs

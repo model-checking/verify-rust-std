@@ -1,42 +1,95 @@
 === vec/into_iter.rs
-125c125,126
+55,56c55,61
+<     pub fn as_slice(&self) -> &[T] {
+<         unsafe { slice::from_raw_parts(self.ptr.as_ptr(), self.len()) }
+---
+>     pub fn as_slice(&self) -> &[T]
+>     {
+>         let r = unsafe { slice::from_raw_parts(self.ptr.as_ptr(), {
+>             let len = self.len();
+>             len
+>         }) };
+>         r
+59,60c64,67
+<     pub fn as_mut_slice(&mut self) -> &mut [T] {
+<         unsafe { &mut *self.as_raw_mut_slice() }
+---
+>     pub fn as_mut_slice(&mut self) -> &mut [T]
+>     {
+>         let r = unsafe { &mut *self.as_raw_mut_slice() };
+>         r
+67,68c74,77
+<     fn as_raw_mut_slice(&mut self) -> *mut [T] {
+<         self.ptr.as_ptr().cast_slice(self.len())
+---
+>     fn as_raw_mut_slice(&mut self) -> *mut [T]
+>     {
+>         let r = self.ptr.as_ptr().cast_slice(self.len());
+>         r
+125c134,135
 <     fn next(&mut self) -> Option<T> {
 ---
 >     fn next(&mut self) -> Option<T>
 >     {
-140c141,142
+140c150,151
 <         Some(unsafe { ptr.read() })
 ---
 >         let r = unsafe { ptr.read() };
 >         Some(r)
-143c145,146
+143c154,155
 <     fn size_hint(&self) -> (usize, Option<usize>) {
 ---
 >     fn size_hint(&self) -> (usize, Option<usize>)
 >     {
-149c152,153
+149c161,162
 <         (exact, Some(exact))
 ---
 >         let r = (exact, Some(exact));
 >         r
-253c257,258
+152c165,166
+<     fn advance_by(&mut self, n: usize) -> Result<(), NonZero<usize>> {
+---
+>     fn advance_by(&mut self, n: usize) -> Result<(), NonZero<usize>>
+>     {
+163c177,181
+<         NonZero::new(n - step_size).map_or(Ok(()), Err)
+---
+>         let r = match NonZero::new(n - step_size) {
+>             None => Ok(()),
+>             Some(left) => Err(left),
+>         };
+>         r
+253c271,272
 <     fn next_back(&mut self) -> Option<T> {
 ---
 >     fn next_back(&mut self) -> Option<T>
 >     {
-259c264,265
+259c278,279
 <             Some(unsafe { ptr::read(self.ptr.as_ptr()) })
 ---
 >             let r = unsafe { ptr::read(self.ptr.as_ptr()) };
 >             Some(r)
-264c270
+264c284
 <             unsafe {
 ---
 >             let r = unsafe {
-266,267c272,274
+266,267c286,288
 <                 Some(ptr::read(self.end))
 <             }
 ---
 >                 ptr::read(self.end)
 >             };
 >             Some(r)
+300c321,322
+<     fn advance_back_by(&mut self, n: usize) -> Result<(), NonZero<usize>> {
+---
+>     fn advance_back_by(&mut self, n: usize) -> Result<(), NonZero<usize>>
+>     {
+315c337,341
+<         NonZero::new(n - step_size).map_or(Ok(()), Err)
+---
+>         let r = match NonZero::new(n - step_size) {
+>             None => Ok(()),
+>             Some(left) => Err(left),
+>         };
+>         r

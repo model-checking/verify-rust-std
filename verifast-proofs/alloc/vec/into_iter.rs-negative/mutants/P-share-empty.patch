@@ -5,12 +5,10 @@ Refused-by: verifast
 
 --- a/vec/into_iter.rs
 +++ b/vec/into_iter.rs
-@@ -225,7 +225,7 @@
- // A shared IntoIter: read access to its fields, which satisfy the invariant. (No function verified so far reads the elements
- // through a shared IntoIter.)
+@@ -225,5 +225,5 @@
+ // A shared IntoIter: read access to its fields, which satisfy the invariant, and a share of each remaining element (for as_slice).
  pred<T, A> <IntoIter<T, A>>.share(k, t, l) =
--    [_]exists::<IntoIter<T, A>>(?it) &*& [_]frac_borrow(k, mk_points_to(l, it)) &*& [_]exists::<usize>(?n) &*& into_iter_inv::<T>(it.ptr.as_ptr(), it.end, n) == true;
-+    [_]exists::<IntoIter<T, A>>(?it) &*& [_]frac_borrow(k, mk_points_to(l, it)) &*& [_]exists::<usize>(?n) &*& into_iter_inv::<T>(it.ptr.as_ptr(), it.end, n) == true &*& n == 0;
+     [_]exists::<IntoIter<T, A>>(?it) &*& [_]frac_borrow(k, mk_points_to(l, it)) &*& [_]exists::<usize>(?n) &*& into_iter_inv::<T>(it.ptr.as_ptr(), it.end, n) == true &*&
+-    [_]array_share::<T>(k, t, it.ptr.as_ptr(), n);
++    [_]array_share::<T>(k, t, it.ptr.as_ptr(), n) &*& n == 0;
 
- lem IntoIter_share_mono<T, A>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
-     req type_interp::<T>() &*& type_interp::<A>() &*& lifetime_inclusion(k1, k) == true &*& [_]IntoIter_share::<T, A>(k, t, l);

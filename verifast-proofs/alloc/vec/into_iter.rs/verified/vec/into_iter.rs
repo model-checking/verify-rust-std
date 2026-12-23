@@ -222,10 +222,161 @@ lem IntoIter_send<T, A>(t1: thread_id_t)
     close IntoIter_own::<T, A>(t1, v);
 }
 
-// A shared IntoIter: read access to its fields, which satisfy the invariant. (No function verified so far reads the elements
-// through a shared IntoIter.)
+// A shared IntoIter: read access to its fields, which satisfy the invariant, and a share of each remaining element (for as_slice).
 pred<T, A> <IntoIter<T, A>>.share(k, t, l) =
-    [_]exists::<IntoIter<T, A>>(?it) &*& [_]frac_borrow(k, mk_points_to(l, it)) &*& [_]exists::<usize>(?n) &*& into_iter_inv::<T>(it.ptr.as_ptr(), it.end, n) == true;
+    [_]exists::<IntoIter<T, A>>(?it) &*& [_]frac_borrow(k, mk_points_to(l, it)) &*& [_]exists::<usize>(?n) &*& into_iter_inv::<T>(it.ptr.as_ptr(), it.end, n) == true &*&
+    [_]array_share::<T>(k, t, it.ptr.as_ptr(), n);
+
+lem IntoIter_array_share_mono<T>(k: lifetime_t, k1: lifetime_t, l: *T)
+    req [_]array_share(k, ?t, l, ?length) &*& type_interp::<T>() &*& lifetime_inclusion(k1, k) == true;
+    ens type_interp::<T>() &*& [_]array_share(k1, t, l, length);
+{
+    open array_share(k, t, l, length);
+    if length != 0 {
+        share_mono(k, k1, t, l);
+        IntoIter_array_share_mono(k, k1, l + 1);
+    }
+    close array_share(k1, t, l, length);
+    leak array_share(k1, t, l, length);
+}
+
+lem IntoIter_array_sync<T>(t1: thread_id_t, l: *T)
+    req [_]array_share::<T>(?k, ?t, l, ?length) &*& type_interp::<T>() &*& is_Sync(typeid(T)) == true;
+    ens type_interp::<T>() &*& [_]array_share(k, t1, l, length);
+{
+    open array_share(k, t, l, length);
+    if length != 0 {
+        Sync::sync::<T>(k, t, t1, l);
+        IntoIter_array_sync(t1, l + 1);
+    }
+    close array_share(k, t1, l, length);
+    leak array_share(k, t1, l, length);
+}
+
+lem IntoIter_array_share_upcast<T0, T1>(k: lifetime_t, t: thread_id_t, l: *T0)
+    req [_]array_share::<T0>(k, t, l, ?length) &*& type_interp::<T0>() &*& type_interp::<T1>() &*& is_subtype_of::<T0, T1>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& [_]array_share::<T1>(k, t, l as *T1, length);
+{
+    open array_share::<T0>(k, t, l, length);
+    subtype_layout::<T0, T1>();
+    if length != 0 {
+        share_subtype::<T0, T1>(k, t, l);
+        IntoIter_array_share_upcast::<T0, T1>(k, t, l + 1);
+    }
+    close array_share::<T1>(k, t, l as *T1, length);
+    leak array_share::<T1>(k, t, l as *T1, length);
+}
+
+pred_ctor into_iter_elems_fbc<T>(t: thread_id_t, p: *T, n: usize)() = into_iter_elems::<T>(t, p, n);
+
+// A full borrow of the elements gives a share of each, as for Vec (array_at_lft_share_full), for elements that are not at a lifetime.
+lem into_iter_elems_share_full_m<T>(k: lifetime_t, t: thread_id_t, p: *T, length: usize)
+    req type_interp::<T>() &*& atomic_mask(MaskTop) &*& [?q]lifetime_token(k) &*& full_borrow(k, into_iter_elems_fbc::<T>(t, p, length)) &*& 0 <= length;
+    ens type_interp::<T>() &*& atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_]array_share(k, t, p, length);
+{
+    let n = length;
+    let p1 = p;
+    while true
+        req type_interp::<T>() &*& atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& full_borrow(k, into_iter_elems_fbc::<T>(t, p1, n)) &*& 0 <= n;
+        ens type_interp::<T>() &*& atomic_mask(MaskTop) &*& [q]lifetime_token(k) &*& [_]array_share(k, t, old_p1, old_n);
+        decreases n;
+    {
+        if n == 0 {
+            leak full_borrow(_, _);
+            close array_share(k, t, p1, n);
+            leak array_share(k, t, p1, n);
+            break;
+        }
+        let klong = open_full_borrow_strong_m(k, into_iter_elems_fbc::<T>(t, p1, n), q);
+        open into_iter_elems_fbc::<T>(t, p1, n)();
+        open into_iter_elems::<T>(t, p1, n);
+        open array::<T>(p1, n, ?vs);
+        open foreach(vs, own::<T>(t));
+        assert *p1 |-> ?v;
+        open own::<T>(t)(v);
+        close_full_borrow_content::<T>(t, p1);
+        close into_iter_elems::<T>(t, p1 + 1, n - 1);
+        close into_iter_elems_fbc::<T>(t, p1 + 1, n - 1)();
+        close sep(<T>.full_borrow_content(t, p1), into_iter_elems_fbc::<T>(t, p1 + 1, n - 1))();
+        produce_lem_ptr_chunk full_borrow_convert_strong(True, sep(<T>.full_borrow_content(t, p1), into_iter_elems_fbc::<T>(t, p1 + 1, n - 1)), klong, into_iter_elems_fbc::<T>(t, p1, n))() {
+            open sep(<T>.full_borrow_content(t, p1), into_iter_elems_fbc::<T>(t, p1 + 1, n - 1))();
+            open_full_borrow_content::<T>(t, p1);
+            open into_iter_elems_fbc::<T>(t, p1 + 1, n - 1)();
+            open into_iter_elems::<T>(t, p1 + 1, n - 1);
+            assert *p1 |-> ?v1 &*& array::<T>(p1 + 1, n - 1, ?vs1);
+            close own::<T>(t)(v1);
+            close foreach(cons(v1, vs1), own::<T>(t));
+            close array::<T>(p1, n, cons(v1, vs1));
+            close into_iter_elems::<T>(t, p1, n);
+            close into_iter_elems_fbc::<T>(t, p1, n)();
+        } {
+            close_full_borrow_strong_m(klong, into_iter_elems_fbc::<T>(t, p1, n), sep(<T>.full_borrow_content(t, p1), into_iter_elems_fbc::<T>(t, p1 + 1, n - 1)));
+            full_borrow_mono(klong, k, sep(<T>.full_borrow_content(t, p1), into_iter_elems_fbc::<T>(t, p1 + 1, n - 1)));
+        }
+        full_borrow_split_m(k, <T>.full_borrow_content(t, p1), into_iter_elems_fbc::<T>(t, p1 + 1, n - 1));
+        p1 = p1 + 1;
+        n = n - 1;
+        recursive_call();
+        share_full_borrow_m::<T>(k, t, old_p1);
+        close array_share(k, t, old_p1, old_n);
+        leak array_share(k, t, old_p1, old_n);
+    }
+}
+
+// The same, for a function body (without the atomic mask).
+lem into_iter_elems_share_full<T>(k: lifetime_t, t: thread_id_t, p: *T, length: usize)
+    nonghost_callers_only
+    req type_interp::<T>() &*& [?q]lifetime_token(k) &*& full_borrow(k, into_iter_elems_fbc::<T>(t, p, length)) &*& 0 <= length;
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [_]array_share(k, t, p, length);
+{
+    let n = length;
+    let p1 = p;
+    while true
+        req type_interp::<T>() &*& [q]lifetime_token(k) &*& full_borrow(k, into_iter_elems_fbc::<T>(t, p1, n)) &*& 0 <= n;
+        ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [_]array_share(k, t, old_p1, old_n);
+        decreases n;
+    {
+        if n == 0 {
+            leak full_borrow(_, _);
+            close array_share(k, t, p1, n);
+            leak array_share(k, t, p1, n);
+            break;
+        }
+        let klong = open_full_borrow_strong(k, into_iter_elems_fbc::<T>(t, p1, n), q);
+        open into_iter_elems_fbc::<T>(t, p1, n)();
+        open into_iter_elems::<T>(t, p1, n);
+        open array::<T>(p1, n, ?vs);
+        open foreach(vs, own::<T>(t));
+        assert *p1 |-> ?v;
+        open own::<T>(t)(v);
+        close_full_borrow_content::<T>(t, p1);
+        close into_iter_elems::<T>(t, p1 + 1, n - 1);
+        close into_iter_elems_fbc::<T>(t, p1 + 1, n - 1)();
+        close sep(<T>.full_borrow_content(t, p1), into_iter_elems_fbc::<T>(t, p1 + 1, n - 1))();
+        produce_lem_ptr_chunk full_borrow_convert_strong(True, sep(<T>.full_borrow_content(t, p1), into_iter_elems_fbc::<T>(t, p1 + 1, n - 1)), klong, into_iter_elems_fbc::<T>(t, p1, n))() {
+            open sep(<T>.full_borrow_content(t, p1), into_iter_elems_fbc::<T>(t, p1 + 1, n - 1))();
+            open_full_borrow_content::<T>(t, p1);
+            open into_iter_elems_fbc::<T>(t, p1 + 1, n - 1)();
+            open into_iter_elems::<T>(t, p1 + 1, n - 1);
+            assert *p1 |-> ?v1 &*& array::<T>(p1 + 1, n - 1, ?vs1);
+            close own::<T>(t)(v1);
+            close foreach(cons(v1, vs1), own::<T>(t));
+            close array::<T>(p1, n, cons(v1, vs1));
+            close into_iter_elems::<T>(t, p1, n);
+            close into_iter_elems_fbc::<T>(t, p1, n)();
+        } {
+            close_full_borrow_strong(klong, into_iter_elems_fbc::<T>(t, p1, n), sep(<T>.full_borrow_content(t, p1), into_iter_elems_fbc::<T>(t, p1 + 1, n - 1)));
+            full_borrow_mono(klong, k, sep(<T>.full_borrow_content(t, p1), into_iter_elems_fbc::<T>(t, p1 + 1, n - 1)));
+        }
+        full_borrow_split(k, <T>.full_borrow_content(t, p1), into_iter_elems_fbc::<T>(t, p1 + 1, n - 1));
+        p1 = p1 + 1;
+        n = n - 1;
+        recursive_call();
+        share_full_borrow::<T>(k, t, old_p1);
+        close array_share(k, t, old_p1, old_n);
+        leak array_share(k, t, old_p1, old_n);
+    }
+}
 
 lem IntoIter_share_mono<T, A>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
     req type_interp::<T>() &*& type_interp::<A>() &*& lifetime_inclusion(k1, k) == true &*& [_]IntoIter_share::<T, A>(k, t, l);
@@ -234,6 +385,7 @@ lem IntoIter_share_mono<T, A>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: 
     open IntoIter_share::<T, A>(k, t, l);
     assert [_]exists::<IntoIter<T, A>>(?it);
     frac_borrow_mono(k, k1, mk_points_to(l, it));
+    IntoIter_array_share_mono::<T>(k, k1, it.ptr.as_ptr());
     close IntoIter_share::<T, A>(k1, t, l);
     leak IntoIter_share::<T, A>(k1, t, l);
 }
@@ -248,12 +400,16 @@ lem IntoIter_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
     open IntoIter_own::<T, A>(t, it);
     assert into_iter_elems::<T>(t, _, ?n);
     close mk_points_to::<IntoIter<T, A>>(l, it)();
+    close into_iter_elems_fbc::<T>(t, it.ptr.as_ptr(), n)();
+    close sep(mk_points_to(l, it), into_iter_elems_fbc::<T>(t, it.ptr.as_ptr(), n))();
     {
-        pred Ctx() = into_iter_inv::<T>(it.ptr.as_ptr(), it.end, n) == true &*& into_iter_elems::<T>(t, it.ptr.as_ptr(), n);
+        pred Ctx() = into_iter_inv::<T>(it.ptr.as_ptr(), it.end, n) == true;
         close Ctx();
-        produce_lem_ptr_chunk restore_full_borrow_(Ctx, mk_points_to(l, it), IntoIter_full_borrow_content::<T, A>(t, l))() {
+        produce_lem_ptr_chunk restore_full_borrow_(Ctx, sep(mk_points_to(l, it), into_iter_elems_fbc::<T>(t, it.ptr.as_ptr(), n)), IntoIter_full_borrow_content::<T, A>(t, l))() {
             open Ctx();
+            open sep(mk_points_to(l, it), into_iter_elems_fbc::<T>(t, it.ptr.as_ptr(), n))();
             open mk_points_to::<IntoIter<T, A>>(l, it)();
+            open into_iter_elems_fbc::<T>(t, it.ptr.as_ptr(), n)();
             close IntoIter_own::<T, A>(t, it);
             open_points_to(l);
             close IntoIter_full_borrow_content::<T, A>(t, l)();
@@ -261,7 +417,9 @@ lem IntoIter_share_full<T, A>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T, A>)
             close_full_borrow_strong_m_();
         }
     }
+    full_borrow_split_m(k, mk_points_to(l, it), into_iter_elems_fbc::<T>(t, it.ptr.as_ptr(), n));
     full_borrow_into_frac_m(k, mk_points_to(l, it));
+    into_iter_elems_share_full_m::<T>(k, t, it.ptr.as_ptr(), n);
     close exists::<usize>(n);
     leak exists::<usize>(n);
     close exists::<IntoIter<T, A>>(it);
@@ -275,6 +433,8 @@ lem IntoIter_sync<T, A>(t1: thread_id_t)
     ens type_interp::<T>() &*& type_interp::<A>() &*& [_]IntoIter_share::<T, A>(k, t1, l);
 {
     open IntoIter_share::<T, A>(k, t0, l);
+    assert [_]exists::<IntoIter<T, A>>(?it);
+    IntoIter_array_sync::<T>(t1, it.ptr.as_ptr());
     close IntoIter_share::<T, A>(k, t1, l);
     leak IntoIter_share::<T, A>(k, t1, l);
 }
@@ -330,10 +490,260 @@ lem IntoIter_share_upcast<T0, T1, A0, A1>(k: lifetime_t, t: thread_id_t, l: *Int
     IntoIter_upcast::<T0, T1, A0, A1>(v);
     std::ptr::NonNull_upcast::<T0, T1>(v.ptr);
     subtype_layout::<T0, T1>();
+    IntoIter_array_share_upcast::<T0, T1>(k, t, v.ptr.as_ptr());
     close exists::<IntoIter<T1, A1>>(v1);
     leak exists::<IntoIter<T1, A1>>(v1);
     close IntoIter_share::<T1, A1>(k, t, l1);
     leak IntoIter_share::<T1, A1>(k, t, l1);
+}
+
+// k elements further is still aligned, one element at a time (ptr_add_one_aligned). `xs` only gives the induction on k
+// (lemmas may only recurse on an inductive value).
+lem ptr_add_aligned<T, t>(p: *T, xs: list<t>)
+    req p as usize % std::mem::align_of::<T>() == 0 &*& 0 <= p as usize &*& 0 <= std::mem::size_of::<T>();
+    ens (p + length(xs)) as usize % std::mem::align_of::<T>() == 0;
+{
+    match xs {
+        nil => {}
+        cons(x0, xs0) => {
+            ptr_add_aligned::<T, t>(p, xs0);
+            let k0 = length(xs0);
+            mul_mono_l(0, k0, std::mem::size_of::<T>());
+            ptr_add_one_aligned::<T>(p + k0);
+            assert (p + k0 + 1) as usize == (p + length(xs)) as usize;
+        }
+    }
+}
+
+// The invariant after the first s of the m elements (`vs`) are taken out, if T has a size: `ptr` moves s elements.
+lem into_iter_inv_skip_front<T>(p: *T, e: *T, m: usize, s: usize, vs: list<T>)
+    req into_iter_inv::<T>(p, e, m) == true &*& 0 <= s &*& s <= m &*& length(vs) == m &*& std::mem::size_of::<T>() != 0 &*& pointer_within_limits(p + s) == true;
+    ens into_iter_inv::<T>(p + s, e, m - s) == true;
+{
+    into_iter_inv_facts::<T>(p, e, m);
+    ptr_add_aligned::<T, T>(p, take(s, vs));
+    mul_mono_l(0, s, std::mem::size_of::<T>());
+    mul_mono_l(m - s, m, std::mem::size_of::<T>());
+}
+
+// The invariant after the last s of the m elements are taken out, if T has a size: `end` moves back s elements.
+lem into_iter_inv_skip_back<T>(p: *T, e: *T, m: usize, s: usize)
+    req into_iter_inv::<T>(p, e, m) == true &*& 0 <= s &*& s <= m &*& std::mem::size_of::<T>() != 0;
+    ens into_iter_inv::<T>(p, e - s, m - s) == true &*& e - s == p + (m - s);
+{
+    into_iter_inv_facts::<T>(p, e, m);
+    mul_mono_l(m - s, m, std::mem::size_of::<T>());
+    mul_mono_l(0, m - s, std::mem::size_of::<T>());
+}
+
+// Zero-sized values in memory can be moved to any other aligned, non-null address: they have no bytes (to_u8s_, from_u8s_).
+lem zst_array_move<T>(p: *T, q: *T)
+    req array::<T>(p, ?n, ?vs) &*& std::mem::size_of::<T>() == 0 &*& q as usize % std::mem::align_of::<T>() == 0 &*& q as usize != 0 &*& pointer_within_limits(q) == true;
+    ens array::<T>(q, n, vs);
+{
+    open array::<T>(p, n, vs);
+    if n == 0 {
+        close array::<T>(q, 0, nil);
+    } else {
+        assert *p |-> ?v;
+        open points_to::<T>(p, v);
+        to_u8s_(p);
+        assert array_::<u8>(p as *u8, 0, ?bs);
+        leak array_::<u8>(p as *u8, 0, bs);
+        match bs { nil => {} cons(b, bs0) => { assert false; } }
+        close array_::<u8>(q as *u8, 0, nil);
+        from_u8s_(q);
+        close points_to::<T>(q, v);
+        zst_array_move::<T>(p + 1, q + 1);
+        close array::<T>(q, n, vs);
+    }
+}
+
+// The elements of an array, each lent to the lifetime k. The end tokens are dropped by the callers: what is dropped or moved
+// out is not given back.
+lem array_borrow_at_lft<T>(k: lifetime_t, p: *T)
+    req array::<T>(p, ?n, ?vs);
+    ens array_at_lft::<T>(k, p, n, vs);
+{
+    open array::<T>(p, n, vs);
+    if n == 0 {
+        close array_at_lft::<T>(k, p, 0, nil);
+    } else {
+        borrow_points_to_at_lft(k, p);
+        leak points_to_at_lft_end_token(k, p);
+        array_borrow_at_lft::<T>(k, p + 1);
+        assert array_at_lft::<T>(k, p + 1, n - 1, ?vs0);
+        close array_at_lft::<T>(k, p, n, vs);
+    }
+}
+
+// A shared reference `p` to `*x` for the call `self.len()` in a fn with `&mut self` (len calls size_hint on it): `p` gets a
+// share of IntoIter in which the value is `v`, so that size_hint's result is about `v`. Half of `*x`, and the elements, are lent
+// to k. After k, end_len_share gives them back.
+pred len_share_token<T, A>(k: lifetime_t, t: thread_id_t, p: *IntoIter<T, A>, x: *IntoIter<T, A>, v: IntoIter<T, A>, n: usize) =
+    borrow_end_token(k, sep_(scaledp(1/2, mk_points_to(p, v)), ref_initialized_(p))) &*& ref_readonly_end_token(p, x, 1/2) &*&
+    borrow_end_token(k, into_iter_elems_fbc::<T>(t, v.ptr.as_ptr(), n));
+
+lem begin_len_share<T, A>(k: lifetime_t, t: thread_id_t, p: *IntoIter<T, A>, n: usize)
+    nonghost_callers_only
+    req type_interp::<T>() &*& [?q]lifetime_token(k) &*& ref_init_perm(p, ?x) &*& *x |-> ?v &*& into_iter_inv::<T>(v.ptr.as_ptr(), v.end, n) == true &*&
+        into_iter_elems::<T>(t, v.ptr.as_ptr(), n);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [1/2](*x |-> v) &*& [_]IntoIter_share::<T, A>(k, t, p) &*& [_]frac_borrow(k, mk_points_to(p, v)) &*&
+        [_]frac_borrow(k, ref_initialized_(p)) &*& len_share_token(k, t, p, x, v, n);
+{
+    close into_iter_elems_fbc::<T>(t, v.ptr.as_ptr(), n)();
+    borrow(k, into_iter_elems_fbc::<T>(t, v.ptr.as_ptr(), n));
+    into_iter_elems_share_full::<T>(k, t, v.ptr.as_ptr(), n);
+    init_ref_readonly(p, 1/2);
+    close [1/2]mk_points_to::<IntoIter<T, A>>(p, v)();
+    close scaledp(1/2, mk_points_to(p, v))();
+    close ref_initialized_::<IntoIter<T, A>>(p)();
+    close sep_(scaledp(1/2, mk_points_to(p, v)), ref_initialized_(p))();
+    borrow(k, sep_(scaledp(1/2, mk_points_to(p, v)), ref_initialized_(p)));
+    full_borrow_into_frac(k, sep_(scaledp(1/2, mk_points_to(p, v)), ref_initialized_(p)));
+    frac_borrow_split(k, scaledp(1/2, mk_points_to(p, v)), ref_initialized_(p));
+    frac_borrow_implies_scaled(k, 1/2, mk_points_to(p, v));
+    close exists::<IntoIter<T, A>>(v);
+    leak exists::<IntoIter<T, A>>(v);
+    close exists::<usize>(n);
+    leak exists::<usize>(n);
+    close IntoIter_share::<T, A>(k, t, p);
+    leak IntoIter_share::<T, A>(k, t, p);
+    close len_share_token(k, t, p, x, v, n);
+}
+
+lem end_len_share<T, A>(p: *IntoIter<T, A>)
+    nonghost_callers_only
+    req len_share_token::<T, A>(?k, ?t, p, ?x, ?v, ?n) &*& [_]lifetime_dead_token(k) &*& [1/2](*x |-> v);
+    ens *x |-> v &*& into_iter_elems::<T>(t, v.ptr.as_ptr(), n);
+{
+    open len_share_token(k, t, p, x, v, n);
+    borrow_end(k, into_iter_elems_fbc::<T>(t, v.ptr.as_ptr(), n));
+    open into_iter_elems_fbc::<T>(t, v.ptr.as_ptr(), n)();
+    borrow_end(k, sep_(scaledp(1/2, mk_points_to(p, v)), ref_initialized_(p)));
+    open sep_(scaledp(1/2, mk_points_to(p, v)), ref_initialized_(p))();
+    open scaledp(1/2, mk_points_to(p, v))();
+    open [1/2]mk_points_to::<IntoIter<T, A>>(p, v)();
+    open ref_initialized_::<IntoIter<T, A>>(p)();
+    end_ref_readonly(p);
+}
+
+// A shared reference `p` to `*x`, made from a share of `*x` (as init_ref_IntoIter does), whose share has the same value `it`. As
+// init_ref_Vec_ in the proof of Vec, for a fn body.
+lem init_ref_IntoIter_value<T, A>(p: *IntoIter<T, A>, it: IntoIter<T, A>, n: usize)
+    nonghost_callers_only
+    req ref_init_perm(p, ?x) &*& [_]frac_borrow(?k, mk_points_to(x, it)) &*& into_iter_inv::<T>(it.ptr.as_ptr(), it.end, n) == true &*&
+        [_]array_share::<T>(k, ?t, it.ptr.as_ptr(), n) &*& [?q]lifetime_token(k);
+    ens [q]lifetime_token(k) &*& [_]IntoIter_share::<T, A>(k, t, p) &*& [_]frac_borrow(k, mk_points_to(p, it)) &*& [_]frac_borrow(k, ref_initialized_(p));
+{
+    open_frac_borrow_strong_(k, mk_points_to(x, it), q);
+    open [?f]mk_points_to::<IntoIter<T, A>>(x, it)();
+    init_ref_readonly(p, 1/2);
+    close [f/2]mk_points_to::<IntoIter<T, A>>(p, it)();
+    close scaledp(f/2, mk_points_to(p, it))();
+    close ref_initialized_::<IntoIter<T, A>>(p)();
+    close sep_(scaledp(f/2, mk_points_to(p, it)), ref_initialized_(p))();
+    {
+        pred Ctx() = ref_readonly_end_token(p, x, f/2) &*& [f/2](*x |-> it);
+        close Ctx();
+        produce_lem_ptr_chunk restore_frac_borrow(Ctx, sep_(scaledp(f/2, mk_points_to(p, it)), ref_initialized_(p)), f, mk_points_to(x, it))() {
+            open Ctx();
+            open sep_(scaledp(f/2, mk_points_to(p, it)), ref_initialized_(p))();
+            open scaledp(f/2, mk_points_to(p, it))();
+            open [f/2]mk_points_to::<IntoIter<T, A>>(p, it)();
+            open ref_initialized_::<IntoIter<T, A>>(p)();
+            end_ref_readonly(p);
+            close [f]mk_points_to::<IntoIter<T, A>>(x, it)();
+        } {
+            close_frac_borrow_strong_();
+        }
+    }
+    full_borrow_into_frac(k, sep_(scaledp(f/2, mk_points_to(p, it)), ref_initialized_(p)));
+    frac_borrow_split(k, scaledp(f/2, mk_points_to(p, it)), ref_initialized_(p));
+    frac_borrow_implies_scaled(k, f/2, mk_points_to(p, it));
+    close exists::<IntoIter<T, A>>(it);
+    leak exists::<IntoIter<T, A>>(it);
+    close exists::<usize>(n);
+    leak exists::<usize>(n);
+    close IntoIter_share::<T, A>(k, t, p);
+    leak IntoIter_share::<T, A>(k, t, p);
+}
+
+pred_ctor slice_ref_initialized_<T>(p: *T, n: i32)(;) = slice_ref_initialized::<T>(p, n);
+
+// A new reference has the limits of the place it is made from: its provenance has the same origin (ref_origin_min_addr and
+// ref_origin_max_addr), and it has the same address.
+lem ref_origin_slice_ptr_valid<T>(p: *T, x: *T, n: usize)
+    req ref_origin(p) == ref_origin(x) &*& (p as pointer).address == (x as pointer).address &*& slice_ptr_valid::<T>(x, n) == true;
+    ens slice_ptr_valid::<T>(p, n) == true;
+{
+    let pp = (p as pointer).provenance;
+    let px = (x as pointer).provenance;
+    assert ptr_provenance_min_addr(ref_origin_provenance(pp)) == ptr_provenance_min_addr(pp);
+    assert ptr_provenance_max_addr(ref_origin_provenance(pp)) == ptr_provenance_max_addr(pp);
+    assert ptr_provenance_min_addr(ref_origin_provenance(px)) == ptr_provenance_min_addr(px);
+    assert ptr_provenance_max_addr(ref_origin_provenance(px)) == ptr_provenance_max_addr(px);
+    assert (ref_origin(p) as pointer).provenance == ref_origin_provenance(pp);
+    assert (ref_origin(x) as pointer).provenance == ref_origin_provenance(px);
+}
+
+// A new shared slice `p` of the n elements at `x`: each element gets its share (init_ref_share), and the slice is set up for k.
+lem init_slice_ref_share<T>(k: lifetime_t, t: thread_id_t, p: *T, n: usize)
+    nonghost_callers_only
+    req slice_ref_init_perm::<T>(p, ?x, n) &*& type_interp::<T>() &*& [_]array_share::<T>(k, t, x, n) &*& [?q]lifetime_token(k) &*& 0 <= n;
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [_]array_share::<T>(k, t, p, n) &*& [_]frac_borrow(k, slice_ref_initialized_::<T>(p, n));
+{
+    open slice_ref_init_perm::<T>(p, x, n);
+    open array_share::<T>(k, t, x, n);
+    if n == 0 {
+        close array_share::<T>(k, t, p, 0);
+        leak array_share::<T>(k, t, p, 0);
+        close slice_ref_initialized::<T>(p, 0);
+        close slice_ref_initialized_::<T>(p, 0)();
+        borrow(k, slice_ref_initialized_::<T>(p, 0));
+        leak borrow_end_token(_, _);
+        full_borrow_into_frac(k, slice_ref_initialized_::<T>(p, 0));
+    } else {
+        init_ref_share::<T>(k, t, p);
+        init_slice_ref_share::<T>(k, t, p + 1, n - 1);
+        close array_share::<T>(k, t, p, n);
+        leak array_share::<T>(k, t, p, n);
+        frac_borrow_sep(k, ref_initialized_::<T>(p), slice_ref_initialized_::<T>(p + 1, n - 1));
+        produce_lem_ptr_chunk implies_frac(sep_(ref_initialized_::<T>(p), slice_ref_initialized_::<T>(p + 1, n - 1)), slice_ref_initialized_::<T>(p, n))() {
+            open [?f1]sep_(ref_initialized_::<T>(p), slice_ref_initialized_::<T>(p + 1, n - 1))();
+            open [f1]ref_initialized_::<T>(p)();
+            open [f1]slice_ref_initialized_::<T>(p + 1, n - 1)();
+            close [f1]slice_ref_initialized::<T>(p, n);
+            close [f1]slice_ref_initialized_::<T>(p, n)();
+        } {
+            produce_lem_ptr_chunk implies_frac(slice_ref_initialized_::<T>(p, n), sep_(ref_initialized_::<T>(p), slice_ref_initialized_::<T>(p + 1, n - 1)))() {
+                open [?f2]slice_ref_initialized_::<T>(p, n)();
+                open [f2]slice_ref_initialized::<T>(p, n);
+                close [f2]ref_initialized_::<T>(p)();
+                close [f2]slice_ref_initialized_::<T>(p + 1, n - 1)();
+                close [f2]sep_(ref_initialized_::<T>(p), slice_ref_initialized_::<T>(p + 1, n - 1))();
+            } {
+                frac_borrow_implies(k, sep_(ref_initialized_::<T>(p), slice_ref_initialized_::<T>(p + 1, n - 1)), slice_ref_initialized_::<T>(p, n));
+            }
+        }
+    }
+}
+
+// What size_hint said about the value `w` behind `p` is about the value `v` that begin_len_share lent: both are read from `*p`
+// during k.
+lem len_share_value<T, A>(k: lifetime_t, p: *IntoIter<T, A>, v: IntoIter<T, A>, w: IntoIter<T, A>)
+    nonghost_callers_only
+    req [_]frac_borrow(k, mk_points_to(p, v)) &*& [_]frac_borrow(k, mk_points_to(p, w)) &*& [?q]lifetime_token(k);
+    ens [q]lifetime_token(k) &*& w == v;
+{
+    let f1 = open_frac_borrow(k, mk_points_to(p, v), q/2);
+    let f2 = open_frac_borrow(k, mk_points_to(p, w), q/2);
+    open [f1]mk_points_to::<IntoIter<T, A>>(p, v)();
+    open [f2]mk_points_to::<IntoIter<T, A>>(p, w)();
+    close [f2]mk_points_to::<IntoIter<T, A>>(p, w)();
+    close [f1]mk_points_to::<IntoIter<T, A>>(p, v)();
+    close_frac_borrow(f2, mk_points_to(p, w));
+    close_frac_borrow(f1, mk_points_to(p, v));
 }
 
 @*/
@@ -363,9 +773,48 @@ impl<T, A: Allocator> IntoIter<T, A> {
     /// assert_eq!(into_iter.as_slice(), &['b', 'c']);
     /// ```
     #[stable(feature = "vec_into_iter_as_slice", since = "1.15.0")]
-    pub fn as_slice(&self) -> &[T] {
+    pub fn as_slice(&self) -> &[T]
+    //@ req thread_token(?t) &*& [?q]lifetime_token(?k) &*& [_]IntoIter_share::<T, A>(k, t, self);
+    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share(k, t, result));
+    //@ on_unwind_ens false;
+    {
+        //@ open IntoIter_share::<T, A>(k, t, self);
+        //@ assert [_]exists::<IntoIter<T, A>>(?it) &*& [_]exists::<usize>(?n);
+        //@ into_iter_inv_facts::<T>(it.ptr.as_ptr(), it.end, n);
+        //@ into_iter_len_eq::<T>(it.ptr.as_ptr(), it.end, n);
+        //@ let self_ref = precreate_ref(self);
+        //@ init_ref_IntoIter_value::<T, A>(self_ref, it, n);
+        //@ let ps = precreate_slice_ref::<T>(it.ptr.as_ptr(), n);
+        //@ produce_type_interp::<T>();
+        //@ init_slice_ref_share::<T>(k, t, ps, n);
+        //@ leak type_interp::<T>();
+        //@ let fp = open_frac_borrow(k, mk_points_to(self, it), q/2);
+        //@ open [fp]mk_points_to::<IntoIter<T, A>>(self, it)();
+        //@ open_points_to(self);
+        //@ let fi = open_frac_borrow(k, ref_initialized_(self_ref), q/4);
+        //@ open [fi]ref_initialized_::<IntoIter<T, A>>(self_ref)();
+        //@ let fs = open_frac_borrow(k, slice_ref_initialized_::<T>(ps, n), q/8);
+        //@ open [fs]slice_ref_initialized_::<T>(ps, n)();
         // ignore-tidy-undocumented-unsafe
-        unsafe { slice::from_raw_parts(self.ptr.as_ptr(), self.len()) }
+        let r = unsafe { slice::from_raw_parts(self.ptr.as_ptr(), {
+            let len = self.len();
+            //@ close [fi]ref_initialized_::<IntoIter<T, A>>(self_ref)();
+            //@ close_frac_borrow(fi, ref_initialized_(self_ref));
+            //@ assert [_]exists::<IntoIter<T, A>>(?it2) &*& [_]frac_borrow(k, mk_points_to(self_ref, it2));
+            //@ len_share_value::<T, A>(k, self_ref, it, it2);
+            //@ leak <(usize, std::option::Option<usize>)>.own(t, _);
+            len
+        }) };
+        //@ close [fs]slice_ref_initialized_::<T>(ps, n)();
+        //@ close_frac_borrow(fs, slice_ref_initialized_::<T>(ps, n));
+        //@ close_points_to(self, fp);
+        //@ close [fp]mk_points_to::<IntoIter<T, A>>(self, it)();
+        //@ close_frac_borrow(fp, mk_points_to(self, it));
+        //@ ref_origin_slice_ptr_valid::<T>(ps, it.ptr.as_ptr(), n);
+        //@ assert [?fa]array_share::<T>(k, t, ps, n);
+        //@ close [fa]slice_share::<T>()(k, t, r);
+        //@ leak [fa]slice_share::<T>()(k, t, r);
+        r
     }
 
     /// Returns the remaining items of this iterator as a mutable slice.
@@ -382,9 +831,39 @@ impl<T, A: Allocator> IntoIter<T, A> {
     /// assert_eq!(into_iter.next().unwrap(), 'z');
     /// ```
     #[stable(feature = "vec_into_iter_as_slice", since = "1.15.0")]
-    pub fn as_mut_slice(&mut self) -> &mut [T] {
+    pub fn as_mut_slice(&mut self) -> &mut [T]
+    //@ req thread_token(?t) &*& [?q]lifetime_token(?k) &*& full_borrow(k, <IntoIter<T, A>>.full_borrow_content(t, self));
+    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& full_borrow(k, <[T]>.full_borrow_content(t, result));
+    //@ on_unwind_ens false;
+    {
+        //@ open_full_borrow_strong_(k, IntoIter_full_borrow_content::<T, A>(t, self));
+        //@ open IntoIter_full_borrow_content::<T, A>(t, self)();
+        //@ assert *self |-> ?self0;
         // ignore-tidy-undocumented-unsafe
-        unsafe { &mut *self.as_raw_mut_slice() }
+        let r = unsafe { &mut *self.as_raw_mut_slice() };
+        //@ assert *self |-> self0;
+        //@ open <IntoIter<T, A>>.own(t, self0);
+        //@ open into_iter_elems::<T>(t, self0.ptr.as_ptr(), ?m);
+        //@ into_iter_len_eq::<T>(self0.ptr.as_ptr(), self0.end, m);
+        //@ assert array::<T>(_, _, ?vs);
+        /*@
+        {
+            pred Ctx() = *self |-> self0 &*& into_iter_inv::<T>(self0.ptr.as_ptr(), self0.end, m) == true;
+            close Ctx();
+            close slice_full_borrow_content::<T>(t, r)();
+            produce_lem_ptr_chunk restore_full_borrow_(Ctx, slice_full_borrow_content::<T>(t, r), IntoIter_full_borrow_content::<T, A>(t, self))() {
+                open Ctx();
+                open slice_full_borrow_content::<T>(t, r)();
+                close into_iter_elems::<T>(t, self0.ptr.as_ptr(), m);
+                close <IntoIter<T, A>>.own(t, self0);
+                open_points_to(self);
+                close IntoIter_full_borrow_content::<T, A>(t, self)();
+            } {
+                close_full_borrow_strong_();
+            }
+        }
+        @*/
+        r
     }
 
     /// Returns a reference to the underlying allocator.
@@ -394,8 +873,33 @@ impl<T, A: Allocator> IntoIter<T, A> {
         &self.alloc
     }
 
-    fn as_raw_mut_slice(&mut self) -> *mut [T] {
-        self.ptr.as_ptr().cast_slice(self.len())
+    fn as_raw_mut_slice(&mut self) -> *mut [T]
+    //@ req thread_token(?t) &*& *self |-> ?self0 &*& <IntoIter<T, A>>.own(t, self0);
+    //@ ens thread_token(t) &*& *self |-> self0 &*& <IntoIter<T, A>>.own(t, self0) &*& result as *T == self0.ptr.as_ptr() &*& result.len() == into_iter_len::<T>(self0.ptr.as_ptr(), self0.end);
+    //@ on_unwind_ens false;
+    {
+        //@ open <IntoIter<T, A>>.own(t, self0);
+        //@ assert into_iter_elems::<T>(t, _, ?m);
+        //@ into_iter_len_eq::<T>(self0.ptr.as_ptr(), self0.end, m);
+        //@ let k = begin_lifetime();
+        //@ let self_ref = precreate_ref(self);
+        //@ produce_type_interp::<T>();
+        //@ begin_len_share::<T, A>(k, t, self_ref, m);
+        //@ let fi = open_frac_borrow(k, ref_initialized_(self_ref), 1/2);
+        //@ open [fi]ref_initialized_::<IntoIter<T, A>>(self_ref)();
+        //@ open_points_to(self);
+        let r = self.ptr.as_ptr().cast_slice(self.len());
+        //@ close_points_to(self, 1/2);
+        //@ close [fi]ref_initialized_::<IntoIter<T, A>>(self_ref)();
+        //@ close_frac_borrow(fi, ref_initialized_(self_ref));
+        //@ assert [_]exists::<IntoIter<T, A>>(?it) &*& [_]frac_borrow(k, mk_points_to(self_ref, it));
+        //@ len_share_value::<T, A>(k, self_ref, self0, it);
+        //@ leak <(usize, std::option::Option<usize>)>.own(t, _);
+        //@ end_lifetime(k);
+        //@ end_len_share::<T, A>(self_ref);
+        //@ leak type_interp::<T>();
+        //@ close <IntoIter<T, A>>.own(t, self0);
+        r
     }
 
     /// Drops remaining elements and relinquishes the backing allocation.
@@ -645,21 +1149,76 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     }
 
     #[inline]
-    fn advance_by(&mut self, n: usize) -> Result<(), NonZero<usize>> {
+    fn advance_by(&mut self, n: usize) -> Result<(), NonZero<usize>>
+    //@ req thread_token(?t) &*& *self |-> ?self0 &*& <IntoIter<T, A>>.own(t, self0);
+    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1) &*& <std::result::Result<(), std::num::NonZero<usize>>>.own(t, result);
+    //@ on_unwind_ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1);
+    {
+        //@ open <IntoIter<T, A>>.own(t, self0);
+        //@ assert into_iter_elems::<T>(t, _, ?m);
+        //@ into_iter_inv_facts::<T>(self0.ptr.as_ptr(), self0.end, m);
+        //@ into_iter_len_eq::<T>(self0.ptr.as_ptr(), self0.end, m);
+        //@ let k = begin_lifetime();
+        //@ let self_ref = precreate_ref(self);
+        //@ produce_type_interp::<T>();
+        //@ begin_len_share::<T, A>(k, t, self_ref, m);
+        //@ let fi = open_frac_borrow(k, ref_initialized_(self_ref), 1/2);
+        //@ open [fi]ref_initialized_::<IntoIter<T, A>>(self_ref)();
         let step_size = self.len().min(n);
+        //@ close [fi]ref_initialized_::<IntoIter<T, A>>(self_ref)();
+        //@ close_frac_borrow(fi, ref_initialized_(self_ref));
+        //@ assert [_]exists::<IntoIter<T, A>>(?it) &*& [_]frac_borrow(k, mk_points_to(self_ref, it));
+        //@ len_share_value::<T, A>(k, self_ref, self0, it);
+        //@ leak <(usize, std::option::Option<usize>)>.own(t, _);
+        //@ end_lifetime(k);
+        //@ end_len_share::<T, A>(self_ref);
+        //@ leak type_interp::<T>();
+        //@ open into_iter_elems::<T>(t, self0.ptr.as_ptr(), m);
+        //@ assert array::<T>(_, _, ?vs);
+        //@ assert step_size == if m < n { m } else { n };
+        //@ open_points_to(self);
         let to_drop = self.ptr.as_ptr().cast_slice(step_size);
+        //@ array_split(self0.ptr.as_ptr(), step_size);
         if T::IS_ZST {
             // See `next` for why we sub `end` here.
             self.end = self.end.wrapping_byte_sub(step_size);
+            //@ ptr_wrapping_sub_u8_address(self0.end as *u8, step_size);
         } else {
+            //@ mul_mono_l(step_size, m, std::mem::size_of::<T>());
             // SAFETY: the min() above ensures that step_size is in bounds
             self.ptr = unsafe { self.ptr.add(step_size) };
+            //@ into_iter_inv_skip_front::<T>(self0.ptr.as_ptr(), self0.end, m, step_size, vs);
         }
+        //@ close_points_to(self);
+        //@ let sp = self;
+        //@ assert points_to::<IntoIter<T, A>>(sp, ?self1);
+        //@ assert std::mem::size_of::<T>() == 0 || self1.end == self1.ptr.as_ptr() + (m - step_size);
+        //@ foreach_take_drop(vs, step_size);
+        //@ close into_iter_elems::<T>(t, self1.ptr.as_ptr(), m - step_size);
+        //@ close <IntoIter<T, A>>.own(t, self1);
+        //@ let kd = begin_lifetime();
+        //@ array_borrow_at_lft::<T>(kd, self0.ptr.as_ptr());
+        //@ close_points_to_slice_at_lft(to_drop);
+        //@ open_points_to_at_lft(to_drop, 1);
+        //@ close <[T]>.own(t, slice_of_elems(take(step_size, vs)));
         // SAFETY: the min() above ensures that step_size is in bounds
         unsafe {
+            //@ on_unwind { leak close_points_to_at_lft_token(_, _, _, _) &*& points_to_(to_drop, _); }
             ptr::drop_in_place(to_drop);
         }
-        NonZero::new(n - step_size).map_or(Ok(()), Err)
+        //@ leak close_points_to_at_lft_token(_, _, _, _) &*& points_to_(to_drop, _);
+        let r = match NonZero::new(n - step_size) {
+            None => Ok(()),
+            Some(left) => Err(left),
+        };
+        /*@
+        match r {
+            Result::Ok(u) => { close_tuple_0_own(t); }
+            Result::Err(nz) => { std::num::close_NonZero_usize_own(t, nz); }
+        }
+        @*/
+        //@ close <std::result::Result<(), std::num::NonZero<usize>>>.own(t, r);
+        r
     }
 
     #[inline]
@@ -920,14 +1479,46 @@ impl<T, A: Allocator> DoubleEndedIterator for IntoIter<T, A> {
     }
 
     #[inline]
-    fn advance_back_by(&mut self, n: usize) -> Result<(), NonZero<usize>> {
+    fn advance_back_by(&mut self, n: usize) -> Result<(), NonZero<usize>>
+    //@ req thread_token(?t) &*& *self |-> ?self0 &*& <IntoIter<T, A>>.own(t, self0);
+    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1) &*& <std::result::Result<(), std::num::NonZero<usize>>>.own(t, result);
+    //@ on_unwind_ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1);
+    {
+        //@ open <IntoIter<T, A>>.own(t, self0);
+        //@ assert into_iter_elems::<T>(t, _, ?m);
+        //@ into_iter_inv_facts::<T>(self0.ptr.as_ptr(), self0.end, m);
+        //@ into_iter_len_eq::<T>(self0.ptr.as_ptr(), self0.end, m);
+        //@ let k = begin_lifetime();
+        //@ let self_ref = precreate_ref(self);
+        //@ produce_type_interp::<T>();
+        //@ begin_len_share::<T, A>(k, t, self_ref, m);
+        //@ let fi = open_frac_borrow(k, ref_initialized_(self_ref), 1/2);
+        //@ open [fi]ref_initialized_::<IntoIter<T, A>>(self_ref)();
         let step_size = self.len().min(n);
+        //@ close [fi]ref_initialized_::<IntoIter<T, A>>(self_ref)();
+        //@ close_frac_borrow(fi, ref_initialized_(self_ref));
+        //@ assert [_]exists::<IntoIter<T, A>>(?it) &*& [_]frac_borrow(k, mk_points_to(self_ref, it));
+        //@ len_share_value::<T, A>(k, self_ref, self0, it);
+        //@ leak <(usize, std::option::Option<usize>)>.own(t, _);
+        //@ end_lifetime(k);
+        //@ end_len_share::<T, A>(self_ref);
+        //@ leak type_interp::<T>();
+        //@ open into_iter_elems::<T>(t, self0.ptr.as_ptr(), m);
+        //@ assert array::<T>(_, _, ?vs);
+        //@ assert step_size == if m < n { m } else { n };
+        //@ open_points_to(self);
+        //@ array_split(self0.ptr.as_ptr(), m - step_size);
         if T::IS_ZST {
             // SAFETY: same as for advance_by()
             self.end = self.end.wrapping_byte_sub(step_size);
+            //@ ptr_wrapping_sub_u8_address(self0.end as *u8, step_size);
         } else {
+            //@ mul_mono_l(m - step_size, m, std::mem::size_of::<T>());
+            //@ mul_mono_l(step_size, m, std::mem::size_of::<T>());
+            //@ mul_mono_l(1, std::mem::size_of::<T>(), step_size);
             // SAFETY: same as for advance_by()
             self.end = unsafe { self.end.sub(step_size) };
+            //@ into_iter_inv_skip_back::<T>(self0.ptr.as_ptr(), self0.end, m, step_size);
         }
         let to_drop = if T::IS_ZST {
             // ZST may cause unalignment
@@ -935,11 +1526,45 @@ impl<T, A: Allocator> DoubleEndedIterator for IntoIter<T, A> {
         } else {
             self.end.cast::<T>().cast_mut().cast_slice(step_size)
         };
+        //@ close_points_to(self);
+        //@ let sp = self;
+        //@ assert points_to::<IntoIter<T, A>>(sp, ?self1);
+        //@ assert self1.ptr == self0.ptr;
+        //@ foreach_take_drop(vs, m - step_size);
+        //@ close into_iter_elems::<T>(t, self1.ptr.as_ptr(), m - step_size);
+        //@ close <IntoIter<T, A>>.own(t, self1);
+        /*@
+        if std::mem::size_of::<T>() == 0 {
+            std::alloc::is_valid_layout_size_of_align_of::<T>();
+            std::mem::Alignment_as_nonzero_usize_new(std::mem::align_of::<T>());
+            div_rem_nonneg(std::mem::align_of::<T>(), std::mem::align_of::<T>());
+            div_rem_nonneg_unique(std::mem::align_of::<T>(), std::mem::align_of::<T>(), 1, 0);
+            zst_array_move::<T>(self0.ptr.as_ptr() + (m - step_size), to_drop as *T);
+        }
+        @*/
+        //@ let kd = begin_lifetime();
+        //@ array_borrow_at_lft::<T>(kd, to_drop as *T);
+        //@ close_points_to_slice_at_lft(to_drop);
+        //@ open_points_to_at_lft(to_drop, 1);
+        //@ close <[T]>.own(t, slice_of_elems(drop(m - step_size, vs)));
         // SAFETY: same as for advance_by()
         unsafe {
+            //@ on_unwind { leak close_points_to_at_lft_token(_, _, _, _) &*& points_to_(to_drop, _); }
             ptr::drop_in_place(to_drop);
         }
-        NonZero::new(n - step_size).map_or(Ok(()), Err)
+        //@ leak close_points_to_at_lft_token(_, _, _, _) &*& points_to_(to_drop, _);
+        let r = match NonZero::new(n - step_size) {
+            None => Ok(()),
+            Some(left) => Err(left),
+        };
+        /*@
+        match r {
+            Result::Ok(u) => { close_tuple_0_own(t); }
+            Result::Err(nz) => { std::num::close_NonZero_usize_own(t, nz); }
+        }
+        @*/
+        //@ close <std::result::Result<(), std::num::NonZero<usize>>>.own(t, r);
+        r
     }
 }
 

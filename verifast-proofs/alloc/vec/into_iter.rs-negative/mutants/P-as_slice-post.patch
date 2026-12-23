@@ -1,0 +1,12 @@
+Mutant: P-as_slice-post
+Breaks: as_slice claims that the slice is empty, which it is not if elements remain.
+Function: vec::into_iter::IntoIter::<T, A>::as_slice
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -777,3 +777,3 @@
+     //@ req thread_token(?t) &*& [?q]lifetime_token(?k) &*& [_]IntoIter_share::<T, A>(k, t, self);
+-    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share(k, t, result));
++    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share(k, t, result)) &*& result.len() == 0;
+     //@ on_unwind_ens false;
