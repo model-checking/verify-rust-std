@@ -1602,11 +1602,9 @@ impl CStr {
         }
     }
 
-    // NOT the library's body: from_bytes_with_nul with its match guard (`Some(nul_pos) if nul_pos + 1 == bytes.len()`) turned
-    // into an `if` in the arm. VeriFast refuses the guard ("Taking the address of this expression is not supported": the guard
-    // binds `nul_pos` by reference to the payload of the Option). This variant only shows that the memchr spec is enough for
-    // from_bytes_with_nul's logic; the library's body is not proved.
-    unsafe fn from_bytes_with_nul__VeriFast_variant(bytes: &[u8]) -> Result<&Self, FromBytesWithNulError>
+    // from_bytes_with_nul's body, the library's code with its match guard (`Some(nul_pos) if nul_pos + 1 == bytes.len()`;
+    // verify.sh checks the body). Not const: VeriFast verifies it as run-time code. Not checked against its safe type (README).
+    unsafe fn from_bytes_with_nul__VeriFast_copy(bytes: &[u8]) -> Result<&Self, FromBytesWithNulError>
     //@ req [?f](bytes as *u8)[..bytes.len()] |-> ?bs &*& slice_ptr_valid::<u8>(bytes as *u8, bytes.len()) == true;
     /*@
     ens match result {
@@ -1625,19 +1623,17 @@ impl CStr {
     {
         let nul_pos = memchr::memchr(0, bytes);
         //@ not_mem_zero_no_nul(bs);
+        //@ if nul_pos != std::option::Option::None { assert nul_pos == std::option::Option::Some(?np); not_mem_zero_no_nul(take(np, bs)); }
         match nul_pos {
-            Some(position) => {
+            Some(nul_pos) if nul_pos + 1 == bytes.len() => {
+                // In ghost code, `nul_pos` is the Option (memchr's result), which the arm's binding shadows only in Rust.
                 //@ assert nul_pos == std::option::Option::Some(?np);
-                //@ not_mem_zero_no_nul(take(np, bs));
-                if position + 1 == bytes.len() {
-                    //@ cstr_take_first_nul(bs, np);
-                    // SAFETY: We know there is only one nul byte, at the end
-                    // of the byte slice.
-                    Ok(unsafe { Self::from_bytes_with_nul_unchecked(bytes) })
-                } else {
-                    Err(FromBytesWithNulError::InteriorNul { position })
-                }
+                //@ cstr_take_first_nul(bs, np);
+                // SAFETY: We know there is only one nul byte, at the end
+                // of the byte slice.
+                Ok(unsafe { Self::from_bytes_with_nul_unchecked(bytes) })
             }
+            Some(position) => Err(FromBytesWithNulError::InteriorNul { position }),
             None => Err(FromBytesWithNulError::NotNulTerminated),
         }
     }

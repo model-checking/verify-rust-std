@@ -115,6 +115,9 @@ body verified/ffi/c_str.rs from_bytes_with_nul_unchecked_compiletime__VeriFast_c
 body original/ffi/c_str.rs from_bytes_until_nul > "$TMP/body"
 [ "$(wc -l < "$TMP/body")" -ge 8 ] || stop "Not found in the library: from_bytes_until_nul"
 body verified/ffi/c_str.rs from_bytes_until_nul__VeriFast_copy | diff "$TMP/body" - || stop "The copy of from_bytes_until_nul differs from the library's body."
+body original/ffi/c_str.rs from_bytes_with_nul > "$TMP/body"
+[ "$(grep -c '^            Some(nul_pos) if nul_pos + 1 == bytes.len() => {$' "$TMP/body")" = 1 ] || stop "Not found in the library: from_bytes_with_nul's match guard"
+body verified/ffi/c_str.rs from_bytes_with_nul__VeriFast_copy | diff "$TMP/body" - || stop "The copy of from_bytes_with_nul differs from the library's body."
 # from_ptr with strlen's run-time branch: the one change is the callee.
 body original/ffi/c_str.rs from_ptr | sed 's/ strlen(ptr) / strlen_runtime__VeriFast_copy(ptr) /' > "$TMP/body"
 [ "$(grep -c 'strlen_runtime__VeriFast_copy(ptr)' "$TMP/body")" = 1 ] || stop "Not found in the library: from_ptr's call of strlen"
@@ -155,7 +158,7 @@ ffi::c_str::CStr::is_empty
 ffi::c_str::CStr::to_bytes_with_nul__VeriFast_copy
 ffi::c_str::CStr::to_bytes__VeriFast_copy
 ffi::c_str::CStr::from_bytes_until_nul__VeriFast_copy
-ffi::c_str::CStr::from_bytes_with_nul__VeriFast_variant
+ffi::c_str::CStr::from_bytes_with_nul__VeriFast_copy
 ffi::c_str::CStr::from_ptr_runtime__VeriFast_copy
 ffi::c_str::strlen_runtime__VeriFast_copy
 ffi::c_str::CStr_share_mono
@@ -164,7 +167,7 @@ ffi::c_str::init_ref_CStr"
 
 OUT=$TMP/out
 for DEBUG in on off; do
-  case $DEBUG in on) STATEMENTS=534 ;; off) STATEMENTS=527 ;; esac
+  case $DEBUG in on) STATEMENTS=537 ;; off) STATEMENTS=530 ;; esac
   RUSTC_ARGS="--edition 2024 -C panic=unwind -C debug-assertions=$DEBUG --extern safety=$SAFETY --target $VFTARGET"
   verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -allow_dead_code -allow_assume verified/lib.rs > "$OUT" 2>&1 || { tail -n 20 "$OUT"; stop "VeriFast refuses (debug assertions $DEBUG)."; }
   grep -q "^0 errors found ($STATEMENTS statements verified)" "$OUT" || stop "Not 0 errors and $STATEMENTS statements (debug assertions $DEBUG)."

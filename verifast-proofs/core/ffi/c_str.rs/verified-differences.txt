@@ -105,10 +105,12 @@
  }
  #[must_use = "iterators are lazy and do nothing unless consumed"]
  #[unstable(feature = "cstr_bytes", issue = "112115")]
-@@ -417,6 +417,79 @@
+@@ -415,8 +415,78 @@
+ impl fmt::Display for Display<'_> {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
          fmt::Display::fmt(crate::byte_str::ByteStr::from_bytes(self.c_str.to_bytes()), f)
-     }
- }
++    }
++}
 +impl CStr {
 +    const unsafe fn from_bytes_with_nul_unchecked_compiletime__VeriFast_copy(bytes: &[u8]) -> &CStr
 +    {
@@ -143,20 +145,17 @@
 +            None => Err(FromBytesUntilNulError(())),
 +        }
 +    }
-+    unsafe fn from_bytes_with_nul__VeriFast_variant(bytes: &[u8]) -> Result<&Self, FromBytesWithNulError>
++    unsafe fn from_bytes_with_nul__VeriFast_copy(bytes: &[u8]) -> Result<&Self, FromBytesWithNulError>
 +    {
 +        let nul_pos = memchr::memchr(0, bytes);
 +        match nul_pos {
-+            Some(position) => {
-+                if position + 1 == bytes.len() {
-+                    Ok(unsafe { Self::from_bytes_with_nul_unchecked(bytes) })
-+                } else {
-+                    Err(FromBytesWithNulError::InteriorNul { position })
-+                }
++            Some(nul_pos) if nul_pos + 1 == bytes.len() => {
++                Ok(unsafe { Self::from_bytes_with_nul_unchecked(bytes) })
 +            }
++            Some(position) => Err(FromBytesWithNulError::InteriorNul { position }),
 +            None => Err(FromBytesWithNulError::NotNulTerminated),
 +        }
-+    }
+     }
 +    unsafe fn from_ptr_runtime__VeriFast_copy<'a>(ptr: *const c_char) -> &'a CStr
 +    {
 +        let len = unsafe { strlen_runtime__VeriFast_copy(ptr) };
@@ -167,7 +166,7 @@
 +            ))
 +        }
 +    }
-+}
+ }
 +unsafe fn c_strlen__VeriFast_trusted(s: *const c_char) -> usize
 +{
 +    unsafe extern "C" {

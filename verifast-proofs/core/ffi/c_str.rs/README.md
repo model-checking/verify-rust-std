@@ -8,12 +8,13 @@ core-private `const_eval_select!`, `UsizeNoHighBitMinusOne`, `ByteStr` and `ub_c
   github.com/tonygair/verifast (branch `unsized-tail-2026-12-23`), with its Rust toolchain nightly-2026-09-25. That commit
   adds to VeriFast a model of a struct whose last field is a slice, such as CStr. VeriFast without it (cfc70522, its parent
   branch) refuses this proof.
-- TRIAL (this copy): the proof below needs VeriFast branch `ch13-specs-2026-12-23` (local commit 46a6ebea, on acb3ca13; NOT
-  public), for the `memchr` spec and `mem`. build-verifast.sh still names acb3ca13, which refuses this copy.
+- TRIAL (this copy): the proof below needs VeriFast branch `match-guards-2026-12-23` (local, NOT public; on 46a6ebea of
+  `ch13-specs-2026-12-23`, itself on acb3ca13), for the `memchr` spec and `mem` (46a6ebea) and for match guards that bind an
+  enum's payload (match-guards). build-verifast.sh still names acb3ca13, which refuses this copy.
 - `verify.sh` checks that `original/` is the library's file, that the code of `verified/` differs from it only as
   `verified-differences.txt` says, that the copies have the library's bodies, that the only trusted code is
-  `c_strlen__VeriFast_trusted`, and runs VeriFast with debug assertions on (534 statements) and off (527).
-- `../c_str.rs-negative/verify.sh`: 30 mutants, a false postcondition and at least one code bug for each proved function, all
+  `c_strlen__VeriFast_trusted`, and runs VeriFast with debug assertions on (537 statements) and off (530).
+- `../c_str.rs-negative/verify.sh`: 31 mutants, a false postcondition and at least one code bug for each proved function, all
   refused.
 - `.github/workflows/verifast-challenge-13.yml` runs the three.
 
@@ -40,7 +41,7 @@ safe code can hold has bytes that satisfy the invariant.
 | `to_bytes_with_nul` | safe | its body proved on an unsafe copy, with a contract on the bytes; not against its type |
 | `to_bytes` | safe | the same |
 | `from_bytes_until_nul` | safe | its body proved on an unsafe copy (`from_bytes_until_nul__VeriFast_copy`): `Ok` iff there is a nul, and then the CStr is the bytes up to and including the FIRST nul; `Err` iff no byte is nul. Uses the std spec of `memchr` (TRUSTED, below). Not against its type |
-| `from_bytes_with_nul` | safe | NOT proved. VeriFast refuses its match guard (`Some(nul_pos) if nul_pos + 1 == bytes.len()`: "Taking the address of this expression is not supported"). A variant with the guard turned into an `if` (`from_bytes_with_nul__VeriFast_variant`, not the library's code) is proved, which shows the `memchr` spec is enough |
+| `from_bytes_with_nul` | safe | proved on a copy with the library's body, match guard included (`from_bytes_with_nul__VeriFast_copy`, unsafe, not const; `verify.sh` checks the body): `Ok` iff the only nul is the last byte, a set-up `&CStr` with those bytes; `InteriorNul { position }` with the first nul and `position + 1 < len`; `NotNulTerminated` iff no nul. Not checked against its safe type (item 1 below) |
 | run-time `strlen` and `from_ptr` | unsafe | `strlen_runtime__VeriFast_copy` (strlen's `else` block) and `from_ptr_runtime__VeriFast_copy` (from_ptr's body calling it) are proved, on a TRUSTED contract for C's `strlen` (below) |
 | `bytes`, `to_str`, `Index<RangeFrom>`, `CloneToUninit` | | not done |
 
@@ -77,9 +78,7 @@ end (the `if const` branch of `from_bytes_with_nul_unchecked` is proved on its o
 
 ## Not done, and why
 
-1. **`from_bytes_with_nul`'s own body**: VeriFast refuses a match guard that binds the payload of an enum by reference (the
-   guard `if nul_pos + 1 == bytes.len()`). Needed: a tool change for that, or a refinement check of the variant against the
-   library's code. **`from_bytes_until_nul`, `from_bytes_with_nul` against their types**: the same obstacle as 3 (a `&[u8]`'s
+1. **`from_bytes_until_nul`, `from_bytes_with_nul` against their types**: the same obstacle as 3 (a `&[u8]`'s
    share is per byte; the CStr's share fixes the values).
 2. **strlen and from_ptr in place**: the stand-in `const_eval_select!` runs only the `else` block, and that block (a call of
    C's `strlen`) cannot be compiled in a const fn. So the run-time branch is proved on the non-const copies above, not in

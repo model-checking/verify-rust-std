@@ -1,0 +1,12 @@
+Mutant: M-from_bytes_with_nul_copy-ne
+Breaks: from_bytes_with_nul's guard is negated: it makes a CStr when the first nul is NOT the last byte (an interior nul).
+Function: ffi::c_str::CStr::from_bytes_with_nul__VeriFast_copy
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1627,3 +1627,3 @@
+         match nul_pos {
+-            Some(nul_pos) if nul_pos + 1 == bytes.len() => {
++            Some(nul_pos) if nul_pos + 1 != bytes.len() => {
+                 // In ghost code, `nul_pos` is the Option (memchr's result), which the arm's binding shadows only in Rust.
