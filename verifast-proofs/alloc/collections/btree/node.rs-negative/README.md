@@ -18,12 +18,12 @@ release 26.10, every mutant would fail, but for the wrong reason.
 
 ## The mutants
 
-**`P-*` (77): a false postcondition.** The postcondition of the function also says `1 == 2`. A proof that still passed would prove
-nothing. There is one for each function that VeriFast verifies with a body: the 28 functions of the challenge and the helpers,
+**`P-*` (79): a false postcondition.** The postcondition of the function also says `1 == 2`. A proof that still passed would prove
+nothing. There is one for each function that VeriFast verifies with a body: the 29 functions of the challenge and the helpers,
 specializations and wrappers that their proofs use. The proof has no assumed function bodies (`../node.rs/verify.sh` checks that),
 so none is left out. `-ignore_unwind_paths` is one of the options, so there are no mutants of postconditions after a panic.
 
-**`M-*` (15): a mutated body.**
+**`M-*` (20): a mutated body.**
 - `M-slice-remove-copy-one-more`: slice_remove moves one element more than there is, so it reads past the end of the slice. Refused by VeriFast.
 - `M-slice-remove-read-next`: slice_remove reads the element after the one it removes. Refused by VeriFast.
 - `M-push-with-handle-full`: push_with_handle lets a full leaf in, so it writes past the key and value arrays. Refused by VeriFast.
@@ -39,5 +39,10 @@ so none is left out. `-ignore_unwind_paths` is one of the options, so there are 
 - `M-steal-left-edges-past-end`: the edge helper of bulk_steal_left shifts one edge more, past the edges of a full right child. Refused by VeriFast.
 - `M-slice-shl-copy-all`: slice_shl moves all elements, starting `distance` places in, so it reads past the end of the slice. Refused by VeriFast.
 - `M-slice-shr-copy-all`: slice_shr moves all elements `distance` places to the right, so it writes past the end of the slice. Refused by VeriFast.
+- `M-pop-internal-level-weaker-assert`: pop_internal_level no longer checks that the root is internal, so a leaf root would be cast to an internal node and its first edge read past the leaf. Refused by VeriFast.
+- `M-pop-internal-level-height-kept`: pop_internal_level does not decrease the height, so the new root, a child, keeps the old root's height. Refused by VeriFast.
+- `M-pop-internal-level-second-edge`: pop_internal_level takes the new root from the second edge, which the call does not own and which may not be initialized. Refused by VeriFast, at the read of that edge.
+- `M-pop-internal-level-wrong-layout`: pop_internal_level frees the old root with the layout of a leaf, not the layout it was allocated with. Refused by VeriFast.
+- `M-clear-parent-link-kept`: clear_parent_link leaves the parent link as it was, so the new root still points to the freed old root. Refused by VeriFast.
 
 Each patch was made by changing one line and running `diff -u`. Its header says what it breaks.

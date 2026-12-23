@@ -1,19 +1,19 @@
-# Challenge 4: memory safety of `alloc::collections::btree::node` (VeriFast) — PARTIAL, 28 of 34
+# Challenge 4: memory safety of `alloc::collections::btree::node` (VeriFast) — PARTIAL, 29 of 34
 
 `original/btree/node.rs` is `library/alloc/src/collections/btree/node.rs`, unchanged. `original/btree/mem.rs` is the library's `mem.rs` with one
 line changed (see "How the copies differ"). `with-directives/` is `original/` with directives for the refinement checker. `verified/` is the copy
 that VeriFast verifies. The refinement checker shows that `with-directives/` refines `original/` (directives ignored), and that `verified/`
 refines `with-directives/`.
 
-**This is a partial solution: 28 of the challenge's 34 functions are verified.** The other 6 are listed under "What is not proved".
+**This is a partial solution: 29 of the challenge's 34 functions are verified.** The other 5 are listed under "What is not proved".
 
 ## What is proved
-These 28, with debug assertions on and off:
+These 29, with debug assertions on and off:
 
 | Type | Functions |
 |---|---|
 | `LeafNode` | `new` |
-| `NodeRef` | `as_internal_mut`, `len`, `ascend`, `first_edge`, `last_edge`, `first_kv`, `last_kv`, `as_leaf_mut`, `into_leaf_mut`, `as_leaf_dying`, `push` (for leaves and for inner nodes), `new_internal` |
+| `NodeRef` | `as_internal_mut`, `len`, `ascend`, `first_edge`, `last_edge`, `first_kv`, `last_kv`, `as_leaf_mut`, `into_leaf_mut`, `as_leaf_dying`, `push` (for leaves and for inner nodes), `new_internal`, `pop_internal_level` |
 | `Handle` | `do_merge`, `merge_tracking_child_edge` |
 | `Handle` | `left_edge`, `right_edge`, `left_kv`, `right_kv`, `descend`, `key_mut`, `into_val_mut`, `into_kv_mut`, `kv_mut` |
 | `BalancingContext` | `steal_left`, `steal_right`, `bulk_steal_left`, `bulk_steal_right` |
@@ -23,12 +23,12 @@ Each is free of undefined behavior when its contract is met. `new_internal`, `st
 kind, `len` within capacity, initialized keys and values up to `len`, parent links), as the module's safety comments do.
 
 ## What is not proved
-- **6 of the challenge's functions:** `into_leaf`, `keys`, `into_kv`, `into_kv_valmut`, `pop_internal_level`, and the unbounded
-  `insert_recursing`. For five of them we have contracts that verify but ask for more than std's callers guarantee, so we don't count
-  them; `insert_recursing` needs more functions proved first.
-- **The verified copy has contracts only where the 28 need them.** It was cut down from our full proof: the other functions of `node.rs` have
-  no contract there, so VeriFast skips them (`-skip_specless_fns`), and none of the 28 can rely on them. `verify.sh` checks that VeriFast names
-  each of the 28 as verified.
+- **5 of the challenge's functions:** `into_leaf`, `keys`, `into_kv`, `into_kv_valmut`, and the unbounded `insert_recursing`. For four
+  of them we have contracts that verify but ask for more than std's callers guarantee, so we don't count them; `insert_recursing` needs
+  more functions proved first.
+- **The verified copy has contracts only where the 29 need them.** It was cut down from our full proof: the other functions of `node.rs` have
+  no contract there, so VeriFast skips them (`-skip_specless_fns`), and none of the 29 can rely on them. `verify.sh` checks that VeriFast names
+  each of the 29 as verified.
 - **Limits of the contracts.** No caller in std needs these, and none is known to be undefined behavior:
   - `key_mut` and `push`: reading the node's `len` through a raw pointer while the result is in use is not allowed by the contract.
   - `push` for inner nodes: keeping a reference to a value of the pushed subtree across the call is not allowed.
@@ -40,6 +40,13 @@ kind, `len` within capacity, initialized keys and values up to `len`, parent lin
     cannot overflow without debug assertions. std calls them with at most `MIN_LEN + 1` (`fix.rs`). A larger `count` is refused by the
     function's own `assert!`s with debug assertions; without them it would first overflow.
   - `steal_left` and `steal_right` ask for an edge index at most the length of the child it is in, as every caller's `Handle` has (`remove.rs`).
+  - `pop_internal_level` asks for the old root with its allocation, and for the first child's own node; nothing below that child and no
+    other child. So a caller may keep handles, and references into the nodes below the first child, across the call (`ExtractIf` and the
+    cursor's `remove_next` and `remove_prev` in `map.rs` keep a handle into the first child). **It does not cover what the doc also
+    promises for references to a key or value in the first child itself**: the function makes a `&mut` to that child's whole node
+    (`clear_parent_link`), and the contract takes the full permission for it. For types that are `Unpin`, keeping such a `&mut` in use across
+    the call is undefined behavior with std's own code (Miri, both borrow models), so no contract can allow it. For a type that is not
+    `Unpin`, Miri accepts it, and this contract does not cover it. No caller in std keeps such a reference.
 - What happens while unwinding after a panic (`-ignore_unwind_paths`), termination, and the absence of panics.
 
 ## Assumptions
@@ -48,7 +55,7 @@ kind, `len` within capacity, initialized keys and values up to `len`, parent lin
    `<[T]>::get_unchecked_mut` with `a..b` and `..b`: the right to use the part moves to a new pointer until the proof ends it. They do not stop an
    older raw pointer from writing to the slice outside that part meanwhile, which may be undefined behavior. There is no `assume` and no assumed function in the proof (`verify.sh` checks it).
 2. **VeriFast and its refinement checker.** This VeriFast has known soundness bugs that aren't fixed, in upstream VeriFast and in our changes.
-   We looked for uses of them in the 22, by searching the source and reading the compiled code, and found none (`do_merge`, `merge_tracking_child_edge` and the four steal functions were not part of that search). That isn't a proof that there
+   We looked for uses of them in the 22, by searching the source and reading the compiled code, and found none (`do_merge`, `merge_tracking_child_edge`, the four steal functions and `pop_internal_level` were not part of that search). That isn't a proof that there
    are none. The closest: a `&mut` made from a raw pointer, which `-track_ref_mut` makes VeriFast follow for single values (not slices).
 3. **Two lemmas of VeriFast's library that are marked as unchecked**: `open_frac_borrow_for_init_ref_lemma` and
    `close_frac_borrow_for_init_ref_lemma` in `bin/rust/rust_belt/lifetime_logic.rsspec`, both already in release 26.10 and unchanged by the patch.
@@ -71,8 +78,8 @@ bash build-verifast.sh ~/vf-ch4 && PATH=~/vf-ch4/bin:$PATH VFTARGET=aarch64-unkn
 ```
 
 `.github/workflows/verifast-challenge-4.yml` runs the same two scripts. `verify.sh` stops with an error unless, with debug assertions on and off:
-`original/btree/node.rs` is the library's file and `mem.rs` differs only in the known line; VeriFast reports 0 errors (3149 statements with debug
-assertions on, 3093 off) and that it verified each of the 28; the refinement checker finds no errors in both steps; there is no `assume`.
+`original/btree/node.rs` is the library's file and `mem.rs` differs only in the known line; VeriFast reports 0 errors (3220 statements with debug
+assertions on, 3164 off) and that it verified each of the 29; the refinement checker finds no errors in both steps; there is no `assume`.
 
 The options for VeriFast: `-skip_specless_fns`, `-ignore_unwind_paths`, `-allow_dead_code`, and `-track_ref_mut` (a stricter check of mutable
 references).

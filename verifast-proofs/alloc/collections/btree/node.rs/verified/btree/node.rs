@@ -3420,11 +3420,11 @@ impl<'a, K: 'a, V: 'a> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> {
 impl<K, V> NodeRef<marker::Owned, K, V, marker::LeafOrInternal> {
     /// Clears the root's link to its parent edge.
     /*VF*/unsafe fn clear_parent_link(&mut self)
-
-
+    //@ req *self |-> ?r &*& *r.node.as_ptr() |-> ?c;
+    //@ ens *self |-> r &*& *r.node.as_ptr() |-> ?c1 &*& c1.parent == Option::None &*& c1.parent_idx == c.parent_idx &*& c1.len == c.len &*& c1.keys == c.keys &*& c1.vals == c.vals;
     {
         //@ std::ptr::NonNull_Sized_as_ptr(r.node);
-        //@ subtree_focus(r.node.as_ptr(), q);
+
         let mut root_node = self.borrow_mut();
         //@ end_ref_mut_::<NodeRef<marker::Owned, K, V, marker::LeafOrInternal>>();
         let leaf = root_node.as_leaf_mut();
@@ -3432,7 +3432,7 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::LeafOrInternal> {
         leaf.parent = None;
         //@ close_points_to(leaf);
         //@ end_ref_mut(leaf);
-        //@ subtree_unfocus(r.node.as_ptr());
+
     }
 }
 
@@ -3465,16 +3465,16 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::LeafOrInternal> {
     ///
     /// Panics if there is no internal level, i.e., if the root node is a leaf.
     pub(super) /*VF*/unsafe fn pop_internal_level<A: AllocatorClone>(&mut self, /*VF*/mut alloc: A)
-
-
-
-
-    // The children from index 1 on, if any, are left over: "no cleanup is done".
-
-
-
-
-
+    /*@
+    req thread_token(?t) &*& Allocator(t, alloc, ?alloc_id) &*& [?q]lifetime_token(alloc_id.lft) &*&
+        *self |-> ?r &*& root_to_pop(alloc_id, r.node.as_ptr(), r.height, ?child, ?c);
+    @*/
+    // The caller keeps everything else: what is below the first child, and the other children, if any ("no cleanup is done").
+    /*@
+    ens thread_token(t) &*& [q]lifetime_token(alloc_id.lft) &*&
+        *self |-> ?r1 &*& 0 < r.height &*& r1.height == r.height - 1 &*& r1.node == child &*& *child.as_ptr() |-> ?c1 &*&
+        c1.parent == Option::None &*& c1.parent_idx == c.parent_idx &*& c1.len == c.len &*& c1.keys == c.keys &*& c1.vals == c.vals;
+    @*/
 
     {
         //@ open_points_to(self);
@@ -3487,14 +3487,14 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::LeafOrInternal> {
         // SAFETY: we asserted to be internal.
         let mut internal_self = unsafe { self.borrow_mut().cast_to_internal_unchecked() };
         //@ end_ref_mut_::<NodeRef<marker::Owned, K, V, marker::LeafOrInternal>>();
-        //@ open subtree(alloc_id, top.as_ptr(), r.height, _, _);
+        //@ open root_to_pop(alloc_id, top.as_ptr(), r.height, child, c);
         //@ open_points_to_at_lft(p, q);
         let internal_node = internal_self.as_internal_mut();
         //@ let np = internal_node as *InternalNode<K, V>;
         //@ open_points_to(np);
         //@ let edges = &(*np).edges as *MaybeUninit<NonNull<LeafNode<K, V>>>;
-        //@ assert edges[..12] |-> ?es;
-        //@ open children(alloc_id, p, r.height - 1, 0, _, es);
+
+
         //@ array_focus(edges, 0);
         //@ let edge_ref = precreate_ref(edges);
         //@ init_ref_readonly(edge_ref, 1/2);
@@ -6235,6 +6235,19 @@ lem shl_part_after<T>(a: *MaybeUninit<T>, r: *MaybeUninit<T>, n: i32, c: i32, xs
     inited_append_l(drop(c, take(n, xs)), gap, n - c);
     inited_append_l(append(drop(c, take(n, xs)), gap), drop(n, xs), n - c);
 }
+
+
+// What `pop_internal_level` needs if the tree has an internal level: the old root with its allocation, and the first child's own node.
+// Nothing below the first child, no other child, and not the edges of the first child. (If there is no internal level, it panics.)
+pred root_to_pop<K, V>(alloc_id: alloc_id_t, p: *LeafNode<K, V>, height: usize, child: NonNull<LeafNode<K, V>>, c: LeafNode<K, V>) =
+    if height == 0 {
+        true
+    } else {
+        points_to_at_lft(alloc_id.lft, p as *InternalNode<K, V>, ?n) &*&
+        alloc_block_in(alloc_id, p as *u8, Layout::new::<InternalNode<K, V>>()) &*&
+        nth(0, Array_elems(n.edges)).inner() == some(child) &*&
+        *child.as_ptr() |-> c
+    };
 
 @*/
 

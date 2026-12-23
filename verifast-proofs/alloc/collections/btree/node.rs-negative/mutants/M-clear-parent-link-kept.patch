@@ -1,0 +1,17 @@
+Mutant: M-clear-parent-link-kept
+Breaks: the parent link is not cleared: the new root keeps a pointer to the freed old root, which ascend would follow.
+Focus: btree/node.rs:3422
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove get_btree::node::LeafNode_parent(
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3429,7 +3429,7 @@
+         //@ end_ref_mut_::<NodeRef<marker::Owned, K, V, marker::LeafOrInternal>>();
+         let leaf = root_node.as_leaf_mut();
+         //@ open_points_to(leaf);
+-        leaf.parent = None;
++        leaf.parent = leaf.parent;
+         //@ close_points_to(leaf);
+         //@ end_ref_mut(leaf);
+ 
