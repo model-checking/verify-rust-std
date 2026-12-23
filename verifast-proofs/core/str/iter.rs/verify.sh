@@ -27,10 +27,81 @@ echo "ok: original/str/iter.rs is library/core/src/str/iter.rs"
 # The refinement checker ignores unwinding. So the text of the code, without comments and ghost code, is compared as well: every difference
 # from original/ has to be in verified-differences.txt, and nothing else: with those differences applied, the text of original/ has to be that of
 # verified/. (Two versions of `diff` can write the same differences in different ways.) README.md lists them in words.
-runtime_text() { sed -E -e 's|/\*@[^@]*@\*/||g' -e '/\/\*@/,/@\*\//d' "$1" | sed -E -e 's|[[:space:]]*//.*$||' -e '/^[[:space:]]*$/d'; }
+#
+# runtime_text takes out each ghost comment /*@ ... @*/ and each // comment, and nothing else of its line, then the empty
+# lines. It reads the file as rustc does: strings, raw strings, chars and nested /* */ comments, so a // or a /*@ in a
+# string is code. A line with code beside the /*@ that opens, or the @*/ that closes, a ghost comment over several lines
+# is refused (exit 1), as is a file that ends inside a comment or a string.
+RUNTIME_TEXT='
+BEGIN { depth = 0; ghost = 0; instr = 0; rawh = -1; bad = 0; sq = sprintf("%c", 39) }
+{
+  line = $0; n = length(line); out = ""; code = 0; opened = 0; closed = 0; i = 1
+  while (i <= n) {
+    c = substr(line, i, 1); c2 = substr(line, i, 2)
+    if (depth > 0) {
+      if (c2 == "/*") { depth++; if (!ghost) out = out c2; i += 2; continue }
+      if (c2 == "*/") {
+        depth--; if (!ghost) out = out c2; i += 2
+        if (depth == 0 && ghost) { ghost = 0; if (ghostline != NR) closed = 1 }
+        continue
+      }
+      if (!ghost) out = out c
+      i++; continue
+    }
+    if (instr) {
+      code = 1
+      if (rawh >= 0) {
+        h = ""; for (k = 0; k < rawh; k++) h = h "#"
+        if (c == "\"" && substr(line, i + 1, rawh) == h) { out = out c h; i += 1 + rawh; instr = 0; rawh = -1; continue }
+        out = out c; i++; continue
+      }
+      if (c == "\\") { out = out c2; i += 2; continue }
+      if (c == "\"") instr = 0
+      out = out c; i++; continue
+    }
+    if (c2 == "//") { sub(/[ \t]+$/, "", out); break }
+    if (substr(line, i, 3) == "/*@") { depth = 1; ghost = 1; ghostline = NR; i += 3; continue }
+    if (c2 == "/*") { depth = 1; ghost = 0; out = out c2; i += 2; continue }
+    if (c == "\"") { instr = 1; rawh = -1; out = out c; i++; code = 1; continue }
+    p = (i > 1) ? substr(line, i - 1, 1) : " "
+    if ((c == "r" || c == "b" || c == "c") && p !~ /[A-Za-z0-9_]/ && match(substr(line, i), /^[bc]?r#*"/)) {
+      tok = substr(line, i, RLENGTH); h = tok; gsub(/[^#]/, "", h)
+      out = out tok; i += RLENGTH; instr = 1; rawh = length(h); code = 1; continue
+    }
+    if (c == sq) {
+      if (substr(line, i + 1, 1) == "\\") {
+        j = index(substr(line, i + 3), sq)
+        tok = (j > 0) ? substr(line, i, j + 3) : c
+      } else {
+        k = i + 1; ch = substr(line, k, 1); k++
+        if (ch >= "\200") while (k <= n && substr(line, k, 1) >= "\200" && substr(line, k, 1) < "\300") k++
+        tok = (ch != "" && substr(line, k, 1) == sq) ? substr(line, i, k - i + 1) : c
+      }
+      out = out tok; i += length(tok); code = 1; continue
+    }
+    if (c !~ /[ \t]/) code = 1
+    out = out c; i++
+  }
+  if (ghost && ghostline == NR) opened = 1
+  if ((opened || closed) && code) { bad = 1; print "::error::code beside a ghost comment over several lines: " FILENAME ":" NR ": " line > "/dev/stderr" }
+  if (out !~ /^[ \t]*$/) print out
+}
+END { if (depth > 0 || instr) { bad = 1; print "::error::" FILENAME " ends inside a comment or a string" > "/dev/stderr" } exit bad }'
+runtime_text() { LC_ALL=C awk "$RUNTIME_TEXT" "$1"; }
+
+# A test of runtime_text. Code beside a ghost comment over several lines is refused, at either end (a loop hidden so once
+# passed this check). A @ in a ghost comment on one line, and a // in a string, hide nothing.
+printf '%s\n' 'fn f() {' '    if n > 3 { loop { /*@ inv true; @*/ } } /*@' '    lemma();' '    @*/' '}' > "$TMP/plant.rs"
+if runtime_text "$TMP/plant.rs" > /dev/null 2>&1; then stop "runtime_text accepts code before a /*@ that opens a ghost comment over several lines."; fi
+printf '%s\n' 'fn f() {' '    /*@' '    lemma();' '    @*/ loop {}' '}' > "$TMP/plant.rs"
+if runtime_text "$TMP/plant.rs" > /dev/null 2>&1; then stop "runtime_text accepts code after a @*/ that closes a ghost comment over several lines."; fi
+printf '%s\n' '    let s = "a//b"; /*@ assert x@y; @*/ g(); // c' '    /*@ assert a@b; @*/' '    h();' > "$TMP/plant.rs"
+[ "$(runtime_text "$TMP/plant.rs")" = "$(printf '%s\n' '    let s = "a//b";  g();' '    h();')" ] || stop "runtime_text hides code after a @ in a ghost comment or a // in a string."
+echo "ok: runtime_text refuses code beside a ghost comment over several lines"
+
 for F in lib.rs str/mod.rs str/validations.rs str/iter.rs; do
-  runtime_text "original/$F" > "$TMP/original"
-  runtime_text "verified/$F" > "$TMP/verified"
+  runtime_text "original/$F" > "$TMP/original" || stop "runtime_text refuses original/$F."
+  runtime_text "verified/$F" > "$TMP/verified" || stop "runtime_text refuses verified/$F."
   awk -v f="=== $F" '/^=== / { p = ($0 == f); next } p { print }' verified-differences.txt > "$TMP/differences"
   [ -s "$TMP/differences" ] || stop "verified-differences.txt has nothing about $F."
   patch -s -o "$TMP/patched" "$TMP/original" "$TMP/differences" || stop "The differences in verified-differences.txt don't fit original/$F."
@@ -41,6 +112,7 @@ echo "ok: the code differs from the library's only as verified-differences.txt s
 # The verified copy of next_code_point has the library's body, and the two assumed functions that are only read haven't changed in the library.
 body() { runtime_text "$1" | awk -v f="$2" 'index($0, "fn " f) {p = 1} p && /^    / {print} p && /^}/ {exit}'; }
 VALIDATIONS=../../../../library/core/src/str/validations.rs
+runtime_text "$VALIDATIONS" > /dev/null || stop "runtime_text refuses library/core/src/str/validations.rs."
 body "$VALIDATIONS" 'next_code_point<' > "$TMP/body"
 [ "$(wc -l < "$TMP/body")" -gt 15 ] || stop "The body of next_code_point wasn't found."
 body verified/str/validations.rs 'next_code_point_slice_iter__VeriFast_wrapper<' | diff "$TMP/body" - || stop "The verified copy of next_code_point differs from the library's."
