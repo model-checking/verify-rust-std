@@ -96,6 +96,13 @@ as panics. Stack overflow, running out of memory and aborts do not.
 - How far a search had got when a panic stopped it, for the methods other than `next` and `next_back`.
 - Termination.
 - That no match is missed, or that successive steps are adjacent. The challenge does not ask for this.
+- The order of successive steps. Each step's contract says `a <= b <= len` on char boundaries, which is what the
+  challenge asks for. It does not say that a forward step starts at or after the end of the one before, that a backward
+  step ends at or before the start of the one before, or, for a `DoubleEndedSearcher`, that forward and backward steps
+  do not cross. Some unsafe callers in std rely on that order: `split`, `rsplit`, `replace`, `trim_matches` and
+  `String::remove_matches`. So this proof does not by itself make those callers safe.
+- That the searcher made by `char::into_searcher` searches the haystack it was given: its contract does not say
+  `result.haystack == haystack`. Callers such as `split_once(char)` slice the string they passed in.
 - `haystack()`, the derived `Clone` and `Debug`, the hand-written `Debug` of `CharPredicateSearcher`, and the other
   methods of `Pattern`.
 - The SIMD code (`simd_contains`, `small_slice_eq`), which is not compiled here.
