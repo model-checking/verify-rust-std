@@ -1,3 +1,6 @@
+use super::estimate_scaling_factor;
+use crate::kani;
+
 // Exact interval proof for the synthetic path, in units of 10^383.
 // The bounds are scaled by D. No floating point, no assumed path decisions.
 #[kani::proof]
@@ -7,8 +10,7 @@ fn synthetic_path() {
     let mant = 15u64;
     let plus = 11u64;
     let exp = -1276i64;
-    let b = 64 - (mant + plus - 1).leading_zeros() as i64;
-    assert!(((b + exp) * 1292913986) >> 32 == -383);
+    assert!(estimate_scaling_factor(mant + plus, exp as i16) == -383);
 
     // 2^1276 / 10^383 = (64/100) * (1024/1000)^127.
     // Round outwards after every multiplication.

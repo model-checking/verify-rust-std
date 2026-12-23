@@ -1,5 +1,9 @@
 # Dragon addition capacity for Challenge 28
 
+See [layout and reborrow checks](FORMATTING.md) for additional Challenge 28 harnesses.
+
+See [the in-tree Kani checks](CI.md) for the current Rust verification scope and reproduction command.
+
 For finite nonzero values decoded by the built-in implementations, **17 of 20** 64-bit limbs or **34 of 40** 32-bit limbs suffice at all three additions, including the returned sums. These limb counts are attained by the smallest positive f64 subnormal. Direct calls with arbitrary Decoded records can require all 1280 bits.
 
 This is an arithmetic proof with exhaustive interval checks and Rust regression traces. It assumes the source operations have their stated integer semantics. It does not verify Rust memory safety or discharge the whole challenge. Source revision 04af9455373143089d55ba3c2c5f3eef688a4809. The comparison bound comes from [PR 601](https://github.com/model-checking/verify-rust-std/pull/601) at c81cb216.
@@ -17,9 +21,9 @@ The scaled numerator is xF and the denominator is S. certify.py checks every one
 
 ## Three sites in [dragon.rs](../../library/core/src/num/imp/flt2dec/strategy/dragon.rs)
 
-1. Line 197. The first shortest sum is exactly xF. Write M and P for the scaled mantissa and positive upper margin. If the fixup multiplies them by ten, the comparison implies M + P ≤ S before multiplication. Otherwise their sum already lies below 10S. In either case M < 10S and P ≤ 10S at loop entry.
-2. Line 263. Assume those entry bounds. Greedy subtraction of 8S, 4S, 2S and S leaves a remainder R in [0,S), since M < 16S. Thus R + P ≤ 11S - 1. If the loop continues, the upward test failed, implying R + P ≤ S for either tie policy. The next M = 10R is below 10S and the next P = 10P is at most 10S. This closes the induction without limiting the iteration count. The lower margin is at most the upper one for built-in decodes and follows the same multiplications.
-3. Line 330. Repeated division on a copy of S gives floor(S / (2 × 10^length)), at most floor(S/2) even for an empty buffer. The exact sum is at most xF + floor(S/2), below 11S. No further Big::add occurs in exact mode.
+1. Initial comparison. The first shortest sum is exactly xF. Write M and P for the scaled mantissa and positive upper margin. If the fixup multiplies them by ten, the comparison implies M + P ≤ S before multiplication. Otherwise their sum already lies below 10S. In either case M < 10S and P ≤ 10S at loop entry.
+2. Loop comparison. Assume those entry bounds. Greedy subtraction of 8S, 4S, 2S and S leaves a remainder R in [0,S), since M < 16S. Thus R + P ≤ 11S - 1. If the loop continues, the upward test failed, implying R + P ≤ S for either tie policy. The next M = 10R is below 10S and the next P = 10P is at most 10S. This closes the induction without limiting the iteration count. The lower margin is at most the upper one for built-in decodes and follows the same multiplications.
+3. Exact comparison. Repeated division on a copy of S gives floor(S / (2 × 10^length)), at most floor(S/2) even for an empty buffer. The exact sum is at most xF + floor(S/2), below 11S. No further Big::add occurs in exact mode.
 
 ## Why this bounds stored size
 

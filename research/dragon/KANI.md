@@ -15,7 +15,7 @@ Use KANI=kani-driver with the standalone release bundle on PATH.
 ## Lifting the symbolic proof
 
 See [the original argument](README.md) for x, e, k, S, M, P and F. The
-[capacity harnesses](capacity.rs) track high parts rather than approximating
+[capacity harnesses](../../library/core/src/num/imp/flt2dec/strategy/dragon/capacity.rs) track high parts rather than approximating
 a 1280-bit integer by truncation to a machine integer.
 
 1. Let B = max(64, -e, e+55), U = 2^(B-2), h(z) = floor(z/U). The estimator
@@ -60,14 +60,14 @@ Python integers. It calls the original mul_small(10) and add, checks the
 top bit and compares **every** result limb to the independent integer sum.
 The full harness instead starts from the Decoded input and a 32-byte buffer.
 It asserts that the first iteration continues and that the second meets the
-original break condition before breaking. The coverage point is after the
+original break condition before breaking. The current cover checks the returned length after the
 actual addition. Neither harness substitutes the arithmetic helpers.
 
-These are standalone checks. They do not run the repository's verify-std CI.
+For in-tree verification with the project runner, see [CI.md](CI.md).
 The synthetic exponent lies outside the ordinary input envelope. See
 [competitor scope](COVERAGE.md) for the limits of the novelty claim.
 
-## Results
+## Historical standalone results at 5d644f3
 
 [Standalone transcript](results.txt) records six successful symbolic harnesses
 with six satisfied covers, one synthetic path check and two successful arithmetic replays with one
@@ -79,7 +79,7 @@ a reachable instance. The successful checks did not require those constructs.
 
 ### Independent certificate for the two loop decisions
 
-[path.rs](path.rs) computes the estimator on the witness. With U = 10^383
+[path.rs](../../library/core/src/num/imp/flt2dec/strategy/dragon/path.rs) computes the estimator on the witness. With U = 10^383
 for this section only, the exact scale ratio is
 S/U = (64/100) × (1024/1000)^127. Each of the 127 steps rounds the lower
 endpoint down and the upper endpoint up. Kani checks both quotient digits,

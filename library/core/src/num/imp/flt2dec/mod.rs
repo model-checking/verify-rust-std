@@ -683,3 +683,6 @@ where
         }
     }
 }
+
+#[cfg(kani)]
+mod part_proofs;

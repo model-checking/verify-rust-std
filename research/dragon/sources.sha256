@@ -1,6 +1,10 @@
-a21863fbda5f12b1528226054af48863ef11227482a249365cccf954709d24ad  ../../library/core/src/num/imp/bignum.rs
+337c483dc661bac535239e4acc44ef65dad954b3dca4ae0b4f2ae8cbeed326e1  ../../library/core/src/num/imp/bignum.rs
 66a02c44d72dfcc3ddae7e34a290e390dabaf98c5911b283d2d97f2f0075a44e  ../../library/core/src/num/imp/traits.rs
-12147c66681b7a50ada03ec9ba3d0e73b46913ab3c3f99d781db9d90b046828a  ../../library/core/src/num/imp/flt2dec/mod.rs
+f69e58210a5ca62e975d150c17f9c3c8ca0e80f30cdbbb959d27a1406236a21f  ../../library/core/src/num/imp/flt2dec/mod.rs
 2d109735cfff1317afd02e093012ee4d4c3b5bf39431da45f6afe99002b0f9b5  ../../library/core/src/num/imp/flt2dec/estimator.rs
 8d660f05040ecc0a8362d5c7eeceb03c9a5487bcd0777aece703e49aabb6277a  ../../library/core/src/num/imp/flt2dec/decoder.rs
-d71a024ed2a5215e3c847a89203e992e713942177cd04ffabc1b6981a7b40dfa  ../../library/core/src/num/imp/flt2dec/strategy/dragon.rs
+f6e812e6c977250ec6f2904b785469223afdd36f2d6116ec10a0675358374e77  ../../library/core/src/num/imp/flt2dec/strategy/dragon.rs
+29f95f4c6cdf10f4f1d60c68492dd406f097bcd3292a3434750f1632d29e0030  ../../library/core/src/num/imp/dragon_add.rs
+85c7d8df8aed0f880b560bdec037b95864444597e220fe0ca40e11ca6a0ffa18  ../../library/core/src/num/imp/flt2dec/strategy/dragon/capacity.rs
+cf4bab37525d16e615ffe60368524b37ee5618e24af535b8b3b91f516a657a17  ../../library/core/src/num/imp/flt2dec/strategy/dragon/path.rs
+94e066346693bba4f9f0b49965e73037280aafbfab16daba0fcfc446aa329676  ../../library/core/src/num/imp/flt2dec/strategy/dragon/verification.rs

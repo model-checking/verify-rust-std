@@ -1,3 +1,6 @@
+use super::estimate_scaling_factor;
+use crate::kani;
+
 // Kani induction over high parts. Unit U = 2^(B-2), where
 // B = max(64, -e, e+55). See KANI.md for the lifting argument.
 const MAX_S: u64 = 4; // S < 5U
@@ -26,7 +29,7 @@ fn estimator_envelope() {
     kani::assume((-1076..=970).contains(&e));
     kani::assume(x > 0 && x <= (1u64 << 55));
     let b = 64 - (x - 1).leading_zeros() as i64;
-    let k = ((b + e) * 1292913986) >> 32;
+    let k = estimate_scaling_factor(x, e as i16) as i64;
     let bits = 64i64.max(-e).max(e + 55);
     assert!((-511..=511).contains(&k));
     assert!((64..=1076).contains(&bits));
@@ -101,7 +104,7 @@ fn storage() {
     let length = old.max(significant.div_ceil(w));
     assert!(length <= limit && limit <= 1080u32.div_ceil(w));
     assert!(limit <= (bits + 16).div_ceil(w) + 1);
-    assert!(limit < 1280/w);
+    assert!(limit < 1280 / w);
 }
 
 // For a variable cut U=2^q, represent the q low bits as digits in

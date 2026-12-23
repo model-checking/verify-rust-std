@@ -1,7 +1,7 @@
 """Run from any directory. Set KANI to the installed standalone executable."""
 from pathlib import Path
 import os
-import shutil
+import re
 import subprocess
 import sys
 import tempfile
@@ -22,7 +22,6 @@ def check(path, *args, expected_failure=False):
         return
     proc.check_returncode()
     required = 6 if path.name == "capacity.rs" else 1
-    import re
     counts = re.findall(r"(\d+) of (\d+) cover properties satisfied", proc.stdout)
     if any(a != b for a,b in counts) or sum(int(b) for _,b in counts) != required:
         raise SystemExit("Missing or unsatisfied reachability checks")
@@ -34,9 +33,7 @@ if __name__ == "__main__":
         folder = Path(tmp)
         subprocess.run([sys.executable, "-B", "generate.py", tmp], cwd=HERE, check=True)
         source = folder / "capacity.rs"
-        shutil.copyfile(HERE / source.name, source)
         check(source)
-        shutil.copyfile(HERE / "path.rs", folder / "path.rs")
         check(folder / "path.rs")
         mutant = folder / "mutant.rs"
         mutant.write_text(source.read_text().replace("high * 10 +", "high * 11 +"))
@@ -45,4 +42,4 @@ if __name__ == "__main__":
             check(folder / f"replay{bits}.rs")
         if "--full" in sys.argv:
             for bits in (64,32):
-                check(folder / f"last{bits}.rs")
+                check(folder / f"sites{bits}.rs", "--harness", "verification::last_bit")

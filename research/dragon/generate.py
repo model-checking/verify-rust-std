@@ -8,31 +8,25 @@ for w in (64, 32):
     s = s.replace(f"#[cfg(limb{w})]", "").replace(f"#[cfg(limb{96-w})]", "#[cfg(any())]")
     s = re.sub(r'println!\("add .*?\);', '', s, flags=re.S)
     s = re.sub(r'#!\[feature.*?\]', '', s)
-    marker = 'up = scale.cmp(mant.clone().add(&plus)) < rounding;'
-    assert s.count(marker)==1
-    s = s.replace(marker, marker + """
-        if i == 2 {
-            assert!(down || up);
-            assert!(plus.bit_length() == 1280);
-            assert!(plus.digits().len() * Digit::BITS as usize == 1280);
-            kani::cover(true, "second add returned with bit 1280 set in plus");
-            break;
-        } else {
-            assert!(!down && !up);
-        }""")
-    s += """
-#[kani::proof]
-#[kani::unwind(45)]
-fn last_bit() {
-    let mut buf = [mem::MaybeUninit::uninit(); 32];
-    let d = Decoded {mant:15, minus:1, plus:11, exp:-1276, inclusive:true};
-    let (digits, _) = format_shortest(&d, &mut buf);
-    assert!(digits.len() == 2);
-}
-"""
-    s = s.replace("unwind(45)", f"unwind({1280//w + 2})")
-    (pathlib.Path(sys.argv[1])/f'last{w}.rs').write_text(s)
-
+    # Inline the same verification modules that verify-std discovers.
+    base = pathlib.Path(__file__).resolve().parents[2] / "library/core/src/num/imp"
+    dragon = base/"flt2dec/strategy/dragon"
+    def module(src):
+        return src.read_text().replace("use crate::kani;", "")
+    full = s
+    for mod in ("capacity", "verification", "path"):
+        decl = f"#[cfg(kani)]\nmod {mod};"
+        assert decl in full
+        full = full.replace(decl, f"mod {mod} {{\n{module(dragon/(mod+'.rs'))}\n}}")
+        s = s.replace(decl, "")
+    full = full.replace("pub trait FullOps", "mod dragon_add {\n" + module(base/"dragon_add.rs") + "\n}\npub trait FullOps")
+    full = full.replace('target_pointer_width = "64"', "all()" if w == 64 else "any()")
+    (pathlib.Path(sys.argv[1])/f"sites{w}.rs").write_text(full)
+    # Use the in-tree last_bit harness. No extra branches in Dragon.
+    if w == 64:
+        for name in ("capacity", "path"):
+            body = module(dragon/(name+".rs")).replace("use super::estimate_scaling_factor;", "use self::estimator::estimate_scaling_factor;")
+            (pathlib.Path(sys.argv[1])/(name+".rs")).write_text("mod estimator {\n" + (base/"flt2dec/estimator.rs").read_text()+"\n}\n"+body)
     # Independent, short replay of the successful second addition. Compute
     # the starting values and expected result with Python integers.
     scale = 1 << 1276
@@ -47,7 +41,7 @@ fn last_bit() {
         return str([(x >> i) & ((1 << w) - 1) for i in range(0, 1280, w)])
 
     n = 1280 // w
-    replay = s.split('#[kani::proof]')[0]
+    replay = s.split("pub mod flt2dec {")[0] + "}}"
     start = 'pub trait FullOps'
     replay = replay.replace(start, f"""
     #[kani::proof]

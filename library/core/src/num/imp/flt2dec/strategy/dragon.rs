@@ -12,6 +12,27 @@ use crate::mem::MaybeUninit;
 use crate::num::imp::bignum::{Big, Digit};
 use crate::num::imp::flt2dec;
 
+#[cfg(kani)]
+mod capacity;
+#[cfg(kani)]
+mod path;
+#[cfg(kani)]
+mod verification;
+
+// Keep the original borrowed result and temporary lifetime at all three sites.
+// The check inspects the actual sum before the caller compares it.
+macro_rules! observed_sum {
+    ($sum:expr, $input:expr, $site:ident) => {
+        match $sum {
+            value => {
+                #[cfg(kani)]
+                verification::check_sum(value, $input, verification::Site::$site);
+                value
+            }
+        }
+    };
+}
+
 static POW10: [Digit; 10] =
     [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000];
 // precalculated arrays of `Digit`s for 5^(2^n).
@@ -194,7 +215,7 @@ pub fn format_shortest<'a>(
     //
     // note that `d[0]` *can* be zero, when `scale - plus < mant < scale`.
     // in this case rounding-up condition (`up` below) will be triggered immediately.
-    if scale.cmp(mant.clone().add(&plus)) < rounding {
+    if scale.cmp(observed_sum!(mant.clone().add(&plus), d, Initial)) < rounding {
         // equivalent to scaling `scale` by 10
         k += 1;
     } else {
@@ -211,6 +232,8 @@ pub fn format_shortest<'a>(
     let mut scale8 = scale.clone();
     scale8.mul_pow2(3);
 
+    #[cfg(kani)]
+    let input = d;
     let mut down;
     let mut up;
     let mut i = 0;
@@ -260,7 +283,17 @@ pub fn format_shortest<'a>(
         // - stop and round `up` (increase the last digit) when `scale < mant + plus` (or `<=`).
         // - keep generating otherwise.
         down = mant.cmp(&minus) < rounding;
-        up = scale.cmp(mant.clone().add(&plus)) < rounding;
+        up = scale.cmp(observed_sum!(mant.clone().add(&plus), input, Loop)) < rounding;
+        #[cfg(kani)]
+        if verification::last_bit_input(input) {
+            if i == 1 {
+                assert!(!down && !up);
+            } else {
+                assert!(i == 2 && (down || up));
+                assert!(plus.bit_length() == 1280);
+                assert!(plus.digits().len() * Digit::BITS as usize == 1280);
+            }
+        }
         if down || up {
             break;
         } // we have the shortest representation, proceed to the rounding
@@ -327,7 +360,7 @@ pub fn format_exact<'a>(
     // in order to keep the fixed-size bignum, we actually use `mant + floor(plus) >= scale`.
     // we are not actually modifying `scale`, since we can skip the initial multiplication instead.
     // again with the shortest algorithm, `d[0]` can be zero but will be eventually rounded up.
-    if *div_2pow10(&mut scale.clone(), buf.len()).add(&mant) >= scale {
+    if *observed_sum!(div_2pow10(&mut scale.clone(), buf.len()).add(&mant), d, Exact) >= scale {
         // equivalent to scaling `scale` by 10
         k += 1;
     } else {

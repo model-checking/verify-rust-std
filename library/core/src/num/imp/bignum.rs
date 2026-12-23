@@ -410,3 +410,7 @@ pub type Digit = Digit64;
 pub mod tests {
     define_bignum!(Big8x3: type=u8, n=3);
 }
+
+#[cfg(kani)]
+#[path = "dragon_add.rs"]
+mod dragon_add;
