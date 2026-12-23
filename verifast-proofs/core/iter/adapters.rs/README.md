@@ -5,6 +5,21 @@ What is proved: the `__iterator_get_unchecked` functions of `Map` (map.rs), `Ski
 caller meets their contract, for every inner iterator type `I` (no monomorphization) and every length. StepBy's type
 invariant (`step_minus_one < usize::MAX`) is a proved `.own`/`.share`, and `StepBy::new` is verified to establish it.
 
+What these claims do NOT cover, plainly:
+
+- **zip.rs's specialized `SpecTrustedRandomAccess` impl is not verified.** It is the code that runs for these adapters:
+  `impl<I: Iterator + TrustedRandomAccessNoCoerce> SpecTrustedRandomAccess for I` calls core's
+  `__iterator_get_unchecked`, and VeriFast has no contract for that. VeriFast reports it as the one UNCHECKED
+  implementation.
+- The claims are about the adapters' own `__iterator_get_unchecked`, under an abstract right to fetch one index of the
+  inner iterator (`tra_index`). That right stands for the documented conditions of `TrustedRandomAccess`
+  (`idx < size()`, each index at most once unless the iterator is `Clone`). The proof cannot make or copy a right, so
+  each function uses exactly the rights its caller gives it. **How those rights follow from the documented conditions is
+  argued, not proved.**
+- The contracts cover safety only, not the values returned. For example, the index that `Enumerate` returns with an
+  item is not specified.
+- The ten macro-generated integer-range impls of `SpecRangeSetup::setup` (step_by.rs) are skipped.
+
 This is a partial solution. The table says, for each function of the challenge, what is done and what stops the rest.
 
 ## Scope
@@ -77,7 +92,7 @@ nightly-2026-09-25 before any other `rustc`. `../adapters.rs-negative/verify.sh`
 The trait `TrustedRandomAccess` (zip.rs) allows `__iterator_get_unchecked(idx)` under conditions that are about the
 history of the iterator (`idx < size()`, no second call for the same `idx` unless the iterator is Clone, ...). The proof
 gives each allowed call an abstract right, the predicate `tra_index::<I>(it, idx)`. Nothing makes or splits one in the
-proof, so each function can only pass on rights its caller gave it, and the proof shows that it does so exactly:
+proof, so each function can only pass on rights its caller gave it, and the proof shows that it passes on exactly those rights (a claim about safety, not about the values computed):
 
 - `try_get_unchecked(it, idx)` and `SpecTrustedRandomAccess::try_get_unchecked`: need `*it` and `tra_index(it, idx)`,
   give back `*it` and an item that is valid for its type (`<I::Item>.own`).
@@ -101,7 +116,8 @@ builds, that `verified/` refines `original/`. `verify.sh` also compares the text
 the library's (`verified-differences.txt`); that comparison refuses code beside a ghost comment over several lines,
 and tests itself on such a plant first.
 
-`../adapters.rs-negative/verify.sh`: 17 mutants, each refused in the function or lemma it changes.
+`../adapters.rs-negative/verify.sh`: 17 mutants, each refused in the function or lemma it changes. The three mutants of
+Enumerate are tried with overflow checks on and off: 20 refusals.
 
 ## StepBy (step_by.rs)
 

@@ -29,6 +29,18 @@ printf '20a21\n> #[rustc_diagnostic_item = "Enumerate"]\n' | diff - "$TMP/enumer
   stop "original/iter/adapters/enumerate.rs differs from the library's in more than the diagnostic item."
 echo "ok: original/iter/adapters/*.rs are the library's files (enumerate.rs without its diagnostic item)"
 
+# original/lib.rs copies two pieces of library text: module `zip` holds try_get_unchecked, SpecTrustedRandomAccess and its
+# two impls from zip.rs (indented by 12 spaces), and the macro impl_fold_via_try_fold is that of iter/mod.rs.
+awk '/^pub\(in crate::iter::adapters\) unsafe fn try_get_unchecked/ {p = 1} /^trait SpecFold/ {p = 0} p' "$LIB/zip.rs" | sed '/^$/d' > "$TMP/library"
+[ "$(wc -l < "$TMP/library")" -gt 20 ] || stop "try_get_unchecked and SpecTrustedRandomAccess weren't found in library/core/src/iter/adapters/zip.rs."
+awk '/pub\(in crate::iter::adapters\) unsafe fn try_get_unchecked/ {p = 1} p && /^        }$/ {exit} p' original/lib.rs |
+  sed -e 's/^            //' -e '/^$/d' | diff "$TMP/library" - || stop "The zip module of original/lib.rs differs from library/core/src/iter/adapters/zip.rs."
+macro_text() { awk '/^macro_rules! impl_fold_via_try_fold/ {p = 1} p {print} p && /^}$/ {exit}' "$1"; }
+macro_text "$LIB/../mod.rs" > "$TMP/library"
+[ "$(wc -l < "$TMP/library")" -gt 20 ] || stop "impl_fold_via_try_fold wasn't found in library/core/src/iter/mod.rs."
+macro_text original/lib.rs | diff "$TMP/library" - || stop "impl_fold_via_try_fold in original/lib.rs differs from library/core/src/iter/mod.rs."
+echo "ok: the zip module and impl_fold_via_try_fold of original/lib.rs are the library's text"
+
 # The text of the code, without comments and ghost code: every difference from original/ has to be in
 # verified-differences.txt, and nothing else. README.md lists them in words.
 #

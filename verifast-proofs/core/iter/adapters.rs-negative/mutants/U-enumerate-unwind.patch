@@ -1,7 +1,7 @@
 Mutant: U-enumerate-unwind
 Breaks: The contract of Enumerate::__iterator_get_unchecked also says 1 == 2 after a panic: refused only if its paths after a panic are checked.
 Function: iter::adapters::enumerate::<iter::adapters::enumerate::Enumerate<I> as core::iter::Iterator>::__iterator_get_unchecked
-Run: 3
+Run: 3 4
 Refused-by: verifast
 
 --- a/iter/adapters/enumerate.rs

@@ -1,7 +1,7 @@
 Mutant: P-enumerate
 Breaks: The postcondition of Enumerate::__iterator_get_unchecked also says 1 == 2: a proof that still passed would prove nothing.
 Function: iter::adapters::enumerate::<iter::adapters::enumerate::Enumerate<I> as core::iter::Iterator>::__iterator_get_unchecked
-Run: 3
+Run: 3 4
 Refused-by: verifast
 
 --- a/iter/adapters/enumerate.rs
