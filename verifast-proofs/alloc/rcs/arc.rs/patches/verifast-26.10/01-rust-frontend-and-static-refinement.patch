@@ -1,0 +1,486 @@
+diff --git a/src/frontend/ast.ml b/src/frontend/ast.ml
+index e55645c..162a256 100644
+--- a/src/frontend/ast.ml
++++ b/src/frontend/ast.ml
+@@ -1120,6 +1120,7 @@ and
+   struct_attr =
+   | Packed
+   | ReprC
++  | RustFnItem
+ and constant_value = (* ?constant_value *)
+   IntConst of big_int
+ | BoolConst of bool
+diff --git a/src/frontend/ocaml_expr_of_ast.ml b/src/frontend/ocaml_expr_of_ast.ml
+index 959ce64..89556e0 100644
+--- a/src/frontend/ocaml_expr_of_ast.ml
++++ b/src/frontend/ocaml_expr_of_ast.ml
+@@ -1170,6 +1170,7 @@ and of_ctor = function
+ and of_struct_attr = function
+   Packed -> c "Packed"
+ | ReprC -> c "ReprC"
++| RustFnItem -> c "RustFnItem"
+ and of_constant_value = function
+   IntConst n -> C ("IntConst", [BigInt n])
+ | BoolConst b -> C ("BoolConst", [B b])
+diff --git a/src/refinement_checker/refinement_checker.ml b/src/refinement_checker/refinement_checker.ml
+index 77c3c28..4fa1783 100644
+--- a/src/refinement_checker/refinement_checker.ml
++++ b/src/refinement_checker/refinement_checker.ml
+@@ -320,7 +320,7 @@ type term =
+ | Closure of term list
+ | FnDef of string * gen_arg list
+ | ScalarInt of literal_const_expr
+-| StaticPtr of string
++| StaticPtr of string * bool * bool (* definition, immutable provenance, shared reference *)
+ | ConstPtr of string (* The bytes the constant pointer points to *)
+ | SliceConstant of ty * string
+ | AddressOfNonMutLocal of < > * local_variable_path (* The object serves to ensure two AddressOfNonMutLocal values do not compare equal even if their variable names happen to match. *)
+@@ -335,6 +335,7 @@ let rec string_of_term = function
+ | EnumValue (variant, ts) -> Printf.sprintf "EnumValue %s %s" variant (string_of_terms ts)
+ | FnDef (fn, genArgs) -> Printf.sprintf "FnDef %s [%s]" fn (String.concat "; " (List.map string_of_gen_arg genArgs))
+ | ScalarInt literal -> Printf.sprintf "ScalarInt %s" (string_of_literal_const_expr literal)
++| StaticPtr (id, immutable, shared) -> Printf.sprintf "StaticPtr %s (immutable=%b, shared=%b)" id immutable shared
+ | ConstPtr bytes -> Printf.sprintf "ConstPtr %s" bytes
+ | SliceConstant (ty, bytes) -> Printf.sprintf "SliceConstant %s %s" (string_of_ty ty) bytes
+ | Closure ts -> Printf.sprintf "Closure %s" (string_of_terms ts)
+@@ -372,13 +373,14 @@ let eval_mir_const genv mir_const_cpn =
+         Int scalar_int_cpn -> ScalarInt (decode_scalar_int ty scalar_int_cpn)
+       | Ptr {provenance; offset} ->
+         assert (offset = Stdint.Uint64.zero);
+-        assert (provenance.immutable);
+-        assert (provenance.shared_ref);
+         match provenance.alloc with
+           Function -> failwith "TODO: GlobalAlloc::Function"
+         | VTable -> failwith "TODO: GlobalAlloc::VTable"
+-        | Static def_id -> StaticPtr def_id
+-        | Memory alloc -> ConstPtr alloc.bytes
++        | Static def_id -> StaticPtr (def_id, provenance.immutable, provenance.shared_ref)
++        | Memory alloc ->
++            assert (provenance.immutable);
++            assert (provenance.shared_ref);
++            ConstPtr alloc.bytes
+         | TypeId -> failwith "TODO: GlobalAlloc::TypeId"
+       end
+     | ZeroSized ->
+diff --git a/src/rust_frontend/vf_mir/vf_mir.capnp b/src/rust_frontend/vf_mir/vf_mir.capnp
+index 9e81d09..2101c48 100644
+--- a/src/rust_frontend/vf_mir/vf_mir.capnp
++++ b/src/rust_frontend/vf_mir/vf_mir.capnp
+@@ -489,6 +489,7 @@ struct CtfeProvenance {
+     alloc @0: GlobalAlloc; # For now, we assume the allocation graph is a tree
+     immutable @1: Bool;
+     sharedRef @2: Bool;
++    localStaticKey @3: UInt64; # Local DefIndex + 1; zero for all other provenances.
+ }
+ 
+ struct Pointer {
+diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+index 9621ba9..896c49a 100644
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -41,6 +41,7 @@ extern crate rustc_span;
+ 
+ mod hir_utils;
+ mod preprocessor;
++extern crate rustc_lexer;
+ 
+ use rustc_borrowck::consumers::BodyWithBorrowckFacts;
+ use rustc_driver::Compilation;
+@@ -168,12 +169,15 @@ impl rustc_span::source_map::FileLoader for FileLoader {
+ 
+     fn read_file(&self, path: &std::path::Path) -> std::io::Result<String> {
+         trace!("FileLoader::read_file({:?})", path);
+-        let contents = std::fs::read_to_string(&path)?;
++        let mut contents = std::fs::read_to_string(&path)?;
+         // Apparently, if the Rust library sources are installed, rustc reads them.
+         // For now, this nasty hack skips those files. TODO: Find a way to keep rustc from reading dependencies' source files.
+         if path.to_string_lossy().contains("toolchains") {
+             Ok(contents)
+         } else {
++            if path.file_name().is_some_and(|name| name == "arc.rs") {
++                preprocessor::mask_arc_variance(&mut contents);
++            }
+             let mut directives = Vec::new();
+             let mut ghost_ranges = Vec::new();
+             let preprocessed_contents =
+@@ -288,6 +292,11 @@ impl rustc_driver::Callbacks for CompilerCalls {
+         vf_mir_capnp_builder.set_structs(visitor.structs);
+         vf_mir_capnp_builder.set_ty_aliases(visitor.ty_aliases);
+         vf_mir_capnp_builder.set_trait_impls(visitor.trait_impls);
++        // The encoder consumes annotations contained by each body's span.
++        // A nested item must claim its own contract before the enclosing body.
++        bodies.sort_by_cached_key(|(body, _)| {
++            std::cmp::Reverse(tcx.def_path(body.source.def_id()).data.len())
++        });
+         vf_mir_capnp_builder.add_bodies(bodies);
+         let msg_cpn = vf_mir_capnp_builder.build(compiler);
+         capnp::serialize::write_message(&mut ::std::io::stdout(), msg_cpn.borrow_inner())
+@@ -1242,6 +1251,8 @@ use rustc_span::RemapPathScopeComponents;
+         ) {
+             if generic_param.is_anonymous_lifetime() {
+                 generic_param_cpn.set_name(&Self::anonymous_early_bound_lifetime_name(generic_param.index));
++            } else if matches!(generic_param.kind, GenericParamDefKind::Type { synthetic: true, .. }) {
++                generic_param_cpn.set_name(&format!("Impl${}", generic_param.index));
+             } else {
+                 generic_param_cpn.set_name(generic_param.name.as_str());
+             }
+@@ -1566,6 +1577,14 @@ use rustc_span::RemapPathScopeComponents;
+             n_cpn: hir_generic_param_name_cpn::Builder<'_>,
+         ) {
+             match n {
++                hir::ParamName::Plain(ident) if ident.name.as_str().starts_with("impl ") => {
++                    // rustc can print the same bound for two distinct arguments.
++                    let tcx = enc_ctx.tcx;
++                    let id = def_id.to_def_id();
++                    let index = tcx.generics_of(tcx.parent(id)).param_def_id_to_index(tcx, id).unwrap();
++                    let name = rustc_span::Symbol::intern(&format!("Impl${index}"));
++                    Self::encode_ident(enc_ctx, &rustc_span::Ident::new(name, ident.span), n_cpn.init_plain());
++                }
+                 hir::ParamName::Plain(ident) => {
+                     let ident_cpn = n_cpn.init_plain();
+                     Self::encode_ident(enc_ctx, ident, ident_cpn);
+@@ -1895,7 +1914,11 @@ use rustc_span::RemapPathScopeComponents;
+                     });
+                 }
+                 ty::TyKind::Param(param_ty) => {
+-                    ty_kind_cpn.set_param(&param_ty.to_string());
++                    if param_ty.name.as_str().starts_with("impl ") {
++                        ty_kind_cpn.set_param(&format!("Impl${}", param_ty.index));
++                    } else {
++                        ty_kind_cpn.set_param(&param_ty.to_string());
++                    }
+                 }
+                 ty::TyKind::Bound(_, _) => ty_kind_cpn.set_bound(()),
+                 ty::TyKind::Placeholder(_) => ty_kind_cpn.set_placeholder(()),
+@@ -2864,7 +2887,16 @@ use rustc_span::RemapPathScopeComponents;
+                     let scalar_cpn = const_value_cpn.init_scalar();
+                     let mut scalar_ptr_cpn = scalar_cpn.init_ptr();
+                     let (prov, offset) = pointer.prov_and_relative_offset();
+-                    Self::encode_provenance(tcx, prov, scalar_ptr_cpn.reborrow().init_provenance());
++                    let mut provenance = scalar_ptr_cpn.reborrow().init_provenance();
++                    match (ty.kind(), tcx.global_alloc(prov.alloc_id())) {
++                        (ty::TyKind::Ref(_, pointee, _), rustc_middle::mir::interpret::GlobalAlloc::Static(id))
++                            if id.is_local() && tcx.type_of(id).instantiate_identity().skip_normalization() == *pointee =>
++                        {
++                            provenance.set_local_static_key(u64::from(id.index.as_u32()) + 1);
++                        }
++                        _ => {}
++                    }
++                    Self::encode_provenance(tcx, prov, provenance);
+                     scalar_ptr_cpn.set_offset(offset.bits());
+                 }
+                 CV::ZeroSized => {
+diff --git a/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs b/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
+index e0fcd7c..095b6e4 100644
+--- a/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
+@@ -149,6 +149,39 @@ const VF_SYNTHETIC_FIRST_TOKENS_LEN: u32 = VF_SYNTHETIC_FIRST_TOKENS.len() as u3
+ const VF_GHOST_CMD_TAG: &str = "crate::VeriFast_ghost_command();";
+ const VF_GHOST_CMD_TAG_LEN: u32 = VF_GHOST_CMD_TAG.len() as u32;
+ 
++// Gate 0 checks this declaration with the rustc that implements the assertion.
++// Limit the September compatibility edit to the first parameter of Arc at
++// module scope. Rust tokens exclude lookalikes in literals, comments and macros.
++pub fn mask_arc_variance(input: &mut String) {
++    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind::*};
++    const ATTR: &str = "#[rustc_assert_variance(covariant)]";
++    if !input.contains(ATTR) { return; }
++    let mut depth = 0;
++    let mut pos = 0;
++    let mut attr = None;
++    let mut prefix = [""; 4];
++    for token in tokenize(input, FrontmatterAllowed::Yes) {
++        let end = pos + token.len as usize;
++        match token.kind {
++            Whitespace | LineComment { .. } | BlockComment { .. } => { pos = end; continue; }
++            OpenParen | OpenBracket | OpenBrace => depth += 1,
++            CloseParen | CloseBracket | CloseBrace => depth -= 1,
++            Pound if depth == 0 && prefix == ["pub", "struct", "Arc", "<"]
++                && input[pos..].strip_prefix(ATTR).is_some_and(|s| s.trim_start().starts_with("T: ?Sized,")) => {
++                attr = Some(pos);
++                break;
++            }
++            _ => {}
++        }
++        prefix.rotate_left(1);
++        prefix[3] = &input[pos..end];
++        pos = end;
++    }
++    if let Some(pos) = attr {
++        input.replace_range(pos..pos + ATTR.len(), &" ".repeat(ATTR.len()));
++    }
++}
++
+ pub fn preprocess(
+     input: &str,
+     read_only: bool,
+@@ -193,6 +226,9 @@ pub fn preprocess(
+         inside_whitespace = false;
+         let old_last_token_was_fn = last_token_was_fn;
+         last_token_was_fn = false;
++        // Inside an enclosing body, the next named fn's signature (including
++        // its contract) is item-level until its opening brace.
++        let in_fn_body = fn_body_brace_depth != -1 && !next_block_is_fn_body;
+         match cs.peek() {
+             None => {
+                 if !open_blocks.is_empty() {
+@@ -277,7 +313,6 @@ pub fn preprocess(
+                                         cs.pos.byte_pos -= 3;
+                                         cs.pos.column -= 3;
+                                         let start = cs.pos;
+-                                        let in_fn_body = fn_body_brace_depth != -1;
+                                         if !read_only {
+                                             if in_fn_body {
+                                                 output.push_str(VF_GHOST_CMD_TAG);
+@@ -351,7 +386,6 @@ pub fn preprocess(
+                                         cs.pos.byte_pos -= 3;
+                                         cs.pos.column -= 3;
+                                         let start = cs.pos;
+-                                        let in_fn_body = fn_body_brace_depth != -1;
+                                         let mut contents = String::new();
+                                         output.push_str("//~");
+                                         cs.pos.byte_pos += 3;
+@@ -455,7 +489,7 @@ pub fn preprocess(
+                                         cs.pos.column -= 3;
+                                         cs.pos.byte_pos -= 3;
+                                         is_ghost_range = true;
+-                                        ghost_range.in_fn_body = fn_body_brace_depth != -1;
++                                        ghost_range.in_fn_body = in_fn_body;
+                                         ghost_range.start = cs.pos;
+                                         if ghost_range.in_fn_body {
+                                             is_ghost_cmd = match cs.peek() {
+@@ -545,7 +579,7 @@ pub fn preprocess(
+                                         GhostRangeKind::GenericArgs
+                                     } else if ghost_range.contents == "/*@~mut@*/" {
+                                             GhostRangeKind::Mut
+-                                    } else if fn_body_brace_depth != -1
++                                    } else if in_fn_body
+                                         && start_of_whitespace.byte_pos
+                                             == start_of_block.byte_pos + 1
+                                         && !ghost_range_seen_since_last_token
+diff --git a/src/rust_frontend/vf_mir_translator/rust_parser.ml b/src/rust_frontend/vf_mir_translator/rust_parser.ml
+index e27eee3..db233a7 100644
+--- a/src/rust_frontend/vf_mir_translator/rust_parser.ml
++++ b/src/rust_frontend/vf_mir_translator/rust_parser.ml
+@@ -990,6 +990,8 @@ let rec string_of_type_expr = function
+   IdentTypeExpr (_, None, x) -> x
+ | ConstructedTypeExpr (_, x, targs) -> Printf.sprintf "%s<%s>" x (String.concat ", " (List.map string_of_type_expr targs))
+ | ManifestTypeExpr (_, tp) -> Verifast0.rust_string_of_type tp
++| RustRefTypeExpr (_, lft, Shared, inner) ->
++    Printf.sprintf "&%s %s" (string_of_type_expr lft) (string_of_type_expr inner)
+ | tp -> static_error (type_expr_loc tp) "This form of type is not supported here" None
+ 
+ let own_pred_decls_for_enum l en ctors tparams =
+@@ -1019,7 +1021,12 @@ let own_pred_decls_for_enum l en ctors tparams =
+ let parse_decls parse_rsspec_file =
+ let rec parse_impl_rest l tparams = function%parser
+   [
+-    parse_type as tp;
++    [%let tp = function%parser
++      [ (lp, Kwd "*"); (_, Kwd "const"); (_, Ident x) ] ->
++        if not (List.mem_assoc x tparams) then static_error lp "Expected a pointer impl type parameter" None;
++        IdentTypeExpr (lp, None, Printf.sprintf "<impl *const %s>" x)
++    | [ parse_type as tp ] -> tp
++    ];
+     [%let forClause = function%parser
+       [ (_, Kwd "for"); parse_type as tp ] -> Some tp
+     | [ ] -> None
+@@ -1143,6 +1150,20 @@ and parse_decl = function%parser
+     TypedefDecl (l, structTypeExpr, sn, tparams);
+     if tparams = [] then
+       PredFamilyDecl (l, sn ^ "_own", [], 0, own_paramTypes, None, Inductiveness_Inductive)
++    else if (sn = "std_tuple_1_" || sn = "std_tuple_2_") &&
++            (let ((path, _, _), _) = lexed_loc l in Filename.basename path = "prelude.rsspec") then
++      let is_field ty index = function
++        | Field (_, Real, IdentTypeExpr (_, None, a), i, Instance, Public, false, None) -> a = ty && i = index
++        | _ -> false in
++      let owns ty index = ExprCallExpr (l, TypePredExpr (l, IdentTypeExpr (l, None, ty), "own"),
++          [LitPat (Var (l, "t")); LitPat (Select (l, Var (l, "v"), index))]) in
++      let fields = match sn, tparams, body with
++        | "std_tuple_1_", [x], Either.Left ([], [a], [], false)
++          when is_field x "0" a -> owns x "0"
++        | "std_tuple_2_", [x; y], Either.Left ([], [a; b], [], false)
++          when is_field x "0" a && is_field y "1" b -> Sep (l, owns x "0", owns y "1")
++        | _ -> raise (ParseException (l, "Unexpected built-in tuple declaration")) in
++      PredCtorDecl (l, sn ^ "_own", tparams, [], List.combine own_paramTypes ["t"; "v"], None, fields)
+     else
+       Func (l, Fixpoint, func_tparams, Some (PredTypeExpr (l, own_paramTypes, None)), sn ^ "_own", [], false, (None, None), None, false, None, false, []);
+     TypePredDef (l, tparams, structTypeExpr, "own", Left (l, sn ^ "_own"));
+@@ -1207,4 +1228,4 @@ let parse_ghost_use_decl_or_decl_batch = function%parser
+   ] -> ds
+ 
+ let parse_use_decls = function%parser
+-  [ [%let imports = rep parse_use_decl] ] -> List.flatten imports
+\ No newline at end of file
++  [ [%let imports = rep parse_use_decl] ] -> List.flatten imports
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+index 4e237a6..c1f3d8a 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -343,6 +343,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+   module VfMirRd = VfMirCapnpAlias.VfMirRd
+   open VfMirCapnpAlias
+ 
++  (* A Rust function item is a nominal ZST, not a function pointer. Use a
++     distinct, unspellable struct name for each nongeneric definition. *)
++  let fn_item_decls = Hashtbl.create 7
++
++  let fn_item_type loc (item : Vf_mir_decoder.ty_kind_fn_def_ty) =
++    if item.substs <> [] || item.late_bound_generic_param_count <> 0 then
++      Ast.static_error loc "Generic function item operands are not supported" None;
++    let name = "$fn_item$" ^ String.concat "" (List.init (String.length item.id.name)
++      (fun i -> Printf.sprintf "%02x" (Char.code item.id.name.[i]))) in
++    Hashtbl.replace fn_item_decls name (Ast.Struct (loc, name, [], Left ([], [], [], false), [RustFnItem]));
++    Ast.StructTypeExpr (loc, Some name, None, [], [])
++
++  let fn_item_value loc item =
++    Ast.CastExpr (loc, fn_item_type loc item, Ast.InitializerList (loc, []))
++
+   module CapnpAux = struct
+     open Stdint
+ 
+@@ -1479,7 +1494,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       Ast.ManifestTypeExpr
+         (loc, Ast.FuncType (translate_fn_name name substs_cpn))
+     in
+-    if substs = [] then Ok { Mir.vf_ty; interp = RustBelt.emp_ty_interp loc }
++    if substs = [] then Ok { Mir.vf_ty = fn_item_type loc fn_def_ty_cpn; interp = RustBelt.emp_ty_interp loc }
+     else Ok { Mir.vf_ty; interp = RustBelt.emp_ty_interp loc }
+ 
+   and translate_fn_ptr_ty (fn_ptr_ty_cpn : D.ty_kind_fn_ptr_ty) (loc : Ast.loc)
+@@ -2130,10 +2145,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       let open ScalarRd in
+       match s_cpn with
+       | Int scalar_int_cpn -> translate_scalar_int scalar_int_cpn ty loc
+-      | Ptr _ ->
++      | Ptr {provenance; offset} ->
+           match ty with
+           | Ast.RustRefTypeExpr (_, _, Shared, pointee_ty) ->
+-            let expr = Ast.CallExpr (loc, "std::verifast::produce_const_ref", [pointee_ty], [], [], Static) in
++            let fn, args = match provenance.alloc with
++              | Static path when offset = Stdint.Uint64.zero && provenance.local_static_key <> Stdint.Uint64.zero ->
++                  let key = Big_int.big_int_of_string (Stdint.Uint64.to_string provenance.local_static_key) in
++                  "std::verifast::produce_local_static_ref",
++                  [Ast.LitPat (Ast.StringLit (loc, path)); Ast.LitPat (Ast.IntLit (loc, key, true, true, Ast.LLSuffix))]
++              | _ -> "std::verifast::produce_const_ref", [] in
++            let expr = Ast.CallExpr (loc, fn, [pointee_ty], [], args, Static) in
+             let expr = result_of_outcome loc expr in
+             Ok expr
+           | _ -> Ast.static_error loc "TODO: Scalar::Ptr with non-ref type" None
+@@ -2292,9 +2313,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+             let rvalue_binder = rvalue_binder_builder tmp_var_name in
+             tmp_rvalue_binders := !tmp_rvalue_binders @ [ rvalue_binder ];
+             Ok (Ast.Var (loc, tmp_var_name))
+-        | `TrTypedConstantFn _ ->
+-            failwith
+-              "Todo: Functions as operand in rvalues are not supported yet"
++        | `TrTypedConstantFn item -> Ok (fn_item_value loc item)
+         | `TrTypedConstantScalar expr -> Ok expr
+       in
+       let* oprs =
+@@ -3216,8 +3235,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+         | `TrTypedConstantRvalueBinderBuilder rvalue_binder_builder ->
+             Ok (`TrRvalueRvalueBinderBuilder rvalue_binder_builder)
+         | `TrUnitConstant -> Ok `TrRvalueUnitConstant
+-        | `TrTypedConstantFn _ ->
+-            Error (`TrRvalue "Invalid operand translation for Rvalue")
++        | `TrTypedConstantFn item -> Ok (`TrRvalueExpr (fn_item_value loc item))
+       in
+       match get rvalue_cpn with
+       | Use operand_cpn ->
+@@ -3240,7 +3258,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+           let ignore_ref_creation =
+             bor_kind = Mut
+             ||
+-            not place_is_mutable && place_does_not_need_drop
++            (not place_is_mutable && place_does_not_need_drop &&
++             (* ManuallyDrop::deref forwards its argument. The reborrow of
++                the result must see the tag created for this shared borrow. *)
++             match (D.decode_ty (place_ty_get ref_data_cpn)).kind with
++             | Adt { id = { name = ("std::mem::ManuallyDrop" | "core::mem::ManuallyDrop") }; _ } ->
++                 false
++             | _ -> true)
+             ||
+             (* ignore &mut E for now *)
+             if TranslatorArgs.ignore_ref_creation then true
+@@ -7629,13 +7653,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     | Param x, _ -> (
+         match List.assoc_opt x env.type_env with
+         | None -> Some { env with type_env = (x, ty2) :: env.type_env }
+-        | Some ty1' -> match_types env ty1' ty2)
++        | Some bound -> if bound = ty2 then Some env else None)
+     | Bool, Bool -> Some env
+     | Never, Never -> Some env
+     | Int intTy1, Int intTy2 -> if intTy1 = intTy2 then Some env else None
+     | UInt uintTy1, UInt uintTy2 -> if uintTy1 = uintTy2 then Some env else None
+     | Adt { id = id1; substs = substs1 }, Adt { id = id2; substs = substs2 } ->
+         if canonicalize_item_name id1.name = canonicalize_item_name id2.name then match_gen_arg_lists env substs1 substs2 else None
++    | Ref {region = r1; mutability = Not; ty = a}, Ref {region = r2; mutability = Not; ty = b} ->
++        if r1.id = "'static" && r1.id <> r2.id then None else
++        match_gen_args env {kind=Lifetime r1} {kind=Lifetime r2} >>= fun env' -> match_types env' a b
+     | ( RawPtr { ty = ty1; mutability = mut1 },
+         RawPtr { ty = ty2; mutability = mut2 } ) ->
+         if mut1 = mut2 then match_types env ty1 ty2 else None
+@@ -7899,6 +7926,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+           { kind = Type {kind=Param x} }
+       else
+         { kind = Type {kind=Adt { id = {name=x}; kind=StructKind; substs = [] }} }
++    | Ast.RustRefTypeExpr (loc, (Ast.IdentTypeExpr (_, None, name) as lt), Shared, inner)
++        when List.mem_assoc name tparams ->
++        begin match generic_arg_of_type_expr tparams lt, generic_arg_of_type_expr tparams inner with
++        | {kind=Lifetime region}, {kind=Type ty} -> {kind=Type {kind=Ref {region; mutability=Not; ty}}}
++        | _ -> Ast.static_error loc "Expected a lifetime and a pointee type in reference specialization" None
++        end
+     | Ast.ConstructedTypeExpr (_, x, targs) ->
+       { kind = Type {kind=Adt { id = {name=x}; kind=StructKind; substs = List.map (generic_arg_of_type_expr tparams) targs }} }
+     | Ast.ManifestTypeExpr (_, Int (Unsigned, FixedWidthRank 0)) -> {kind = Type {kind=UInt U8}}
+@@ -7918,6 +7951,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+   let translate_vf_mir (extern_specs : string list)
+       (vf_mir_cpn : VfMirRd.VfMir.t) =
+     let job _ =
++      Hashtbl.clear fn_item_decls;
+       Rocq_writer.rocq_print Args.rocq_writer "From VeriFast Require Export VfMir.\n\n";
+       (* Todo @Nima: we should add necessary inclusions during translation *)
+       let extern_header_names =
+@@ -8136,6 +8170,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+          they need to be inside appropriate `ModuleDecl`s. `modularize_decl` does this. TODO: Generate the declarations inside the right
+          module declarations from the start. This will become necessary once we want to take real `use` items into account inside annotations.*)
+       let decls =
++        (Hashtbl.to_seq fn_item_decls |> List.of_seq |> List.sort compare |> List.map snd) @
+         List.map
+           (modularize_decl module_imports_map)
+           (ty_alias_decls @ traits_decls @ trait_impl_prototypes @ adt_decls @ aux_decls
+diff --git a/src/verifast.ml b/src/verifast.ml
+index 2b64679..de8e9bc 100644
+--- a/src/verifast.ml
++++ b/src/verifast.ml
+@@ -355,6 +355,11 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+               with_context PushSubcontext $. fun () ->
+               let ftargenv = List.map (fun (x, v, v0) -> (x, v0)) args in
+               let pre_env = [("this", fterm)] @ currentThreadEnv @ ftargenv @ List.map (fun (x, x0, tp, t, t0) -> (x0, t0)) fparams in
++              let pre_env =
++                if dialect <> Some Rust || gh <> Ghost then pre_env else
++                List.filter_map (fun (x, tp) -> if tparam_carries_typeid x then
++                  Some (x ^ "_typeid", typeid_of_core l env tp) else None) tpenv @ pre_env
++              in
+               let typeid_env = env in
+               produce_asn typeid_env tpenv h [] pre_env pre real_unit None None $. fun h _ ft_env ->
+               with_context PopSubcontext $. fun () ->
+diff --git a/src/verifast1.ml b/src/verifast1.ml
+index e0bff63..fe3283b 100644
+--- a/src/verifast1.ml
++++ b/src/verifast1.ml
+@@ -6516,6 +6516,13 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+     in
+     let packed = List.mem Packed attrs in
+     let repr_c = dialect <> Some Rust || List.mem ReprC attrs in
++    if List.mem RustFnItem attrs then begin
++      (* The Rust translator emits this attribute only for a named function item. *)
++      assert (dialect = Some Rust && tparams = []);
++      let info = ctxt#mk_app type_info_func [] in
++      ctxt#assert_term (ctxt#mk_eq (mk_sizeof info) (ctxt#mk_intlit 0));
++      ctxt#assert_term (ctxt#mk_eq (mk_alignof info) (ctxt#mk_intlit 1))
++    end else
+     assume_axiom (fun _ _ s -> (sn ^ "_size_limits", s, ctxt#mk_and (ctxt#mk_lt (ctxt#mk_intlit 0) s) (ctxt#mk_le s max_uintptr_term)));
+     match body_opt with
+     | Some (_, fmap, _) ->
