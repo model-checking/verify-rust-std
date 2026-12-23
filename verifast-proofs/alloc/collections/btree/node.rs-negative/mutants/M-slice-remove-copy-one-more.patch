@@ -1,12 +1,12 @@
 Mutant: M-slice-remove-copy-one-more
 Breaks: slice_remove moves one element more than there is: it reads past the end of the slice.
-Focus: btree/node.rs:6040
+Focus: btree/node.rs:6021
 Refused-by: verifast
 Expect: No matching heap chunks: array_<u8>(ptr_add_(slice_ptr, (idx + 1)
 
 --- a/verified/btree/node.rs
 +++ b/verified/btree/node.rs
-@@ -6064,7 +6064,7 @@
+@@ -6045,7 +6045,7 @@
          //@ end_ref_readonly(r);
          //@ close array::<MaybeUninit<T>>(slice_ptr + idx, c + 1, _);
          //@ shl_start(slice_ptr + idx, 1, c);

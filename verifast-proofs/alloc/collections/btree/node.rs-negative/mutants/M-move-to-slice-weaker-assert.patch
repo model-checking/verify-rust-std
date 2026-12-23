@@ -1,11 +1,11 @@
 Mutant: M-move-to-slice-weaker-assert
 Breaks: move_to_slice checks a weaker condition than the original (never false under its precondition).
-Focus: btree/node.rs:6144
+Focus: btree/node.rs:6125
 Refused-by: refinement-checker
 
 --- a/verified/btree/node.rs
 +++ b/verified/btree/node.rs
-@@ -6154,7 +6154,7 @@
+@@ -6135,7 +6135,7 @@
      //@ std::mem::array__MaybeUninit_to_array_MaybeUninit(dst as *MaybeUninit<T>);
      //@ array_valid(src as *MaybeUninit<T>);
      //@ array_valid(dst as *MaybeUninit<T>);

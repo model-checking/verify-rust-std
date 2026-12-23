@@ -1,12 +1,12 @@
 Mutant: P-correct-parent-link
 Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
-Focus: btree/node.rs:4067
+Focus: btree/node.rs:4064
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/btree/node.rs
 +++ b/verified/btree/node.rs
-@@ -4072,7 +4072,7 @@
+@@ -4069,7 +4069,7 @@
          subtree(?alloc_id, child_.as_ptr(), ?h, _, _) &*& [?q]lifetime_token(alloc_id.lft);
      @*/
      /*@

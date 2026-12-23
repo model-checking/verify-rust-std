@@ -1,12 +1,12 @@
 Mutant: P-new-edge
 Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
-Focus: btree/node.rs:3913
+Focus: btree/node.rs:3910
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/btree/node.rs
 +++ b/verified/btree/node.rs
-@@ -3912,7 +3912,7 @@
+@@ -3909,7 +3909,7 @@
      /// Unsafe because the caller must ensure that `idx <= node.len()`.
      pub(super) unsafe fn new_edge(/*@~mut@*/ node: NodeRef<BorrowType, K, V, NodeType>, idx: usize) -> Self
      //@ req [?g](*node.node.as_ptr()).len |-> ?n &*& idx <= n;

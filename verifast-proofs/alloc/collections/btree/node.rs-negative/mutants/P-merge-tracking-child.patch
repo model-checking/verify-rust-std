@@ -1,12 +1,12 @@
 Mutant: P-merge-tracking-child
 Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
-Focus: btree/node.rs:5181
+Focus: btree/node.rs:5178
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/btree/node.rs
 +++ b/verified/btree/node.rs
-@@ -5199,7 +5199,7 @@
+@@ -5196,7 +5196,7 @@
          children(alloc_id, self.parent.node.node.as_ptr() as *InternalNode<K, V>, self.parent.node.height - 1, self.parent.idx + 2, pn.data.len + 1, drop(self.parent.idx + 2, Array_elems(pn.edges)));
      @*/
      /*@

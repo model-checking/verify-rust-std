@@ -1,12 +1,12 @@
 Mutant: M-slice-remove-read-next
 Breaks: slice_remove reads the element after the one it removes.
-Focus: btree/node.rs:6040
+Focus: btree/node.rs:6021
 Refused-by: verifast
 Expect: No matching heap chunks: ref_precreated_token<std::mem::MaybeUninit<T>>(ptr_add_(slice_ptr, (idx + 1)
 
 --- a/verified/btree/node.rs
 +++ b/verified/btree/node.rs
-@@ -6060,7 +6060,7 @@
+@@ -6041,7 +6041,7 @@
          //@ open array::<MaybeUninit<T>>(slice_ptr + idx, c + 1, _);
          //@ let r = precreate_ref(slice_ptr + idx);
          //@ init_ref_readonly(r, 1/2);

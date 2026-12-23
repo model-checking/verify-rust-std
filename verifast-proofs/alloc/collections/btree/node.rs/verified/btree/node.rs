@@ -358,7 +358,7 @@ lem array_put<T>(p: *T, i: usize, vs: list<T>)
     array_unfocus(p, i);
 }
 
-// After a write of `x` right behind the initialized part. Before: `array_focus(p, i)`.
+
 
 
 
@@ -435,7 +435,7 @@ pred kv_refs<K, V>(leaf: *LeafNode<K, V>, keys_ref: *[MaybeUninit<K>; 11], vals_
     [g/2](*(&(*leaf).keys) |-> n.keys) &*& ref_readonly_end_token(keys_ref, &(*leaf).keys, g/2) &*& elem_ref::<K>(keys_ref, i) &*&
     [g/2](*(&(*leaf).vals) |-> n.vals) &*& ref_readonly_end_token(vals_ref, &(*leaf).vals, g/2) &*& elem_ref::<V>(vals_ref, i);
 
-// Ends the references to the key and the value.
+
 
 
 
@@ -457,7 +457,7 @@ pred keys_ref<K, V>(leaf: *LeafNode<K, V>, keys: *[MaybeUninit<K>; 11], g: real,
     [g/2](*(&(*leaf).keys) |-> n.keys) &*& ref_readonly_end_token(keys, &(*leaf).keys, g/2) &*& ref_initialized(keys) &*&
     [g](&(*leaf).vals as *MaybeUninit<V>)[..11] |-> Array_elems(n.vals);
 
-// Ends the reference to the keys.
+
 
 
 
@@ -479,7 +479,7 @@ pred key_ref<K, V>(p: *LeafNode<K, V>, key: *MaybeUninit<K>, i: usize, n: LeafNo
     0 <= i &*& i < 11 &*&
     Array_elems(n.keys) == append(take(i, Array_elems(n.keys)), cons(nth(i, Array_elems(n.keys)), drop(i + 1, Array_elems(n.keys))));
 
-// Ends the references to the key and the value. The value can have changed.
+
 
 
 
@@ -494,15 +494,15 @@ pred key_ref<K, V>(p: *LeafNode<K, V>, key: *MaybeUninit<K>, i: usize, n: LeafNo
 
 
 // The elements of a slice that is initialized as a whole.
-
-
-
-
-
-
-
-
-
+lem inited_forall<T>(xs: list<MaybeUninit<T>>, n: i32)
+    req inited(xs, n) == true &*& 0 <= n;
+    ens forall(take(n, xs), std::mem::MaybeUninit_is_init) == true &*& n <= length(xs);
+{
+    match xs {
+        nil => {}
+        cons(x, xs0) => { if n > 0 { inited_forall(xs0, n - 1); } }
+    }
+}
 
 // The fields of a node are within the limits of its allocation.
 lem LeafNode_limits<K, V>(p: *LeafNode<K, V>)
@@ -702,72 +702,72 @@ lem length_map_some<T>(xs: list<T>)
 }
 
 // What `ptr::copy(p, p + d, c)` needs, for an array of `d + c` elements: the part that is copied, as bytes, and the rest.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+lem shr_start<T>(p: *T, d: usize, c: usize)
+    req array::<T>(p, d + c, ?vs) &*& 0 <= d &*& 0 <= c;
+    ens array_::<u8>(p as *u8, c * std::mem::size_of::<T>(), ?bs) &*& encodes::<T>(map(some, take(c, vs)), bs) == true &*&
+        d + c == 0 || p as usize != 0 && p as usize % std::mem::align_of::<T>() == 0 &*&
+        d + c == 0 || (p + d) as usize != 0 && (p + d) as usize % std::mem::align_of::<T>() == 0 &*&
+        pointer_within_limits(p) == true &*& pointer_within_limits(p + d) == true &*&
+        if d == 0 {
+            exists::<option<isize>>(some(0))
+        } else if d <= c {
+            exists::<option<isize>>(some(d)) &*& array_::<u8>((p + c) as *u8, d * std::mem::size_of::<T>(), _)
+        } else {
+            exists::<option<isize>>(none) &*& array_::<u8>((p + d) as *u8, c * std::mem::size_of::<T>(), _) &*& array_::<T>(p + c, d - c, _)
+        };
+{
+    array_aligned(p, d);
+    array_split(p, c);
+    if d == 0 {
+        open array::<T>(p + c, 0, _);
+        array_to_array_(p);
+        array__to_bytes(p);
+        close exists::<option<isize>>(some(0));
+    } else if d <= c {
+        array_to_array_(p + c);
+        array__to_bytes(p + c);
+        array_to_array_(p);
+        array__to_bytes(p);
+        close exists::<option<isize>>(some(d));
+    } else {
+        array_to_array_(p + c);
+        array__split(p + c, d - c);
+        array__to_bytes(p + d);
+        array_to_array_(p);
+        array__to_bytes(p);
+        close exists::<option<isize>>(none);
+    }
+}
 
 // And what it leaves.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+lem shr_end<T>(p: *T, d: usize, c: usize, ws: list<T>)
+    req array_::<u8>((p + d) as *u8, c * std::mem::size_of::<T>(), ?bs) &*& encodes::<T>(map(some, ws), bs) == true &*& length(ws) == c &*&
+        0 <= d &*& 0 <= c &*&
+        d + c == 0 || p as usize != 0 && p as usize % std::mem::align_of::<T>() == 0 &*&
+        c == 0 || (p + d) as usize != 0 && (p + d) as usize % std::mem::align_of::<T>() == 0 &*&
+        pointer_within_limits(p) == true &*&
+        if d == 0 {
+            true
+        } else if d <= c {
+            array_::<u8>(p as *u8, d * std::mem::size_of::<T>(), _)
+        } else {
+            array_::<u8>(p as *u8, c * std::mem::size_of::<T>(), bs) &*& array_::<T>(p + c, d - c, _)
+        };
+    ens array_::<T>(p, d, _) &*& array::<T>(p + d, c, ws);
+{
+    length_map_some(ws);
+    bytes_to_array_(p + d, c, map(some, ws));
+    array__to_array(p + d, ws);
+    if d == 0 {
+        close array_::<T>(p, 0, nil);
+    } else if d <= c {
+        assert p as usize != 0;
+        u8s__to_array_(p, d);
+    } else {
+        bytes_to_array_(p, c, map(some, ws));
+        array__join(p);
+    }
+}
 
 // What `ptr::copy(p + d, p, c)` needs, for an array of `d + c` elements: the part that is copied, as bytes, and the rest.
 lem shl_start<T>(p: *T, d: usize, c: usize)
@@ -835,7 +835,7 @@ lem shl_end<T>(p: *T, d: usize, c: usize, ws: list<T>)
     array__to_array(p, ws);
 }
 
-// The address of element `i` of the keys or values has no metadata. (`vals` is the last field, whose address has that of the node's.)
+
 
 
 
@@ -880,34 +880,34 @@ lem inited_append<T>(xs: list<MaybeUninit<T>>, ys: list<MaybeUninit<T>>, m: i32)
     match xs { nil => {} cons(x, xs0) => { inited_append(xs0, ys, m); } }
 }
 
-
-
-
-
-
-
+lem inited_replace<T>(xs: list<MaybeUninit<T>>, n: i32, i: i32, x: T)
+    req inited(xs, n) == true &*& 0 <= i &*& i < n;
+    ens inited(put(xs, i, MaybeUninit::new(x)), n) == true;
+{
+    match xs { nil => {} cons(x0, xs0) => { if i > 0 { inited_replace(xs0, n - 1, i - 1, x); } } }
+}
 
 // A read leaves the list as it was.
-
-
-
-
-
-
+lem put_same<T>(xs: list<T>, i: i32)
+    req 0 <= i &*& i < length(xs);
+    ens put(xs, i, nth(i, xs)) == xs;
+{
+    match xs { nil => {} cons(x0, xs0) => { if i != 0 { put_same(xs0, i - 1); } } }
+}
 
 // A write into the one slot left in the gap.
-
-
-
-
-
-
+lem inited_fill<T>(xs: list<MaybeUninit<T>>, i: i32, n: i32, x: T)
+    req inited(xs, i) == true &*& inited(drop(i + 1, xs), n) == true &*& 0 <= i &*& i < length(xs) &*& 0 <= n;
+    ens inited(put(xs, i, MaybeUninit::new(x)), i + 1 + n) == true;
+{
+    match xs { nil => {} cons(x0, xs0) => { if i != 0 { inited_fill(xs0, i - 1, n, x); } } }
+}
 
 // An array of which the first `n` elements are initialized. The steps below say no more about the contents, to keep the terms small.
 pred area<T>(p: *MaybeUninit<T>, size: i32, n: i32;) =
     array::<MaybeUninit<T>>(p, size, ?xs) &*& inited(xs, n) == true &*& 0 <= n &*& n <= size;
 
-// Splits the first `i` elements off, and puts them back.
+
 
 
 
@@ -935,7 +935,7 @@ lem area_join<T>(p: *MaybeUninit<T>)
     close area(p, i + size, i + n);
 }
 
-// The same at the end of the initialized part, or past it.
+
 
 
 
@@ -970,6 +970,18 @@ lem inited_append_l<T>(xs: list<MaybeUninit<T>>, ys: list<MaybeUninit<T>>, a: i3
 }
 
 // An array with a gap: the first `a` elements are initialized, and `n` elements from index `g` on.
+lem area_gap_join<T>(p: *MaybeUninit<T>)
+    req area::<T>(p, ?g, ?a) &*& area::<T>(p + g, ?m, ?n);
+    ens array::<MaybeUninit<T>>(p, g + m, ?xs) &*& inited(xs, a) == true &*& inited(drop(g, xs), n) == true;
+{
+    open area(p, g, a);
+    assert array(p, g, ?xs);
+    open area(p + g, m, n);
+    assert array(p + g, m, ?ys);
+    array_join(p);
+    drop_append(g, xs, ys);
+    inited_append_l(xs, ys, a);
+}
 
 
 
@@ -991,10 +1003,22 @@ lem inited_append_l<T>(xs: list<MaybeUninit<T>>, ys: list<MaybeUninit<T>>, a: i3
 
 
 
+// After `slice_shr(area[..n + c], c)`: the `n` initialized elements are now at `c..n + c`.
+lem shr_after<T>(p: *MaybeUninit<T>, n: i32, c: i32, ys: list<MaybeUninit<T>>)
+    req array::<MaybeUninit<T>>(p, c, ?gap) &*& array::<MaybeUninit<T>>(p + c, n, take(n, ys)) &*& area::<T>(p + (n + c), ?m, 0) &*&
+        inited(ys, n) == true &*& length(ys) == n + c &*& 0 <= n &*& 0 <= c;
+    ens array::<MaybeUninit<T>>(p, n + c + m, ?xs) &*& inited(drop(c, xs), n) == true;
+{
+    inited_take(ys, n, n);
+    close area(p + c, n, n);
+    area_join(p + c);
+    inited_0(gap);
+    close area(p, c, 0);
+    area_gap_join(p);
+}
 
 
 
-// Before and after `slice_shr(area[..n + c], c)`.
 
 
 
@@ -1017,7 +1041,6 @@ lem inited_append_l<T>(xs: list<MaybeUninit<T>>, ys: list<MaybeUninit<T>>, a: i3
 
 
 
-// Before and after `move_to_slice(src[i..i + c], dst[..c])`: the source. The elements stay readable; the caller forgets them.
 
 
 
@@ -1038,7 +1061,6 @@ lem inited_append_l<T>(xs: list<MaybeUninit<T>>, ys: list<MaybeUninit<T>>, a: i3
 
 
 
-// The destination: a gap of `c + 1` elements, of which the move fills the first `c`.
 
 
 
@@ -1059,7 +1081,6 @@ lem inited_append_l<T>(xs: list<MaybeUninit<T>>, ys: list<MaybeUninit<T>>, a: i3
 
 
 
-// Before and after writing the one element left in the gap.
 
 
 
@@ -1084,7 +1105,6 @@ lem inited_append_l<T>(xs: list<MaybeUninit<T>>, ys: list<MaybeUninit<T>>, a: i3
 
 
 
-// Splits off the first `c` elements, all initialized, and puts them back.
 
 
 
@@ -1096,26 +1116,6 @@ lem inited_append_l<T>(xs: list<MaybeUninit<T>>, ys: list<MaybeUninit<T>>, a: i3
 
 
 
-
-
-
-
-
-
-
-// The destination of a move to `area[i..i + c]`, right after the initialized part. Afterwards: `move_src_after`.
-
-
-
-
-
-
-
-
-
-
-
-// After `slice_shl(area[..n], c)`. Before: `prefix_before(p, n, n)`.
 
 
 
@@ -1237,30 +1237,30 @@ lem drop_take_comm<T>(c: i32, n: i32, xs: list<T>)
 }
 
 // Before and after `slice_shr(edges[..m + c], c)`, for `m` edges.
+lem edges_shr_before<K, V>(p: *MaybeUninit<NonNull<LeafNode<K, V>>>, m: i32, c: i32)
+    req array::<MaybeUninit<NonNull<LeafNode<K, V>>>>(p, ?size, ?es) &*& orphans::<K, V>(?alloc_id, ?h, c, c + m, es) &*&
+        0 <= m &*& 0 <= c &*& m + c <= size;
+    ens array::<MaybeUninit<NonNull<LeafNode<K, V>>>>(p, m + c, ?ys) &*& orphans::<K, V>(alloc_id, h, c, c + m, take(m, ys)) &*&
+        array::<MaybeUninit<NonNull<LeafNode<K, V>>>>(p + (m + c), size - (m + c), _);
+{
+    array_split(p, m + c);
+    orphans_take(c, m, m + c, es);
+    orphans_take(c, m, m, take(m + c, es));
+}
+
+lem edges_shr_after<K, V>(p: *MaybeUninit<NonNull<LeafNode<K, V>>>, m: i32, c: i32)
+    req array::<MaybeUninit<NonNull<LeafNode<K, V>>>>(p, c, ?gap) &*& array::<MaybeUninit<NonNull<LeafNode<K, V>>>>(p + c, m, ?ys) &*&
+        orphans::<K, V>(?alloc_id, ?h, c, c + m, ys) &*& array::<MaybeUninit<NonNull<LeafNode<K, V>>>>(p + (m + c), ?k, ?zs) &*& 0 <= m &*& 0 <= c;
+    ens array::<MaybeUninit<NonNull<LeafNode<K, V>>>>(p, m + c + k, ?es) &*& orphans::<K, V>(alloc_id, h, c, c + m, drop(c, es));
+{
+    close orphans::<K, V>(alloc_id, h, c + m, c + m, zs);
+    orphans_append(c, ys, 0, zs);
+    array_join(p + c);
+    array_join(p);
+    drop_append(c, gap, append(ys, zs));
+}
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-// The destination of `move_to_slice(src, edges[..c])`.
 
 
 
@@ -2729,20 +2729,20 @@ unsafe fn steal_left_edges__VeriFast_wrapper<'a, 'b, K: 'a + 'b, V: 'a + 'b>(
     new_right_len: usize,
     count: usize,
 )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+/*@
+req 1 <= left.height &*& left.height == right.height &*&
+    1 <= count &*& count <= new_right_len &*& old_left_len == new_left_len + count &*& old_left_len <= 11 &*&
+    *left.node.as_ptr() |-> ?ln &*& LeafNode_wf(ln) == true &*& ln.len == new_left_len &*&
+    subtree_rest::<K, V>(?alloc_id, left.node.as_ptr(), left.height, ?ql, old_left_len) &*&
+    *right.node.as_ptr() |-> ?rn &*& LeafNode_wf(rn) == true &*& rn.len == new_right_len &*&
+    subtree_rest::<K, V>(alloc_id, right.node.as_ptr(), right.height, ?qr, new_right_len - count) &*&
+    [?q]lifetime_token(alloc_id.lft);
+@*/
+/*@
+ens *left.node.as_ptr() |-> ln &*& subtree_rest::<K, V>(alloc_id, left.node.as_ptr(), left.height, ql, new_left_len) &*&
+    *right.node.as_ptr() |-> rn &*& subtree_rest::<K, V>(alloc_id, right.node.as_ptr(), right.height, qr, new_right_len) &*&
+    [q]lifetime_token(alloc_id.lft);
+@*/
 {
     //@ assert *(&left) |-> ?left_ &*& *(&right) |-> ?right_;
     //@ let h = left_.height;
@@ -2769,34 +2769,38 @@ unsafe fn steal_left_edges__VeriFast_wrapper<'a, 'b, K: 'a + 'b, V: 'a + 'b>(
     // Make room for stolen edges.
     let right_edges = right.edge_area_mut__VeriFast_specialized_RangeTo(..new_right_len + 1);
     //@ assert internal_no_edges::<K, V>(_, ?a1, rpi, _);
-    //@ Array_to_array(a1);
+    //@ let r1 = right_edges as *MaybeUninit<NonNull<LeafNode<K, V>>>;
     //@ let e1 = a1 as *MaybeUninit<NonNull<LeafNode<K, V>>>;
-    //@ edges_shr_before(e1, old_right_len + 1, count);
-    //@ part_valid_nonempty(e1, right_edges.len());
+    //@ orphans_take(count, old_right_len + 1, new_right_len + 1, res);
+    //@ edges_shr_before(r1, old_right_len + 1, count);
     slice_shr(right_edges, count);
-    //@ edges_shr_after(e1, old_right_len + 1, count);
+    //@ edges_shr_after(r1, old_right_len + 1, count);
+    //@ assert array(r1, new_right_len + 1, ?es1);
+    //@ unlend(e1, 0, r1);
+    //@ drop_append_l(count, es1, drop(new_right_len + 1, res));
+    //@ orphans_frame(count, drop(count, es1), drop(new_right_len + 1, res));
     //@ end_edges_lent::<K, V>(a1);
 
     // Steal edges.
     move_to_slice(left.edge_area_mut__VeriFast_specialized_Range(new_left_len + 1..old_left_len + 1), {
         let dst_edges = right.edge_area_mut__VeriFast_specialized_RangeTo(..count);
         //@ assert internal_no_edges::<K, V>(_, ?a2, lpi, _);
-        //@ Array_to_array(a2);
         //@ let e2 = a2 as *MaybeUninit<NonNull<LeafNode<K, V>>>;
-        //@ assert internal_no_edges::<K, V>(_, ?a3, rpi, _);
-        //@ Array_to_array(a3);
+        //@ assert slice_mut_ends::<MaybeUninit<NonNull<LeafNode<K, V>>>>(?r2, e2 + (new_left_len + 1), count);
+        //@ assert internal_no_edges::<K, V>(_, ?a3, rpi, ?n3);
         //@ let e3 = a3 as *MaybeUninit<NonNull<LeafNode<K, V>>>;
-        //@ array_split(e2, new_left_len + 1);
-        //@ array_split(e2 + (new_left_len + 1), count);
+        //@ let r3 = dst_edges as *MaybeUninit<NonNull<LeafNode<K, V>>>;
+        //@ let vs = take(count, drop(new_left_len + 1, les));
+        //@ let z3 = drop(count, Array_elems(n3.edges));
         //@ orphans_take(0, count, count, drop(new_left_len + 1, les));
-        //@ edges_dst_before(e3, count);
-        //@ part_valid_nonempty(e2 + (new_left_len + 1), count);
-        //@ part_valid_nonempty(e3, count);
+        //@ array_to_array_(r3);
+        //@ children_frame(lpi, 0, new_left_len + 1, les, append(vs, drop(old_left_len + 1, les)));
+        //@ length_take(count, drop(new_left_len + 1, les));
         dst_edges
     });
-    //@ edges_dst_after(e3, count, old_right_len + 1, take(count, drop(new_left_len + 1, les)));
-    //@ array_join(e2 + (new_left_len + 1));
-    //@ array_join(e2);
+    //@ unlend(e3, 0, r3);
+    //@ orphans_append(0, vs, old_right_len + 1, z3);
+    //@ unlend(e2, new_left_len + 1, r2);
     //@ end_edges_lent::<K, V>(a2);
     //@ end_edges_lent::<K, V>(a3);
 
@@ -2819,20 +2823,20 @@ unsafe fn steal_right_edges__VeriFast_wrapper<'a, 'b, K: 'a + 'b, V: 'a + 'b>(
     new_right_len: usize,
     count: usize,
 )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+/*@
+req 1 <= left.height &*& left.height == right.height &*&
+    1 <= count &*& new_left_len == old_left_len + count &*& old_right_len == new_right_len + count &*& old_right_len <= 11 &*&
+    *left.node.as_ptr() |-> ?ln &*& LeafNode_wf(ln) == true &*& ln.len == new_left_len &*&
+    subtree_rest::<K, V>(?alloc_id, left.node.as_ptr(), left.height, ?ql, old_left_len) &*&
+    *right.node.as_ptr() |-> ?rn &*& LeafNode_wf(rn) == true &*& rn.len == new_right_len &*&
+    subtree_rest::<K, V>(alloc_id, right.node.as_ptr(), right.height, ?qr, old_right_len) &*&
+    [?q]lifetime_token(alloc_id.lft);
+@*/
+/*@
+ens *left.node.as_ptr() |-> ln &*& subtree_rest::<K, V>(alloc_id, left.node.as_ptr(), left.height, ql, new_left_len) &*&
+    *right.node.as_ptr() |-> rn &*& subtree_rest::<K, V>(alloc_id, right.node.as_ptr(), right.height, qr, new_right_len) &*&
+    [q]lifetime_token(alloc_id.lft);
+@*/
 {
     //@ assert *(&left) |-> ?left_ &*& *(&right) |-> ?right_;
     //@ let h = left_.height;
@@ -2861,27 +2865,21 @@ unsafe fn steal_right_edges__VeriFast_wrapper<'a, 'b, K: 'a + 'b, V: 'a + 'b>(
     move_to_slice(right.edge_area_mut__VeriFast_specialized_RangeTo(..count), {
         let dst_edges = left.edge_area_mut__VeriFast_specialized_Range(old_left_len + 1..new_left_len + 1);
         //@ assert internal_no_edges::<K, V>(_, ?a4, rpi, _);
-        //@ Array_to_array(a4);
         //@ let e4 = a4 as *MaybeUninit<NonNull<LeafNode<K, V>>>;
+        //@ assert slice_mut_ends::<MaybeUninit<NonNull<LeafNode<K, V>>>>(?r4, e4 + 0, count);
         //@ assert internal_no_edges::<K, V>(_, ?a5, lpi, _);
-        //@ Array_to_array(a5);
         //@ let e5 = a5 as *MaybeUninit<NonNull<LeafNode<K, V>>>;
-        //@ array_split(e4, count);
-        //@ array_split(e5, old_left_len + 1);
-        //@ array_split(e5 + (old_left_len + 1), count);
-        //@ array_to_array_(e5 + (old_left_len + 1));
-        //@ part_valid_nonempty(e4, count);
-        //@ part_valid_nonempty(e5 + (old_left_len + 1), count);
+        //@ let r5 = dst_edges as *MaybeUninit<NonNull<LeafNode<K, V>>>;
+        //@ array_to_array_(r5);
         dst_edges
     });
-    //@ let tail = drop(count, drop(old_left_len + 1, les));
+    //@ let tail = drop(new_left_len + 1, les);
     //@ orphans_frame(old_left_len + 1, take(count, res), tail);
     //@ children_frame(lpi, 0, old_left_len + 1, les, append(take(count, res), tail));
     //@ length_take(old_left_len + 1, les);
     //@ drop_append(old_left_len + 1, take(old_left_len + 1, les), append(take(count, res), tail));
-    //@ array_join(e4);
-    //@ array_join(e5 + (old_left_len + 1));
-    //@ array_join(e5);
+    //@ unlend(e4, 0, r4);
+    //@ unlend(e5, old_left_len + 1, r5);
     //@ assert array(e5, 12, ?les1);
     //@ end_edges_lent::<K, V>(a5);
     //@ end_edges_lent::<K, V>(a4);
@@ -2889,18 +2887,17 @@ unsafe fn steal_right_edges__VeriFast_wrapper<'a, 'b, K: 'a + 'b, V: 'a + 'b>(
     // Fill gap where stolen edges used to be.
     let right_edges = right.edge_area_mut__VeriFast_specialized_RangeTo(..old_right_len + 1);
     //@ assert internal_no_edges::<K, V>(_, ?a6, rpi, _);
-    //@ Array_to_array(a6);
+    //@ let r6 = right_edges as *MaybeUninit<NonNull<LeafNode<K, V>>>;
     //@ let e6 = a6 as *MaybeUninit<NonNull<LeafNode<K, V>>>;
-    //@ array_split(e6, old_right_len + 1);
-    //@ part_valid_nonempty(e6, right_edges.len());
     slice_shl(right_edges, count);
-    //@ assert array(e6 + (new_right_len + 1), count, ?gap);
+    //@ assert array(r6 + (new_right_len + 1), count, ?gap);
     //@ drop_take_comm(count, old_right_len + 1, res);
     //@ orphans_take(0, new_right_len + 1, new_right_len + 1, drop(count, res));
     //@ length_take(new_right_len + 1, drop(count, res));
     //@ orphans_frame(0, take(new_right_len + 1, drop(count, res)), append(gap, drop(old_right_len + 1, res)));
-    //@ array_join(e6 + (new_right_len + 1));
-    //@ array_join(e6);
+    //@ array_join(r6);
+    //@ unlend(e6, 0, r6);
+    //@ append_assoc(drop(count, take(old_right_len + 1, res)), gap, drop(old_right_len + 1, res));
     //@ end_edges_lent::<K, V>(a6);
 
     left.correct_childrens_parent_links__VeriFast_specialized_Range(old_left_len + 1..new_left_len + 1);
@@ -3734,13 +3731,13 @@ impl<BorrowType, K, V> NodeRef<BorrowType, K, V, marker::LeafOrInternal> {
         NodeRef<BorrowType, K, V, marker::Leaf>,
         NodeRef<BorrowType, K, V, marker::Internal>,
     >
-
-
-
-
-
-
-
+    //@ req true;
+    /*@
+    ens match result {
+            ForceResult::Leaf(leaf) => self.height == 0 &*& leaf.height == self.height &*& leaf.node == self.node,
+            ForceResult::Internal(internal) => self.height != 0 &*& internal.height == self.height &*& internal.node == self.node
+        };
+    @*/
     {
         if self.height == 0 {
             ForceResult::Leaf(NodeRef {
@@ -4544,17 +4541,17 @@ impl<'a, K: 'a, V: 'a, NodeType> Handle<NodeRef<marker::Mut<'a>, K, V, NodeType>
 
     /// Replaces the key and value that the KV handle refers to.
     pub(super) /*VF*/unsafe fn replace_kv(&mut self, k: K, v: V) -> (K, V)
-
-
-
-
-
-
-
-
-
-
-
+    /*@
+    req *self |-> ?h &*& *h.node.node.as_ptr() |-> ?n &*& 0 <= h.idx &*& h.idx < n.len &*& n.len <= 11 &*&
+        nth(h.idx, Array_elems(n.keys)).inner() == some(?key_) &*&
+        nth(h.idx, Array_elems(n.vals)).inner() == some(?val_);
+    @*/
+    /*@
+    ens *self |-> h &*& *h.node.node.as_ptr() |-> ?n1 &*& n1.len == n.len &*& n1.parent == n.parent &*& n1.parent_idx == n.parent_idx &*&
+        Array_elems(n1.keys) == put(Array_elems(n.keys), h.idx, MaybeUninit::new(k)) &*&
+        Array_elems(n1.vals) == put(Array_elems(n.vals), h.idx, MaybeUninit::new(v)) &*&
+        result.0 == key_ &*& result.1 == val_;
+    @*/
     {
         //@ let p = h.node.node.as_ptr();
         //@ let i = h.idx;
@@ -5301,27 +5298,27 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
         mut self,
         track_right_edge_idx: usize,
     ) -> Handle<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>, marker::Edge>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    /*@
+    req self.left_child.height == self.right_child.height &*&
+        *self.parent.node.node.as_ptr() |-> ?pn &*& LeafNode_wf(pn) == true &*& 0 <= self.parent.idx &*& self.parent.idx < pn.len &*&
+        *self.left_child.node.as_ptr() |-> ?ln &*& LeafNode_wf(ln) == true &*&
+        subtree_rest::<K, V>(?alloc_id, self.left_child.node.as_ptr(), self.left_child.height, ?ql, ln.len) &*&
+        *self.right_child.node.as_ptr() |-> ?rn &*& LeafNode_wf(rn) == true &*& track_right_edge_idx <= rn.len &*&
+        subtree_rest::<K, V>(alloc_id, self.right_child.node.as_ptr(), self.right_child.height, ?qr, rn.len) &*&
+        [?q]lifetime_token(alloc_id.lft);
+    @*/
+    /*@
+    ens result.node == self.right_child &*& result.idx == 1 + track_right_edge_idx &*&
+        *self.parent.node.node.as_ptr() |-> ?pn1 &*& LeafNode_wf(pn1) == true &*&
+        pn1.len == pn.len &*& pn1.parent == pn.parent &*& pn1.parent_idx == pn.parent_idx &*&
+        *self.left_child.node.as_ptr() |-> ?ln1 &*& LeafNode_wf(ln1) == true &*&
+        ln1.len == ln.len - 1 &*& ln1.parent == ln.parent &*& ln1.parent_idx == ln.parent_idx &*&
+        subtree_rest::<K, V>(alloc_id, self.left_child.node.as_ptr(), self.left_child.height, ql, ln1.len) &*&
+        *self.right_child.node.as_ptr() |-> ?rn1 &*& LeafNode_wf(rn1) == true &*&
+        rn1.len == rn.len + 1 &*& rn1.parent == rn.parent &*& rn1.parent_idx == rn.parent_idx &*&
+        subtree_rest::<K, V>(alloc_id, self.right_child.node.as_ptr(), self.right_child.height, qr, rn1.len) &*&
+        [q]lifetime_token(alloc_id.lft);
+    @*/
     {
         //@ assert *(&self) |-> ?ctx;
         //@ let rp = ctx.right_child.node.as_ptr();
@@ -5342,27 +5339,27 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
         mut self,
         track_left_edge_idx: usize,
     ) -> Handle<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>, marker::Edge>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    /*@
+    req self.left_child.height == self.right_child.height &*&
+        *self.parent.node.node.as_ptr() |-> ?pn &*& LeafNode_wf(pn) == true &*& 0 <= self.parent.idx &*& self.parent.idx < pn.len &*&
+        *self.left_child.node.as_ptr() |-> ?ln &*& LeafNode_wf(ln) == true &*& track_left_edge_idx <= ln.len &*&
+        subtree_rest::<K, V>(?alloc_id, self.left_child.node.as_ptr(), self.left_child.height, ?ql, ln.len) &*&
+        *self.right_child.node.as_ptr() |-> ?rn &*& LeafNode_wf(rn) == true &*&
+        subtree_rest::<K, V>(alloc_id, self.right_child.node.as_ptr(), self.right_child.height, ?qr, rn.len) &*&
+        [?q]lifetime_token(alloc_id.lft);
+    @*/
+    /*@
+    ens result.node == self.left_child &*& result.idx == track_left_edge_idx &*&
+        *self.parent.node.node.as_ptr() |-> ?pn1 &*& LeafNode_wf(pn1) == true &*&
+        pn1.len == pn.len &*& pn1.parent == pn.parent &*& pn1.parent_idx == pn.parent_idx &*&
+        *self.left_child.node.as_ptr() |-> ?ln1 &*& LeafNode_wf(ln1) == true &*&
+        ln1.len == ln.len + 1 &*& ln1.parent == ln.parent &*& ln1.parent_idx == ln.parent_idx &*&
+        subtree_rest::<K, V>(alloc_id, self.left_child.node.as_ptr(), self.left_child.height, ql, ln1.len) &*&
+        *self.right_child.node.as_ptr() |-> ?rn1 &*& LeafNode_wf(rn1) == true &*&
+        rn1.len == rn.len - 1 &*& rn1.parent == rn.parent &*& rn1.parent_idx == rn.parent_idx &*&
+        subtree_rest::<K, V>(alloc_id, self.right_child.node.as_ptr(), self.right_child.height, qr, rn1.len) &*&
+        [q]lifetime_token(alloc_id.lft);
+    @*/
     {
         //@ assert *(&self) |-> ?ctx;
         //@ let lp = ctx.left_child.node.as_ptr();
@@ -5377,27 +5374,27 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
 
     /// This does stealing similar to `steal_left` but steals multiple elements at once.
     pub(super) /*VF*/unsafe fn bulk_steal_left(&mut self, count: usize)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    /*@
+    req *self |-> ?ctx &*& count <= usize::MAX - 11 &*& ctx.left_child.height == ctx.right_child.height &*&
+        *ctx.parent.node.node.as_ptr() |-> ?pn &*& LeafNode_wf(pn) == true &*& 0 <= ctx.parent.idx &*& ctx.parent.idx < pn.len &*&
+        *ctx.left_child.node.as_ptr() |-> ?ln &*& LeafNode_wf(ln) == true &*&
+        subtree_rest::<K, V>(?alloc_id, ctx.left_child.node.as_ptr(), ctx.left_child.height, ?ql, ln.len) &*&
+        *ctx.right_child.node.as_ptr() |-> ?rn &*& LeafNode_wf(rn) == true &*&
+        subtree_rest::<K, V>(alloc_id, ctx.right_child.node.as_ptr(), ctx.right_child.height, ?qr, rn.len) &*&
+        [?q]lifetime_token(alloc_id.lft);
+    @*/
+    /*@
+    ens *self |-> ctx &*&
+        *ctx.parent.node.node.as_ptr() |-> ?pn1 &*& LeafNode_wf(pn1) == true &*&
+        pn1.len == pn.len &*& pn1.parent == pn.parent &*& pn1.parent_idx == pn.parent_idx &*&
+        *ctx.left_child.node.as_ptr() |-> ?ln1 &*& LeafNode_wf(ln1) == true &*&
+        ln1.len == ln.len - count &*& ln1.parent == ln.parent &*& ln1.parent_idx == ln.parent_idx &*&
+        subtree_rest::<K, V>(alloc_id, ctx.left_child.node.as_ptr(), ctx.left_child.height, ql, ln1.len) &*&
+        *ctx.right_child.node.as_ptr() |-> ?rn1 &*& LeafNode_wf(rn1) == true &*&
+        rn1.len == rn.len + count &*& rn1.parent == rn.parent &*& rn1.parent_idx == rn.parent_idx &*&
+        subtree_rest::<K, V>(alloc_id, ctx.right_child.node.as_ptr(), ctx.right_child.height, qr, rn1.len) &*&
+        [q]lifetime_token(alloc_id.lft);
+    @*/
     {
         assert!(count > 0);
         //@ let lp = ctx.left_child.node.as_ptr();
@@ -5449,25 +5446,17 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
                 // Make room for stolen elements in the right child.
                 let right_keys = right_node.key_area_mut__VeriFast_specialized_RangeTo(..new_right_len);
                 //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
-                //@ assert leaf_no_keys::<K, V>(_, ?a11, rp, _);
-                //@ Array_to_array(a11);
+                //@ assert leaf_no_keys::<K, V>(_, ?a11, rp, ?n11);
                 //@ let e11 = a11 as *MaybeUninit<K>;
-                //@ shr_before(e11, old_right_len, count);
-                //@ assert array::<MaybeUninit<K>>(e11, new_right_len, ?rk0);
-                //@ part_valid_nonempty(e11, right_keys.len());
                 slice_shr(right_keys, count);
-                //@ shr_after(e11, old_right_len, count, rk0);
+                //@ shr_part_after(e11, right_keys as *MaybeUninit<K>, old_right_len, count, Array_elems(n11.keys));
                 //@ end_keys_lent::<K, V>(a11);
                 let right_vals = right_node.val_area_mut__VeriFast_specialized_RangeTo(..new_right_len);
                 //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
-                //@ assert leaf_no_vals::<K, V>(_, ?a12, rp, _);
-                //@ Array_to_array(a12);
+                //@ assert leaf_no_vals::<K, V>(_, ?a12, rp, ?n12);
                 //@ let e12 = a12 as *MaybeUninit<V>;
-                //@ shr_before(e12, old_right_len, count);
-                //@ assert array::<MaybeUninit<V>>(e12, new_right_len, ?rv0);
-                //@ part_valid_nonempty(e12, right_vals.len());
                 slice_shr(right_vals, count);
-                //@ shr_after(e12, old_right_len, count, rv0);
+                //@ shr_part_after(e12, right_vals as *MaybeUninit<V>, old_right_len, count, Array_elems(n12.vals));
                 //@ end_vals_lent::<K, V>(a12);
 
                 // Move elements from the left child to the right one.
@@ -5476,40 +5465,40 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
                     let dst_keys = right_node.key_area_mut__VeriFast_specialized_RangeTo(..count - 1);
                     //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
                     //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
-                    //@ assert leaf_no_keys::<K, V>(_, ?a13, lp, _);
-                    //@ Array_to_array(a13);
+                    //@ assert leaf_no_keys::<K, V>(_, ?a13, lp, ?n13);
                     //@ let e13 = a13 as *MaybeUninit<K>;
-                    //@ assert leaf_no_keys::<K, V>(_, ?a14, rp, _);
-                    //@ Array_to_array(a14);
+                    //@ assert slice_mut_ends::<MaybeUninit<K>>(?r13, e13 + (new_left_len + 1), count - 1);
+                    //@ assert leaf_no_keys::<K, V>(_, ?a14, rp, ?n14);
                     //@ let e14 = a14 as *MaybeUninit<K>;
-                    //@ make_part_valid(e13, new_left_len + 1, count - 1);
-                    //@ make_part_valid(e14, 0, count - 1);
-                    //@ move_src_before(e13, new_left_len + 1, count - 1);
-                    //@ move_dst_before(e14, count - 1, old_right_len);
+                    //@ let r14 = dst_keys as *MaybeUninit<K>;
+                    //@ let mk = take(count - 1, drop(new_left_len + 1, Array_elems(n13.keys)));
+                    //@ inited_drop(Array_elems(n13.keys), old_left_len, new_left_len + 1);
+                    //@ inited_take(drop(new_left_len + 1, Array_elems(n13.keys)), count - 1, count - 1);
+                    //@ array_to_array_(r14);
                     dst_keys
                 });
-                //@ move_dst_after(e14, count - 1, old_right_len);
-                //@ move_src_after(e13, new_left_len + 1, count - 1);
+                //@ move_part_dst_after(e14, r14, count - 1, mk, Array_elems(n14.keys), old_right_len);
+                //@ part_unchanged_after(e13, r13, new_left_len + 1, count - 1, Array_elems(n13.keys));
                 //@ end_keys_lent::<K, V>(a13);
                 //@ end_keys_lent::<K, V>(a14);
                 move_to_slice(left_node.val_area_mut__VeriFast_specialized_Range(new_left_len + 1..old_left_len), {
                     let dst_vals = right_node.val_area_mut__VeriFast_specialized_RangeTo(..count - 1);
                     //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
                     //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
-                    //@ assert leaf_no_vals::<K, V>(_, ?a15, lp, _);
-                    //@ Array_to_array(a15);
+                    //@ assert leaf_no_vals::<K, V>(_, ?a15, lp, ?n15);
                     //@ let e15 = a15 as *MaybeUninit<V>;
-                    //@ assert leaf_no_vals::<K, V>(_, ?a16, rp, _);
-                    //@ Array_to_array(a16);
+                    //@ assert slice_mut_ends::<MaybeUninit<V>>(?r15, e15 + (new_left_len + 1), count - 1);
+                    //@ assert leaf_no_vals::<K, V>(_, ?a16, rp, ?n16);
                     //@ let e16 = a16 as *MaybeUninit<V>;
-                    //@ make_part_valid(e15, new_left_len + 1, count - 1);
-                    //@ make_part_valid(e16, 0, count - 1);
-                    //@ move_src_before(e15, new_left_len + 1, count - 1);
-                    //@ move_dst_before(e16, count - 1, old_right_len);
+                    //@ let r16 = dst_vals as *MaybeUninit<V>;
+                    //@ let mv = take(count - 1, drop(new_left_len + 1, Array_elems(n15.vals)));
+                    //@ inited_drop(Array_elems(n15.vals), old_left_len, new_left_len + 1);
+                    //@ inited_take(drop(new_left_len + 1, Array_elems(n15.vals)), count - 1, count - 1);
+                    //@ array_to_array_(r16);
                     dst_vals
                 });
-                //@ move_dst_after(e16, count - 1, old_right_len);
-                //@ move_src_after(e15, new_left_len + 1, count - 1);
+                //@ move_part_dst_after(e16, r16, count - 1, mv, Array_elems(n16.vals), old_right_len);
+                //@ part_unchanged_after(e15, r15, new_left_len + 1, count - 1, Array_elems(n15.vals));
                 //@ end_vals_lent::<K, V>(a15);
                 //@ end_vals_lent::<K, V>(a16);
 
@@ -5604,27 +5593,27 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
 
     /// The symmetric clone of `bulk_steal_left`.
     pub(super) /*VF*/unsafe fn bulk_steal_right(&mut self, count: usize)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    /*@
+    req *self |-> ?ctx &*& count <= usize::MAX - 11 &*& ctx.left_child.height == ctx.right_child.height &*&
+        *ctx.parent.node.node.as_ptr() |-> ?pn &*& LeafNode_wf(pn) == true &*& 0 <= ctx.parent.idx &*& ctx.parent.idx < pn.len &*&
+        *ctx.left_child.node.as_ptr() |-> ?ln &*& LeafNode_wf(ln) == true &*&
+        subtree_rest::<K, V>(?alloc_id, ctx.left_child.node.as_ptr(), ctx.left_child.height, ?ql, ln.len) &*&
+        *ctx.right_child.node.as_ptr() |-> ?rn &*& LeafNode_wf(rn) == true &*&
+        subtree_rest::<K, V>(alloc_id, ctx.right_child.node.as_ptr(), ctx.right_child.height, ?qr, rn.len) &*&
+        [?q]lifetime_token(alloc_id.lft);
+    @*/
+    /*@
+    ens *self |-> ctx &*&
+        *ctx.parent.node.node.as_ptr() |-> ?pn1 &*& LeafNode_wf(pn1) == true &*&
+        pn1.len == pn.len &*& pn1.parent == pn.parent &*& pn1.parent_idx == pn.parent_idx &*&
+        *ctx.left_child.node.as_ptr() |-> ?ln1 &*& LeafNode_wf(ln1) == true &*&
+        ln1.len == ln.len + count &*& ln1.parent == ln.parent &*& ln1.parent_idx == ln.parent_idx &*&
+        subtree_rest::<K, V>(alloc_id, ctx.left_child.node.as_ptr(), ctx.left_child.height, ql, ln1.len) &*&
+        *ctx.right_child.node.as_ptr() |-> ?rn1 &*& LeafNode_wf(rn1) == true &*&
+        rn1.len == rn.len - count &*& rn1.parent == rn.parent &*& rn1.parent_idx == rn.parent_idx &*&
+        subtree_rest::<K, V>(alloc_id, ctx.right_child.node.as_ptr(), ctx.right_child.height, qr, rn1.len) &*&
+        [q]lifetime_token(alloc_id.lft);
+    @*/
     {
         assert!(count > 0);
         //@ let lp = ctx.left_child.node.as_ptr();
@@ -5737,65 +5726,57 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
                     let dst_keys = left_node.key_area_mut__VeriFast_specialized_Range(old_left_len + 1..new_left_len);
                     //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
                     //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
-                    //@ assert leaf_no_keys::<K, V>(_, ?a21, rp, _);
-                    //@ Array_to_array(a21);
+                    //@ assert leaf_no_keys::<K, V>(_, ?a21, rp, ?n21);
                     //@ let e21 = a21 as *MaybeUninit<K>;
-                    //@ assert leaf_no_keys::<K, V>(_, ?a22, lp, _);
-                    //@ Array_to_array(a22);
+                    //@ assert slice_mut_ends::<MaybeUninit<K>>(?r21, e21 + 0, count - 1);
+                    //@ assert leaf_no_keys::<K, V>(_, ?a22, lp, ?n22);
                     //@ let e22 = a22 as *MaybeUninit<K>;
-                    //@ make_part_valid(e21, 0, count - 1);
-                    //@ make_part_valid(e22, old_left_len + 1, count - 1);
-                    //@ prefix_before(e21, count - 1, old_right_len);
-                    //@ suffix_before(e22, old_left_len + 1, count - 1);
+                    //@ let r22 = dst_keys as *MaybeUninit<K>;
+                    //@ let mk = take(count - 1, Array_elems(n21.keys));
+                    //@ inited_weaken(Array_elems(n21.keys), old_right_len, count - 1);
+                    //@ inited_take(Array_elems(n21.keys), count - 1, count - 1);
+                    //@ array_to_array_(r22);
                     dst_keys
                 });
-                //@ move_src_after(e22, old_left_len + 1, count - 1);
-                //@ prefix_after(e21, count - 1, old_right_len);
+                //@ move_part_mid_after(e22, r22, old_left_len + 1, count - 1, mk, Array_elems(n22.keys));
+                //@ part_unchanged_after(e21, r21, 0, count - 1, Array_elems(n21.keys));
                 //@ end_keys_lent::<K, V>(a22);
                 //@ end_keys_lent::<K, V>(a21);
                 move_to_slice(right_node.val_area_mut__VeriFast_specialized_RangeTo(..count - 1), {
                     let dst_vals = left_node.val_area_mut__VeriFast_specialized_Range(old_left_len + 1..new_left_len);
                     //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
                     //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
-                    //@ assert leaf_no_vals::<K, V>(_, ?a23, rp, _);
-                    //@ Array_to_array(a23);
+                    //@ assert leaf_no_vals::<K, V>(_, ?a23, rp, ?n23);
                     //@ let e23 = a23 as *MaybeUninit<V>;
-                    //@ assert leaf_no_vals::<K, V>(_, ?a24, lp, _);
-                    //@ Array_to_array(a24);
+                    //@ assert slice_mut_ends::<MaybeUninit<V>>(?r23, e23 + 0, count - 1);
+                    //@ assert leaf_no_vals::<K, V>(_, ?a24, lp, ?n24);
                     //@ let e24 = a24 as *MaybeUninit<V>;
-                    //@ make_part_valid(e23, 0, count - 1);
-                    //@ make_part_valid(e24, old_left_len + 1, count - 1);
-                    //@ prefix_before(e23, count - 1, old_right_len);
-                    //@ suffix_before(e24, old_left_len + 1, count - 1);
+                    //@ let r24 = dst_vals as *MaybeUninit<V>;
+                    //@ let mv = take(count - 1, Array_elems(n23.vals));
+                    //@ inited_weaken(Array_elems(n23.vals), old_right_len, count - 1);
+                    //@ inited_take(Array_elems(n23.vals), count - 1, count - 1);
+                    //@ array_to_array_(r24);
                     dst_vals
                 });
-                //@ move_src_after(e24, old_left_len + 1, count - 1);
-                //@ prefix_after(e23, count - 1, old_right_len);
+                //@ move_part_mid_after(e24, r24, old_left_len + 1, count - 1, mv, Array_elems(n24.vals));
+                //@ part_unchanged_after(e23, r23, 0, count - 1, Array_elems(n23.vals));
                 //@ end_vals_lent::<K, V>(a24);
                 //@ end_vals_lent::<K, V>(a23);
 
                 // Fill gap where stolen elements used to be.
                 let right_keys = right_node.key_area_mut__VeriFast_specialized_RangeTo(..old_right_len);
                 //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
-                //@ assert leaf_no_keys::<K, V>(_, ?a25, rp, _);
-                //@ Array_to_array(a25);
+                //@ assert leaf_no_keys::<K, V>(_, ?a25, rp, ?n25);
                 //@ let e25 = a25 as *MaybeUninit<K>;
-                //@ prefix_before(e25, old_right_len, old_right_len);
-                //@ assert array::<MaybeUninit<K>>(e25, old_right_len, ?rk0);
-                //@ part_valid_nonempty(e25, right_keys.len());
                 slice_shl(right_keys, count);
-                //@ shl_after(e25, old_right_len, count, rk0);
+                //@ shl_part_after(e25, right_keys as *MaybeUninit<K>, old_right_len, count, Array_elems(n25.keys));
                 //@ end_keys_lent::<K, V>(a25);
                 let right_vals = right_node.val_area_mut__VeriFast_specialized_RangeTo(..old_right_len);
                 //@ end_ref_mut_::<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>>();
-                //@ assert leaf_no_vals::<K, V>(_, ?a26, rp, _);
-                //@ Array_to_array(a26);
+                //@ assert leaf_no_vals::<K, V>(_, ?a26, rp, ?n26);
                 //@ let e26 = a26 as *MaybeUninit<V>;
-                //@ prefix_before(e26, old_right_len, old_right_len);
-                //@ assert array::<MaybeUninit<V>>(e26, old_right_len, ?rv0);
-                //@ part_valid_nonempty(e26, right_vals.len());
                 slice_shl(right_vals, count);
-                //@ shl_after(e26, old_right_len, count, rv0);
+                //@ shl_part_after(e26, right_vals as *MaybeUninit<V>, old_right_len, count, Array_elems(n26.vals));
                 //@ end_vals_lent::<K, V>(a26);
             }
 
@@ -6079,14 +6060,14 @@ ens result == v &*&
 /// # Safety
 /// The slice has at least `distance` elements.
 unsafe fn slice_shl<T>(slice: &mut [MaybeUninit<T>], distance: usize)
-
-
-
-
-
-
-
-
+/*@
+req (slice as *MaybeUninit<T>)[..slice.len()] |-> ?vs &*& distance <= slice.len() &*& slice.len() <= usize::MAX &*&
+    part_valid::<MaybeUninit<T>>(slice as *MaybeUninit<T>, slice.len());
+@*/
+/*@
+ens (slice as *MaybeUninit<T>)[..slice.len() - distance] |-> drop(distance, vs) &*&
+    array::<MaybeUninit<T>>(slice as *MaybeUninit<T> + (slice.len() - distance), distance, _);
+@*/
 {
     //@ open part_valid(slice as *MaybeUninit<T>, _);
     //@ array_valid(slice as *MaybeUninit<T>);
@@ -6111,14 +6092,14 @@ unsafe fn slice_shl<T>(slice: &mut [MaybeUninit<T>], distance: usize)
 /// # Safety
 /// The slice has at least `distance` elements.
 unsafe fn slice_shr<T>(slice: &mut [MaybeUninit<T>], distance: usize)
-
-
-
-
-
-
-
-
+/*@
+req (slice as *MaybeUninit<T>)[..slice.len()] |-> ?vs &*& distance <= slice.len() &*& slice.len() <= usize::MAX &*&
+    part_valid::<MaybeUninit<T>>(slice as *MaybeUninit<T>, slice.len());
+@*/
+/*@
+ens array::<MaybeUninit<T>>(slice as *MaybeUninit<T>, distance, _) &*&
+    array::<MaybeUninit<T>>(slice as *MaybeUninit<T> + distance, slice.len() - distance, take(slice.len() - distance, vs));
+@*/
 {
     //@ open part_valid(slice as *MaybeUninit<T>, _);
     //@ array_valid(slice as *MaybeUninit<T>);
@@ -6168,6 +6149,94 @@ req (src as *MaybeUninit<T>)[..src.len()] |-> ?vs &*& array_::<MaybeUninit<T>>(d
     }
     //@ end_slice_ref_readonly(r);
 }
+
+/*@
+
+// Lemmas for `steal_left`, `steal_right`, `bulk_steal_left` and `bulk_steal_right`. They are here, at the end, so that the
+// lines above keep their numbers.
+
+lem drop_append_l<T>(n: i32, xs: list<T>, ys: list<T>)
+    req 0 <= n &*& n <= length(xs);
+    ens drop(n, append(xs, ys)) == append(drop(n, xs), ys);
+{
+    match xs { nil => {} cons(x, xs0) => { if n > 0 { drop_append_l(n - 1, xs0, ys); } } }
+}
+
+// After `slice_shr(area[..n + c], c)`, where `area[..n + c]` was taken from the array `a` with `get_unchecked_mut`: ends the
+// part and puts the array together. The first `n` elements were initialized; they are now at `c..n + c`.
+lem shr_part_after<T>(a: *MaybeUninit<T>, r: *MaybeUninit<T>, n: i32, c: i32, xs: list<MaybeUninit<T>>)
+    req array::<MaybeUninit<T>>(a, 0, nil) &*& array::<MaybeUninit<T>>(r, c, ?gap) &*&
+        array::<MaybeUninit<T>>(r + c, n, take(n, take(n + c, xs))) &*& slice_mut_ends::<MaybeUninit<T>>(r, a + 0, n + c) &*&
+        array::<MaybeUninit<T>>(a + (n + c), ?m, drop(n + c, xs)) &*& inited(xs, n) == true &*& 0 <= n &*& 0 <= c &*& n + c <= length(xs);
+    ens array::<MaybeUninit<T>>(a, n + c + m, ?ys) &*& inited(drop(c, ys), n) == true;
+{
+    inited_take(xs, n, n + c);
+    close array::<MaybeUninit<T>>(r + (n + c), 0, nil);
+    close area::<T>(r + (n + c), 0, 0);
+    shr_after(r, n, c, take(n + c, xs));
+    assert array::<MaybeUninit<T>>(r, n + c, ?ys0);
+    unlend(a, 0, r);
+    drop_append_l(c, ys0, drop(n + c, xs));
+    inited_append_l(drop(c, ys0), drop(n + c, xs), n);
+}
+
+// After a part `i..i + c` was taken from the array `a` with `get_unchecked_mut` and read only: ends it, and the array is as before.
+lem part_unchanged_after<T>(a: *T, r: *T, i: i32, c: i32, xs: list<T>)
+    req array::<T>(a, i, take(i, xs)) &*& array::<T>(r, c, take(c, drop(i, xs))) &*& slice_mut_ends::<T>(r, a + i, c) &*&
+        array::<T>(a + (i + c), ?m, drop(i + c, xs)) &*& 0 <= i &*& 0 <= c &*& i + c <= length(xs);
+    ens array::<T>(a, i + c + m, xs);
+{
+    unlend(a, i, r);
+    drop_after(c, i, xs);
+    append_take_drop_n(drop(i, xs), c);
+    append_take_drop_n(xs, i);
+}
+
+// After `ys` was moved into the part `..c` taken from the array `a`: ends the part. The array had a gap at `c`, and `n`
+// initialized elements after it.
+lem move_part_dst_after<T>(a: *MaybeUninit<T>, r: *MaybeUninit<T>, c: i32, ys: list<MaybeUninit<T>>, xs: list<MaybeUninit<T>>, n: i32)
+    req array::<MaybeUninit<T>>(a, 0, nil) &*& array::<MaybeUninit<T>>(r, c, ys) &*& slice_mut_ends::<MaybeUninit<T>>(r, a + 0, c) &*&
+        array::<MaybeUninit<T>>(a + c, ?m, drop(c, xs)) &*& inited(ys, c) == true &*& inited(drop(c + 1, xs), n) == true &*&
+        0 <= c &*& c < length(xs);
+    ens array::<MaybeUninit<T>>(a, c + m, ?zs) &*& inited(zs, c) == true &*& inited(drop(c + 1, zs), n) == true;
+{
+    unlend(a, 0, r);
+    inited_append_l(ys, drop(c, xs), c);
+    drop_append(c + 1, ys, drop(c, xs));
+    drop_after(1, c, xs);
+}
+
+// After `ys`, all initialized, was moved into the part `i..i + c` taken from the array `a`, right after its `i` initialized
+// elements: ends the part. Now `i + c` elements are initialized.
+lem move_part_mid_after<T>(a: *MaybeUninit<T>, r: *MaybeUninit<T>, i: i32, c: i32, ys: list<MaybeUninit<T>>, xs: list<MaybeUninit<T>>)
+    req array::<MaybeUninit<T>>(a, i, take(i, xs)) &*& array::<MaybeUninit<T>>(r, c, ys) &*& slice_mut_ends::<MaybeUninit<T>>(r, a + i, c) &*&
+        array::<MaybeUninit<T>>(a + (i + c), ?m, drop(i + c, xs)) &*& inited(xs, i) == true &*& inited(ys, c) == true &*&
+        length(ys) == c &*& 0 <= i &*& 0 <= c &*& i + c <= length(xs);
+    ens array::<MaybeUninit<T>>(a, i + c + m, ?zs) &*& inited(zs, i + c) == true;
+{
+    unlend(a, i, r);
+    inited_take(xs, i, i);
+    inited_append_l(ys, drop(i + c, xs), c);
+    inited_append(take(i, xs), append(ys, drop(i + c, xs)), c);
+}
+
+// After `slice_shl(area[..n], c)`, where `area[..n]` was taken from the array `a` with `get_unchecked_mut` and had `n`
+// initialized elements: ends the part. Now the first `n - c` elements are initialized.
+lem shl_part_after<T>(a: *MaybeUninit<T>, r: *MaybeUninit<T>, n: i32, c: i32, xs: list<MaybeUninit<T>>)
+    req array::<MaybeUninit<T>>(a, 0, nil) &*& array::<MaybeUninit<T>>(r, n - c, drop(c, take(n, xs))) &*&
+        array::<MaybeUninit<T>>(r + (n - c), c, ?gap) &*& slice_mut_ends::<MaybeUninit<T>>(r, a + 0, n) &*&
+        array::<MaybeUninit<T>>(a + n, ?m, drop(n, xs)) &*& inited(xs, n) == true &*& 0 <= c &*& c <= n &*& n <= length(xs);
+    ens array::<MaybeUninit<T>>(a, n + m, ?ys) &*& inited(ys, n - c) == true;
+{
+    array_join(r);
+    unlend(a, 0, r);
+    inited_take(xs, n, n);
+    inited_drop(take(n, xs), n, c);
+    inited_append_l(drop(c, take(n, xs)), gap, n - c);
+    inited_append_l(append(drop(c, take(n, xs)), gap), drop(n, xs), n - c);
+}
+
+@*/
 
 #[cfg(test)]
 mod tests;

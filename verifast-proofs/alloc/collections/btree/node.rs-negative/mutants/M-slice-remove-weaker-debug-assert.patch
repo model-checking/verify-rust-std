@@ -1,11 +1,11 @@
 Mutant: M-slice-remove-weaker-debug-assert
 Breaks: slice_remove checks a weaker condition than the original (never false under its precondition).
-Focus: btree/node.rs:6040
+Focus: btree/node.rs:6021
 Refused-by: refinement-checker
 
 --- a/verified/btree/node.rs
 +++ b/verified/btree/node.rs
-@@ -6050,7 +6050,7 @@
+@@ -6031,7 +6031,7 @@
  {
      //@ array_valid(slice as *MaybeUninit<T>);
      let len = slice.len();

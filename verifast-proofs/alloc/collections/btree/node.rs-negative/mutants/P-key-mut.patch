@@ -1,12 +1,12 @@
 Mutant: P-key-mut
 Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
-Focus: btree/node.rs:4321
+Focus: btree/node.rs:4318
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/btree/node.rs
 +++ b/verified/btree/node.rs
-@@ -4324,7 +4324,7 @@
+@@ -4321,7 +4321,7 @@
          nth(h.idx, Array_elems(n.keys)).inner() == some(?key);
      @*/
      /*@

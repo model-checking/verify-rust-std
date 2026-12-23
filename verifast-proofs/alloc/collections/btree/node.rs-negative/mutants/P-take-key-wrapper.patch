@@ -1,12 +1,12 @@
 Mutant: P-take-key-wrapper
 Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
-Focus: btree/node.rs:2921
+Focus: btree/node.rs:2918
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/btree/node.rs
 +++ b/verified/btree/node.rs
-@@ -2928,7 +2928,7 @@
+@@ -2925,7 +2925,7 @@
      0 <= parent_idx &*& parent_idx < old_parent_len &*& old_parent_len <= 11 &*& inited(Array_elems(n.keys), old_parent_len) == true;
  @*/
  /*@

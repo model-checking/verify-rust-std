@@ -1,12 +1,12 @@
 Mutant: P-push-with-handle
 Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
-Focus: btree/node.rs:3566
+Focus: btree/node.rs:3563
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/btree/node.rs
 +++ b/verified/btree/node.rs
-@@ -3570,7 +3570,7 @@
+@@ -3567,7 +3567,7 @@
      ) -> Handle<NodeRef<marker::Mut<'b>, K, V, marker::Leaf>, marker::KV>
      //@ req *self |-> ?r &*& *r.node.as_ptr() |-> ?n &*& LeafNode_wf(n) == true;
      /*@
