@@ -1,0 +1,17 @@
+Mutant: P-lib-char-len-utf8
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: library_bodies.rs:272
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/client/library_bodies.rs
++++ b/client/library_bodies.rs
+@@ -271,7 +271,7 @@
+ impl LibChar for char {
+     unsafe fn len_utf8(self) -> usize
+     //@ req true;
+-    //@ ens result == char_len_utf8(self);
++    //@ ens 1 == 2 &*& result == char_len_utf8(self);
+     //@ on_unwind_ens false;
+     {
+         len_utf8(self as u32)

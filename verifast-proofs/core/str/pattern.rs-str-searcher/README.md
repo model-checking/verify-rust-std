@@ -14,7 +14,7 @@ Linux (x86_64) or macOS (arm64), in this folder:
 bash build-verifast.sh ~/vf-ch21 && PATH=~/vf-ch21/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
 ```
 
-Expected: 0 errors, 2390 statements verified, no refinement errors. With `DEBUG_ASSERTIONS=off`, 2386 statements.
+Expected: 0 errors, 2558 statements verified, no refinement errors. With `DEBUG_ASSERTIONS=off`, 2537 statements.
 
 `.github/workflows/verifast-challenge-21.yml` runs the same two scripts. The present form has been run on an arm64 Mac and
 on x86_64 Linux. On the Mac, `gcc` must be Apple's and `rustc` must be rustup's.
@@ -67,6 +67,9 @@ functions' own `debug_assert!`s count as panics. Stack overflow, running out of 
   the constructors never panic for a needle that `StrSearcher::new` can pass.
 - `client/after_panic.rs` uses any searcher again after a panic: it starts from the state that the traits' contract promises
   then, and calls all six methods. It models the panic; it does not catch it. The contract does not say how far the searcher had got.
+- `client/library_bodies.rs` proves, from core's own code, the contracts of `str::floor_char_boundary`,
+  `str::ceil_char_boundary` and `char::len_utf8` that VeriFast's library states (see "Taken on trust"). `verify.sh` adds it
+  the same way.
 - The refinement checker does not compare what happens while unwinding. So `verify.sh` also compares the text of `verified/`
   and `original/` without comments. The differences are in `text.diff`: `TwoWaySearcher::next` and `next_back` and the
   functions of `TwoWayStrategy` are `unsafe fn`; the four places in `StrSearcher` that call them are in `unsafe` blocks; and
@@ -122,9 +125,14 @@ nothing else differs from `library/`.
 - **Contracts of library functions** (in VeriFast's `bin/rust`).
   - In the `slice` module, which the challenge lets us assume: `get`, `get_unchecked`, `len`, `is_empty`, range indexing, `==`
     on `[u8]`, and `memchr`/`memrchr` (only that a returned index is in range and holds the byte).
-  - Beyond the challenge's own list: `next` and `next_back` of `Chars`; `chars`, `as_bytes`, `len`, `is_empty`,
-    `ceil_char_boundary`, `floor_char_boundary` and range indexing of `str`; `char::len_utf8`; `cmp::min` and `cmp::max`;
-    `usize::wrapping_sub`; and iteration over `Range<usize>` and `Rev<Range<usize>>` (`into_iter`, `next`, `rev`).
+  - Beyond the challenge's own list: `next` and `next_back` of `Chars`; `chars`, `as_bytes`, `len`, `is_empty` and range
+    indexing of `str`; `cmp::min` and `cmp::max`; `usize::wrapping_sub`; and iteration over `Range<usize>` and
+    `Rev<Range<usize>>` (`into_iter`, `next`, `rev`).
+  - `str::ceil_char_boundary`, `str::floor_char_boundary` and `char::len_utf8` are no longer taken on trust: each is proved in
+    `client/library_bodies.rs` from core's body, against the same wording of the contract (that of VeriFast's
+    `bin/rust/std/lib.rsspec`). `verify.sh` checks that each body there is core's (`library/core/src`), and each contract the
+    library's, line for line, VeriFast's annotations aside. `u8::is_utf8_char_boundary`, which they call, is proved there
+    the same way.
 - **When these library functions panic.** Range indexing: only if the range is out of bounds or, for a `str`, not on a char
   boundary. The others: never, when used as their contracts ask. The evidence is the library's own code
   (lines of `library/core/src`):
@@ -134,8 +142,8 @@ nothing else differs from `library/`.
   | range indexing of `[T]`; of `str` | `slice/index.rs:405`, `502`, `543`; `str/traits.rs:455`, `526` |
   | `[T]::get`, `get_unchecked`; `==` on `[u8]` | `slice/index.rs:183`, `205`; `slice/cmp.rs:19`, `140` |
   | `len`, `is_empty` of `[T]` and `str`; `as_bytes`, `chars` | `slice/mod.rs:122`, `142`; `str/mod.rs:155`, `175`, `515`, `1099` |
-  | `floor_char_boundary`, `ceil_char_boundary` | `str/mod.rs:426`, `483` |
-  | `Chars::next`, `next_back`; `char::len_utf8` | `str/iter.rs:43`, `129`; `char/methods.rs:667` |
+  | `floor_char_boundary`, `ceil_char_boundary` | `str/mod.rs:426`, `483` (now proved: `client/library_bodies.rs`) |
+  | `Chars::next`, `next_back`; `char::len_utf8` | `str/iter.rs:43`, `129`; `char/methods.rs:667` (`len_utf8` now proved: `client/library_bodies.rs`) |
   | `memchr`, `memrchr` | `slice/memchr.rs:27`, `129` |
   | `cmp::min`, `max`; `usize::wrapping_sub` | `cmp.rs:1653`, `1760`; `num/uint_macros.rs:2797` |
   | iteration over `Range<usize>` and `Rev` | `iter/range.rs:1136`, `1178`; `iter/adapters/rev.rs:52` |
@@ -157,6 +165,7 @@ Besides VeriFast and the refinement checker, it fails if:
 - the number of verified statements differs (a function that loses its contract is skipped without a message), or a method of
   `StrSearcher` is skipped;
 - there is an `assume(`, an `assume_correct`, or a second rule in `upcast_rule.rsspec`;
+- a body in `client/library_bodies.rs` is not core's, or a contract there is not the one in VeriFast's `lib.rsspec`;
 - `verified/` differs from `original/`, or `original/` from `library/`, in more than is listed here.
 
 VeriFast's flags: `-skip_specless_fns` (functions without a contract are not verified), `-allow_assume` (was for T1; kept, no proof step needs it now),

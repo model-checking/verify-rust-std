@@ -1,0 +1,17 @@
+Mutant: M-lib-floor-char-boundary
+Breaks: str::floor_char_boundary returns index - 4 where core returns index - 3: not a char boundary, or below 0.
+Focus: library_bodies.rs:164
+Refused-by: verifast
+Expect: Potential arithmetic underflow. (Cannot prove 0 <= (index - 4).)
+
+--- a/client/library_bodies.rs
++++ b/client/library_bodies.rs
+@@ -208,7 +208,7 @@
+         // The character boundary will be within four bytes of the index
+         //@ lb_tail_fact(nth(index - 3, bs));
+         debug_assert!(self.as_bytes()[index - 3].is_utf8_char_boundary());
+-        index - 3
++        index - 4
+     }
+
+     unsafe fn ceil_char_boundary(&self, index: usize) -> usize

@@ -90,3 +90,15 @@ verified/str/pattern.rs: unsafe fn matching(a: usize, b: usize) -> Self::Output
     //@ on_unwind_ens false;
 client/after_panic.rs: unsafe fn search_after_panic<'a, S: ReverseSearcher<'a>>(searcher: &mut S)
     //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *searcher |-> ?s2 &*& <S>.own(t, s2) &*& (<S>.hay)(s2) == (<S>.hay)(s0);
+client/library_bodies.rs: unsafe fn is_utf8_char_boundary(self) -> bool;
+    //@ on_unwind_ens false;
+client/library_bodies.rs: unsafe fn is_utf8_char_boundary(self) -> bool
+    //@ on_unwind_ens false;
+client/library_bodies.rs: unsafe fn floor_char_boundary(&self, index: usize) -> usize
+    //@ on_unwind_ens false;
+client/library_bodies.rs: unsafe fn ceil_char_boundary(&self, index: usize) -> usize
+    //@ on_unwind_ens false;
+client/library_bodies.rs: const fn len_utf8(code: u32) -> usize
+    //@ on_unwind_ens false;
+client/library_bodies.rs: unsafe fn len_utf8(self) -> usize
+    //@ on_unwind_ens false;

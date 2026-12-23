@@ -1,0 +1,17 @@
+Mutant: P-lib-u8-is-utf8-char-boundary
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: library_bodies.rs:146
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/client/library_bodies.rs
++++ b/client/library_bodies.rs
+@@ -145,7 +145,7 @@
+ impl LibU8 for u8 {
+     unsafe fn is_utf8_char_boundary(self) -> bool
+     //@ req [_](<u8>.lb_tail)(self, ?tail);
+-    //@ ens result == !tail;
++    //@ ens 1 == 2 &*& result == !tail;
+     //@ on_unwind_ens false;
+     {
+         //@ open [_]lb_u8_tail(self, tail);

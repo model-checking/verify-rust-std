@@ -23,6 +23,15 @@ field() { sed -n "s/^$1: //p" "$2" | head -n 1; }
 
 # The options of ../pattern.rs-str-searcher/verify.sh (paths after a panic included), on one declaration at a time (-focus).
 vf() { # PROOF-DIR FOCUS OUT
+  # A focus in library_bodies.rs is in the client that ../pattern.rs-str-searcher/verify.sh adds to a copy of verified/; add it
+  # here the same way.
+  case "$2" in
+    library_bodies.rs:*)
+      rm -rf "$TMP/client"; cp -R "$1" "$TMP/client"
+      cp "$1/client/after_panic.rs" "$1/client/library_bodies.rs" "$TMP/client/verified/"
+      printf 'mod after_panic;\nmod library_bodies;\n' >> "$TMP/client/verified/lib.rs"
+      set -- "$TMP/client" "$2" "$3" ;;
+  esac
   ( cd "$1" && verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -allow_assume -allow_dead_code \
       -extern_spec upcast_rule=upcast_rule.rsspec -focus "verified/$2" verified/lib.rs ) > "$3" 2>&1
 }

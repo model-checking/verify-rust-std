@@ -1,0 +1,17 @@
+Mutant: M-lib-ceil-char-boundary
+Breaks: str::ceil_char_boundary steps two bytes at a time: it can step over a char boundary.
+Focus: library_bodies.rs:214
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/client/library_bodies.rs
++++ b/client/library_bodies.rs
+@@ -234,7 +234,7 @@
+                         (i - 2 == index || is_utf8_tail(nth(i - 3, bs)))));
+                 @*/
+                 //@ if i == index + 3 { lb_three_tails_forward(bs, index); }
+-                i += 1;
++                i += 2;
+                 //@ lb_tail_fact(nth(i, bs));
+                 if i >= self.len() {
+                     break;

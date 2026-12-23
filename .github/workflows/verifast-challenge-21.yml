@@ -11,12 +11,21 @@ on:
     branches: [ main ]
     paths:
       - 'library/core/src/str/pattern.rs'
+      # client/library_bodies.rs is checked against core's code in these files.
+      - 'library/core/src/str/mod.rs'
+      - 'library/core/src/char/methods.rs'
+      - 'library/core/src/char/mod.rs'
+      - 'library/core/src/num/mod.rs'
       - 'verifast-proofs/core/str/pattern.rs-str-searcher/**'
       - 'verifast-proofs/core/str/pattern.rs-str-searcher-negative/**'
       - '.github/workflows/verifast-challenge-21.yml'
   push:
     paths:
       - 'library/core/src/str/pattern.rs'
+      - 'library/core/src/str/mod.rs'
+      - 'library/core/src/char/methods.rs'
+      - 'library/core/src/char/mod.rs'
+      - 'library/core/src/num/mod.rs'
       - 'verifast-proofs/core/str/pattern.rs-str-searcher/**'
       - 'verifast-proofs/core/str/pattern.rs-str-searcher-negative/**'
       - '.github/workflows/verifast-challenge-21.yml'

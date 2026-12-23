@@ -1,0 +1,17 @@
+Mutant: P-lib-len-utf8-code
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: library_bodies.rs:257
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/client/library_bodies.rs
++++ b/client/library_bodies.rs
+@@ -256,7 +256,7 @@
+ // library/core/src/char/methods.rs
+ const fn len_utf8(code: u32) -> usize
+ //@ req true;
+-//@ ens result == if code < 0x80 { 1 } else if code < 0x800 { 2 } else if code < 0x10000 { 3 } else { 4 };
++//@ ens 1 == 2 &*& result == if code < 0x80 { 1 } else if code < 0x800 { 2 } else if code < 0x10000 { 3 } else { 4 };
+ //@ on_unwind_ens false;
+ {
+     match code {
