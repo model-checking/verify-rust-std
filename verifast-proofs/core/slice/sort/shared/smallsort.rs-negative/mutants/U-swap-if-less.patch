@@ -7,9 +7,9 @@ Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/slice/sort/shared/smallsort.rs
 +++ b/verified/slice/sort/shared/smallsort.rs
-@@ -1304,7 +1304,7 @@
- // If the comparator panics, nothing has moved yet: the lemma swap_panicked gives both elements back, in their own places. VeriFast's
- // contracts don't rule out a panic in two other calls (see panic_site). The one of ptr::copy doesn't give the memory back then.
+@@ -1438,7 +1438,7 @@
+ // contract of `select_unpredictable` doesn't rule out a panic (see panic_site); nothing has moved then either. `ptr::copy` doesn't
+ // unwind (VeriFast's contract of it says so).
  /*@
 -on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*& panic_at(?site) &*&
 +on_unwind_ens 1 == 2 &*& thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*& panic_at(?site) &*&

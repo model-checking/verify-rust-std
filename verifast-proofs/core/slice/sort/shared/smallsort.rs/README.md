@@ -15,7 +15,7 @@ calls it (see "What is not proved"). Below them, `insert_tail`, `insertion_sort_
 
 
 ## What is proved
-For any `T` and slices of any length (3209 statements, 0 errors), free of undefined behavior when the contract is met:
+For any `T` and slices of any length (3216 statements, 0 errors), free of undefined behavior when the contract is met:
 - `<T as StableSmallSortTypeImpl>::small_sort`, `<T as UnstableSmallSortTypeImpl>::small_sort` and
   `<T as UnstableSmallSortFreezeTypeImpl>::small_sort`, each in both of its impls (the default one and the specialized one);
 - `swap_if_less`, `insertion_sort_shift_left`, `sort4_stable` and `has_efficient_in_place_swap`.
@@ -45,7 +45,7 @@ further element of a half, and the merge. Its loops carry, for each half, a flag
 predicate `sorted_if` that holds the condition under which the flag holds. The `small_sort` versions pass the caller's relation on; a safe
 caller passes none. The default versions of `small_sort` promise the order only for `Freeze` types, and Rust uses the
 specialized versions for those, so of the `small_sort` versions only `StableSmallSortTypeImpl::small_sort#1` promises an order that a
-program meets. For other types a comparator can change the elements through a cell, and nothing is promised about the order.Together with the permutation that the contracts already promise, this is a sort. Nothing is assumed about the comparator: a caller that
+program meets. For other types a comparator can change the elements through a cell, and nothing is promised about the order. Together with the permutation that the contracts already promise, this is a sort. Nothing is assumed about the comparator: a caller that
 wants the sorted result has to show that the answers fit `rel`.
 
 The facts about a call come from VeriFast's contract of `FnMut::call_mut` (`fn_called`) and the lemma `std::ops::answered_intro`, both in
@@ -77,19 +77,26 @@ too, for these functions:
 | `merge_up`, `merge_down` | only if `is_less` does | nothing has been written to `dst` |
 | `sort4_stable` | only if `is_less` does (1) | the four elements are in their own places, each once. Nothing has been written to `dst` |
 | `swap_if_less` | only if `is_less` does (1) | both elements are in their own places, each once (2) |
+| `sort9_optimal`, `sort13_optimal` | only if `is_less` does (1) | every element is in the slice, once. They are the same elements for `Freeze` types, in some order: the two that were being compared are in their own places, and the others are where the swaps before left them |
 | `panic_on_ord_violation` | always | it touches nothing |
 
 A name with `#1` is the specialized version of a trait function, and the same name without it the default version. "In their own places" means
 unchanged for `Freeze` types. The comparator can change other elements through a cell inside them.
 
-(1) VeriFast's contract of `select_unpredictable` doesn't rule out a panic. The same holds after one. (2) Nor does its contract of `ptr::copy`, and
-after that one the proof promises nothing about the two places. `ptr::copy` only copies memory, so this can't happen, but it isn't proved.
+(1) VeriFast's contract of `select_unpredictable` doesn't rule out a panic. The same holds after one. (2) `swap_if_less` also calls `ptr::copy`
+after its elements have moved. VeriFast's contract of `ptr::copy` says that it doesn't unwind. That is a trusted text of the VeriFast named below
+(see "The changed VeriFast"): `ptr::copy` only copies memory, and its check of the preconditions in debug builds aborts, it doesn't unwind.
+
+For `sort9_optimal` and `sort13_optimal`, the postcondition after a panic is the state at that moment (VeriFast runs no ghost code after a panic):
+the slice without the two elements of the compare-exchange that panicked, and those two as `swap_if_less` gives them back. The lemma
+`net_panicked`, proved, makes the whole slice of it again. Each of the two functions has a `safety_proof` that calls it, so a safe caller gets
+the slice back after a panic.
 
 Not proved, for these functions. That includes the use of the guard in `small_sort_general_with_scratch`.
 
 | Function | Can it panic? (from reading the code) |
 |---|---|
-| `sort9_optimal`, `sort13_optimal`, `small_sort_network` | if `is_less` does |
+| `small_sort_network` | if `is_less` does, or through `bidirectional_merge` |
 | `bidirectional_merge`, `sort8_stable` | if `is_less` does, or through `panic_on_ord_violation`, if the answers of `is_less` contradict each other so that some element would be taken twice and another never |
 | `small_sort_general_with_scratch`, `small_sort_general` | for the same two reasons, or if `len + 16` overflows in a build with overflow checks |
 | the other four `small_sort` | if the function they call does |
@@ -113,7 +120,7 @@ Every call in the standard library meets these contracts. Other callers might no
    (`share_Freeze_begin`, `share_Freeze_end`, `init_ref_frozen`), which VeriFast takes as true. `swap_if_less` and `insert_tail`, and so their
    callers, rest on these.
 2. **VeriFast and its refinement checker.** This VeriFast has known soundness bugs that aren't fixed, in upstream VeriFast and in our changes.
-3. **Two rules of VeriFast's library that are marked as unchecked**, both already in release 26.10 and unchanged by the patch.
+3. **Two rules of VeriFast's library that are marked as unchecked**, both already in release 26.10 and unchanged by the changes.
    - `frac_borrow_sep` in `bin/rust/rust_belt/lifetime_logic.rsspec`. The proof calls it by name, once, in the lemma `frozen_seg_ref`, to
      join the borrow for the first element of a frozen slice with the one for the rest. The comment above it reads: "Not in RustBelt; TODO: check soundness!". We rely on the
      rule being true as VeriFast states it. The mark says that nobody has checked it, and we have not either. That is not a claim that it is wrong.
@@ -130,8 +137,9 @@ expected function, at the expected line and for the expected reason. For the sec
 about the guard and the elements after a panic. Each is refused in the expected function and for the expected reason. They are not included here.
 
 ## Run
-**This proof uses a changed VeriFast**: release 26.10 plus `verifast-26.10.patch` (see "The changed VeriFast"). To build it and check everything, on
-Linux (x86_64) or macOS (arm64), in this folder:
+**This proof uses a changed VeriFast**: release 26.10 plus not yet released changes, commit `a96c052c8ae73c851d80486fbbfee7a9615c5ff5` of
+https://github.com/tonygair/verifast (see "The changed VeriFast"). To build it and check everything, on Linux (x86_64) or macOS (arm64), in this
+folder:
 
 ```
 bash build-verifast.sh ~/vf-ch8 && PATH=~/vf-ch8/bin:$PATH VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
@@ -141,24 +149,39 @@ bash build-verifast.sh ~/vf-ch8 && PATH=~/vf-ch8/bin:$PATH VFTARGET=aarch64-unkn
 `-ignore_unwind_paths` and `-wrapping_arithmetic` in the first, `-allow_dead_code` and `-focus` (one function at a time) in the second.
 
 ## The changed VeriFast
-Release 26.10 cannot check these files. The patch adds what is missing, and repairs soundness bugs that we found on the way. It has not been
-reviewed by VeriFast's maintainers; we offered the changes to them in verifast/verifast#1073. **Whoever accepts this proof also relies on the patch.**
+Release 26.10 cannot check these files. The changes add what is missing, and repair soundness bugs that we found on the way. They have not been
+reviewed by VeriFast's maintainers; we offered them in verifast/verifast#1073. **Whoever accepts this proof also relies on these changes.**
+Lines added, from release 26.10 (commit `f76012fb`) to commit `a96c052c`, not counting tests:
 
 | Part of VeriFast | Lines added | What changes |
 |---|---|---|
-| `bin/rust` (specifications, trusted) | 2602 | Contracts of library functions, rules for mutable chunks and raw slices, and rules about Rust's types |
+| `bin/rust` (specifications, trusted) | 2609 | Contracts of library functions, rules for mutable chunks and raw slices, and rules about Rust's types |
 | `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
 | `src/rust_frontend/vf_mir_translator` | 3400 | Associated types, contracts on trait methods, loops, `-track_ref_mut` |
 | `src/refinement_checker` | 2234 | Compares more than 26.10 does |
 | the rest of `src` | 2853 | Support for the above in the verifier, and soundness repairs |
 
-- **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
-  the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `4ea566a271f6926781cd53d9b4736e006c52b483` of
-  https://github.com/tonygair/verifast (branch `ch8-oldx-2026-12-18`), which has the history and the tests. That commit is `289a36c9` (branch
-  `fix/drop-contract-unwind`) plus a soundness repair of requires/ensures loops: a loop's `old_x` values no longer reach past the loop, and the
-  loop body may not assign them. The last three changes of `289a36c9` are for the second run: loops that have something to drop after a panic,
-  the contract of a guard's own `drop` after a panic, and drops that can panic.
+- **What is checked.** `build-verifast.sh` fetches commit `a96c052c8ae73c851d80486fbbfee7a9615c5ff5` of https://github.com/tonygair/verifast
+  (branch `ch8-copy-nopanic-2026-12-23`), and stops unless it has the expected Git tree hash (`1a76625c9deb8c976c78c506a4d92e575ac70e84`). The
+  other downloads are pinned by SHA-256 or by Git commit.
+- **Where it comes from.** That commit has the history and the tests. It is `4ea566a2` (branch `ch8-oldx-2026-12-18`, which this proof used before)
+  plus one change of a trusted text, below. `4ea566a2` is `289a36c9` (branch `fix/drop-contract-unwind`) plus a soundness repair of
+  requires/ensures loops: a loop's `old_x` values no longer reach past the loop, and the loop body may not assign them. The last three changes of
+  `289a36c9` are for the second run: loops that have something to drop after a panic, the contract of a guard's own `drop` after a panic, and
+  drops that can panic.
+- **The one trusted text that `a96c052c` adds**, in `bin/rust/std/lib.rsspec`: `on_unwind_ens false` in each of the four inner `ens` clauses of
+  the contract of `ptr::copy`, with this comment above it. Tony Gair approved the text for this proof on 23 December 2026 at 21:36; the comment,
+  written before that, still calls it "scratch, not approved".
+  ```
+  // TRUSTED (Ch8, scratch, not approved): `on_unwind_ens false` in each of the four inner `ens` clauses. An inner `ens` replaces the
+  // outer `ens`/`on_unwind_ens` of the contract, and without its own `on_unwind_ens` it allows an unwind that gives back nothing.
+  // ptr::copy is an intrinsic that only copies bytes; its debug check of the preconditions aborts (panic_nounwind), it does not unwind.
+  ```
+  For example, the case of no overlap now reads
+  `ens [f](src as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs &*& (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs on_unwind_ens false,`.
+  Before it, the contract's outer `on_unwind_ens false;` had no effect, so VeriFast let a call of `ptr::copy` unwind and give back nothing; that is
+  why `swap_if_less` promised nothing about its two places after such a panic. The commit adds `tests/rust/ptr_copy_no_unwind.rs`, which passes with
+  it and is refused by `4ea566a2`.
 
-The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the proof
-can be called from `check-verifast-proofs.sh`, and the patch, the build script and the workflow can go.
+The idea of building a changed VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release has these changes, the
+proof can be called from `check-verifast-proofs.sh`, and the build script and the workflow can go.

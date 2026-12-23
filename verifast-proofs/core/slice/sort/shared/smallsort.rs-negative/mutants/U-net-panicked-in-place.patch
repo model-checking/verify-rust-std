@@ -1,0 +1,18 @@
+Mutant: U-net-panicked-in-place
+Breaks: net_panicked promises that after a panic the elements are in their first order, not only the same elements in some order. That is false once the network has swapped two.
+Focus: slice/sort/shared/smallsort.rs:4292
+Run: panics
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove !(is_Freeze(T_typeid)) || vs = us.)
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -4298,7 +4298,7 @@
+         } else {
+             *(p + j) |-> ?b1 &*& <T>.own(t, b1) &*& *(p + i) |-> ?a1 &*& <T>.own(t, a1) &*& (!is_Freeze(typeid(T)) || b1 == b && a1 == a)
+         };
+-    ens array::<T>(p, n, ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, us));
++    ens array::<T>(p, n, ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || vs1 == us);
+ {
+     swap_panicked::<T>(t, p + j, p + i, b, a);
+     net_close2::<T>(t, p, i, j);

@@ -25,11 +25,16 @@ mutant would fail, but for the wrong reason.
 prove nothing. There is one for each function that VeriFast verifies with a body in the first run, but one. `panic_on_ord_violation`
 returns `!`: it never returns, so any postcondition of it holds. Its mutant would say nothing.
 
-**`U-*` (10): a false postcondition after a panic.** The same, in `on_unwind_ens`, in the second run. That run checks 15 functions.
+**`U-*` (14): a false postcondition after a panic.** The same, in `on_unwind_ens`, in the second run. That run checks 17 functions.
 Five of them say `on_unwind_ens false` (they do not panic), so they have no such mutant: the three `small_sort_threshold`,
-`CopyOnDrop::drop` and `has_efficient_in_place_swap`. The other 10 have one each.
+`CopyOnDrop::drop` and `has_efficient_in_place_swap`. The other 12 have one each. Two more:
+- `U-sort9-optimal-only-select`: sort9_optimal says that a panic can only start in `select_unpredictable`, not in the comparator. Refused where
+  a compare-exchange can panic in the comparator.
+- `U-net-panicked-in-place`: the lemma net_panicked says that after a panic the elements are in their first order, not only the same ones in
+  some order. Refused at its postcondition.
 
-**`M-*` (20): a mutated body.**
+**`M-*` (22): a mutated body.**
+- `M-sort9-optimal-past-end`, `M-sort13-optimal-past-end`: the last compare-exchange of sort9_optimal (sort13_optimal) takes the element one past the end. Refused by VeriFast in the second run.
 - `M-insertion-sort-offset-past-end`: insertion_sort_shift_left lets offset be one past the length, so it starts one element past the end. Refused by VeriFast.
 - `M-insertion-sort-step-two`: insertion_sort_shift_left steps two elements at a time, so it can step past the end. Refused by VeriFast.
 - `M-insert-tail-sift-two`: insert_tail starts two elements before the tail, which is before the start of a run of two. Refused by VeriFast.
@@ -60,5 +65,5 @@ Five of them say `on_unwind_ens false` (they do not panic), so they have no such
 - `S-sort8-no-order`: sort8_stable no longer asks that the relation is an order.
 - `S-general-with-scratch-no-order`, `S-general-no-order`, `S-stable-small-sort-no-order`, `S-stable-small-sort-1-no-order`, `S-unstable-small-sort-no-order`: small_sort_general_with_scratch, small_sort_general, the two versions of StableSmallSortTypeImpl::small_sort and the default UnstableSmallSortTypeImpl::small_sort no longer ask that the relation is an order.
 
-Each patch was made by changing one line (for some `M-*` patches, a few lines, with the ghost code that goes with them) and running `diff -u`. Its header says what it breaks. The whole run takes about four
-minutes.
+Each patch was made by changing one line (for some `M-*` patches, a few lines, with the ghost code that goes with them) and running `diff -u`. Its header says what it breaks. The whole run takes about 15
+minutes on a free machine.

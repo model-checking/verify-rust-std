@@ -1,5 +1,7 @@
 #!/bin/bash
-# Builds the VeriFast that this proof needs: the source of release 26.10 plus verifast-26.10.patch.
+# Builds the VeriFast that this proof needs: commit a96c052c8ae73c851d80486fbbfee7a9615c5ff5 of
+# https://github.com/tonygair/verifast (branch ch8-copy-nopanic-2026-12-23), which is release 26.10 plus not yet released
+# changes (README.md).
 #
 #   bash build-verifast.sh DIRECTORY
 #
@@ -10,22 +12,19 @@
 # Needs: rustup, git, curl, tar, bzip2, make and a C and C++ compiler (all are on GitHub's ubuntu-24.04 runner).
 set -euo pipefail
 
-here=$(cd "$(dirname "$0")" && pwd)
 [ $# = 1 ] || { echo "usage: build-verifast.sh DIRECTORY" >&2; exit 2; }
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 
 # ---- What is pinned ----
 
-# The commit of VeriFast release 26.10, and the Git tree of the source once the patch is applied. A Git tree hash
-# covers the name, the mode and the content of every file. After the patch, the folders src and bin are those of
-# commit 4ea566a271f6926781cd53d9b4736e006c52b483 of https://github.com/tonygair/verifast (see README.md).
-VF_REPO=https://github.com/verifast/verifast
-VF_COMMIT=f76012fb518703b1d98e243ac4f487f16877cfcb
-VF_PATCHED_TREE=20f91c910e3984ac86dc747a3919a5b30139c182
+# The commit, and the Git tree of its source. A Git tree hash covers the name, the mode and the content of every file.
+VF_REPO=https://github.com/tonygair/verifast
+VF_COMMIT=a96c052c8ae73c851d80486fbbfee7a9615c5ff5
+VF_TREE=1a76625c9deb8c976c78c506a4d92e575ac70e84
 
-# The Rust toolchain of VeriFast 26.10. The SHA-256 is that of its manifest, which in turn has the SHA-256 of every
-# component; rustup checks those.
+# The Rust toolchain of VeriFast 26.10 (its rust-toolchain.toml at that commit). The SHA-256 is that of its manifest,
+# which in turn has the SHA-256 of every component; rustup checks those.
 RUST=nightly-2026-09-25
 RUST_MANIFEST=https://static.rust-lang.org/dist/2026-09-25/channel-rust-nightly.toml
 RUST_MANIFEST_SHA256=de893791a35cf258434a767d6d9009c261e052b741f420b99be64907014f5a70
@@ -70,24 +69,23 @@ download() {
 
 # ---- Already built? ----
 
-if [ -e "$out/finished" ] && [ "$(cat "$out/finished")" = "$VF_PATCHED_TREE" ]; then
-  step "VeriFast with source tree $VF_PATCHED_TREE is already built in $out"
+if [ -e "$out/finished" ] && [ "$(cat "$out/finished")" = "$VF_TREE" ]; then
+  step "VeriFast with source tree $VF_TREE is already built in $out"
   exit 0
 fi
 [ -z "$(ls -A "$out")" ] || die "$out is not empty and has no finished build of this source. Remove it and try again."
 
-# ---- Source: fetch, patch, check ----
+# ---- Source ----
 
-step "VeriFast source: $VF_COMMIT plus verifast-26.10.patch"
+step "VeriFast source: $VF_COMMIT"
 git init --quiet "$out/source"
 cd "$out/source"
 git config core.autocrlf false
 git fetch --quiet --depth 1 "$VF_REPO" "$VF_COMMIT"
 git checkout --quiet --detach FETCH_HEAD
 [ "$(git rev-parse HEAD)" = "$VF_COMMIT" ] || die "fetched $(git rev-parse HEAD), expected $VF_COMMIT"
-git apply --index --whitespace=nowarn "$here/verifast-26.10.patch"
-tree=$(git write-tree)
-[ "$tree" = "$VF_PATCHED_TREE" ] || die "the patched VeriFast source has tree $tree, expected $VF_PATCHED_TREE"
+tree=$(git rev-parse 'HEAD^{tree}')
+[ "$tree" = "$VF_TREE" ] || die "the VeriFast source has tree $tree, expected $VF_TREE"
 git diff --quiet || die "the files in $out/source differ from the checked tree"
 
 # ---- Tools ----
@@ -142,5 +140,5 @@ WRAPPER
   chmod +x "$out/bin/$tool"
 done
 
-echo "$VF_PATCHED_TREE" > "$out/finished"
+echo "$VF_TREE" > "$out/finished"
 step "Built $out/bin/verifast and $out/bin/refinement-checker"

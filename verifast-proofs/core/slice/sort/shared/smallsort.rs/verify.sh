@@ -53,7 +53,7 @@ panic_run() { # LINE NAME
 }
 N=0
 : > "$TMP/checked"
-for NAME in swap_if_less sort4_stable merge_up merge_down insert_tail insertion_sort_shift_left small_sort_fallback \
+for NAME in swap_if_less sort9_optimal sort13_optimal sort4_stable merge_up merge_down insert_tail insertion_sort_shift_left small_sort_fallback \
   panic_on_ord_violation has_efficient_in_place_swap CopyOnDrop::drop \
   "StableSmallSortTypeImpl::small_sort" "UnstableSmallSortTypeImpl::small_sort" \
   "StableSmallSortTypeImpl::small_sort_threshold" "StableSmallSortTypeImpl::small_sort_threshold#1" \
@@ -70,7 +70,7 @@ for NAME in swap_if_less sort4_stable merge_up merge_down insert_tail insertion_
   echo "$NAME" >> "$TMP/checked"
   N=$((N + 1))
 done
-[ "$N" = 15 ] || stop "15 names expected"
+[ "$N" = 17 ] || stop "17 names expected"
 # The functions in the README's table of what is proved after a panic are the ones just checked, no more and no fewer.
 sed -n '/^| Function | Can it panic? | After the panic |$/,/^$/p' README.md | tail -n +3 | cut -d '|' -f 2 | grep -o '`[^`]*`' \
   | tr -d '`' | sort > "$TMP/in-readme" || stop "No table of what is proved after a panic in README.md"

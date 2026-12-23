@@ -1,8 +1,9 @@
 name: VeriFast Challenge 8
 
-# The proof of Challenge 8 needs VeriFast 26.10 with a patch (see verifast-proofs/core/slice/sort/shared/smallsort.rs/README.md),
-# so it has a workflow of its own, which builds that VeriFast from source. Once a VeriFast release has the changes,
-# the proof can be called from check-verifast-proofs.sh, and this file, build-verifast.sh and the patch can go.
+# The proof of Challenge 8 needs a VeriFast that is not yet released (commit a96c052c of tonygair/verifast; see
+# verifast-proofs/core/slice/sort/shared/smallsort.rs/README.md), so it has a workflow of its own, which builds that VeriFast from
+# source. Once a VeriFast release has the changes, the proof can be called from check-verifast-proofs.sh, and this file
+# and build-verifast.sh can go.
 
 on:
   workflow_dispatch:
@@ -39,7 +40,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build the patched VeriFast
+      - name: Build VeriFast a96c052c
         run: bash build-verifast.sh "$RUNNER_TEMP/verifast"
 
       - name: Check the proof

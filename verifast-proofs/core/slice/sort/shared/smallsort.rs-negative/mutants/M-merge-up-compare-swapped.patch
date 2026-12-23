@@ -1,6 +1,6 @@
 Mutant: M-merge-up-compare-swapped
 Breaks: merge_up asks is_less(left, right) instead of is_less(right, left), so it takes the greater element. Memory-safe, but the front of the result is not sorted. Refused where the references for the call are passed: they are not the ones the proof set up for this order of arguments.
-Focus: slice/sort/shared/smallsort.rs:5232
+Focus: slice/sort/shared/smallsort.rs:5284
 Run: first
 Refused-by: verifast
 Expect: No matching heap chunks: own(std_tuple_2__type_info(ref_typeid(typeid_of_lft(k), T_typeid)

@@ -1435,17 +1435,16 @@ ens thread_token(t) &*& type_interp::<T>() &*&
     *is_less |-> ?f1 &*& <F>.own(t, f1);
 @*/
 // If the comparator panics, nothing has moved yet: the lemma swap_panicked gives both elements back, in their own places. VeriFast's
-// contracts don't rule out a panic in two other calls (see panic_site). The one of ptr::copy doesn't give the memory back then.
+// contract of `select_unpredictable` doesn't rule out a panic (see panic_site); nothing has moved then either. `ptr::copy` doesn't
+// unwind (VeriFast's contract of it says so).
 /*@
 on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*& panic_at(?site) &*&
     if site == in_is_less {
         cmp_lent::<T>(?k, t, v_base + b_pos, v_base + a_pos, vb, va, ?rb, ?ra, ?fb, ?fa) &*& [1/2]lifetime_token(k) &*&
         [fb]ref_initialized::<T>(rb) &*& [fa]ref_initialized::<T>(ra)
-    } else if site == in_select {
+    } else {
         *(v_base + b_pos) |-> ?vb1 &*& <T>.own(t, vb1) &*& *(v_base + a_pos) |-> ?va1 &*& <T>.own(t, va1) &*&
         (!is_Freeze(typeid(T)) || vb1 == vb && va1 == va)
-    } else {
-        site == in_copy &*& copy_source(v_base + b_pos, _, _) &*& <T>.own(t, _) &*& <T>.own(t, _)
     };
 @*/
 {
@@ -1524,7 +1523,6 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
             if should_swap {} else {}
         }
         @*/
-        //@ assert *v_b |-> ?vb2;
 
         let /*@~mut@*/ v_b_swap_tmp = ManuallyDrop::new(ptr::read(v_b_swap));
         /*@
@@ -1537,15 +1535,11 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
                 to_u8s_(v_a);
                 close exists::<option<isize>>(some(0));
             }
-            close copy_source(v_b, should_swap, vb2);
-            close panic_at(in_copy);
         }
         @*/
         ptr::copy(v_a_swap, v_a, 1);
         /*@
         {
-            open panic_at(in_copy);
-            open copy_source(v_b, should_swap, vb2);
             if should_swap {
                 from_u8s_(v_b);
                 from_u8s_(v_a);
@@ -1593,6 +1587,26 @@ ens thread_token(t) &*&
     array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
     *is_less |-> ?f1 &*& <F>.own(t, f1);
 @*/
+// After a panic in the comparator (or, as far as VeriFast's contracts say, in `select_unpredictable`) in one of the swap_if_less of
+// cells i and j: the other cells are in net_hole2, and those two are where swap_if_less left them. The lemma net_panicked gives all
+// elements of v back, each once. The empty array is there only to tell the safety proof that there was a panic.
+/*@
+on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    9 <= v.len() &*& array::<T>(v as *T, 0, nil) &*& net_hole2::<T>(t, v as *T, v.len(), ?i, ?j, ?a, ?b, vs) &*& panic_at(?site) &*&
+    if site == in_is_less {
+        cmp_lent::<T>(?k, t, v as *T + j, v as *T + i, b, a, ?rb, ?ra, ?fb, ?fa) &*& [1/2]lifetime_token(k) &*&
+        [fb]ref_initialized::<T>(rb) &*& [fa]ref_initialized::<T>(ra)
+    } else {
+        *(v as *T + j) |-> ?b1 &*& <T>.own(t, b1) &*& *(v as *T + i) |-> ?a1 &*& <T>.own(t, a1) &*& (!is_Freeze(typeid(T)) || b1 == b && a1 == a)
+    };
+@*/
+/*@
+safety_proof {
+    call();
+    assert array::<T>(v as *T, ?n, _);
+    if n != v.len() { leak type_interp::<T>(); open array::<T>(v as *T, 0, nil); net_panicked::<T>(_t, v as *T, v.len()); } else {} // after a panic, or not
+}
+@*/
 {
     //@ produce_type_interp::<T>();
     if v.len() < 9 {
@@ -1604,6 +1618,7 @@ ens thread_token(t) &*&
     {
         close insert_seg::<T>(t, v_base, v.len(), vs);
         net_start(t, v_base, v.len());
+        close array::<T>(v_base, 0, nil);
     }
     @*/
 
@@ -1690,6 +1705,7 @@ ens thread_token(t) &*&
     }
     /*@
     {
+        open array::<T>(v_base, 0, nil);
         open net_seg::<T>(t, v_base, v.len(), vs);
         open insert_seg::<T>(t, v_base, v.len(), _);
         leak type_interp::<T>();
@@ -1717,6 +1733,24 @@ ens thread_token(t) &*&
     array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
     *is_less |-> ?f1 &*& <F>.own(t, f1);
 @*/
+// After a panic: as for sort9_optimal.
+/*@
+on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    13 <= v.len() &*& array::<T>(v as *T, 0, nil) &*& net_hole2::<T>(t, v as *T, v.len(), ?i, ?j, ?a, ?b, vs) &*& panic_at(?site) &*&
+    if site == in_is_less {
+        cmp_lent::<T>(?k, t, v as *T + j, v as *T + i, b, a, ?rb, ?ra, ?fb, ?fa) &*& [1/2]lifetime_token(k) &*&
+        [fb]ref_initialized::<T>(rb) &*& [fa]ref_initialized::<T>(ra)
+    } else {
+        *(v as *T + j) |-> ?b1 &*& <T>.own(t, b1) &*& *(v as *T + i) |-> ?a1 &*& <T>.own(t, a1) &*& (!is_Freeze(typeid(T)) || b1 == b && a1 == a)
+    };
+@*/
+/*@
+safety_proof {
+    call();
+    assert array::<T>(v as *T, ?n, _);
+    if n != v.len() { leak type_interp::<T>(); open array::<T>(v as *T, 0, nil); net_panicked::<T>(_t, v as *T, v.len()); } else {} // after a panic, or not
+}
+@*/
 {
     //@ produce_type_interp::<T>();
     if v.len() < 13 {
@@ -1728,6 +1762,7 @@ ens thread_token(t) &*&
     {
         close insert_seg::<T>(t, v_base, v.len(), vs);
         net_start(t, v_base, v.len());
+        close array::<T>(v_base, 0, nil);
     }
     @*/
 
@@ -1874,6 +1909,7 @@ ens thread_token(t) &*&
     }
     /*@
     {
+        open array::<T>(v_base, 0, nil);
         open net_seg::<T>(t, v_base, v.len(), vs);
         open insert_seg::<T>(t, v_base, v.len(), _);
         leak type_interp::<T>();
@@ -2466,19 +2502,16 @@ lem merge_panicked<T>(k: lifetime_t)
 }
 
 // The calls in which, as far as VeriFast's contracts say, a panic can start. Only in_is_less can really happen: `select_unpredictable` drops
-// the value that is not chosen, which is a raw pointer here, and `ptr::copy` is a copy of memory.
-inductive panic_site = in_is_less | in_select | in_copy;
+// the value that is not chosen, which is a raw pointer here. (VeriFast's contract of `ptr::copy` says that it doesn't unwind.)
+inductive panic_site = in_is_less | in_select;
 
 // Marks, before such a call, which one it is.
 pred panic_at(site: panic_site) = true;
 
-// What swap_if_less holds of the place p while ptr::copy runs: nothing if p is the source of the copy.
-pred copy_source<T>(p: *T, is_source: bool, v: T) = if is_source { true } else { *p |-> v };
-
-// After a panic in swap_if_less, other than in ptr::copy: no element has moved.
+// After a panic in swap_if_less: no element has moved.
 lem swap_panicked<T>(t: thread_id_t, pb: *T, pa: *T, vb: T, va: T)
     nonghost_callers_only
-    req panic_at(?site) &*& site != in_copy &*&
+    req panic_at(?site) &*&
         if site == in_is_less {
             cmp_lent::<T>(?k, t, pb, pa, vb, va, ?rb, ?ra, ?fb, ?fa) &*& [1/2]lifetime_token(k) &*&
             [fb]ref_initialized::<T>(rb) &*& [fa]ref_initialized::<T>(ra)
@@ -4252,6 +4285,25 @@ lem net_close2<T>(t: thread_id_t, p: *T, i: usize, j: usize)
         }
     } else {}
     close net_seg::<T>(t, p, n, us);
+}
+
+// After a panic in the swap_if_less of cells i and j of a sorting network: swap_panicked gives both cells back, unmoved, and so every
+// element of p[..n] is there, once. For a Freeze T, they are the elements us, in some order.
+lem net_panicked<T>(t: thread_id_t, p: *T, n: usize)
+    nonghost_callers_only
+    req net_hole2::<T>(t, p, n, ?i, ?j, ?a, ?b, ?us) &*& panic_at(?site) &*&
+        if site == in_is_less {
+            cmp_lent::<T>(?k, t, p + j, p + i, b, a, ?rb, ?ra, ?fb, ?fa) &*& [1/2]lifetime_token(k) &*&
+            [fb]ref_initialized::<T>(rb) &*& [fa]ref_initialized::<T>(ra)
+        } else {
+            *(p + j) |-> ?b1 &*& <T>.own(t, b1) &*& *(p + i) |-> ?a1 &*& <T>.own(t, a1) &*& (!is_Freeze(typeid(T)) || b1 == b && a1 == a)
+        };
+    ens array::<T>(p, n, ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, us));
+{
+    swap_panicked::<T>(t, p + j, p + i, b, a);
+    net_close2::<T>(t, p, i, j);
+    open net_seg::<T>(t, p, n, us);
+    open insert_seg::<T>(t, p, n, ?vs1);
 }
 
 fix list4<t>(a: t, b: t, c: t, d: t) -> list<t> { cons(a, cons(b, cons(c, cons(d, nil)))) }

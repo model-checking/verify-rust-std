@@ -1,0 +1,18 @@
+Mutant: U-sort9-optimal-only-select
+Breaks: the postcondition after a panic says that the panic started in select_unpredictable, never in the comparator. That is false: the comparator can panic.
+Focus: slice/sort/shared/smallsort.rs:1576
+Run: panics
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove site = slice::sort::shared::smallsort::in_select.)
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -1592,7 +1592,7 @@
+ // elements of v back, each once. The empty array is there only to tell the safety proof that there was a panic.
+ /*@
+ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+-    9 <= v.len() &*& array::<T>(v as *T, 0, nil) &*& net_hole2::<T>(t, v as *T, v.len(), ?i, ?j, ?a, ?b, vs) &*& panic_at(?site) &*&
++    9 <= v.len() &*& array::<T>(v as *T, 0, nil) &*& net_hole2::<T>(t, v as *T, v.len(), ?i, ?j, ?a, ?b, vs) &*& panic_at(?site) &*& site == in_select &*&
+     if site == in_is_less {
+         cmp_lent::<T>(?k, t, v as *T + j, v as *T + i, b, a, ?rb, ?ra, ?fb, ?fa) &*& [1/2]lifetime_token(k) &*&
+         [fb]ref_initialized::<T>(rb) &*& [fa]ref_initialized::<T>(ra)
