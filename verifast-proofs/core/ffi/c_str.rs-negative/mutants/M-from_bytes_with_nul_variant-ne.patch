@@ -1,0 +1,12 @@
+Mutant: M-from_bytes_with_nul_variant-ne
+Breaks: from_bytes_with_nul makes a CStr when the first nul is NOT the last byte (an interior nul).
+Function: ffi::c_str::CStr::from_bytes_with_nul__VeriFast_variant
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1631,3 +1631,3 @@
+                 //@ not_mem_zero_no_nul(take(np, bs));
+-                if position + 1 == bytes.len() {
++                if position + 1 != bytes.len() {
+                     //@ cstr_take_first_nul(bs, np);

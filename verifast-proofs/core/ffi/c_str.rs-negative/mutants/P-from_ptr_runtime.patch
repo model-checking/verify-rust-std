@@ -1,0 +1,12 @@
+Mutant: P-from_ptr_runtime
+Breaks: The postcondition (run-time copy of from_ptr) says the address of the bytes is one past ptr.
+Function: ffi::c_str::CStr::from_ptr_runtime__VeriFast_copy
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1653,3 +1653,3 @@
+         std::slice::slice_alive::<u8>(?p, n, _) &*& [?h]p[..n] |-> bs &*& 0 < h &*&
+-        (p as pointer).address == (ptr as pointer).address;
++        (p as pointer).address == (ptr as pointer).address + 1;
+     @*/

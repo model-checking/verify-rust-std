@@ -112,7 +112,37 @@ const_branch() { runtime_text "$1" | awk 'index($0, "fn from_bytes_with_nul_unch
 const_branch original/ffi/c_str.rs > "$TMP/body"
 [ "$(wc -l < "$TMP/body")" -ge 8 ] || stop "Not found in the library: the if const branch of from_bytes_with_nul_unchecked"
 body verified/ffi/c_str.rs from_bytes_with_nul_unchecked_compiletime__VeriFast_copy | diff "$TMP/body" - || stop "The copy of the if const branch of from_bytes_with_nul_unchecked differs from the library's."
-echo "ok: the three copies have the library's bodies"
+body original/ffi/c_str.rs from_bytes_until_nul > "$TMP/body"
+[ "$(wc -l < "$TMP/body")" -ge 8 ] || stop "Not found in the library: from_bytes_until_nul"
+body verified/ffi/c_str.rs from_bytes_until_nul__VeriFast_copy | diff "$TMP/body" - || stop "The copy of from_bytes_until_nul differs from the library's body."
+# from_ptr with strlen's run-time branch: the one change is the callee.
+body original/ffi/c_str.rs from_ptr | sed 's/ strlen(ptr) / strlen_runtime__VeriFast_copy(ptr) /' > "$TMP/body"
+[ "$(grep -c 'strlen_runtime__VeriFast_copy(ptr)' "$TMP/body")" = 1 ] || stop "Not found in the library: from_ptr's call of strlen"
+body verified/ffi/c_str.rs from_ptr_runtime__VeriFast_copy | diff "$TMP/body" - || stop "The run-time copy of from_ptr differs from the library's body."
+# strlen's run-time branch (its else block): the extern block is in c_strlen__VeriFast_trusted, and the rest of the block is
+# strlen_runtime__VeriFast_copy's, with the call of the extern strlen going to c_strlen__VeriFast_trusted.
+else_branch() { runtime_text "$1" | awk 'index($0, "const unsafe fn strlen(") {f = 1} f && /^        \} else \{$/ {p = 1; next} p && /^        \}$/ {exit} p {print}'; }
+tbody() { runtime_text "$1" | awk -v f="$2" 'index($0, "fn " f "(") {p = 1; next} p && /^}$/ {exit} p {print}'; }
+else_branch original/ffi/c_str.rs > "$TMP/else"
+[ "$(wc -l < "$TMP/else" | tr -d ' ')" = 4 ] || stop "Not found in the library: strlen's run-time branch (4 lines of code)"
+head -n 3 "$TMP/else" | sed 's/^ *//' > "$TMP/body"
+tbody verified/ffi/c_str.rs c_strlen__VeriFast_trusted | sed 's/^ *//' | awk 'NR > 1' | head -n 3 | diff "$TMP/body" - || stop "c_strlen__VeriFast_trusted's extern block differs from strlen's."
+[ "$(tbody verified/ffi/c_str.rs c_strlen__VeriFast_trusted | sed 's/^ *//' | awk 'NR > 1')" = "$(printf '%s\n' 'unsafe extern "C" {' 'fn strlen(s: *const c_char) -> usize;' '}' 'unsafe { strlen(s) }')" ] || stop "c_strlen__VeriFast_trusted does more than call the extern strlen."
+tail -n 1 "$TMP/else" | sed 's/strlen(s)/c_strlen__VeriFast_trusted(s)/' > "$TMP/body"
+[ "$(tbody verified/ffi/c_str.rs strlen_runtime__VeriFast_copy | awk 'NR > 1')" = "$(printf '%s\n' '    let s: *const c_char = ptr;' '    {' "$(cat "$TMP/body")" '    }')" ] || stop "strlen_runtime__VeriFast_copy differs from strlen's run-time branch."
+echo "ok: the copies have the library's bodies"
+
+# The one trusted part is c_strlen__VeriFast_trusted (C's strlen): its assume_correct is the only one, and there is no assume.
+# -allow_assume, below, is for that one line.
+# Every mention of assume_correct outside a plain // comment; it must be the one line 4 after c_strlen__VeriFast_trusted's head.
+AC=$(grep -rn 'assume_correct' verified | grep -v -E '^[^:]*:[0-9]+: *//( |$)')
+FNLINE=$(grep -n '^unsafe fn c_strlen__VeriFast_trusted(' verified/ffi/c_str.rs | cut -d: -f1)
+[ -n "$FNLINE" ] && [ "$AC" = "verified/ffi/c_str.rs:$((FNLINE + 4))://@ assume_correct" ] || stop "assume_correct is used elsewhere than on c_strlen__VeriFast_trusted: $AC"
+# A ghost assume statement (`assume(...)`, or `assume` in a ghost comment over several lines). kani::assume, in the Kani
+# harnesses (cfg(kani), not compiled here), is not one.
+if grep -rn -E '(^|[^A-Za-z0-9_:])assume *\(' verified | grep -q .; then stop "verified/ has an assume."; fi
+if grep -rn -E '^[[:space:]]*assume([^A-Za-z0-9_]|$)' verified | grep -q .; then stop "verified/ has an assume."; fi
+echo "ok: the only trusted code is c_strlen__VeriFast_trusted (one assume_correct, no assume)"
 
 # The functions of the challenge that are proved. The safe ones are checked against their types (no copy).
 FUNCTIONS="ffi::c_str::strlen
@@ -124,15 +154,19 @@ ffi::c_str::CStr::count_bytes
 ffi::c_str::CStr::is_empty
 ffi::c_str::CStr::to_bytes_with_nul__VeriFast_copy
 ffi::c_str::CStr::to_bytes__VeriFast_copy
+ffi::c_str::CStr::from_bytes_until_nul__VeriFast_copy
+ffi::c_str::CStr::from_bytes_with_nul__VeriFast_variant
+ffi::c_str::CStr::from_ptr_runtime__VeriFast_copy
+ffi::c_str::strlen_runtime__VeriFast_copy
 ffi::c_str::CStr_share_mono
 ffi::c_str::CStr_share_full
 ffi::c_str::init_ref_CStr"
 
 OUT=$TMP/out
 for DEBUG in on off; do
-  case $DEBUG in on) STATEMENTS=435 ;; off) STATEMENTS=428 ;; esac
+  case $DEBUG in on) STATEMENTS=534 ;; off) STATEMENTS=527 ;; esac
   RUSTC_ARGS="--edition 2024 -C panic=unwind -C debug-assertions=$DEBUG --extern safety=$SAFETY --target $VFTARGET"
-  verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -allow_dead_code verified/lib.rs > "$OUT" 2>&1 || { tail -n 20 "$OUT"; stop "VeriFast refuses (debug assertions $DEBUG)."; }
+  verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -allow_dead_code -allow_assume verified/lib.rs > "$OUT" 2>&1 || { tail -n 20 "$OUT"; stop "VeriFast refuses (debug assertions $DEBUG)."; }
   grep -q "^0 errors found ($STATEMENTS statements verified)" "$OUT" || stop "Not 0 errors and $STATEMENTS statements (debug assertions $DEBUG)."
   while IFS= read -r FN; do
     grep -qF "Verifying function '$FN'" "$OUT" || stop "Not verified (debug assertions $DEBUG): $FN"

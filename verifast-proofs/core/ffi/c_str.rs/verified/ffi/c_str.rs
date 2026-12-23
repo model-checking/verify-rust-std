@@ -182,6 +182,30 @@ lem cstr_first_nul(bs: list<u8>, i: i32)
     }
 }
 
+// memchr's contract says "no byte is x" with mem; for x = 0 that is no_nul.
+lem not_mem_zero_no_nul(bs: list<u8>)
+    req true;
+    ens !mem(0, bs) == no_nul(bs);
+{
+    match bs {
+        nil => {}
+        cons(b, bs0) => { not_mem_zero_no_nul(bs0); }
+    }
+}
+
+// The bytes up to and including the first nul are a C string.
+lem cstr_take_first_nul(bs: list<u8>, i: i32)
+    req 0 <= i &*& i < length(bs) &*& no_nul(take(i, bs)) == true &*& nth(i, bs) == 0;
+    ens is_cstr(take(i + 1, bs)) == true;
+{
+    match bs {
+        nil => {}
+        cons(b, bs0) => {
+            if i > 0 { cstr_take_first_nul(bs0, i - 1); }
+        }
+    }
+}
+
 lem drop_nth_tail(i: i32, vs: list<u8>)
     req 0 <= i &*& i < length(vs);
     ens drop(i, vs) == cons(nth(i, vs), drop(i + 1, vs));
@@ -1529,6 +1553,181 @@ impl CStr {
         unsafe { slice::from_raw_parts(bytes.as_ptr(), bytes.len() - 1) }
     }
 
+    // from_bytes_until_nul's body. Uses the std spec of memchr (the first index holding 0, or None if none does).
+    unsafe fn from_bytes_until_nul__VeriFast_copy(bytes: &[u8]) -> Result<&CStr, FromBytesUntilNulError>
+    //@ req [?f](bytes as *u8)[..bytes.len()] |-> ?bs &*& slice_ptr_valid::<u8>(bytes as *u8, bytes.len()) == true;
+    /*@
+    ens match result {
+        Result::Ok(c) =>
+            // The CStr has the first n = ptr_len(c) bytes: up to and including the first nul.
+            [?g]cstr_bytes(c, ?cs) &*& 0 < g &*& ref_initialized(c) &*& ptr_len(c) == length(cs) &*&
+            1 <= length(cs) &*& length(cs) <= length(bs) &*& cs == take(length(cs), bs) &*&
+            nth(length(cs) - 1, bs) == 0 &*& no_nul(take(length(cs) - 1, bs)) == true &*&
+            // What is left of the new slice of those bytes (the slice is never ended).
+            std::slice::slice_alive::<u8>(?sp, length(cs), _) &*& [?h]sp[..length(cs)] |-> cs &*& 0 < h,
+        Result::Err(e) => [f](bytes as *u8)[..bytes.len()] |-> bs &*& no_nul(bs) == true
+    };
+    @*/
+    //@ on_unwind_ens false;
+    {
+        let nul_pos = memchr::memchr(0, bytes);
+        //@ not_mem_zero_no_nul(bs);
+        match nul_pos {
+            Some(nul_pos) => {
+                // (In ghost code, `nul_pos` is the Option: the arm's binding shadows it only in the Rust code.)
+                //@ assert nul_pos == std::option::Option::Some(?np);
+                //@ not_mem_zero_no_nul(take(np, bs));
+                //@ cstr_take_first_nul(bs, np);
+                //@ let n = np + 1;
+                //@ array_split(bytes as *u8, n);
+                //@ leak [f]((bytes as *u8) + n)[..bytes.len() - n] |-> drop(n, bs);
+                //@ let ptr = bytes as *u8;
+                //@ array_open_at(ptr, 0);
+                //@ points_to_limits(ptr);
+                //@ array_close_at(ptr, 0, n, take(n, bs));
+                //@ assert slice_ptr_valid::<u8>(ptr, n) == true;
+                //@ let p = precreate_slice_ref::<u8>(ptr, n);
+                //@ cstr_init_bytes(p, ptr, n);
+                //@ leak cstr_end_tokens(p, ptr, n, f/2);
+                //@ leak slice_ref_initialized::<u8>(p, n);
+                //@ leak [f/2]ptr[..n] |-> take(n, bs);
+                // FIXME(const-hack) replace with range index
+                // SAFETY: nul_pos + 1 <= bytes.len()
+                let subslice = unsafe { crate::slice::from_raw_parts(bytes.as_ptr(), nul_pos + 1) };
+                // SAFETY: We know there is a nul byte at nul_pos, so this slice
+                // (ending at the nul byte) is a well-formed C string.
+                Ok(unsafe { CStr::from_bytes_with_nul_unchecked(subslice) })
+            }
+            None => Err(FromBytesUntilNulError(())),
+        }
+    }
+
+    // NOT the library's body: from_bytes_with_nul with its match guard (`Some(nul_pos) if nul_pos + 1 == bytes.len()`) turned
+    // into an `if` in the arm. VeriFast refuses the guard ("Taking the address of this expression is not supported": the guard
+    // binds `nul_pos` by reference to the payload of the Option). This variant only shows that the memchr spec is enough for
+    // from_bytes_with_nul's logic; the library's body is not proved.
+    unsafe fn from_bytes_with_nul__VeriFast_variant(bytes: &[u8]) -> Result<&Self, FromBytesWithNulError>
+    //@ req [?f](bytes as *u8)[..bytes.len()] |-> ?bs &*& slice_ptr_valid::<u8>(bytes as *u8, bytes.len()) == true;
+    /*@
+    ens match result {
+        Result::Ok(c) =>
+            is_cstr(bs) == true &*& [?g]cstr_bytes(c, bs) &*& 0 < g &*& ref_initialized(c) &*& ptr_len(c) == length(bs) &*&
+            std::slice::slice_alive::<u8>(bytes as *u8, length(bs), _) &*& [?h](bytes as *u8)[..length(bs)] |-> bs &*& 0 < h,
+        Result::Err(e) => [f](bytes as *u8)[..bytes.len()] |-> bs &*&
+            match e {
+                FromBytesWithNulError::InteriorNul(position) =>
+                    0 <= position &*& position + 1 < length(bs) &*& nth(position, bs) == 0 &*& no_nul(take(position, bs)) == true,
+                FromBytesWithNulError::NotNulTerminated => no_nul(bs) == true
+            }
+    };
+    @*/
+    //@ on_unwind_ens false;
+    {
+        let nul_pos = memchr::memchr(0, bytes);
+        //@ not_mem_zero_no_nul(bs);
+        match nul_pos {
+            Some(position) => {
+                //@ assert nul_pos == std::option::Option::Some(?np);
+                //@ not_mem_zero_no_nul(take(np, bs));
+                if position + 1 == bytes.len() {
+                    //@ cstr_take_first_nul(bs, np);
+                    // SAFETY: We know there is only one nul byte, at the end
+                    // of the byte slice.
+                    Ok(unsafe { Self::from_bytes_with_nul_unchecked(bytes) })
+                } else {
+                    Err(FromBytesWithNulError::InteriorNul { position })
+                }
+            }
+            None => Err(FromBytesWithNulError::NotNulTerminated),
+        }
+    }
+
+    // from_ptr's body with strlen's run-time branch: the call of strlen goes to strlen_runtime__VeriFast_copy (verify.sh
+    // checks the body). The contract is from_ptr's.
+    unsafe fn from_ptr_runtime__VeriFast_copy<'a>(ptr: *const c_char) -> &'a CStr
+    /*@
+    req thread_token(?t) &*& [?f]ptr[..?n] |-> ?bs &*& is_cstr(bs) == true &*& n <= isize::MAX;
+    @*/
+    /*@
+    ens thread_token(t) &*& [?g]cstr_bytes(result, bs) &*& ref_initialized(result) &*& ptr_len(result) == n &*& 0 < g &*&
+        std::slice::slice_alive::<u8>(?p, n, _) &*& [?h]p[..n] |-> bs &*& 0 < h &*&
+        (p as pointer).address == (ptr as pointer).address;
+    @*/
+    //@ on_unwind_ens false;
+    {
+        // SAFETY: The caller has provided a pointer that points to a valid C
+        // string with a NUL terminator less than `isize::MAX` from `ptr`.
+        let len = unsafe { strlen_runtime__VeriFast_copy(ptr) };
+        //@ close num::niche_types::UsizeNoHighBitMinusOne_own(t, len);
+        //@ is_cstr_nonempty(bs);
+        //@ array_open_at(ptr, 0);
+        //@ points_to_limits(ptr);
+        //@ array_close_at(ptr, 0, n, bs);
+        //@ assert ptr as usize != 0;
+        //@ assert pointer_within_limits(ptr) == true;
+        //@ assert pointer_within_limits(ptr + n) == true;
+        //@ assert std::mem::align_of::<u8>() == 1;
+        //@ div_rem_nonneg(ptr as usize, 1);
+        //@ assert std::mem::size_of::<u8>() == 1;
+        //@ assert slice_ptr_valid::<u8>(ptr, n) == true;
+        //@ let p = precreate_slice_ref::<u8>(ptr, n);
+        //@ cstr_init_bytes(p, ptr, n);
+        //@ leak cstr_end_tokens(p, ptr, n, f/2);
+        //@ leak slice_ref_initialized::<u8>(p, n);
+        //@ leak [f/2]ptr[..n] |-> bs;
+
+        // SAFETY: The caller has provided a valid pointer with length less than
+        // `isize::MAX`, so `from_raw_parts` is safe. The content remains valid
+        // and doesn't change for the lifetime of the returned `CStr`. This
+        // means the call to `from_bytes_with_nul_unchecked` is correct.
+        //
+        // The cast from c_char to u8 is ok because a c_char is always one byte.
+        unsafe {
+            Self::from_bytes_with_nul_unchecked(slice::from_raw_parts(
+                ptr.cast(),
+                len.as_inner() + 1,
+            ))
+        }
+    }
+
+}
+
+// TRUSTED: the contract of C's strlen, which VeriFast cannot check (extern "C"). A declaration in an extern block cannot carry
+// a contract in this VeriFast, so the contract is on this fn, whose body is strlen's extern block and the call, and which is
+// assume_correct (its body is not verified; needs -allow_assume, and verify.sh checks this is the only assume_correct and that
+// there is no assume). The contract: read access to exactly the bytes up to and including the first nul (is_cstr: the only
+// nul is the last byte), so the caller must show the nul is there and C's strlen gets nothing beyond it; the result is the
+// index of that nul.
+unsafe fn c_strlen__VeriFast_trusted(s: *const c_char) -> usize
+//@ req [?f]s[..?n] |-> ?bs &*& is_cstr(bs) == true;
+//@ ens [f]s[..n] |-> bs &*& result == n - 1;
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    unsafe extern "C" {
+        /// Provided by libc or compiler_builtins.
+        fn strlen(s: *const c_char) -> usize;
+    }
+    unsafe { strlen(s) }
+}
+
+// The run-time branch of strlen (its `else` block; verify.sh checks it), with the call of the extern strlen going to
+// c_strlen__VeriFast_trusted. Not a const fn: a const fn cannot call a non-const one. The contract is strlen's.
+unsafe fn strlen_runtime__VeriFast_copy(ptr: *const c_char) -> UsizeNoHighBitMinusOne
+/*@
+req [?f]ptr[..?n] |-> ?bs &*& is_cstr(bs) == true &*& n <= isize::MAX;
+@*/
+/*@
+ens [f]ptr[..n] |-> bs &*& result.0 == n - 1;
+@*/
+//@ on_unwind_ens false;
+{
+    let s: *const c_char = ptr;
+    {
+            // SAFETY: Outer caller has provided a pointer to a valid C string,
+            // and its length is within bounds.
+            unsafe { UsizeNoHighBitMinusOne::new_unchecked(c_strlen__VeriFast_trusted(s)) }
+    }
 }
 
 #[cfg(kani)]

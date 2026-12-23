@@ -1,0 +1,14 @@
+Mutant: M-from_bytes_until_nul-no-nul
+Breaks: from_bytes_until_nul makes the subslice without its nul (nul_pos, not nul_pos + 1): not a C string.
+Function: ffi::c_str::CStr::from_bytes_until_nul__VeriFast_copy
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1594,5 +1594,5 @@
+                 // FIXME(const-hack) replace with range index
+                 // SAFETY: nul_pos + 1 <= bytes.len()
+-                let subslice = unsafe { crate::slice::from_raw_parts(bytes.as_ptr(), nul_pos + 1) };
++                let subslice = unsafe { crate::slice::from_raw_parts(bytes.as_ptr(), nul_pos) };
+                 // SAFETY: We know there is a nul byte at nul_pos, so this slice
+                 // (ending at the nul byte) is a well-formed C string.

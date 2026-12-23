@@ -1,0 +1,12 @@
+Mutant: M-strlen_runtime-past-nul
+Breaks: strlen's run-time branch hands C's strlen the string one byte on, so C's strlen would read past the nul the caller gave.
+Function: ffi::c_str::strlen_runtime__VeriFast_copy
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1728,3 +1728,3 @@
+             // and its length is within bounds.
+-            unsafe { UsizeNoHighBitMinusOne::new_unchecked(c_strlen__VeriFast_trusted(s)) }
++            unsafe { UsizeNoHighBitMinusOne::new_unchecked(c_strlen__VeriFast_trusted(s.wrapping_add(1))) }
+     }

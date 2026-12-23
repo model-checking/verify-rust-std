@@ -15,7 +15,8 @@ rustc --crate-type proc-macro --out-dir "$TMP" "$PROOF/safety-stub/safety.rs"
 SAFETY=$(ls "$TMP"/libsafety.*)
 
 RUSTC_ARGS="--edition 2024 -C panic=unwind -C debug-assertions=on --extern safety=$SAFETY --target $VFTARGET"
-OPTIONS="-skip_specless_fns -allow_dead_code"
+# -allow_assume as in ../c_str.rs/verify.sh, which checks that the one assume_correct is on c_strlen__VeriFast_trusted.
+OPTIONS="-skip_specless_fns -allow_dead_code -allow_assume"
 
 # The proof without mutants has to pass with the same options; otherwise a mutant could fail for a reason of its own.
 verifast -verbose 1 -rustc_args "$RUSTC_ARGS" $OPTIONS "$PROOF/verified/lib.rs" > "$TMP/out" 2>&1 || { tail -n 20 "$TMP/out"; stop "The proof itself is refused."; }

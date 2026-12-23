@@ -105,7 +105,7 @@
  }
  #[must_use = "iterators are lazy and do nothing unless consumed"]
  #[unstable(feature = "cstr_bytes", issue = "112115")]
-@@ -417,6 +417,30 @@
+@@ -417,6 +417,79 @@
          fmt::Display::fmt(crate::byte_str::ByteStr::from_bytes(self.c_str.to_bytes()), f)
      }
  }
@@ -131,6 +131,55 @@
 +    {
 +        let bytes = self.to_bytes_with_nul__VeriFast_copy();
 +        unsafe { slice::from_raw_parts(bytes.as_ptr(), bytes.len() - 1) }
++    }
++    unsafe fn from_bytes_until_nul__VeriFast_copy(bytes: &[u8]) -> Result<&CStr, FromBytesUntilNulError>
++    {
++        let nul_pos = memchr::memchr(0, bytes);
++        match nul_pos {
++            Some(nul_pos) => {
++                let subslice = unsafe { crate::slice::from_raw_parts(bytes.as_ptr(), nul_pos + 1) };
++                Ok(unsafe { CStr::from_bytes_with_nul_unchecked(subslice) })
++            }
++            None => Err(FromBytesUntilNulError(())),
++        }
++    }
++    unsafe fn from_bytes_with_nul__VeriFast_variant(bytes: &[u8]) -> Result<&Self, FromBytesWithNulError>
++    {
++        let nul_pos = memchr::memchr(0, bytes);
++        match nul_pos {
++            Some(position) => {
++                if position + 1 == bytes.len() {
++                    Ok(unsafe { Self::from_bytes_with_nul_unchecked(bytes) })
++                } else {
++                    Err(FromBytesWithNulError::InteriorNul { position })
++                }
++            }
++            None => Err(FromBytesWithNulError::NotNulTerminated),
++        }
++    }
++    unsafe fn from_ptr_runtime__VeriFast_copy<'a>(ptr: *const c_char) -> &'a CStr
++    {
++        let len = unsafe { strlen_runtime__VeriFast_copy(ptr) };
++        unsafe {
++            Self::from_bytes_with_nul_unchecked(slice::from_raw_parts(
++                ptr.cast(),
++                len.as_inner() + 1,
++            ))
++        }
++    }
++}
++unsafe fn c_strlen__VeriFast_trusted(s: *const c_char) -> usize
++{
++    unsafe extern "C" {
++        fn strlen(s: *const c_char) -> usize;
++    }
++    unsafe { strlen(s) }
++}
++unsafe fn strlen_runtime__VeriFast_copy(ptr: *const c_char) -> UsizeNoHighBitMinusOne
++{
++    let s: *const c_char = ptr;
++    {
++            unsafe { UsizeNoHighBitMinusOne::new_unchecked(c_strlen__VeriFast_trusted(s)) }
 +    }
 +}
  #[cfg(kani)]

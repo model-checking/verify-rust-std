@@ -1,0 +1,12 @@
+Mutant: M-strlen_runtime-plus-1
+Breaks: strlen's run-time branch returns C's strlen plus one (the nul counted): its postcondition refuses it.
+Function: ffi::c_str::strlen_runtime__VeriFast_copy
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1728,3 +1728,3 @@
+             // and its length is within bounds.
+-            unsafe { UsizeNoHighBitMinusOne::new_unchecked(c_strlen__VeriFast_trusted(s)) }
++            unsafe { UsizeNoHighBitMinusOne::new_unchecked(c_strlen__VeriFast_trusted(s) + 1) }
+     }

@@ -1,0 +1,12 @@
+Mutant: P-strlen_runtime
+Breaks: The postcondition (strlen's run-time branch) also says the length counts the nul.
+Function: ffi::c_str::strlen_runtime__VeriFast_copy
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1720,3 +1720,3 @@
+ /*@
+-ens [f]ptr[..n] |-> bs &*& result.0 == n - 1;
++ens [f]ptr[..n] |-> bs &*& result.0 == n - 1 &*& result.0 == n;
+ @*/

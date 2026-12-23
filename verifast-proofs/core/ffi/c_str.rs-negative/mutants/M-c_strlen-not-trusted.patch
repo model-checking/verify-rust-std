@@ -1,0 +1,11 @@
+Mutant: M-c_strlen-not-trusted
+Breaks: c_strlen__VeriFast_trusted without assume_correct: its body (the call of the extern strlen) is then checked, and VeriFast has no contract for it.
+Function: ffi::c_str::c_strlen__VeriFast_trusted
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1704,3 +1704,2 @@
+ //@ on_unwind_ens false;
+-//@ assume_correct
+ {
