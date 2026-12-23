@@ -14,3 +14,14 @@
 >                 item
 >             })
 >         }
+=== iter/adapters/step_by.rs
+25c25,26
+<     pub(in crate::iter) fn new(iter: I, step: usize) -> StepBy<I> {
+---
+>     pub(in crate::iter) fn new(iter: I, step: usize) -> StepBy<I>
+>     {
+117c118,119
+<     default fn setup(inner: T, _step: usize) -> T {
+---
+>     default fn setup(inner: T, _step: usize) -> T
+>     {

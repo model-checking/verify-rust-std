@@ -137,6 +137,12 @@ verify() {
   # inner iterator's __iterator_get_unchecked (README.md, "What is not proved").
   grep -c '^WARNING: 1 UNCHECKED implementations: .*SpecTrustedRandomAccess>::try_get_unchecked#1$' "$OUT" > /dev/null ||
     stop "Another set of unchecked implementations than README.md says: $NAME."
+  # The impls of trait fns with a contract that are skipped: that one, and the ten integer-range impls of
+  # SpecRangeSetup::setup in step_by.rs (README.md, "What is not proved").
+  SKIPPED=$(grep '^[0-9]* impls of specified trait fns skipped' "$OUT")
+  [ "$(printf '%s\n' "$SKIPPED" | cut -d' ' -f1)" = 11 ] || stop "Not 11 skipped impls of specified trait fns: $NAME."
+  [ "$(printf '%s\n' "$SKIPPED" | grep -o 'SpecRangeSetup<core::ops::Range<u[0-9a-z]*>> for core::ops::Range<u[0-9a-z]*>>::setup\|SpecRangeSetup<range::stand_in::RangeIter<u[0-9a-z]*>> for range::stand_in::RangeIter<u[0-9a-z]*>>::setup' | wc -l | tr -d ' ')" = 10 ] ||
+    stop "The skipped impls are not the ten integer-range impls of setup and try_get_unchecked: $NAME."
 }
 
 ZIP="iter::adapters::zip::try_get_unchecked
@@ -152,7 +158,10 @@ iter::adapters::step_by::StepBy_share_mono
 iter::adapters::step_by::StepBy_share_full
 iter::adapters::step_by::init_ref_StepBy
 iter::adapters::step_by::StepBy_sync
-iter::adapters::step_by::StepBy_share_upcast"
+iter::adapters::step_by::StepBy_share_upcast
+iter::adapters::step_by::StepBy::<I>::new
+iter::adapters::step_by::SpecRangeSetup::setup#spec_follows_from_generated_contract
+iter::adapters::step_by::<T as iter::adapters::step_by::SpecRangeSetup<T>>::setup"
 
 for DEBUG in on off; do
   BASE="--edition 2024 -C panic=unwind -C debug-assertions=$DEBUG -C overflow-checks=$DEBUG --extern safety=$SAFETY"
@@ -162,7 +171,7 @@ for DEBUG in on off; do
   # off, it wraps.
   RUSTC_ARGS=$BASE
   # Without overflow checks, Enumerate's overflow assert is not executed: one statement fewer.
-  if [ "$DEBUG" = on ]; then STATEMENTS=333; else STATEMENTS=332; fi
+  if [ "$DEBUG" = on ]; then STATEMENTS=349; else STATEMENTS=348; fi
   verify "zip helpers, Map, Skip, Enumerate, StepBy's own and share, with panics" $STATEMENTS "$ZIP
 $MAP
 $SKIP

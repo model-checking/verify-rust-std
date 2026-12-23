@@ -334,9 +334,15 @@ impl<I> Invariant for StepBy<I> {
 
 impl<I> StepBy<I> {
     #[inline]
-    pub(in crate::iter) fn new(iter: I, step: usize) -> StepBy<I> {
+    pub(in crate::iter) fn new(iter: I, step: usize) -> StepBy<I>
+    //@ req thread_token(?t) &*& t == currentThread &*& <I>.own(t, iter);
+    //@ ens thread_token(t) &*& <StepBy<I>>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
+    {
         assert!(step != 0);
         let iter = <I as SpecRangeSetup<I>>::setup(iter, step);
+        //@ assert <I>.own(t, ?inner);
+        //@ close StepBy_own::<I>(t, StepBy::<I> { iter: inner, step_minus_one: step - 1, first_take: true });
         StepBy { iter, step_minus_one: step - 1, first_take: true }
     }
 
@@ -453,11 +459,18 @@ unsafe impl<I> TrustedLen for StepBy<I> where I: Iterator + TrustedRandomAccess 
 
 trait SpecRangeSetup<T> {
     fn setup(inner: T, step: usize) -> T;
+    //@ req thread_token(?t) &*& t == currentThread &*& <T>.own(t, inner);
+    //@ ens thread_token(t) &*& <T>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
 }
 
 impl<T> SpecRangeSetup<T> for T {
     #[inline]
-    default fn setup(inner: T, _step: usize) -> T {
+    default fn setup(inner: T, _step: usize) -> T
+    //@ req thread_token(?t) &*& t == currentThread &*& <T>.own(t, inner);
+    //@ ens thread_token(t) &*& <T>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
+    {
         inner
     }
 }
