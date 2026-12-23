@@ -1,16 +1,16 @@
 Mutant: P-get_unchecked-post
-Breaks: The postcondition of __iterator_get_unchecked says the result is the first element, not the i-th.
+Breaks: The postcondition of __iterator_get_unchecked also says i is 0: false for any other index.
 Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::__iterator_get_unchecked
 Refused-by: verifast
 
 --- a/vec/into_iter.rs
 +++ b/vec/into_iter.rs
-@@ -711,7 +711,7 @@
-     where
-         Self: TrustedRandomAccessNoCoerce,
-     //@ req *self |-> ?it &*& [?f](it.ptr.as_ptr())[..?n] |-> ?vs &*& into_iter_inv::<T>(it.ptr.as_ptr(), it.end, n) == true &*& i < n;
--    //@ ens *self |-> it &*& [f](it.ptr.as_ptr())[..n] |-> vs &*& result == nth(i, vs);
-+    //@ ens *self |-> it &*& [f](it.ptr.as_ptr())[..n] |-> vs &*& result == nth(0, vs);
+@@ -736,7 +736,7 @@
+     // not handed out: `Self: TrustedRandomAccessNoCoerce` holds only for `T: Copy`. The in-place collect loop
+     // (vec/in_place_collect.rs) calls this after it has written over elements before i.
+     //@ req *self |-> ?it &*& [?f](*(it.ptr.as_ptr() + i) |-> ?v) &*& 0 <= i &*& i * std::mem::size_of::<T>() <= isize::MAX;
+-    //@ ens *self |-> it &*& [f](*(it.ptr.as_ptr() + i) |-> v) &*& result == v;
++    //@ ens *self |-> it &*& [f](*(it.ptr.as_ptr() + i) |-> v) &*& result == v &*& i == 0;
      //@ on_unwind_ens false;
      {
-         //@ into_iter_inv_facts::<T>(it.ptr.as_ptr(), it.end, n);
+         //@ points_to_limits(it.ptr.as_ptr() + i);

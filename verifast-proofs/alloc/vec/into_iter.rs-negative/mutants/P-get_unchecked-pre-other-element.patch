@@ -1,0 +1,18 @@
+Mutant: P-get_unchecked-pre-other-element
+Breaks: The (widened) precondition of __iterator_get_unchecked asks for access to element i + 1 instead of element i, which is the one read.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::__iterator_get_unchecked
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -735,8 +735,8 @@
+     // Only element i is asked for (read access) and handed back unchanged; the result is its value. Ownership of that value is
+     // not handed out: `Self: TrustedRandomAccessNoCoerce` holds only for `T: Copy`. The in-place collect loop
+     // (vec/in_place_collect.rs) calls this after it has written over elements before i.
+-    //@ req *self |-> ?it &*& [?f](*(it.ptr.as_ptr() + i) |-> ?v) &*& 0 <= i &*& i * std::mem::size_of::<T>() <= isize::MAX;
+-    //@ ens *self |-> it &*& [f](*(it.ptr.as_ptr() + i) |-> v) &*& result == v;
++    //@ req *self |-> ?it &*& [?f](*(it.ptr.as_ptr() + (i + 1)) |-> ?v) &*& 0 <= i &*& i * std::mem::size_of::<T>() <= isize::MAX;
++    //@ ens *self |-> it &*& [f](*(it.ptr.as_ptr() + (i + 1)) |-> v) &*& result == v;
+     //@ on_unwind_ens false;
+     {
+         //@ points_to_limits(it.ptr.as_ptr() + i);

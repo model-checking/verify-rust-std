@@ -5,7 +5,7 @@ Refused-by: verifast
 
 --- a/vec/into_iter.rs
 +++ b/vec/into_iter.rs
-@@ -565,7 +565,7 @@
+@@ -587,7 +587,7 @@
              //@ points_to_limits(&(*self).end);
              //@ std::ptr::ptr_place_to_NonNull_frac::<T>(&(*self).end);
              // ignore-tidy-undocumented-unsafe

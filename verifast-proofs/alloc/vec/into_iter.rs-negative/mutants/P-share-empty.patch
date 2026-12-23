@@ -5,7 +5,7 @@ Refused-by: verifast
 
 --- a/vec/into_iter.rs
 +++ b/vec/into_iter.rs
-@@ -208,7 +208,7 @@
+@@ -225,7 +225,7 @@
  // A shared IntoIter: read access to its fields, which satisfy the invariant. (No function verified so far reads the elements
  // through a shared IntoIter.)
  pred<T, A> <IntoIter<T, A>>.share(k, t, l) =

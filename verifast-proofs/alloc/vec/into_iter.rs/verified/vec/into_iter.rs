@@ -85,6 +85,23 @@ lem into_iter_inv_facts<T>(p: *T, e: *T, n: usize)
     mul_mono_l(0, n, std::mem::size_of::<T>());
 }
 
+// The number of remaining elements as a function of the fields `ptr` and `end`.
+fix into_iter_len<T>(p: *T, e: *T) -> usize {
+    if std::mem::size_of::<T>() == 0 { std::num::wrapping_sub_usize(e as usize, p as usize) } else { (e as usize - p as usize) / std::mem::size_of::<T>() }
+}
+
+lem into_iter_len_eq<T>(p: *T, e: *T, n: usize)
+    req into_iter_inv::<T>(p, e, n) == true;
+    ens into_iter_len::<T>(p, e) == n;
+{
+    into_iter_inv_facts::<T>(p, e, n);
+    let s = std::mem::size_of::<T>();
+    if s != 0 {
+        assert n * s == s * n;
+        div_rem_nonneg_unique(n * s, s, n, 0);
+    }
+}
+
 // A zero-sized T: `ptr` and `end` at different addresses means at least one element.
 lem into_iter_zst_nonempty<T>(p: *T, e: *T, n: usize)
     req into_iter_inv::<T>(p, e, n) == true &*& std::mem::size_of::<T>() == 0 &*& p as usize != e as usize;
@@ -288,7 +305,7 @@ lem init_ref_IntoIter<T, A>(p: *IntoIter<T, A>)
     leak IntoIter_share::<T, A>(k, t, p);
 }
 
-// `&IntoIter` is covariant as IntoIter is (G132).
+// `&IntoIter` is covariant as IntoIter is.
 lem IntoIter_share_upcast<T0, T1, A0, A1>(k: lifetime_t, t: thread_id_t, l: *IntoIter<T0, A0>)
     req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& [_]IntoIter_share::<T0, A0>(k, t, l) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true &*& is_subtype_of::<IntoIter<T0, A0>, IntoIter<T1, A1>>() == true;
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& [_]IntoIter_share::<T1, A1>(k, t, l as *IntoIter<T1, A1>);
@@ -550,12 +567,17 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>)
     //@ req thread_token(?t) &*& [_](<IntoIter<T, A>>.share)(?k, t, self) &*& [?q]lifetime_token(k);
-    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*& result.1 == std::option::Option::Some(result.0);
+    // The count is that of the fields of `*self`, which are held, unchanged, for the whole of the lifetime `k`.
+    /*@
+    ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*& result.1 == std::option::Option::Some(result.0) &*&
+        [_]exists::<IntoIter<T, A>>(?it) &*& [_]frac_borrow(k, mk_points_to(self, it)) &*& result.0 == into_iter_len::<T>(it.ptr.as_ptr(), it.end);
+    @*/
     //@ on_unwind_ens false;
     {
         //@ open <IntoIter<T, A>>.share(k, t, self);
         //@ assert [_]exists::<IntoIter<T, A>>(?it) &*& [_]exists::<usize>(?n);
         //@ into_iter_inv_facts::<T>(it.ptr.as_ptr(), it.end, n);
+        //@ into_iter_len_eq::<T>(it.ptr.as_ptr(), it.end, n);
         //@ let fq = open_frac_borrow(k, mk_points_to::<IntoIter<T, A>>(self, it), q);
         //@ open [fq]mk_points_to::<IntoIter<T, A>>(self, it)();
         let exact = if T::IS_ZST {
@@ -710,14 +732,14 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     unsafe fn __iterator_get_unchecked(&mut self, i: usize) -> Self::Item
     where
         Self: TrustedRandomAccessNoCoerce,
-    //@ req *self |-> ?it &*& [?f](it.ptr.as_ptr())[..?n] |-> ?vs &*& into_iter_inv::<T>(it.ptr.as_ptr(), it.end, n) == true &*& i < n;
-    //@ ens *self |-> it &*& [f](it.ptr.as_ptr())[..n] |-> vs &*& result == nth(i, vs);
+    // Only element i is asked for (read access) and handed back unchanged; the result is its value. Ownership of that value is
+    // not handed out: `Self: TrustedRandomAccessNoCoerce` holds only for `T: Copy`. The in-place collect loop
+    // (vec/in_place_collect.rs) calls this after it has written over elements before i.
+    //@ req *self |-> ?it &*& [?f](*(it.ptr.as_ptr() + i) |-> ?v) &*& 0 <= i &*& i * std::mem::size_of::<T>() <= isize::MAX;
+    //@ ens *self |-> it &*& [f](*(it.ptr.as_ptr() + i) |-> v) &*& result == v;
     //@ on_unwind_ens false;
     {
-        //@ into_iter_inv_facts::<T>(it.ptr.as_ptr(), it.end, n);
-        //@ mul_mono_l(i, n, std::mem::size_of::<T>());
-        //@ array_split::<T>(it.ptr.as_ptr(), i);
-        //@ open array::<T>(it.ptr.as_ptr() + i, n - i, drop(i, vs));
+        //@ points_to_limits(it.ptr.as_ptr() + i);
         //@ open_points_to(self);
         // SAFETY: the caller must guarantee that `i` is in bounds of the
         // `Vec<T>`, so `i` cannot overflow an `isize`, and the `self.ptr.add(i)`
@@ -729,10 +751,6 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
         // them for `Drop`.
         unsafe { self.ptr.add(i).read() }
         //@ close_points_to(self);
-        //@ close [f]array::<T>(it.ptr.as_ptr() + i, n - i, drop(i, vs));
-        //@ array_join::<T>(it.ptr.as_ptr());
-        //@ append_take_drop_n(vs, i);
-        //@ nth_drop(0, i, vs);
     }
 }
 

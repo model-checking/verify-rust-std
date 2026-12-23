@@ -1,11 +1,11 @@
 Mutant: C-size_hint-zst-count
-Breaks: size_hint (zero-sized T) reports one element fewer. That is safe, so VeriFast accepts it; the refinement checker has to refuse it.
+Breaks: size_hint (zero-sized T) reports one element fewer: the postcondition (the count is the number of elements) is false.
 Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::size_hint
-Refused-by: refinement-checker
+Refused-by: verifast
 
 --- a/vec/into_iter.rs
 +++ b/vec/into_iter.rs
-@@ -559,7 +559,7 @@
+@@ -581,7 +581,7 @@
          //@ let fq = open_frac_borrow(k, mk_points_to::<IntoIter<T, A>>(self, it), q);
          //@ open [fq]mk_points_to::<IntoIter<T, A>>(self, it)();
          let exact = if T::IS_ZST {

@@ -14,7 +14,8 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 stop() { echo "::error::$1"; exit 1; }
 
-rustc "+$TOOLCHAIN" --crate-type proc-macro --out-dir "$TMP" safety-stub/safety.rs
+# RUSTUP_TOOLCHAIN picks the toolchain if `rustc` is rustup's proxy; if the toolchain's own bin is first on the PATH, it is unused.
+RUSTUP_TOOLCHAIN=$TOOLCHAIN rustc --crate-type proc-macro --out-dir "$TMP" safety-stub/safety.rs
 SAFETY=$(ls "$TMP"/libsafety.*)
 
 # original/vec/into_iter.rs and original/raw_vec.rs are the library's files, unchanged. verified/raw_vec.rs has no specs.
@@ -122,7 +123,7 @@ for DEBUG in on off; do
   # All functions with a contract, with the paths after a panic.
   verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -allow_assume verified/lib.rs > "$OUT" 2>&1 || { tail -n 20 "$OUT"; stop "VeriFast refuses (debug assertions $DEBUG)."; }
   echo "debug assertions $DEBUG: $(grep '^0 errors found' "$OUT")"
-  grep -q '^0 errors found (279 statements verified)' "$OUT" || stop "Not 0 errors and 279 statements (debug assertions $DEBUG)."
+  grep -q '^0 errors found (274 statements verified)' "$OUT" || stop "Not 0 errors and 274 statements (debug assertions $DEBUG)."
   # -skip_specless_fns skips a function without a contract, so the functions of the challenge that are claimed have to be among
   # the functions that VeriFast says it verifies.
   N=0

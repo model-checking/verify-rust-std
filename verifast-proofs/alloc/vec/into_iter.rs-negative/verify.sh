@@ -17,7 +17,8 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 stop() { echo "::error::$1"; exit 1; }
 
-rustc "+$TOOLCHAIN" --crate-type proc-macro --out-dir "$TMP" "$PROOF/safety-stub/safety.rs"
+# RUSTUP_TOOLCHAIN picks the toolchain if `rustc` is rustup's proxy; if the toolchain's own bin is first on the PATH, it is unused.
+RUSTUP_TOOLCHAIN=$TOOLCHAIN rustc --crate-type proc-macro --out-dir "$TMP" "$PROOF/safety-stub/safety.rs"
 SAFETY=$(ls "$TMP"/libsafety.*)
 
 # The options of ../into_iter.rs/verify.sh (with the paths after a panic), debug assertions on.

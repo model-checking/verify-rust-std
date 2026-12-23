@@ -26,8 +26,12 @@ For any `T`, zero-sized or not, and any allocator, debug assertions on and off, 
 
 | Function | Contract |
 |---|---|
-| `size_hint` | The generated one (safe), plus `result.1 == Some(result.0)` |
-| `__iterator_get_unchecked` | Unsafe. The caller gives read access to the `n` remaining elements, and `i < n` (the library's condition `i < self.len()`); the result is the `i`-th |
+| `size_hint` | The generated one (safe), plus: `result.1 == Some(result.0)`, and `result.0` is the number of elements that the fields of `*self` describe (which are held unchanged for the lifetime of the borrow) |
+| `__iterator_get_unchecked` | Unsafe. The caller gives read access to element `i` alone, and `i * size_of::<T>() <= isize::MAX`; it gets that access back unchanged, and the result is the element's value. It does not get ownership of the value: the impl applies only to `T: Copy` (`TrustedRandomAccessNoCoerce`) |
+
+The contract of `__iterator_get_unchecked` asks for element `i` only, so that every caller in the library fits: the in-place
+collect loop (`library/alloc/src/vec/in_place_collect.rs`) calls it after it has written over the elements before `i`, and the
+other callers (`Zip`, `Copied`, `Cloned`, … through `TrustedRandomAccess`) read each index once, below the size.
 
 The type's invariant, `<IntoIter<T, A>>.own` and `.share`, and every obligation that VeriFast attaches to them are proved:
 `IntoIter_own_mono`, `IntoIter_send`, `IntoIter_share_mono`, `IntoIter_share_full`, `IntoIter_sync`, `init_ref_IntoIter`,
@@ -51,5 +55,5 @@ The type's invariant, `<IntoIter<T, A>>.own` and `.share`, and every obligation 
   crate needs: `impl Clone for IntoIter` calls alloc's `[T]::to_vec_in`, whose result is alloc's own `Vec`.
 - **The functions of the other files** (`extract_if.rs`, `spec_extend.rs`, `spec_from_elem.rs`, `spec_from_iter.rs`,
   `spec_from_iter_nested.rs`): they are about `Vec` itself; not started.
-- **Results beyond safety**: the contract of `size_hint` doesn't say that the count is right. That rests on the refinement checker:
-  the negative test `C-size_hint-zst-count` (one element fewer) is accepted by VeriFast and refused by the refinement checker.
+- **Results beyond safety**: the other results (for example the order of elements) rest on the refinement checker, which compares
+  `verified/` with the library's code.
