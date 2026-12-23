@@ -79,11 +79,13 @@ lem is_perm_refl<t>(xs: list<t>)
 
 @*/
 
-// Models checked arithmetic (`overflow-checks=on`), identical to `verified/smallsort.rs`.
+// Models checked arithmetic (`overflow-checks=on`), diff-checked against `../verified/smallsort.rs`.
+// === CALLEE_SPEC_BEGIN: usize_checked_mul_48 ===
 fn usize_checked_mul_48__VeriFast_wrapper(x: usize) -> usize
 //@ req true;
 //@ ens x * 48 <= usize::MAX &*& result == x * 48;
 //@ on_unwind_ens true;
+// === CALLEE_SPEC_END: usize_checked_mul_48 ===
 //@ assume_correct
 {
     x * SMALL_SORT_GENERAL_SCRATCH_LEN
@@ -288,8 +290,10 @@ pub(crate) trait UnstableSmallSortFreezeTypeImpl: Sized + FreezeMarker {
 impl<T: FreezeMarker> UnstableSmallSortFreezeTypeImpl for T {
     #[inline(always)]
     default fn small_sort_threshold() -> usize
+    // === IMPL_FREEZE_THRESHOLD_SPEC_BEGIN ===
     //@ req true;
     //@ ens result == (if std::mem::size_of::<T>() * 48 <= 4096 { 32 } else { 16 });
+    // === IMPL_FREEZE_THRESHOLD_SPEC_END ===
     {
         if usize_checked_mul_48__VeriFast_wrapper(size_of::<T>()) <= MAX_STACK_ARRAY_SIZE {
             SMALL_SORT_GENERAL_THRESHOLD
@@ -302,6 +306,7 @@ impl<T: FreezeMarker> UnstableSmallSortFreezeTypeImpl for T {
     default fn small_sort<F>(v: &mut [T], is_less: &mut F)
     where
         F: FnMut(&T, &T) -> bool,
+    // === IMPL_FREEZE_SMALL_SORT_SPEC_BEGIN ===
     /*@
     req
         thread_token(?t) &*&
@@ -330,6 +335,7 @@ impl<T: FreezeMarker> UnstableSmallSortFreezeTypeImpl for T {
         open comparator::<T, F>(_t, is_less, none, 0 as *_);
     }
     @*/
+    // === IMPL_FREEZE_SMALL_SORT_SPEC_END ===
     {
         if usize_checked_mul_48__VeriFast_wrapper(size_of::<T>()) <= MAX_STACK_ARRAY_SIZE {
             small_sort_general(v, is_less);
@@ -460,7 +466,7 @@ safety_proof {
     }
 }
 
-// Body verified without `assume_correct` in `../verified/smallsort.rs`; `verify.sh` diffs this
+// Body verified directly in `../verified/smallsort.rs`; `verify.sh` diffs this
 // exact contract block against `../verified/smallsort.rs`.
 // === CALLEE_SPEC_BEGIN: small_sort_general ===
 fn small_sort_general<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(v: &mut [T], is_less: &mut F)
@@ -865,7 +871,7 @@ unsafe fn insert_tail<T, F: FnMut(&T, &T) -> bool>(begin: *mut T, tail: *mut T, 
 }
 
 /// Sort `v` assuming `v[..offset]` is already sorted.
-// Body verified without `assume_correct` in `../verified/smallsort.rs`; `verify.sh` diffs this
+// Body verified directly in `../verified/smallsort.rs`; `verify.sh` diffs this
 // exact contract block against `../verified/smallsort.rs`.
 // === CALLEE_SPEC_BEGIN: insertion_sort_shift_left ===
 pub fn insertion_sort_shift_left<T, F: FnMut(&T, &T) -> bool>(

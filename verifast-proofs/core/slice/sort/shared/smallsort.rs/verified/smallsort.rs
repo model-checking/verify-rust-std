@@ -3426,6 +3426,7 @@ lem bmerge_finish_ghost<T, F>(
 
 @*/
 
+// === TRUSTED_WRAPPERS_BEGIN ===
 fn select_unpredictable_ptr_mut__VeriFast_wrapper<T>(
     cond: bool,
     true_val: *mut T,
@@ -3645,10 +3646,12 @@ fn usize_checked_add_16__VeriFast_wrapper(len: usize) -> usize
 // Models checked arithmetic (`overflow-checks=on`): `x * 48` panics if `x > usize::MAX / 48`
 // (in release std builds with `overflow-checks=off`, a huge type with `size_of::<T>() > usize::MAX / 48`
 // wraps; if it enters `small_sort_general`, `[T; 48]` exceeds `isize::MAX` and fails to compile).
+// === CALLEE_SPEC_BEGIN: usize_checked_mul_48 ===
 fn usize_checked_mul_48__VeriFast_wrapper(x: usize) -> usize
 //@ req true;
 //@ ens x * 48 <= usize::MAX &*& result == x * 48;
 //@ on_unwind_ens true;
+// === CALLEE_SPEC_END: usize_checked_mul_48 ===
 //@ assume_correct
 {
     x * SMALL_SORT_GENERAL_SCRATCH_LEN
@@ -3731,6 +3734,7 @@ lem MaybeUninit_own_intro<T>(t: thread_id_t, m: std::mem::MaybeUninit<T>)
 {
     assume(false);
 }
+// === TRUSTED_WRAPPERS_END ===
 
 lem array_MaybeUninit_to_array_<T>(t: thread_id_t, p: *std::mem::MaybeUninit<T>, n: usize)
     req p[..n] |-> ?ms &*& foreach(ms, own::<std::mem::MaybeUninit<T>>(t));
@@ -3982,9 +3986,12 @@ impl<T> UnstableSmallSortTypeImpl for T {
 // `T: FreezeMarker + CopyMarker` impl (verified directly below) — are formally verified against
 // these exact postconditions.
 
+// === TRUSTED_FREEZE_DISPATCH_BEGIN ===
 fn dispatch_unstable_freeze_threshold__VeriFast_wrapper<T: FreezeMarker>() -> usize
+// === DISPATCH_FREEZE_THRESHOLD_SPEC_BEGIN ===
 //@ req true;
 //@ ens result == (if std::mem::size_of::<T>() * 48 <= 4096 { 32 } else { 16 });
+// === DISPATCH_FREEZE_THRESHOLD_SPEC_END ===
 //@ assume_correct
 {
     <T as UnstableSmallSortFreezeTypeImpl>::small_sort_threshold()
@@ -3996,6 +4003,7 @@ fn dispatch_unstable_freeze_small_sort__VeriFast_wrapper<T: FreezeMarker, F>(
 )
 where
     F: FnMut(&T, &T) -> bool,
+// === DISPATCH_FREEZE_SMALL_SORT_SPEC_BEGIN ===
 /*@
 req
     thread_token(?t) &*&
@@ -4024,10 +4032,12 @@ safety_proof {
     open comparator::<T, F>(_t, is_less, none, 0 as *_);
 }
 @*/
+// === DISPATCH_FREEZE_SMALL_SORT_SPEC_END ===
 //@ assume_correct
 {
     <T as UnstableSmallSortFreezeTypeImpl>::small_sort(v, is_less);
 }
+// === TRUSTED_FREEZE_DISPATCH_END ===
 
 impl<T: FreezeMarker> UnstableSmallSortTypeImpl for T {
     #[inline(always)]
@@ -4115,8 +4125,10 @@ impl<T: Copy> CopyMarker for T {}
 impl<T: FreezeMarker + CopyMarker> UnstableSmallSortFreezeTypeImpl for T {
     #[inline(always)]
     fn small_sort_threshold() -> usize
+    // === IMPL_FREEZE_THRESHOLD_SPEC_BEGIN ===
     //@ req true;
     //@ ens result == (if std::mem::size_of::<T>() * 48 <= 4096 { 32 } else { 16 });
+    // === IMPL_FREEZE_THRESHOLD_SPEC_END ===
     {
         //@ std::alloc::is_valid_layout_size_of_align_of::<T>();
         if has_efficient_in_place_swap::<T>()
@@ -4134,6 +4146,7 @@ impl<T: FreezeMarker + CopyMarker> UnstableSmallSortFreezeTypeImpl for T {
     fn small_sort<F>(v: &mut [T], is_less: &mut F)
     where
         F: FnMut(&T, &T) -> bool,
+    // === IMPL_FREEZE_SMALL_SORT_SPEC_BEGIN ===
     /*@
     req
         thread_token(?t) &*&
@@ -4162,6 +4175,7 @@ impl<T: FreezeMarker + CopyMarker> UnstableSmallSortFreezeTypeImpl for T {
         open comparator::<T, F>(_t, is_less, none, 0 as *_);
     }
     @*/
+    // === IMPL_FREEZE_SMALL_SORT_SPEC_END ===
     {
         //@ std::alloc::is_valid_layout_size_of_align_of::<T>();
         if has_efficient_in_place_swap::<T>()

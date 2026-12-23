@@ -49,7 +49,7 @@ With the [caveats and trust base](#caveats) documented below, this proof verifie
 - `rewritten/` — `with-directives/` with the 2-line `insert_tail_drop.diff` rewrite in `insert_tail` (see [Proof-specific caveats](#proof-specific-caveats--soundness-arguments)).
 - `verified/` — full VeriFast proof for all 6 specialized trait impl methods, 16 free functions, and `CopyOnDrop::drop`.
 - `verified-defaults/` — VeriFast proof placing contracts directly on all 6 `default fn` trait impl methods (plus `small_sort_fallback`).
-- `std_extra.rsspec` — 2 minimal `std::array` axioms (`array__to_Array_` with non-zero length / non-null / alignment guards, and `size_of_align_of_array`) plus the abstract `std::array::IntoIter` type/model not yet shipped in VeriFast 26.10's built-in `std/lib.rsspec`.
+- `std_extra.rsspec` — 1 minimal `std::array` axiom (`array__to_Array_` with non-zero length / non-null / alignment guards) plus the abstract `std::array::IntoIter` type/model not yet shipped in VeriFast 26.10's built-in `std/lib.rsspec`.
 - `verify.sh` — runs VeriFast, `refinement-checker`, and all consistency/upstream `diff` checks.
 - `update.sh` — three-way merges upstream updates from `library/core/src/slice/sort/shared/smallsort.rs` into all derived copies.
 
@@ -58,7 +58,9 @@ With the [caveats and trust base](#caveats) documented below, this proof verifie
 2. `original/lib.rs` refines `with-directives/lib.rs` (checked by `refinement-checker --ignore-directives`).
 3. The *only* difference between `with-directives/` and `rewritten/` is the pinned 2-line `insert_tail_drop.diff` in `insert_tail` (manual trust boundary; `with-directives/lib.rs == rewritten/lib.rs`).
 4. `rewritten/lib.rs` refines both `verified/lib.rs` and `verified-defaults/lib.rs` (both checked by `refinement-checker`).
-5. `verified/lib.rs` is identical to `verified-defaults/lib.rs`, and the shared specification definitions (`SHARED_SPEC_BEGIN..END`) plus the cross-file callee contracts (`small_sort_general`, `insertion_sort_shift_left`) are byte-for-byte identical between `verified/smallsort.rs` and `verified-defaults/smallsort.rs` (with non-empty marker guards).
+5. `verified/lib.rs` is identical to `verified-defaults/lib.rs`, and the shared specification definitions (`SHARED_SPEC_BEGIN..END`) plus all three cross-file callee contracts (`usize_checked_mul_48`, `small_sort_general`, `insertion_sort_shift_left`) are byte-for-byte identical between `verified/smallsort.rs` and `verified-defaults/smallsort.rs`.
+6. The `dispatch_unstable_freeze_{threshold,small_sort}__VeriFast_wrapper` contracts are byte-for-byte identical to **both** independently verified `UnstableSmallSortFreezeTypeImpl` impls (`verified/` and `verified-defaults/`).
+7. A mechanical trust-base audit enforces that no `assume_correct` or `assume(` appears anywhere outside the documented trusted sections (`TRUSTED_WRAPPERS`, `TRUSTED_FREEZE_DISPATCH`, the 3 diff-checked `CALLEE_SPEC` stubs in `verified-defaults/`, and `verified/lib.rs`), and that `std_extra.rsspec` contains only 1 axiom (`array__to_Array_`).
 
 ## Tour of the proof
 
@@ -210,7 +212,7 @@ Fourthly, unlike foundational tools such as [RefinedRust](https://plv.mpi-sws.or
 5. **Specialization & trait dispatch (`verified-defaults/` and `dispatch_unstable_freeze_*`):**
    - VeriFast 26.10 maps overlapping `min_specialization` `impl` blocks for the same trait to the same symbol name, and does not yet support explicit contracts on safe trait required methods (`An explicit spec on a safe trait required function is not yet supported`).
    - Specialized trait impls are verified in `verified/smallsort.rs`; all 6 `default fn` impl methods are verified directly in `verified-defaults/smallsort.rs` (with `-skip_specless_fns` skipping only the already-verified specialized impls and helper bodies whose contracts are mechanically diff-checked against `verified/smallsort.rs`).
-   - Inside `impl<T: FreezeMarker> UnstableSmallSortTypeImpl for T`, `dispatch_unstable_freeze_threshold__VeriFast_wrapper` and `dispatch_unstable_freeze_small_sort__VeriFast_wrapper` bridge the trait call `<T as UnstableSmallSortFreezeTypeImpl>::*` using the common contract proven for **both** exhaustive impls of `UnstableSmallSortFreezeTypeImpl` (default in `verified-defaults/`, specialized in `verified/`).
+   - Inside `impl<T: FreezeMarker> UnstableSmallSortTypeImpl for T`, `dispatch_unstable_freeze_threshold__VeriFast_wrapper` and `dispatch_unstable_freeze_small_sort__VeriFast_wrapper` bridge the trait call `<T as UnstableSmallSortFreezeTypeImpl>::*` using the common contract proven for **both** exhaustive impls of `UnstableSmallSortFreezeTypeImpl` (default in `verified-defaults/`, specialized in `verified/`); `verify.sh` mechanically diffs both wrapper contracts against both verified impls.
 
 ### Complete trust base
 
@@ -218,9 +220,9 @@ Fourthly, unlike foundational tools such as [RefinedRust](https://plv.mpi-sws.or
 |---|---|---|
 | `assume_correct` fns in `verified/smallsort.rs` | 23 | `select_unpredictable_ptr_{mut,const}`, `call_is_less`, `call_is_less_freeze`, `ptr_const_wrapping_sub`, `copy_from_shared_origin`, `forget_copy_on_drop`, `slice_as_{mut_,}ptr`, `intrinsics_assume`, `freeze_marker_witness`, `ptr_const_wrapping_add_one`, `usize_is_multiple_of_2`, `usize_checked_add_16`, `usize_checked_mul_48`, `array2_into_iter_0`, `array2_iter_next`, `mu_uninit_{48,32}`, `mu_as_mut_ptr_{48,32}`, `dispatch_unstable_freeze_{threshold,small_sort}` |
 | `assume_correct` fns in `verified/lib.rs` (shared with `verified-defaults/lib.rs`) | 2 | `intrinsics::abort_immediate`, `slice::from_raw_parts` shim |
-| `assume_correct` cross-file callee stubs in `verified-defaults/smallsort.rs` | 2 (+1 shared) | `small_sort_general`, `insertion_sort_shift_left` (both verified without `assume_correct` in `verified/smallsort.rs` and mechanically diff-checked in `verify.sh`), plus `usize_checked_mul_48` |
+| `assume_correct` cross-file callee stubs in `verified-defaults/smallsort.rs` | 3 | `usize_checked_mul_48`, `small_sort_general`, `insertion_sort_shift_left` (all mechanically diff-checked against `verified/smallsort.rs` in `verify.sh`; the latter two are verified without `assume_correct` in `verified/smallsort.rs`) |
 | Lemmas proven with `assume(false)` | 1 | `MaybeUninit_own_intro` (RustBelt bridge for `std/lib.rsspec`'s opaque `struct MaybeUninit<T>`) |
-| Body-less axioms in `std_extra.rsspec` | 2 | `array__to_Array_` (guarded by `0 < N`, non-null, and alignment), `size_of_align_of_array` |
+| Body-less axioms in `std_extra.rsspec` | 1 | `array__to_Array_` (guarded by `0 < N`, non-null, and alignment) |
 | Abstract predicates | 2 | `is_freeze<T>`, `is_less_model<T, F>` |
 | Unchecked source rewrite | 1 | `insert_tail_drop.diff` (2 lines in `insert_tail`) |
 | VeriFast flags | — | `-skip_specless_fns`, `-ignore_unwind_paths`, `-allow_assume` (aliasing and overflow checks remain **enabled**) |
