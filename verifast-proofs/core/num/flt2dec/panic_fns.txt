@@ -45,3 +45,6 @@ num::imp::bignum::tests::Big8x3::div_rem_small
 num::imp::flt2dec::strategy::dragon::div_2pow10
 num::imp::flt2dec::strategy::dragon::format_exact
 num::imp::flt2dec::strategy::grisu::format_exact
+num::imp::bignum::<num::imp::bignum::Big64x20 as core::cmp::PartialOrd>::partial_cmp
+num::imp::bignum::tests::<num::imp::bignum::tests::Big8x3 as core::cmp::PartialOrd>::partial_cmp
+num::imp::flt2dec::strategy::dragon::ge__VeriFast_wrapper

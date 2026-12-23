@@ -595,7 +595,53 @@ fn cmp__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> Ordering
     //@ close std::cmp::Ordering_own(t, r);
     r
 }
-fn ge__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> bool { *x >= *y }
+fn ge__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> bool
+//@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]Big64x20_share('b, t, x) &*& [_]Big64x20_share('b, t, y);
+//@ ens thread_token(t) &*& [q]lifetime_token('b);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('b);
+//@ safety_proof { call(); }
+{
+    // `&*x` and `&*y` are new shared references (create_ref): each is shared for 'b, as x and y are.
+    //@ lifetime_token_inv('b);
+    //@ let px = precreate_ref(x);
+    //@ let py = precreate_ref(y);
+    //@ produce_type_interp::<Big64x20>();
+    //@ init_ref_share::<Big64x20>('b, t, px);
+    //@ init_ref_share::<Big64x20>('b, t, py);
+    //@ leak type_interp::<Big64x20>();
+    //@ let fx = open_frac_borrow('b, ref_initialized_(px), q/4);
+    //@ open [fx]ref_initialized_::<Big64x20>(px)();
+    //@ let fy = open_frac_borrow('b, ref_initialized_(py), q/4);
+    //@ open [fy]ref_initialized_::<Big64x20>(py)();
+    // The contract of `ge` takes a token of each of its two lifetimes: y's reference is passed at a lifetime kc within 'b.
+    //@ let k1 = begin_lifetime();
+    //@ let kc = lifetime_intersection('b, k1);
+    //@ Big64x20_share_mono('b, kc, t, py);
+    //@ close_lifetime_intersection_token(q/4, 'b, k1);
+    let r;
+    {
+        //@ let_lft 'c = kc;
+        // `*x >= *y`, written as the call it stands for, so that the lifetimes can be named (refinement checker: the same MIR).
+        /*@
+        on_unwind {
+            open_lifetime_intersection_token(q/4, 'b, k1);
+            end_lifetime(k1);
+            close [fx]ref_initialized_::<Big64x20>(px)();
+            close_frac_borrow(fx, ref_initialized_(px));
+            close [fy]ref_initialized_::<Big64x20>(py)();
+            close_frac_borrow(fy, ref_initialized_(py));
+        }
+        @*/
+        r =<Big as crate::cmp::PartialOrd>::ge/*@::<_, _, 'b, 'c>@*/(&*x, &*y);
+    }
+    //@ open_lifetime_intersection_token(q/4, 'b, k1);
+    //@ end_lifetime(k1);
+    //@ close [fx]ref_initialized_::<Big64x20>(px)();
+    //@ close_frac_borrow(fx, ref_initialized_(px));
+    //@ close [fy]ref_initialized_::<Big64x20>(py)();
+    //@ close_frac_borrow(fy, ref_initialized_(py));
+    r
+}
 fn is_zero__VeriFast_wrapper<'b>(x: &'b Big) -> bool { x.is_zero() }
 fn sub__VeriFast_wrapper<'b>(x: &mut Big, y: &'b Big) { { x }.sub(y); }
 fn cmp_mul_small__VeriFast_wrapper<'b>(x: &'b Big, y: &mut Big, n: Digit) -> Ordering

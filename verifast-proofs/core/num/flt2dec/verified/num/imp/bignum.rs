@@ -759,8 +759,61 @@ macro_rules! define_bignum {
         impl crate::cmp::Eq for $name {}
 
         impl crate::cmp::PartialOrd for $name {
-            fn partial_cmp(&self, other: &$name) -> crate::option::Option<crate::cmp::Ordering> {
-                crate::option::Option::Some(self.cmp(other))
+            fn partial_cmp<'a, 'b>(&'a self, other: &'b $name) -> crate::option::Option<crate::cmp::Ordering>
+            //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& [_](<Self>.share('a, t, self)) &*& [?qb]lifetime_token('b) &*& [_](<Self>.share('b, t, other));
+            //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qb]lifetime_token('b) &*& <std::option::Option<std::cmp::Ordering>>.own(t, result);
+            //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qb]lifetime_token('b);
+            {
+                // `self.cmp(other)` passes new shared references (create_ref), shared for 'a and 'b as self and other are. `cmp`
+                // reads a fraction of each and lends a part of the digits to its iterators; base_unlend gives that back.
+                //@ lifetime_token_inv('a);
+                //@ lifetime_token_inv('b);
+                //@ let ps = precreate_ref(self);
+                //@ let po = precreate_ref(other);
+                //@ produce_type_interp::<Self>();
+                //@ init_ref_share::<Self>('a, t, ps);
+                //@ init_ref_share::<Self>('b, t, po);
+                //@ leak type_interp::<Self>();
+                //@ let fs = open_frac_borrow('a, ref_initialized_(ps), qa/4);
+                //@ open [fs]ref_initialized_::<Self>(ps)();
+                //@ let fo = open_frac_borrow('b, ref_initialized_(po), qb/4);
+                //@ open [fo]ref_initialized_::<Self>(po)();
+                //@ open <Self>.share('a, t, ps);
+                //@ open <Self>.share('b, t, po);
+                //@ let gs = open_frac_borrow('a, <Self>.full_borrow_content(t, ps), qa/4);
+                //@ let go = open_frac_borrow('b, <Self>.full_borrow_content(t, po), qb/4);
+                //@ open [gs]<Self>.full_borrow_content(t, ps)();
+                //@ open [go]<Self>.full_borrow_content(t, po)();
+                /*@
+                on_unwind {
+                    num::imp::bignum::base_unlend_any(&(*ps).base);
+                    num::imp::bignum::base_unlend_any(&(*po).base);
+                    open num::imp::bignum::cmp_site(&(*po).base, _, ?second);
+                    if !second { leak ref_precreated_token(_, _); }
+                    close [gs]<Self>.full_borrow_content(t, ps)();
+                    close [go]<Self>.full_borrow_content(t, po)();
+                    close_frac_borrow(gs, <Self>.full_borrow_content(t, ps));
+                    close_frac_borrow(go, <Self>.full_borrow_content(t, po));
+                    close [fs]ref_initialized_::<Self>(ps)();
+                    close_frac_borrow(fs, ref_initialized_(ps));
+                    close [fo]ref_initialized_::<Self>(po)();
+                    close_frac_borrow(fo, ref_initialized_(po));
+                }
+                @*/
+                let r = self.cmp(other);
+                //@ num::imp::bignum::base_unlend(&(*ps).base);
+                //@ num::imp::bignum::base_unlend(&(*po).base);
+                //@ close [gs]<Self>.full_borrow_content(t, ps)();
+                //@ close [go]<Self>.full_borrow_content(t, po)();
+                //@ close_frac_borrow(gs, <Self>.full_borrow_content(t, ps));
+                //@ close_frac_borrow(go, <Self>.full_borrow_content(t, po));
+                //@ close [fs]ref_initialized_::<Self>(ps)();
+                //@ close_frac_borrow(fs, ref_initialized_(ps));
+                //@ close [fo]ref_initialized_::<Self>(po)();
+                //@ close_frac_borrow(fo, ref_initialized_(po));
+                //@ close std::cmp::Ordering_own(t, r);
+                //@ close std::option::Option_own::<std::cmp::Ordering>(t, std::option::Option::Some(r));
+                crate::option::Option::Some(r)
             }
         }
 
