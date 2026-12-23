@@ -1,6 +1,6 @@
 Mutant: U-insertion-sort-shift-left
 Breaks: the postcondition after a panic is made false (1 == 2): the proof must not prove it.
-Focus: slice/sort/shared/smallsort.rs:2120
+Focus: slice/sort/shared/smallsort.rs:2125
 Run: panics
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)

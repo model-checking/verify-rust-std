@@ -677,7 +677,9 @@ safety_proof {
             }
             @*/
             // SAFETY: scratch_base is valid and has enough space.
+            //@ close exists::<fix(T, T, bool)>(no_relation);
             sort4_stable(v_base, scratch_base, is_less);
+            //@ leak exists::<list<answer<F, T>>>(_);
             /*@
             {
                 cells4_close(v_base);
@@ -687,10 +689,13 @@ safety_proof {
                 list4_nth(take(4, u1));
                 half_close(t, v_base, scratch_base, half, 4, u1);
                 half_open(t, v_base + half, scratch_base + half, len - half, 4);
+                one_value4(v_base + half);
                 cells4_open(t, v_base + half);
             }
             @*/
+            //@ close exists::<fix(T, T, bool)>(no_relation);
             sort4_stable(v_base.add(len_div_2), scratch_base.add(len_div_2), is_less);
+            //@ leak exists::<list<answer<F, T>>>(_);
             /*@
             {
                 cells4_close(v_base + half);
@@ -2479,7 +2484,8 @@ req thread_token(?t) &*& type_interp::<T>() &*&
     *v_base |-> ?v0 &*& *(v_base + 1) |-> ?v1 &*& *(v_base + 2) |-> ?v2 &*& *(v_base + 3) |-> ?v3 &*&
     <T>.own(t, v0) &*& <T>.own(t, v1) &*& <T>.own(t, v2) &*& <T>.own(t, v3) &*&
     dst[..4] |-> _ &*&
-    *is_less |-> ?f0 &*& <F>.own(t, f0);
+    *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
+    exists::<fix(T, T, bool)>(?rel); // any relation, chosen by the caller
 @*/
 /*@
 ens thread_token(t) &*& type_interp::<T>() &*&
@@ -2489,7 +2495,10 @@ ens thread_token(t) &*& type_interp::<T>() &*&
     (!is_Freeze(typeid(T)) || w0 == v0 && w1 == v1 && w2 == v2 && w3 == v3) &*&
     dst[..4] |-> ?ds &*& perm(ds, list4(w0, w1, w2, w3)) == true &*&
     <T>.own(t, nth(0, ds)) &*& <T>.own(t, nth(1, ds)) &*& <T>.own(t, nth(2, ds)) &*& <T>.own(t, nth(3, ds)) &*&
-    *is_less |-> ?f1 &*& <F>.own(t, f1);
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    // cs: the comparator's calls. If rel fits their answers and is an order on these four values: dst is sorted.
+    exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+    (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, list4(v0, v1, v2, v3)) || sorted_by(rel, ds));
 @*/
 // If the comparator panics, nothing has been written to dst, and sort4_panicked gives the four elements back in their own places. The same
 // for `select_unpredictable`, whose contract doesn't rule out a panic (see panic_site).
@@ -2516,6 +2525,7 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
     // thus in-bounds by the precondition.
     unsafe {
         // Stably create two pairs a <= b and c <= d.
+        //@ open exists::<fix(T, T, bool)>(rel);
         //@ if is_Freeze(typeid(T)) {} else {}
         //@ let k1 = begin_lifetime();
         //@ cell_share::<T>(k1, t, v_base + 1);
@@ -2524,9 +2534,9 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
         {
             //@ let_lft 'a = k1;
             //@ let rx1 = precreate_ref(v_base + 1);
-            //@ init_ref_share::<T>(k1, t, rx1);
+            //@ cell_ref::<T>(k1, t, rx1);
             //@ let ry1 = precreate_ref(v_base);
-            //@ init_ref_share::<T>(k1, t, ry1);
+            //@ cell_ref::<T>(k1, t, ry1);
             //@ let fx1 = open_frac_borrow(k1, ref_initialized_(rx1), 1/4);
             //@ open [fx1]ref_initialized_::<T>(rx1)();
             //@ let fy1 = open_frac_borrow(k1, ref_initialized_(ry1), 1/4);
@@ -2544,6 +2554,8 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
             //@ close_frac_borrow(fx1, ref_initialized_(rx1));
             //@ close [fy1]ref_initialized_::<T>(ry1)();
             //@ close_frac_borrow(fy1, ref_initialized_(ry1));
+            //@ assert *is_less |-> ?g1;
+            //@ cell_answer::<'a, F, T>(k1, f0, rx1, ry1, c1, g1);
         }
         //@ end_lifetime(k1);
         //@ cell_unshare::<T>(k1, t, v_base + 1);
@@ -2555,9 +2567,9 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
         {
             //@ let_lft 'a2 = k2;
             //@ let rx2 = precreate_ref(v_base + 3);
-            //@ init_ref_share::<T>(k2, t, rx2);
+            //@ cell_ref::<T>(k2, t, rx2);
             //@ let ry2 = precreate_ref(v_base + 2);
-            //@ init_ref_share::<T>(k2, t, ry2);
+            //@ cell_ref::<T>(k2, t, ry2);
             //@ let fx2 = open_frac_borrow(k2, ref_initialized_(rx2), 1/4);
             //@ open [fx2]ref_initialized_::<T>(rx2)();
             //@ let fy2 = open_frac_borrow(k2, ref_initialized_(ry2), 1/4);
@@ -2576,6 +2588,8 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
             //@ close_frac_borrow(fx2, ref_initialized_(rx2));
             //@ close [fy2]ref_initialized_::<T>(ry2)();
             //@ close_frac_borrow(fy2, ref_initialized_(ry2));
+            //@ assert *is_less |-> ?g2;
+            //@ cell_answer::<'a2, F, T>(k2, g1, rx2, ry2, c2, g2);
         }
         //@ end_lifetime(k2);
         //@ cell_unshare::<T>(k2, t, v_base + 3);
@@ -2602,9 +2616,9 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
         {
             //@ let_lft 'a3 = k3;
             //@ let rx3 = precreate_ref(c);
-            //@ init_ref_share::<T>(k3, t, rx3);
+            //@ cell_ref::<T>(k3, t, rx3);
             //@ let ry3 = precreate_ref(a);
-            //@ init_ref_share::<T>(k3, t, ry3);
+            //@ cell_ref::<T>(k3, t, ry3);
             //@ let fx3 = open_frac_borrow(k3, ref_initialized_(rx3), 1/4);
             //@ open [fx3]ref_initialized_::<T>(rx3)();
             //@ let fy3 = open_frac_borrow(k3, ref_initialized_(ry3), 1/4);
@@ -2625,6 +2639,8 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
             //@ close_frac_borrow(fx3, ref_initialized_(rx3));
             //@ close [fy3]ref_initialized_::<T>(ry3)();
             //@ close_frac_borrow(fy3, ref_initialized_(ry3));
+            //@ assert *is_less |-> ?g3;
+            //@ cell_answer::<'a3, F, T>(k3, g2, rx3, ry3, c3, g3);
         }
         //@ end_lifetime(k3);
         //@ cell_unshare::<T>(k3, t, c);
@@ -2636,9 +2652,9 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
         {
             //@ let_lft 'a4 = k4;
             //@ let rx4 = precreate_ref(d);
-            //@ init_ref_share::<T>(k4, t, rx4);
+            //@ cell_ref::<T>(k4, t, rx4);
             //@ let ry4 = precreate_ref(b);
-            //@ init_ref_share::<T>(k4, t, ry4);
+            //@ cell_ref::<T>(k4, t, ry4);
             //@ let fx4 = open_frac_borrow(k4, ref_initialized_(rx4), 1/4);
             //@ open [fx4]ref_initialized_::<T>(rx4)();
             //@ let fy4 = open_frac_borrow(k4, ref_initialized_(ry4), 1/4);
@@ -2659,6 +2675,8 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
             //@ close_frac_borrow(fx4, ref_initialized_(rx4));
             //@ close [fy4]ref_initialized_::<T>(ry4)();
             //@ close_frac_borrow(fy4, ref_initialized_(ry4));
+            //@ assert *is_less |-> ?g4;
+            //@ cell_answer::<'a4, F, T>(k4, g3, rx4, ry4, c4, g4);
         }
         //@ end_lifetime(k4);
         //@ cell_unshare::<T>(k4, t, d);
@@ -2714,9 +2732,9 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
         {
             //@ let_lft 'a5 = k5;
             //@ let rx5 = precreate_ref(unknown_right);
-            //@ init_ref_share::<T>(k5, t, rx5);
+            //@ cell_ref::<T>(k5, t, rx5);
             //@ let ry5 = precreate_ref(unknown_left);
-            //@ init_ref_share::<T>(k5, t, ry5);
+            //@ cell_ref::<T>(k5, t, ry5);
             //@ let fx5 = open_frac_borrow(k5, ref_initialized_(rx5), 1/4);
             //@ open [fx5]ref_initialized_::<T>(rx5)();
             //@ let fy5 = open_frac_borrow(k5, ref_initialized_(ry5), 1/4);
@@ -2737,6 +2755,8 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
             //@ close_frac_borrow(fx5, ref_initialized_(rx5));
             //@ close [fy5]ref_initialized_::<T>(ry5)();
             //@ close_frac_borrow(fy5, ref_initialized_(ry5));
+            //@ assert *is_less |-> ?g5;
+            //@ cell_answer::<'a5, F, T>(k5, g4, rx5, ry5, c5, g5);
         }
         //@ end_lifetime(k5);
         //@ cell_unshare::<T>(k5, t, unknown_right);
@@ -2808,6 +2828,12 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
             array_join(dst);
             assert *v_base |-> ?w0 &*& *(v_base + 1) |-> ?w1 &*& *(v_base + 2) |-> ?w2 &*& *(v_base + 3) |-> ?w3;
             sort4_out_perm(c1, c2, c3, c4, c5, w0, w1, w2, w3);
+            let cs = sort4_calls(f0, g1, g2, g3, g4, g5, c1, c2, c3, c4, c5, v0, v1, v2, v3);
+            assert calls::<F, T>(f0, cs, g5) == true;
+            if is_Freeze(typeid(T)) && fits(rel, cs) && order_on(rel, list4(v0, v1, v2, v3)) {
+                sort4_out_sorted(rel, c1, c2, c3, c4, c5, v0, v1, v2, v3);
+            }
+            close exists::<list<answer<F, T>>>(cs);
         }
         @*/
     }
@@ -2951,11 +2977,15 @@ ens thread_token(t) &*& type_interp::<T>() &*&
     @*/
     // SAFETY: these pointers are all in-bounds by the precondition of our function.
     unsafe {
+        //@ close exists::<fix(T, T, bool)>(no_relation);
         sort4_stable(v_base, scratch_base, is_less);
+        //@ leak exists::<list<answer<F, T>>>(_);
         //@ assert scratch_base[..4] |-> ?ds1;
         //@ own4_foreach(t, ds1);
         //@ cells4_open(t, v_base + 4);
+        //@ close exists::<fix(T, T, bool)>(no_relation);
         sort4_stable(v_base.add(4), scratch_base.add(4), is_less);
+        //@ leak exists::<list<answer<F, T>>>(_);
         //@ assert (scratch_base + 4)[..4] |-> ?ds2;
         //@ own4_foreach(t, ds2);
     }
@@ -4108,6 +4138,54 @@ lem sort4_out_perm<t>(c1: bool, c2: bool, c3: bool, c4: bool, c5: bool, w0: t, w
     if c2 {} else {}
     assert perm(list4(a, b, c, d), list4(w0, w1, w2, w3)) == true;
     perm_trans(sort4_sel(c3, c4, c5, a, b, c, d), list4(a, b, c, d), list4(w0, w1, w2, w3));
+}
+
+// The calls that sort4_stable makes, by its five answers, for the inputs w0..w3.
+fix sort4_calls<f, t>(f0: f, f1: f, f2: f, f3: f, f4: f, f5: f, c1: bool, c2: bool, c3: bool, c4: bool, c5: bool, w0: t, w1: t, w2: t, w3: t) -> list<answer<f, t>> {
+    cons(answer(f0, w1, w0, c1, f1),
+    cons(answer(f1, w3, w2, c2, f2),
+    cons(answer(f2, if c2 { w3 } else { w2 }, if c1 { w1 } else { w0 }, c3, f3),
+    cons(answer(f3, if c2 { w2 } else { w3 }, if c1 { w0 } else { w1 }, c4, f4),
+    cons(answer(f4,
+        if c4 { if c2 { w2 } else { w3 } } else { if c3 { if c1 { w0 } else { w1 } } else { if c2 { w3 } else { w2 } } },
+        if c3 { if c1 { w1 } else { w0 } } else { if c4 { if c2 { w3 } else { w2 } } else { if c1 { w0 } else { w1 } } }, c5, f5),
+    nil)))))
+}
+
+// sort4_stable: with a <= b and c <= d, its other three answers put the four values in order.
+lem sort4_sel_sorted<t>(r: fix(t, t, bool), xs: list<t>, c3: bool, c4: bool, c5: bool, a: t, b: t, c: t, d: t)
+    req order_on(r, xs) && pmem(a, xs) && pmem(b, xs) && pmem(c, xs) && pmem(d, xs) &*&
+        !r(b, a) && !r(d, c) && c3 == r(c, a) && c4 == r(d, b) &*&
+        c5 == r(if c4 { d } else { if c3 { b } else { c } }, if c3 { a } else { if c4 { c } else { b } });
+    ens sorted_by(r, sort4_sel(c3, c4, c5, a, b, c, d)) == true;
+{
+    order_asym(r, xs, c, a);
+    order_asym(r, xs, d, b);
+    order_asym(r, xs, if c4 { d } else { if c3 { b } else { c } }, if c3 { a } else { if c4 { c } else { b } });
+    order_trans(r, xs, a, b, d);
+    order_trans(r, xs, a, c, d);
+    order_trans(r, xs, c, d, b);
+    order_trans(r, xs, c, a, b);
+    if c3 {} else {}
+    if c4 {} else {}
+    if c5 {} else {}
+}
+
+lem sort4_out_sorted<t>(r: fix(t, t, bool), c1: bool, c2: bool, c3: bool, c4: bool, c5: bool, w0: t, w1: t, w2: t, w3: t)
+    req order_on(r, list4(w0, w1, w2, w3)) == true &*& c1 == r(w1, w0) && c2 == r(w3, w2) &*&
+        c3 == r(if c2 { w3 } else { w2 }, if c1 { w1 } else { w0 }) &*&
+        c4 == r(if c2 { w2 } else { w3 }, if c1 { w0 } else { w1 }) &*&
+        c5 == r(
+            if c4 { if c2 { w2 } else { w3 } } else { if c3 { if c1 { w0 } else { w1 } } else { if c2 { w3 } else { w2 } } },
+            if c3 { if c1 { w1 } else { w0 } } else { if c4 { if c2 { w3 } else { w2 } } else { if c1 { w0 } else { w1 } } });
+    ens sorted_by(r, sort4_out(c1, c2, c3, c4, c5, w0, w1, w2, w3)) == true;
+{
+    let xs = list4(w0, w1, w2, w3);
+    order_asym(r, xs, w1, w0);
+    order_asym(r, xs, w3, w2);
+    if c1 {} else {}
+    if c2 {} else {}
+    sort4_sel_sorted(r, xs, c3, c4, c5, if c1 { w1 } else { w0 }, if c1 { w0 } else { w1 }, if c2 { w3 } else { w2 }, if c2 { w2 } else { w3 });
 }
 
 // Cancelling a positive factor.
