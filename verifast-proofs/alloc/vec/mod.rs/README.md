@@ -1,11 +1,17 @@
 # Proof of functions of `Vec` (Challenge 23), with VeriFast
 
-Work in progress, local only.
+A partial solution of Challenge 23: 4 of its 36 functions (`set_len`, `from_nonnull_in` = `from_parts_in`,
+`truncate`, and `from_raw_parts_in` as the raw-pointer twin of `from_parts_in`), plus `as_mut_ptr`, which `truncate`
+calls. Debug assertions on (see Limits). CI: `.github/workflows/verifast-challenge-23.yml` builds the VeriFast below
+with `build-verifast.sh` and runs `verify.sh` and `../mod.rs-negative/verify.sh` (16 mutants, each refused in the
+function it changes).
 
 ## What is verified
 
 | Function | Contract |
 |---|---|
+| `Vec::truncate` | Safe, so its contract is checked against the one that Rust's types give (a `safety_proof`). Functionally: if `len >= length` nothing changes; otherwise the caller gives the elements `len..length` (owned), and gets back the vector with length `len` and that part of the buffer uninitialized (the elements are dropped) |
+| `Vec::as_mut_ptr` | Safe (`safety_proof`); returns the buffer's pointer, the vector unchanged |
 | `Vec::set_len` | `*self` is a vector (buffer, length), `new_len <= capacity`, and the first `new_len` elements are initialized (`array_at_lft` of `new_len` values, each owned as a `T`) with the rest of the buffer uninitialized memory; after, the same buffer with length `new_len`, and the same elements |
 | `Vec::from_parts_in` (the challenge's `from_nonnull_in`) | the safety conditions of its documentation: an allocator, an aligned pointer, and unless the buffer has no bytes, a block of that allocator of the layout of `capacity` elements; `length <= capacity`; the first `length` elements initialized and owned as `T`, the rest of the buffer uninitialized memory. After: the RawVec of that buffer, `len == length`, `length <= capacity_` (that is, the body of the predicate `Vec`, which a caller closes), and the same elements |
 | `Vec::from_raw_parts_in` (not in the challenge's list; the same with a raw pointer) | as `from_parts_in`, with `ptr != 0` |
@@ -39,8 +45,10 @@ checks), with two changes: `current_memory` returns `self.ptr` as the library do
 - In `verified/alloc.rs` and `verified/collections/mod.rs`: the contracts of `handle_alloc_error` and
   `TryReserveError::kind`, copied from VeriFast's `bin/rust/std/lib.rsspec` (where they are the contracts of the same
   functions of the toolchain's `alloc`), with `assume_correct`. RawVec's `handle_error` calls them.
-- In `verified/raw_vec/mod.rs` (from VeriFast's tests): `RawVecInner_own_mono` and `RawVec_own_mono` (VeriFast issue
-  610, as in this repository's proof of RawVec), and `RawVecInner_share_upcast` and `RawVec_share_upcast`, not proved.
+- In `verified/raw_vec/mod.rs` (from VeriFast's tests): `RawVecInner_share_upcast` and `RawVec_share_upcast`, not
+  proved (`assume(false)`); this VeriFast asks for them (the variance of a user-written `.share`). No function of this
+  proof calls them. `RawVecInner_own_mono`, `RawVec_own_mono` and `Vec_own_mono` are proved (VeriFast issue 610),
+  with the lemma `points_to_at_lft_upcast` of this VeriFast's `bin/rust`.
 - `std::intrinsics::ub_checks()` returns false in VeriFast's specifications, so the checks of
   `assert_unsafe_precondition!` are not verified (`-allow_dead_code`).
 
@@ -55,14 +63,19 @@ checks), with two changes: `current_memory` returns `self.ptr` as the library do
   layout `repeat(capacity)`, which is padded, may differ, and may not exist. Removing the gap means changing RawVec's
   predicates (its type invariant) to describe the packed layout.
 - `-ignore_unwind_paths`, as for RawVec.
-- The safe functions of the challenge need an ownership predicate for `Vec`. VeriFast then asks for a lemma
-  `Vec_own_mono` (and `Vec_share_upcast` if `Vec` gets a sharing predicate). They cannot be proved for the same reason
-  as RawVec's (issue 610), so they would be new rules taken on trust. They are not in this proof.
+- `swap_remove`, `remove`, `insert` and every other function that calls `len()`, `as_ptr()` or another `&self`
+  method: these need a sharing predicate for `Vec` (`Vec` has no public fields, so VeriFast's default `.share` is
+  `true`, and the safety proof of `len` cannot read the field). A user-written `.share` brings the obligations
+  `Vec_share_upcast` (provable only through RawVec's assumed `RawVec_share_upcast`), sharing of a full borrow, and
+  monotonicity in the lifetime. Not done yet.
+- `verify.sh` does not compare the text of `verified/` with `original/`; the refinement checker compares the code.
+  The code differs in `as_mut_ptr` (`let r = self.buf.ptr(); r`, for the ghost code after the call) and in RawVec's
+  proof, as in VeriFast's tests.
 
 ## Running it
 
     PATH=<VeriFast>/bin:$PATH bash verify.sh
     PATH=<VeriFast>/bin:$PATH bash ../mod.rs-negative/verify.sh
 
-VeriFast: github.com/tonygair/verifast, branch `merged-oldx-2026-12-18`, commit
-cfc70522b68a5155a90811ee84c145078d2c7eb1.
+VeriFast: github.com/tonygair/verifast, branch `ownmono-2026-12-23`, commit
+a6dc1607bacd8fa5dd440435afb28e78440280eb (on `merged-oldx-2026-12-18`, cfc70522). `bash build-verifast.sh DIR` builds it.

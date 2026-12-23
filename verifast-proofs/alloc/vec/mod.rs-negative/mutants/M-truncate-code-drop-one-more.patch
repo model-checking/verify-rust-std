@@ -1,0 +1,10 @@
+Mutant: M-truncate-code-drop-one-more
+Breaks: truncate drops the old length's worth of elements from len on, past the end of the vector's elements.
+Function: vec::Vec::<T, A>::truncate
+Refused-by: verifast
+
+--- a/vec/mod.rs
++++ b/vec/mod.rs
+@@ -1991 +1991 @@
+-            let s = self.as_mut_ptr().add(len).cast_slice(remaining_len);
++            let s = self.as_mut_ptr().add(len).cast_slice(len + remaining_len);

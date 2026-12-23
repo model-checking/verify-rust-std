@@ -49,6 +49,10 @@ for M in mutants/${1:-}*.patch; do
       ERR=$(grep -m 1 ': error: ' "$TMP/out" | sed -e 's/^.*: error: //' | cut -c 1-100)
       # The error has to come while VeriFast verifies the function that the mutant changes, not from parsing or type checking.
       LAST=$(awk '/: error: / { exit } /Verifying function / { l = $0 } END { print l }' "$TMP/out")
+      # A safety proof (the check of a contract against the one Rust's types give) is not announced by a
+      # "Verifying function" line; its error is followed by a note "Function '...': Function prototype implementation check".
+      PROTO=$(awk '/: error: / { e = 1 } e && /Function prototype implementation check/ { print; exit }' "$TMP/out")
+      if [ -n "$PROTO" ] && printf '%s\n' "$PROTO" | grep -qF -- "Function '$FN'"; then LAST="$PROTO: '$FN'"; fi
       if [ -z "$ERR" ] || ! printf '%s\n' "$LAST" | grep -qF -- "$FN'"; then
         echo "FAIL $NAME: refused for another reason: ${ERR:-no error line}; last function: ${LAST:-none}"; tail -n 5 "$TMP/out"
         FAILED=$((FAILED + 1)); continue
