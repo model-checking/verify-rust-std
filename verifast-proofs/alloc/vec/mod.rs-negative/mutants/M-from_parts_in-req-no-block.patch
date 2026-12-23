@@ -1,0 +1,11 @@
+Mutant: M-from_parts_in-req-no-block
+Breaks: from_parts_in no longer requires that the pointer is a block of the allocator.
+Function: vec::Vec::<T, A>::from_parts_in
+Refused-by: verifast
+
+--- a/vec/mod.rs
++++ b/vec/mod.rs
+@@ -1279,2 +1279 @@
+-            std::alloc::Layout::new::<T>().repeat(capacity) == some(pair(?allocLayout, ?stride)) &*&
+-            std::alloc::alloc_block_in(alloc_id, ptr.as_ptr() as *u8, allocLayout)
++            true

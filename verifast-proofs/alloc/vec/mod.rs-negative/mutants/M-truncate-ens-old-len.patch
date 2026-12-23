@@ -1,0 +1,10 @@
+Mutant: M-truncate-ens-old-len
+Breaks: The postcondition of truncate says the length is still the old one when it shrinks.
+Function: vec::Vec::<T, A>::truncate
+Refused-by: verifast
+
+--- a/vec/mod.rs
++++ b/vec/mod.rs
+@@ -1946 +1946 @@
+-            ens thread_token(t) &*& *self |-> ?self1 &*& Vec::<T, A>(t, self1, alloc_id, ptr, capacity, len) &*&
++            ens thread_token(t) &*& *self |-> ?self1 &*& Vec::<T, A>(t, self1, alloc_id, ptr, capacity, length) &*&

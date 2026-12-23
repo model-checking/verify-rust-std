@@ -1,0 +1,10 @@
+Mutant: M-truncate-code-drop-from-zero
+Breaks: truncate drops the elements from the start of the buffer instead of from len, so it drops elements it keeps.
+Function: vec::Vec::<T, A>::truncate
+Refused-by: verifast
+
+--- a/vec/mod.rs
++++ b/vec/mod.rs
+@@ -1991 +1991 @@
+-            let s = self.as_mut_ptr().add(len).cast_slice(remaining_len);
++            let s = self.as_mut_ptr().cast_slice(remaining_len);

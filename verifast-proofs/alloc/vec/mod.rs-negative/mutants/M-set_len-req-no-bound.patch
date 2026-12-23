@@ -1,0 +1,18 @@
+Mutant: M-set_len-req-no-bound
+Breaks: set_len no longer requires new_len <= capacity, neither directly nor through the uninitialized rest of the buffer (whose size capacity - new_len is a usize).
+Function: vec::Vec::<T, A>::set_len
+Refused-by: verifast
+
+--- a/vec/mod.rs
++++ b/vec/mod.rs
+@@ -2209 +2209 @@
+-    req *self |-> ?self0 &*& Vec::<T, A>(?t, self0, ?alloc_id, ?ptr, ?capacity, ?length) &*& new_len <= capacity &*&
++    req *self |-> ?self0 &*& Vec::<T, A>(?t, self0, ?alloc_id, ?ptr, ?capacity, ?length) &*&
+@@ -2211,2 +2211 @@
+-        array_at_lft(alloc_id.lft, ptr, new_len, ?elems) &*& foreach(elems, own(t)) &*&
+-        array_at_lft_(alloc_id.lft, ptr + new_len, capacity - new_len, _);
++        array_at_lft(alloc_id.lft, ptr, new_len, ?elems) &*& foreach(elems, own(t));
+@@ -2216,2 +2215 @@
+-        array_at_lft(alloc_id.lft, ptr, new_len, elems) &*& foreach(elems, own(t)) &*&
+-        array_at_lft_(alloc_id.lft, ptr + new_len, capacity - new_len, _);
++        array_at_lft(alloc_id.lft, ptr, new_len, elems) &*& foreach(elems, own(t));

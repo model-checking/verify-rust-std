@@ -1,0 +1,71 @@
+set -e
+
+export VFVERSION=26.10
+
+# Negative tests of the proof in ../mod.rs: every patch in mutants/ breaks the proof or the code, and has to be refused.
+# Each patch says in its header what it breaks, which tool has to refuse it, and, for VeriFast, in which function.
+#
+# Like ../mod.rs/verify.sh, this needs the VeriFast that ../mod.rs/README.md names. Put its `bin` directory on the PATH.
+#
+#   bash verify.sh [NAME-PREFIX]
+TOOLCHAIN=${TOOLCHAIN:-nightly-2026-09-25}
+
+cd "$(dirname "$0")"
+PROOF=../mod.rs
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+stop() { echo "::error::$1"; exit 1; }
+
+rustup run "$TOOLCHAIN" rustc --crate-type proc-macro --out-dir "$TMP" "$PROOF/safety-stub/safety.rs"
+SAFETY=$(ls "$TMP"/libsafety.*)
+
+# The options of ../mod.rs/verify.sh.
+RUSTC_ARGS="--edition 2024 --crate-name alloc -C debug-assertions=on --extern safety=$SAFETY"
+OPTIONS="-skip_specless_fns -ignore_unwind_paths -allow_assume -allow_dead_code"
+
+# A mutant only counts if the proof without it passes with the same tools and options.
+verifast -verbose 1 -rustc_args "$RUSTC_ARGS" $OPTIONS "$PROOF/verified/lib.rs" > "$TMP/out" 2>&1 || { tail -n 20 "$TMP/out"; stop "The proof itself is refused."; }
+grep -q '^0 errors found' "$TMP/out" || stop "The proof itself does not report 0 errors."
+echo "ok: the proof without mutants passes"
+
+field() { sed -n "s/^$1: //p" "$2" | head -n 1; }
+
+N=0
+FAILED=0
+for M in mutants/${1:-}*.patch; do
+  [ -e "$M" ] || stop "No mutant matches ${1:-}."
+  NAME=$(field Mutant "$M"); BY=$(field Refused-by "$M"); FN=$(field Function "$M")
+  [ "mutants/$NAME.patch" = "$M" ] || stop "$M: the header names another mutant."
+  rm -rf "$TMP/m"
+  cp -R "$PROOF/verified" "$TMP/m"
+  patch -s -d "$TMP/m" -p1 < "$M" || stop "$NAME: the patch does not apply to ../mod.rs/verified."
+  N=$((N + 1))
+  case "$BY" in
+    verifast)
+      [ -n "$FN" ] || stop "$NAME: no function named."
+      if verifast -verbose 1 -rustc_args "$RUSTC_ARGS" $OPTIONS "$TMP/m/lib.rs" > "$TMP/out" 2>&1; then
+        echo "FAIL $NAME: VeriFast accepts it"; FAILED=$((FAILED + 1)); continue
+      fi
+      ERR=$(grep -m 1 ': error: ' "$TMP/out" | sed -e 's/^.*: error: //' | cut -c 1-100)
+      # The error has to come while VeriFast verifies the function that the mutant changes, not from parsing or type checking.
+      LAST=$(awk '/: error: / { exit } /Verifying function / { l = $0 } END { print l }' "$TMP/out")
+      # A safety proof (the check of a contract against the one Rust's types give) is not announced by a
+      # "Verifying function" line; its error is followed by a note "Function '...': Function prototype implementation check".
+      PROTO=$(awk '/: error: / { e = 1 } e && /Function prototype implementation check/ { print; exit }' "$TMP/out")
+      if [ -n "$PROTO" ] && printf '%s\n' "$PROTO" | grep -qF -- "Function '$FN'"; then LAST="$PROTO: '$FN'"; fi
+      if [ -z "$ERR" ] || ! printf '%s\n' "$LAST" | grep -qF -- "$FN'"; then
+        echo "FAIL $NAME: refused for another reason: ${ERR:-no error line}; last function: ${LAST:-none}"; tail -n 5 "$TMP/out"
+        FAILED=$((FAILED + 1)); continue
+      fi
+      echo "ok   $NAME -- $ERR" ;;
+    refinement-checker)
+      if refinement-checker --rustc-args "$RUSTC_ARGS" "$PROOF/with-directives/lib.rs" "$TMP/m/lib.rs" > "$TMP/out" 2>&1; then
+        echo "FAIL $NAME: the refinement checker accepts it"; FAILED=$((FAILED + 1)); continue
+      fi
+      echo "ok   $NAME -- refinement checker: $(grep -m 1 -i 'error' "$TMP/out" | cut -c 1-100)" ;;
+    *) stop "$NAME: Refused-by is neither verifast nor refinement-checker." ;;
+  esac
+done
+echo "$((N - FAILED)) of $N mutants refused"
+[ "$FAILED" = 0 ] || stop "$FAILED mutants were not refused as expected."
+echo "ALL NEGATIVE CHECKS PASSED"

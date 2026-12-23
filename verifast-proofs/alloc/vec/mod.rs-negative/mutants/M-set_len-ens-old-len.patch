@@ -1,0 +1,10 @@
+Mutant: M-set_len-ens-old-len
+Breaks: The postcondition of set_len says the length is still the old one.
+Function: vec::Vec::<T, A>::set_len
+Refused-by: verifast
+
+--- a/vec/mod.rs
++++ b/vec/mod.rs
+@@ -2215 +2215 @@
+-    ens *self |-> ?self1 &*& Vec::<T, A>(t, self1, alloc_id, ptr, capacity, new_len) &*& self1.buf == self0.buf &*&
++    ens *self |-> ?self1 &*& Vec::<T, A>(t, self1, alloc_id, ptr, capacity, length) &*& self1.buf == self0.buf &*&

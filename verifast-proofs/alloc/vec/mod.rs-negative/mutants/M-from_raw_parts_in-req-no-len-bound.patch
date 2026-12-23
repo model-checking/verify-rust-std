@@ -1,0 +1,16 @@
+Mutant: M-from_raw_parts_in-req-no-len-bound
+Breaks: from_raw_parts_in no longer requires length <= capacity, neither directly nor through the uninitialized rest of the buffer (whose size capacity - length is a usize).
+Function: vec::Vec::<T, A>::from_raw_parts_in
+Refused-by: verifast
+
+--- a/vec/mod.rs
++++ b/vec/mod.rs
+@@ -1169,3 +1169 @@
+-        length <= capacity &*&
+-        array_at_lft(alloc_id.lft, ptr, length, ?elems) &*& foreach(elems, own(t)) &*&
+-        array_at_lft_(alloc_id.lft, ptr + length, capacity - length, _);
++        array_at_lft(alloc_id.lft, ptr, length, ?elems) &*& foreach(elems, own(t));
+@@ -1176,2 +1174 @@
+-        array_at_lft(alloc_id.lft, ptr, length, elems) &*& foreach(elems, own(t)) &*&
+-        array_at_lft_(alloc_id.lft, ptr + length, capacity - length, _);
++        array_at_lft(alloc_id.lft, ptr, length, elems) &*& foreach(elems, own(t));

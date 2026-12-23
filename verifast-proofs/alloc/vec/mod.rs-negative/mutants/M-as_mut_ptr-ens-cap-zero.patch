@@ -1,0 +1,10 @@
+Mutant: M-as_mut_ptr-ens-cap-zero
+Breaks: The postcondition of as_mut_ptr says, falsely, that the capacity is 0.
+Function: vec::Vec::<T, A>::as_mut_ptr
+Refused-by: verifast
+
+--- a/vec/mod.rs
++++ b/vec/mod.rs
+@@ -2231 +2231 @@
+-    //@ ens *self |-> ?self1 &*& Vec::<T, A>(t, self1, alloc_id, ptr, capacity, length) &*& result == ptr;
++    //@ ens *self |-> ?self1 &*& Vec::<T, A>(t, self1, alloc_id, ptr, capacity, length) &*& result == ptr &*& capacity == 0;

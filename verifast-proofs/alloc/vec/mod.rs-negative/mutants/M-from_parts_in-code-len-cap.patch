@@ -1,0 +1,10 @@
+Mutant: M-from_parts_in-code-len-cap
+Breaks: from_parts_in sets the length to the capacity.
+Function: vec::Vec::<T, A>::from_parts_in
+Refused-by: verifast
+
+--- a/vec/mod.rs
++++ b/vec/mod.rs
+@@ -1299 +1299 @@
+-        unsafe { Vec { buf: RawVec::from_nonnull_in(ptr, capacity, alloc), len: length } }
++        unsafe { Vec { buf: RawVec::from_nonnull_in(ptr, capacity, alloc), len: capacity } }

@@ -1,0 +1,10 @@
+Mutant: M-set_len-code-no-store
+Breaks: set_len keeps the old length instead of storing the new one.
+Function: vec::Vec::<T, A>::set_len
+Refused-by: verifast
+
+--- a/vec/mod.rs
++++ b/vec/mod.rs
+@@ -2228 +2228 @@
+-        self.len = new_len;
++        self.len = self.len;
