@@ -8,7 +8,7 @@ on:
     branches: [main]
 
 env:
-  FLUX_VERSION: "828d6086c94a1171fce81fab449ace2abc9e1540"
+  FLUX_VERSION: "af01cac4766d942a2b98fc7581d273864f1aad5a"
   FIXPOINT_VERSION: "nightly"
 
 jobs:
