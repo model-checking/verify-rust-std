@@ -1,13 +1,13 @@
 Mutant: U-merge-up
 Breaks: the postcondition after a panic is made false (1 == 2): the proof must not prove it.
-Focus: slice/sort/shared/smallsort.rs:3767
+Focus: slice/sort/shared/smallsort.rs:4440
 Run: panics
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/slice/sort/shared/smallsort.rs
 +++ b/verified/slice/sort/shared/smallsort.rs
-@@ -3789,7 +3789,7 @@
+@@ -4462,7 +4462,7 @@
  @*/
  // Only the comparator can panic. Nothing has been written to dst by then, and merge_panicked gives the part of k's token back.
  /*@

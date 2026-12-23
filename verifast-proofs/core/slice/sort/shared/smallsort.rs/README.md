@@ -7,10 +7,12 @@ The runtime code differs in one way: `verified/` names the results of some calls
 pointer, one slice, and the `()` of `insert_tail` in `insertion_sort_shift_left`.
 
 **This is a partial solution.** The challenge asks for two things: memory safety of seven functions, and contracts saying that the three
-`small_sort` functions sort. **Only the first is done. No contract says that the result is sorted.**
+`small_sort` functions sort. **Only the first is done for the three `small_sort` functions.** Three of the functions below them have a sorted
+contract: `insert_tail`, `insertion_sort_shift_left` and `small_sort_fallback` (see "Sorted").
+
 
 ## What is proved
-For any `T` and slices of any length (2577 statements, 0 errors), free of undefined behavior when the contract is met:
+For any `T` and slices of any length (2797 statements, 0 errors), free of undefined behavior when the contract is met:
 - `<T as StableSmallSortTypeImpl>::small_sort`, `<T as UnstableSmallSortTypeImpl>::small_sort` and
   `<T as UnstableSmallSortFreezeTypeImpl>::small_sort`, each in both of its impls (the default one and the specialized one);
 - `swap_if_less`, `insertion_sort_shift_left`, `sort4_stable` and `has_efficient_in_place_swap`.
@@ -23,8 +25,24 @@ For any `T` and slices of any length (2577 statements, 0 errors), free of undefi
 afterwards, in some order. Not the unstable `small_sort` for `Freeze` types, which calls another version through a trait; and the two default
 `small_sort` versions promise it only for `Freeze` types, which Rust never uses them for.
 
+## Sorted
+For a `Freeze` T, `insert_tail`, `insertion_sort_shift_left` and `small_sort_fallback` also promise that the result is sorted, in this form.
+The caller chooses a relation `rel` (a ghost argument). The postcondition names the calls `cs` of the comparator during the call, one after the
+other, with the two values and the answer of each. It says: if every answer in `cs` is what `rel` says, and `rel` is an order on the elements (a
+strict weak order: asymmetric, and "not less than" is transitive), then the result is sorted by `rel` (no later element is less than an earlier
+one). `insert_tail` asks for this of all elements but the last, and `insertion_sort_shift_left` of `v[..offset]`, as their comments say.
+Together with the permutation that the contracts already promise, this is a sort. Nothing is assumed about the comparator: a caller that
+wants the sorted result has to show that the answers fit `rel`.
+
+The facts about a call come from VeriFast's contract of `FnMut::call_mut` (`fn_called`) and the lemma `std::ops::answered_intro`, both in
+`bin/rust/std/lib.rsspec` of the VeriFast named below, where they are marked as trusted. `answered_intro` says that a call with two references
+that point to fixed values for the whole call answered about those values. These three functions are also checked with the paths after a panic,
+and so are the 41 lemmas added for this.
+
 ## What is not proved
-- **Order.** No contract says that the result is sorted. This part of the challenge isn't met for any function.
+- **Order, for the `small_sort` functions.** No contract of a `small_sort` says that the result is sorted. This part of the challenge isn't met.
+  Only `insert_tail`, `insertion_sort_shift_left` and `small_sort_fallback` say it (see "Sorted"). Their callers pass no relation, so they
+  promise what they did before.
 - **Panics, for most functions.** Only the functions in the first table below are checked for what happens after a panic. For the others nothing is
   promised then: not safety, and not that the same elements are still there. That includes four of the six versions of `small_sort`: all but the
   default ones for types that aren't `Freeze`.

@@ -1,0 +1,18 @@
+Mutant: S-fallback-no-order
+Breaks: small_sort_fallback promises sorted elements for any relation, also one that is not an order. That is false: the proof must not prove it.
+Focus: slice/sort/shared/smallsort.rs:363
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -374,7 +374,7 @@
+     *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+     // cs: the comparator's calls in this sort. If rel fits their answers, and is an order on these values: sorted.
+     exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+-    (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) || sorted_by(rel, vs1));
++    (!is_Freeze(typeid(T)) || !fits(rel, cs) || sorted_by(rel, vs1));
+ @*/
+ // As for insertion_sort_shift_left: shift_panicked gives all elements of v back, each once.
+ /*@

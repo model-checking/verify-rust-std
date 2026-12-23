@@ -1,0 +1,18 @@
+Mutant: M-insert-tail-stop-at-less
+Breaks: insert_tail stops shifting at an element that the last one is less than, and goes on past one it is not. Memory-safe, but the result is not sorted.
+Focus: slice/sort/shared/smallsort.rs:1843
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -2093,7 +2093,7 @@
+             }
+             //@ end_lifetime(k1);
+             //@ cell_unshare::<T>(k1, t, sift);
+-            if !c1 {
++            if c1 {
+                 /*@
+                 {
+                     assert *sift |-> ?x1;

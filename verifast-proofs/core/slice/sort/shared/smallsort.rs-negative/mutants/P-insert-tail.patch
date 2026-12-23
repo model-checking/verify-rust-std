@@ -1,18 +1,18 @@
 Mutant: P-insert-tail
 Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
-Focus: slice/sort/shared/smallsort.rs:1816
+Focus: slice/sort/shared/smallsort.rs:1843
 Run: first
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/slice/sort/shared/smallsort.rs
 +++ b/verified/slice/sort/shared/smallsort.rs
-@@ -1820,7 +1820,7 @@
-     *is_less |-> ?f0 &*& <F>.own(t, f0);
+@@ -1848,7 +1848,7 @@
+     exists::<fix(T, T, bool)>(?rel); // any relation, chosen by the caller
  @*/
  /*@
 -ens thread_token(t) &*& type_interp::<T>() &*& begin[..n] |-> ?vs1 &*& foreach(vs1, own::<T>(t)) &*&
 +ens 1 == 2 &*& thread_token(t) &*& type_interp::<T>() &*& begin[..n] |-> ?vs1 &*& foreach(vs1, own::<T>(t)) &*&
      // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
      (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
-     *is_less |-> ?f1 &*& <F>.own(t, f1);
+     *is_less |-> ?f1 &*& <F>.own(t, f1) &*&

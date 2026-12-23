@@ -29,7 +29,7 @@ returns `!`: it never returns, so any postcondition of it holds. Its mutant woul
 Five of them say `on_unwind_ens false` (they do not panic), so they have no such mutant: the three `small_sort_threshold`,
 `CopyOnDrop::drop` and `has_efficient_in_place_swap`. The other 10 have one each.
 
-**`M-*` (8): a mutated body.**
+**`M-*` (12): a mutated body.**
 - `M-insertion-sort-offset-past-end`: insertion_sort_shift_left lets offset be one past the length, so it starts one element past the end. Refused by VeriFast.
 - `M-insertion-sort-step-two`: insertion_sort_shift_left steps two elements at a time, so it can step past the end. Refused by VeriFast.
 - `M-insert-tail-sift-two`: insert_tail starts two elements before the tail, which is before the start of a run of two. Refused by VeriFast.
@@ -38,6 +38,15 @@ Five of them say `on_unwind_ens false` (they do not panic), so they have no such
 - `M-swap-if-less-same`: swap_if_less compares and swaps an element with itself. Refused by VeriFast.
 - `M-freeze-small-sort-1-threshold`: the specialized small_sort of UnstableSmallSortFreezeTypeImpl picks the sorting network for fewer types. Refused by the refinement checker.
 - `M-general-with-scratch-more-scratch`: small_sort_general_with_scratch asks for one more slot of scratch before it sorts. Refused by the refinement checker.
+- `M-insert-tail-no-move-when-less`: insert_tail leaves the last element in place when it is less than the one before it, and moves it when it is not. Memory-safe; refused by VeriFast because the result is not sorted.
+- `M-insert-tail-stop-at-less`: insert_tail stops shifting at an element that the last one is less than. Memory-safe; refused by VeriFast because the result is not sorted.
+- `M-insertion-sort-skip-all`: insertion_sort_shift_left inserts nothing. Memory-safe; refused by VeriFast because only `v[..offset]` is sorted.
+- `M-fallback-offset-two`: small_sort_fallback takes its first two elements as sorted. Memory-safe; refused by VeriFast because the result need not be sorted.
+
+**`S-*` (3): a sorted postcondition that is too strong.** Each drops one condition of a sorted postcondition, so that it is false.
+- `S-insert-tail-no-sorted-prefix`: insert_tail no longer asks that all elements but the last were sorted.
+- `S-insertion-sort-no-sorted-prefix`: insertion_sort_shift_left no longer asks that `v[..offset]` was sorted.
+- `S-fallback-no-order`: small_sort_fallback no longer asks that the relation is an order.
 
 Each patch was made by changing one line and running `diff -u`. Its header says what it breaks. The whole run takes about four
 minutes.

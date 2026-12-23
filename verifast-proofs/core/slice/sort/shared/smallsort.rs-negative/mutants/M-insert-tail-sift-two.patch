@@ -1,13 +1,13 @@
 Mutant: M-insert-tail-sift-two
 Breaks: insert_tail starts two elements before the tail: before the start of a run of two.
-Focus: slice/sort/shared/smallsort.rs:1816
+Focus: slice/sort/shared/smallsort.rs:1843
 Run: first
 Refused-by: verifast
 Expect: Pointer may be out of bounds (Cannot prove pointer_within_limits(ptr_add_(tail0, (0 - 2),
 
 --- a/verified/slice/sort/shared/smallsort.rs
 +++ b/verified/slice/sort/shared/smallsort.rs
-@@ -1854,7 +1854,7 @@
+@@ -1887,7 +1887,7 @@
          }
          @*/
          // SAFETY: in-bounds as tail > begin.

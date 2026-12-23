@@ -1,0 +1,18 @@
+Mutant: S-insertion-sort-no-sorted-prefix
+Breaks: insertion_sort_shift_left promises sorted elements without asking that v[..offset] was sorted. That is false: the proof must not prove it.
+Focus: slice/sort/shared/smallsort.rs:2120
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -2135,7 +2135,7 @@
+     *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+     // cs: the comparator's calls. If rel fits their answers and is an order on these values, and v[..offset] was sorted: all are sorted.
+     exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+-    (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) || !sorted_by(rel, take(offset, vs)) || sorted_by(rel, vs1));
++    (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) || sorted_by(rel, vs1));
+ @*/
+ // After a panic in the comparator, shift_panicked gives all elements of v back, each once. The empty array is there only to tell the safety
+ // proof that there was a panic. (`match` on the outcome of `call()` is refused with -ignore_unwind_paths.)

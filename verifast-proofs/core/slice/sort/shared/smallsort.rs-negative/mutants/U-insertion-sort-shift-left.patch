@@ -1,13 +1,13 @@
 Mutant: U-insertion-sort-shift-left
 Breaks: the postcondition after a panic is made false (1 == 2): the proof must not prove it.
-Focus: slice/sort/shared/smallsort.rs:2059
+Focus: slice/sort/shared/smallsort.rs:2120
 Run: panics
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/slice/sort/shared/smallsort.rs
 +++ b/verified/slice/sort/shared/smallsort.rs
-@@ -2075,7 +2075,7 @@
+@@ -2140,7 +2140,7 @@
  // After a panic in the comparator, shift_panicked gives all elements of v back, each once. The empty array is there only to tell the safety
  // proof that there was a panic. (`match` on the outcome of `call()` is refused with -ignore_unwind_paths.)
  /*@

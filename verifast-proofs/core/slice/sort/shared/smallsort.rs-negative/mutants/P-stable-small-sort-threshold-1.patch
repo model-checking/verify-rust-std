@@ -1,13 +1,13 @@
 Mutant: P-stable-small-sort-threshold-1
 Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
-Focus: slice/sort/shared/smallsort.rs:87
+Focus: slice/sort/shared/smallsort.rs:89
 Run: first
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/slice/sort/shared/smallsort.rs
 +++ b/verified/slice/sort/shared/smallsort.rs
-@@ -86,7 +86,7 @@
+@@ -88,7 +88,7 @@
      #[inline(always)]
      fn small_sort_threshold() -> usize
      //@ req thread_token(?t);

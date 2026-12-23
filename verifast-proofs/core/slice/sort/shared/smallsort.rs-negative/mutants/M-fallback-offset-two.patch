@@ -1,0 +1,18 @@
+Mutant: M-fallback-offset-two
+Breaks: small_sort_fallback takes the first two elements as already sorted. Memory-safe, but the result need not be sorted.
+Focus: slice/sort/shared/smallsort.rs:363
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -403,7 +403,7 @@
+     if v.len() >= 2 {
+         //@ short_sorted(rel, take(1, vs));
+         //@ close exists::<fix(T, T, bool)>(rel);
+-        insertion_sort_shift_left(v, 1, is_less);
++        insertion_sort_shift_left(v, 2, is_less);
+     } else {
+         //@ short_sorted(rel, vs);
+         //@ close exists::<list<answer<F, T>>>(nil);

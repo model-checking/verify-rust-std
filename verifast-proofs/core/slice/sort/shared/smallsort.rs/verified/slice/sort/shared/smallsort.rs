@@ -77,7 +77,9 @@ impl<T> StableSmallSortTypeImpl for T {
     {
         //@ perm_refl(vs);
         if v.len() >= 2 {
+            //@ close exists::<fix(T, T, bool)>(no_relation);
             insertion_sort_shift_left(v, 1, is_less);
+            //@ leak exists::<list<answer<F, T>>>(_);
         }
     }
 }
@@ -180,7 +182,9 @@ impl<T> UnstableSmallSortTypeImpl for T {
     }
     @*/
     {
+        //@ close exists::<fix(T, T, bool)>(no_relation);
         small_sort_fallback(v, is_less);
+        //@ leak exists::<list<answer<F, T>>>(_);
     }
 }
 
@@ -270,7 +274,9 @@ impl<T: FreezeMarker> UnstableSmallSortFreezeTypeImpl for T {
         if (size_of::<T>() * SMALL_SORT_GENERAL_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE {
             small_sort_general(v, is_less);
         } else {
+            //@ close exists::<fix(T, T, bool)>(no_relation);
             small_sort_fallback(v, is_less);
+            //@ leak exists::<list<answer<F, T>>>(_);
         }
     }
 }
@@ -321,7 +327,9 @@ impl<T: FreezeMarker + CopyMarker> UnstableSmallSortFreezeTypeImpl for T {
         } else if (size_of::<T>() * SMALL_SORT_GENERAL_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE {
             small_sort_general(v, is_less);
         } else {
+            //@ close exists::<fix(T, T, bool)>(no_relation);
             small_sort_fallback(v, is_less);
+            //@ leak exists::<list<answer<F, T>>>(_);
         }
     }
 }
@@ -356,13 +364,17 @@ fn small_sort_fallback<T, F: FnMut(&T, &T) -> bool>(v: &mut [T], is_less: &mut F
 /*@
 req thread_token(?t) &*& t == currentThread &*&
     array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
-    *is_less |-> ?f0 &*& <F>.own(t, f0);
+    *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
+    exists::<fix(T, T, bool)>(?rel); // any relation, chosen by the caller
 @*/
 /*@
 ens thread_token(t) &*&
     // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
     array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
-    *is_less |-> ?f1 &*& <F>.own(t, f1);
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    // cs: the comparator's calls in this sort. If rel fits their answers, and is an order on these values: sorted.
+    exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+    (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) || sorted_by(rel, vs1));
 @*/
 // As for insertion_sort_shift_left: shift_panicked gives all elements of v back, each once.
 /*@
@@ -378,15 +390,23 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
 @*/
 /*@
 safety_proof {
+    close exists::<fix(T, T, bool)>(no_relation); // a safe caller doesn't choose a relation
     call();
     assert array::<T>(v as *T, ?n, _);
-    if n != v.len() { leak type_interp::<T>(); shift_panicked::<T>(_t, v as *T, v.len()); } // after a panic
+    if n != v.len() { leak type_interp::<T>(); shift_panicked::<T>(_t, v as *T, v.len()); } else { leak exists::<list<answer<F, T>>>(_); } // after a panic, or not
 }
 @*/
 {
     //@ perm_refl(vs);
+    //@ array_length(v as *T);
+    //@ open exists::<fix(T, T, bool)>(rel);
     if v.len() >= 2 {
+        //@ short_sorted(rel, take(1, vs));
+        //@ close exists::<fix(T, T, bool)>(rel);
         insertion_sort_shift_left(v, 1, is_less);
+    } else {
+        //@ short_sorted(rel, vs);
+        //@ close exists::<list<answer<F, T>>>(nil);
     }
 }
 
@@ -770,7 +790,9 @@ safety_proof {
                     open insert_seg::<T>(t, dst, i + 1, append(ds, take(1, rest)));
                 }
                 @*/
+                //@ close exists::<fix(T, T, bool)>(no_relation);
                 insert_tail(dst, dst.add(i), is_less);
+                //@ leak exists::<list<answer<F, T>>>(_);
                 /*@
                 {
                     assert foreach(?ds1, own::<T>(t));
@@ -868,7 +890,7 @@ lem gap_lend<T>(k: lifetime_t, t: thread_id_t, p: *T)
     nonghost_callers_only
     req type_interp::<T>() &*& ref_init_perm(p, ?l) &*& *l |-> ?v &*& <T>.own(t, v) &*& [?q]lifetime_token(k);
     ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [_](<T>.share)(k, t, l) &*& [_]frac_borrow(k, ref_initialized_(p)) &*&
-        gap_lent::<T>(k, t, l, p, v);
+        gap_lent::<T>(k, t, l, p, v) &*& [_]cell_known::<T>(k, l, v);
 {
     if is_Freeze(typeid(T)) {
         share_Freeze_begin::<T>(k, t, l);
@@ -876,6 +898,8 @@ lem gap_lend<T>(k: lifetime_t, t: thread_id_t, p: *T)
     } else {
         share_ref_begin::<T>(k, t, p);
     }
+    close cell_known::<T>(k, l, v);
+    leak cell_known::<T>(k, l, v);
     close gap_lent::<T>(k, t, l, p, v);
 }
 
@@ -1146,7 +1170,9 @@ ens thread_token(t) &*&
         };
 
         //@ assert rp[..rlen] |-> ?r1;
+        //@ close exists::<fix(T, T, bool)>(no_relation);
         insertion_sort_shift_left(region, presorted_len, is_less);
+        //@ leak exists::<list<answer<F, T>>>(_);
         //@ assert rp[..rlen] |-> ?r2;
         //@ perm_trans(r2, r1, us);
 
@@ -1727,9 +1753,10 @@ ens thread_token(t) &*&
 // `len` elements vs at `p`, each owned.
 pred insert_seg<T>(t: thread_id_t, p: *T, len: usize, vs: list<T>) = p[..len] |-> vs &*& foreach(vs, own::<T>(t));
 
-// The elements us at `p[..n]` except the one at `g` (the gap), each owned.
-pred insert_hole<T>(t: thread_id_t, p: *T, n: usize, g: *T, us: list<T>) =
-    insert_seg::<T>(t, p, ?gi, ?xs) &*& g == p + gi &*& gi < n &*& insert_seg::<T>(t, g + 1, n - gi - 1, ?ys) &*& us == append(xs, ys);
+// The elements us at `p[..n]` except the one at `g` (the gap), each owned. If q: with z in the gap, they are sorted by r.
+pred insert_hole<T>(t: thread_id_t, p: *T, n: usize, g: *T, us: list<T>, r: fix(T, T, bool), z: T, q: bool) =
+    insert_seg::<T>(t, p, ?gi, ?xs) &*& g == p + gi &*& gi < n &*& insert_seg::<T>(t, g + 1, n - gi - 1, ?ys) &*& us == append(xs, ys) &*&
+    (!q || sorted_by(r, append(xs, cons(z, ys))));
 
 lem insert_seg_empty<T>(t: thread_id_t, p: *T)
     req pointer_within_limits(p) == true;
@@ -1817,13 +1844,17 @@ unsafe fn insert_tail<T, F: FnMut(&T, &T) -> bool>(begin: *mut T, tail: *mut T, 
 /*@
 req thread_token(?t) &*& type_interp::<T>() &*& begin[..?n] |-> ?vs &*& foreach(vs, own::<T>(t)) &*&
     2 <= n &*& tail == begin + (n - 1) &*&
-    *is_less |-> ?f0 &*& <F>.own(t, f0);
+    *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
+    exists::<fix(T, T, bool)>(?rel); // any relation, chosen by the caller
 @*/
 /*@
 ens thread_token(t) &*& type_interp::<T>() &*& begin[..n] |-> ?vs1 &*& foreach(vs1, own::<T>(t)) &*&
     // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
     (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
-    *is_less |-> ?f1 &*& <F>.own(t, f1);
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    // cs: the comparator's calls. If rel fits their answers and is an order on these values, and all but the last were sorted: all are sorted.
+    exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+    (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) || !sorted_by(rel, take(n - 1, vs)) || sorted_by(rel, vs1));
 @*/
 // After a panic in the comparator, tail_panicked gives all elements back, each once. In the loop, the guard's drop has filled the gap.
 /*@
@@ -1839,8 +1870,10 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
 {
     // SAFETY: see individual comments.
     unsafe {
+        //@ open exists::<fix(T, T, bool)>(rel);
         //@ if is_Freeze(typeid(T)) {} else {}
         //@ let xs0 = take(n - 2, vs);
+        //@ zst_one_value(begin, n);
         /*@
         {
             close insert_seg::<T>(t, begin, n, vs);
@@ -1860,6 +1893,8 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
         //@ let us = append(xs0, cons(y0, nil));
         //@ append_assoc(xs0, cons(y0, nil), cons(z0, nil));
         //@ assert vs == append(us, cons(z0, nil));
+        //@ assert length(us) == n - 1;
+        //@ take_front(us, cons(z0, nil));
         //@ let k0 = begin_lifetime();
         //@ cell_share::<T>(k0, t, tail);
         //@ cell_share::<T>(k0, t, sift);
@@ -1867,9 +1902,9 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
         {
             //@ let_lft 'a = k0;
             //@ let rt = precreate_ref(tail);
-            //@ init_ref_share::<T>(k0, t, rt);
+            //@ cell_ref::<T>(k0, t, rt);
             //@ let rs = precreate_ref(sift);
-            //@ init_ref_share::<T>(k0, t, rs);
+            //@ cell_ref::<T>(k0, t, rs);
             //@ let ft = open_frac_borrow(k0, ref_initialized_(rt), 1/4);
             //@ open [ft]ref_initialized_::<T>(rt)();
             //@ let fs = open_frac_borrow(k0, ref_initialized_(rs), 1/4);
@@ -1897,6 +1932,9 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
             //@ close_frac_borrow(ft, ref_initialized_(rt));
             //@ close [fs]ref_initialized_::<T>(rs)();
             //@ close_frac_borrow(fs, ref_initialized_(rs));
+            //@ assert *is_less |-> ?g0;
+            //@ cell_answer::<'a, F, T>(k0, f0, rt, rs, c0, g0);
+            //@ close exists::<list<answer<F, T>>>(cons(answer(f0, z0, y0, c0, g0), nil));
         }
         //@ end_lifetime(k0);
         //@ cell_unshare::<T>(k0, t, tail);
@@ -1911,6 +1949,7 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
                 insert_seg_join(begin);
                 open insert_seg::<T>(t, begin, n, _);
                 perm_refl(vs);
+                if is_Freeze(typeid(T)) && !rel(z0, y0) && order_on(rel, vs) && sorted_by(rel, us) { insert_spot(rel, vs, us, z0, xs0, y0, nil); }
             }
             @*/
             return;
@@ -1940,6 +1979,10 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
                 *sift |-> ?x &*& <T>.own(t, x) &*& *(sift + 1) |-> ?gv &*&
                 insert_seg::<T>(t, sift + 2, n - s - 2, ?ys) &*&
                 (!is_Freeze(typeid(T)) || append(xs, cons(x, ys)) == us) &*&
+                // The calls so far. If r fits them, the last element is less than each one that has moved or is about to.
+                exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, fi) == true &*&
+                (!is_Freeze(typeid(T)) || !fits(rel, cs) || less_all(rel, z, cons(x, ys))) &*&
+                [_]cell_known::<T>(k, &tmp as *T, z) &*&
                 lifetime_token(k) &*& [_](<T>.share)(k, t, &tmp as *T) &*& gap_lent::<T>(k, t, &tmp as *T, src, z) &*&
                 gap_guard.src |-> src &*& gap_guard.dst |-> sift + 1 &*& gap_guard.len |-> 1;
             @*/
@@ -1973,7 +2016,9 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
                 {
                     insert_seg_close1(sift + 1);
                     insert_seg_join(sift + 1);
-                    close insert_hole::<T>(t, begin, n, sift, append(xs, cons(x, ys)));
+                    let q = is_Freeze(typeid(T)) && fits(rel, cs) && order_on(rel, vs) && sorted_by(rel, us);
+                    insert_at_front::<T>(t, begin, s, rel, vs, us, z, x, ys, q);
+                    close insert_hole::<T>(t, begin, n, sift, append(xs, cons(x, ys)), rel, z, q);
                 }
                 @*/
                 break;
@@ -1992,6 +2037,8 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
             @*/
             // SAFETY: we checked that sift != begin, thus this is in-bounds.
             sift = sift.sub(1);
+            //@ assert *sift |-> ?y;
+            //@ open exists::<list<answer<F, T>>>(cs);
             //@ let k1 = begin_lifetime();
             //@ cell_share::<T>(k1, t, sift);
             let c1;
@@ -2000,9 +2047,9 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
                 {
                 //@ let_lft 'c = k1;
                 //@ let rt1 = precreate_ref(&tmp as *T);
-                //@ init_ref_share::<T>(k, t, rt1);
+                //@ cell_ref::<T>(k, t, rt1);
                 //@ let rs1 = precreate_ref(sift);
-                //@ init_ref_share::<T>(k1, t, rs1);
+                //@ cell_ref::<T>(k1, t, rs1);
                 //@ let ft1 = open_frac_borrow(k, ref_initialized_(rt1), 1/4);
                 //@ open [ft1]ref_initialized_::<T>(rt1)();
                 //@ let fs1 = open_frac_borrow(k1, ref_initialized_(rs1), 1/4);
@@ -2032,6 +2079,16 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
                 //@ close_frac_borrow(ft1, ref_initialized_(rt1));
                 //@ close [fs1]ref_initialized_::<T>(rs1)();
                 //@ close_frac_borrow(fs1, ref_initialized_(rs1));
+                //@ assert *is_less |-> ?g1;
+                //@ cell_answer2::<'b, 'c, F, T>(k, k1, fi, rt1, rs1, c1, g1);
+                /*@
+                {
+                    let d1 = cons(answer(fi, z, y, c1, g1), nil);
+                    calls_append::<F, T>(f0, cs, fi, d1, g1);
+                    fits_append(rel, cs, d1);
+                    close exists::<list<answer<F, T>>>(append(cs, d1));
+                }
+                @*/
                 }
             }
             //@ end_lifetime(k1);
@@ -2042,7 +2099,11 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
                     assert *sift |-> ?x1;
                     insert_seg_close1(sift);
                     insert_seg_join(begin);
-                    close insert_hole::<T>(t, begin, n, sift + 1, append(append(take(s - 1, xs), cons(x1, nil)), cons(x, ys)));
+                    assert exists::<list<answer<F, T>>>(?cs1);
+                    let q = is_Freeze(typeid(T)) && fits(rel, cs1) && order_on(rel, vs) && sorted_by(rel, us);
+                    if q { insert_spot(rel, vs, us, z, take(s - 1, xs), x1, cons(x, ys)); }
+                    append_assoc(take(s - 1, xs), cons(x1, nil), cons(z, cons(x, ys)));
+                    close insert_hole::<T>(t, begin, n, sift + 1, append(append(take(s - 1, xs), cons(x1, nil)), cons(x, ys)), rel, z, q);
                 }
                 @*/
                 break;
@@ -2064,13 +2125,17 @@ pub fn insertion_sort_shift_left<T, F: FnMut(&T, &T) -> bool>(
 /*@
 req thread_token(?t) &*& t == currentThread &*&
     array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
-    *is_less |-> ?f0 &*& <F>.own(t, f0);
+    *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
+    exists::<fix(T, T, bool)>(?rel); // any relation, chosen by the caller
 @*/
 /*@
 ens thread_token(t) &*&
     // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
     array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
-    *is_less |-> ?f1 &*& <F>.own(t, f1);
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    // cs: the comparator's calls. If rel fits their answers and is an order on these values, and v[..offset] was sorted: all are sorted.
+    exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+    (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) || !sorted_by(rel, take(offset, vs)) || sorted_by(rel, vs1));
 @*/
 // After a panic in the comparator, shift_panicked gives all elements of v back, each once. The empty array is there only to tell the safety
 // proof that there was a panic. (`match` on the outcome of `call()` is refused with -ignore_unwind_paths.)
@@ -2087,12 +2152,14 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
 @*/
 /*@
 safety_proof {
+    close exists::<fix(T, T, bool)>(no_relation); // a safe caller doesn't choose a relation
     call();
     assert array::<T>(v as *T, ?n, _);
-    if n != v.len() { leak type_interp::<T>(); shift_panicked::<T>(_t, v as *T, v.len()); } // after a panic
+    if n != v.len() { leak type_interp::<T>(); shift_panicked::<T>(_t, v as *T, v.len()); } else { leak exists::<list<answer<F, T>>>(_); } // after a panic, or not
 }
 @*/
 {
+    //@ open exists::<fix(T, T, bool)>(rel);
     //@ produce_type_interp::<T>();
     let len = v.len();
     if offset == 0 || offset > len {
@@ -2114,17 +2181,22 @@ safety_proof {
             open insert_seg::<T>(t, v_base, offset, take(offset, vs));
             close insert_seg::<T>(t, v_base, offset, take(offset, vs));
             perm_refl(vs);
+            close exists::<list<answer<F, T>>>(nil);
         }
         @*/
+        //@ let q0 = is_Freeze(typeid(T)) && order_on(rel, vs) && sorted_by(rel, take(offset, vs));
         let mut tail = v_base.add(offset);
         while tail != v_end {
             /*@
             inv lifetime_token(func_lft) &*& thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fi &*& <F>.own(t, fi) &*&
                 insert_seg::<T>(t, v_base, ?i, ?ds) &*& insert_seg::<T>(t, v_base + i, len - i, ?rest) &*&
                 (!is_Freeze(typeid(T)) || perm(append(ds, rest), vs)) &*&
+                // The calls so far.
+                exists::<list<answer<F, T>>>(?ci) &*& calls::<F, T>(f0, ci, fi) == true &*& (!q0 || !fits(rel, ci) || sorted_by(rel, ds)) &*&
                 tail == v_base + i &*& tail != v_end &*& 1 <= i &*& i <= len &*&
                 pointer_within_limits(&done as *()) == true &*& &done as *() as usize != 0;
             @*/
+            //@ open exists::<list<answer<F, T>>>(ci);
             //@ if len <= i {} else {}
             // Shows how long rest is.
             //@ open insert_seg::<T>(t, v_base + i, len - i, rest);
@@ -2139,18 +2211,40 @@ safety_proof {
             // The original has no `let done =`. It names the place of the result `()`, for the loop invariant.
             // SAFETY: v_base and tail are both valid pointers to elements, and
             // v_base < tail since we checked offset != 0.
+            //@ close exists::<fix(T, T, bool)>(rel);
             let done = insert_tail(v_base, tail, is_less);
             //@ open shift_rest::<T>(t, v_base, len, vs, i + 1, append(ds, take(1, rest)), drop(1, rest));
             //@ assert foreach(?ds1, own::<T>(t));
             //@ close insert_seg::<T>(t, v_base, i + 1, ds1);
             //@ open array::<T>(v_base, 0, nil);
             //@ if is_Freeze(typeid(T)) { half_step(ds, rest, ds1, vs); } else {}
+            /*@
+            {
+                assert *is_less |-> ?g1;
+                open exists::<list<answer<F, T>>>(?c1);
+                calls_append::<F, T>(f0, ci, fi, c1, g1);
+                fits_append(rel, ci, c1);
+                take_front(ds, take(1, rest));
+                if q0 { order_part(rel, ds, rest, vs); }
+                close exists::<list<answer<F, T>>>(append(ci, c1));
+                assert !q0 || !fits(rel, append(ci, c1)) || sorted_by(rel, ds1);
+            }
+            @*/
 
             // SAFETY: we checked that tail is not yet the one-past-end pointer.
             tail = tail.add(1);
         }
-        //@ insert_seg_join(v_base);
-        //@ open insert_seg::<T>(t, v_base, len, _);
+        /*@
+        {
+            assert insert_seg::<T>(t, v_base, ?j, ?dsj) &*& insert_seg::<T>(t, v_base + j, len - j, ?restj) &*& exists::<list<answer<F, T>>>(?cj);
+            rest_empty(v_base, j, len);
+            insert_seg_join(v_base);
+            open insert_seg::<T>(t, v_base, len, ?rs);
+            // The loop does nothing for a zero-sized T. It has one value only.
+            zst_one_value(v_base, len);
+            if q0 { if 0 < std::mem::size_of::<T>() {} else { one_value_order(rel, vs, rs); } }
+        }
+        @*/
         //@ leak type_interp::<T>();
     }
 }
@@ -2168,16 +2262,17 @@ pred cell_shared<T>(k: lifetime_t, t: thread_id_t, l: *T, v: T) =
 lem cell_share<T>(k: lifetime_t, t: thread_id_t, l: *T)
     nonghost_callers_only
     req type_interp::<T>() &*& [?q]lifetime_token(k) &*& *l |-> ?v &*& <T>.own(t, v);
-    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [_](<T>.share)(k, t, l) &*& cell_shared::<T>(k, t, l, v);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [_](<T>.share)(k, t, l) &*& cell_shared::<T>(k, t, l, v) &*& [_]cell_known::<T>(k, l, v);
 {
     if is_Freeze(typeid(T)) {
         share_Freeze_begin(k, t, l);
-        leak [_]frac_borrow(k, mk_points_to(l, v));
     } else {
         close_full_borrow_content::<T>(t, l);
         borrow(k, <T>.full_borrow_content(t, l));
         share_full_borrow::<T>(k, t, l);
     }
+    close cell_known::<T>(k, l, v);
+    leak cell_known::<T>(k, l, v);
     close cell_shared::<T>(k, t, l, v);
 }
 
@@ -3208,11 +3303,11 @@ lem perm_insert<t>(a1: list<t>, a2: list<t>, b1: list<t>, b2: list<t>, x: t)
 
 // insert_tail, after the guard's drop has filled the gap with w.
 lem insert_finish<T>()
-    req insert_hole::<T>(?t, ?b, ?n, ?g, ?us) &*& *g |-> ?w &*& <T>.own(t, w);
-    ens insert_seg::<T>(t, b, n, ?rs) &*& perm(rs, append(us, cons(w, nil))) == true;
+    req insert_hole::<T>(?t, ?b, ?n, ?g, ?us, ?r, ?z, ?q) &*& *g |-> ?w &*& <T>.own(t, w);
+    ens insert_seg::<T>(t, b, n, ?rs) &*& perm(rs, append(us, cons(w, nil))) == true &*& (!q || w != z || sorted_by(r, rs));
 {
     insert_seg_close1(g);
-    open insert_hole::<T>(t, b, n, g, us);
+    open insert_hole::<T>(t, b, n, g, us, r, z, q);
     assert insert_seg::<T>(t, b, _, ?xs) &*& insert_seg::<T>(t, g + 1, _, ?ys);
     insert_seg_join(g);
     insert_seg_join(b);
@@ -3245,7 +3340,7 @@ lem tail_panicked<T>(t: thread_id_t, p: *T, n: usize, vs: list<T>)
         insert_seg_close1(p + s);
         insert_seg_join(p);
         append_assoc(xs, cons(x1, nil), ys);
-        close insert_hole::<T>(t, p, n, p + s + 1, append(append(xs, cons(x1, nil)), ys));
+        close insert_hole::<T>(t, p, n, p + s + 1, append(append(xs, cons(x1, nil)), ys), no_relation, x1, false);
         insert_finish::<T>();
     } else {
         open tail_first::<T>(t, p, n, vs, ?xs, ?y, ?z, ?k, ?rx, ?ry, ?fx, ?fy);
@@ -3373,6 +3468,517 @@ lem perm_swap<t>(xs: list<t>, a: t, ys: list<t>, b: t, zs: list<t>)
     perm_refl(xs);
     perm_append(xs, xs, cons(b, append(ys, cons(a, zs))), cons(a, append(ys, cons(b, zs))));
 }
+
+// ---- The comparator's answers, and sorted lists.
+// A sorted contract is about a relation r that the caller chooses, and the calls cs of the comparator during the call: if each answer in
+// cs is what r says, and r is an order on the values (a strict weak order: asymmetric, and "not less than" is transitive), the result is
+// sorted by r. For a Freeze T only: a call's values are then known. The facts about a call come from std::ops::fn_called and
+// std::ops::answered_intro, in this VeriFast's bin/rust/std/lib.rsspec.
+
+// For a Freeze T: p points to the value v for all of k. (A dummy fraction, so it can be dropped.)
+pred cell_known<T>(k: lifetime_t, p: *T, v: T) =
+    if is_Freeze(typeid(T)) { [_]frac_borrow(k, mk_points_to(p, v)) } else { true };
+
+// A new shared reference p to a lent cell x. For a Freeze T, p points to the same known value.
+lem cell_ref<T>(k: lifetime_t, t: thread_id_t, p: *T)
+    nonghost_callers_only
+    req type_interp::<T>() &*& ref_init_perm(p, ?x) &*& [_](<T>.share)(k, t, x) &*& [_]cell_known::<T>(k, x, ?v) &*& [?q]lifetime_token(k);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [_](<T>.share)(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p)) &*&
+        [_]cell_known::<T>(k, p, v);
+{
+    open [_]cell_known::<T>(k, x, v);
+    if is_Freeze(typeid(T)) {
+        init_ref_frozen(k, t, p, v);
+    } else {
+        init_ref_share::<T>(k, t, p);
+    }
+    close cell_known::<T>(k, p, v);
+    leak cell_known::<T>(k, p, v);
+}
+
+// For a Freeze T: this call happened. (For another T nothing is known about the values.)
+fix said<F, T>(f0: F, a: T, b: T, c: bool, f1: F) -> bool { !is_Freeze(typeid(T)) || std::ops::answered::<F, T>(f0, a, b, c, f1) }
+
+inductive answer<f, t> = answer(f0: f, a: t, b: t, c: bool, f1: f);
+
+fix real_call<F, T>(h: answer<F, T>) -> bool { said::<F, T>(h.f0, h.a, h.b, h.c, h.f1) }
+
+// The calls in cs happened, one after the other, from state f to state g.
+fix calls<F, T>(f: F, cs: list<answer<F, T>>, g: F) -> bool {
+    match cs {
+        nil => f == g,
+        cons(h, cs0) => h.f0 == f && real_call::<F, T>(h) && calls::<F, T>(h.f1, cs0, g)
+    }
+}
+
+// Every answer in cs is what r says.
+fix fits<f, t>(r: fix(t, t, bool), cs: list<answer<f, t>>) -> bool {
+    match cs {
+        nil => true,
+        cons(h, cs0) => h.c == r(h.a, h.b) && fits(r, cs0)
+    }
+}
+
+lem calls_append<F, T>(f: F, cs: list<answer<F, T>>, g: F, ds: list<answer<F, T>>, h: F)
+    req calls::<F, T>(f, cs, g) && calls::<F, T>(g, ds, h);
+    ens calls::<F, T>(f, append(cs, ds), h) == true;
+{
+    match cs {
+        nil => {}
+        cons(h0, cs0) => { calls_append::<F, T>(h0.f1, cs0, g, ds, h); }
+    }
+}
+
+lem fits_append<f, t>(r: fix(t, t, bool), cs: list<answer<f, t>>, ds: list<answer<f, t>>)
+    req true;
+    ens fits(r, append(cs, ds)) == (fits(r, cs) && fits(r, ds));
+{
+    match cs {
+        nil => {}
+        cons(h0, cs0) => { fits_append(r, cs0, ds); }
+    }
+}
+
+// A call of the comparator with two references, each with a lifetime of its own (or the same one twice).
+lem cell_answer2<'a, 'b, F, T>(ka: lifetime_t, kb: lifetime_t, f0: F, x: &'a T, y: &'b T, c: bool, f1: F)
+    req std::ops::fn_called::<F, (&'a T, &'b T), bool>(f0, std_tuple_2_::<&'a T, &'b T> { 0: x, 1: y }, c, f1) == true &*&
+        ka == 'a &*& [?qa]lifetime_token(ka) &*& [_]cell_known::<T>(ka, x, ?a) &*&
+        kb == 'b &*& [?qb]lifetime_token(kb) &*& [_]cell_known::<T>(kb, y, ?b);
+    ens [qa]lifetime_token(ka) &*& [qb]lifetime_token(kb) &*& said::<F, T>(f0, a, b, c, f1) == true;
+{
+    open [_]cell_known::<T>(ka, x, a);
+    open [_]cell_known::<T>(kb, y, b);
+    if is_Freeze(typeid(T)) {
+        std::ops::answered_intro::<'a, 'b, F, T>(f0, x, a, qa, y, b, qb, c, f1);
+    }
+}
+
+lem cell_answer<'a, F, T>(k: lifetime_t, f0: F, x: &'a T, y: &'a T, c: bool, f1: F)
+    req std::ops::fn_called::<F, (&'a T, &'a T), bool>(f0, std_tuple_2_::<&'a T, &'a T> { 0: x, 1: y }, c, f1) == true &*&
+        k == 'a &*& [?q]lifetime_token(k) &*& [_]cell_known::<T>(k, x, ?a) &*& [_]cell_known::<T>(k, y, ?b);
+    ens [q]lifetime_token(k) &*& said::<F, T>(f0, a, b, c, f1) == true;
+{
+    open [_]cell_known::<T>(k, x, a);
+    open [_]cell_known::<T>(k, y, b);
+    if is_Freeze(typeid(T)) {
+        std::ops::answered_intro::<'a, 'a, F, T>(f0, x, a, q/2, y, b, q/2, c, f1);
+    }
+}
+
+// ---- Orders and sorted lists. All proved.
+
+// x isn't greater than any element of ys: no y is less than x.
+fix below_all<t>(r: fix(t, t, bool), x: t, ys: list<t>) -> bool {
+    match ys {
+        nil => true,
+        cons(y, ys0) => !r(y, x) && below_all(r, x, ys0)
+    }
+}
+
+// No later element is less than an earlier one.
+fix sorted_by<t>(r: fix(t, t, bool), xs: list<t>) -> bool {
+    match xs {
+        nil => true,
+        cons(x, xs0) => below_all(r, x, xs0) && sorted_by(r, xs0)
+    }
+}
+
+// For the z in zs: r(x, z) and r(z, x) aren't both true.
+fix asym1<t>(r: fix(t, t, bool), x: t, zs: list<t>) -> bool {
+    match zs {
+        nil => true,
+        cons(z, zs0) => !(r(x, z) && r(z, x)) && asym1(r, x, zs0)
+    }
+}
+
+// For the z in zs: if y isn't less than x, and z isn't less than y, then z isn't less than x.
+fix trans1<t>(r: fix(t, t, bool), x: t, y: t, zs: list<t>) -> bool {
+    match zs {
+        nil => true,
+        cons(z, zs0) => (r(y, x) || r(z, y) || !r(z, x)) && trans1(r, x, y, zs0)
+    }
+}
+
+fix trans2<t>(r: fix(t, t, bool), x: t, ys: list<t>, zs: list<t>) -> bool {
+    match ys {
+        nil => true,
+        cons(y, ys0) => trans1(r, x, y, zs) && trans2(r, x, ys0, zs)
+    }
+}
+
+fix order1<t>(r: fix(t, t, bool), xs: list<t>, zs: list<t>) -> bool {
+    match xs {
+        nil => true,
+        cons(x, xs0) => asym1(r, x, zs) && trans2(r, x, zs, zs) && order1(r, xs0, zs)
+    }
+}
+
+// On the elements of xs, r is a "less than" as sorting needs it (a strict weak order). Nothing is asked about other values.
+fix order_on<t>(r: fix(t, t, bool), xs: list<t>) -> bool { order1(r, xs, xs) }
+
+lem asym1_at<t>(r: fix(t, t, bool), x: t, zs: list<t>, z: t)
+    req asym1(r, x, zs) && pmem(z, zs);
+    ens !(r(x, z) && r(z, x));
+{
+    match zs {
+        nil => {}
+        cons(h, zs0) => { if h == z {} else { asym1_at(r, x, zs0, z); } }
+    }
+}
+
+lem trans1_at<t>(r: fix(t, t, bool), x: t, y: t, zs: list<t>, z: t)
+    req trans1(r, x, y, zs) && pmem(z, zs);
+    ens r(y, x) || r(z, y) || !r(z, x);
+{
+    match zs {
+        nil => {}
+        cons(h, zs0) => { if h == z {} else { trans1_at(r, x, y, zs0, z); } }
+    }
+}
+
+lem trans2_at<t>(r: fix(t, t, bool), x: t, ys: list<t>, zs: list<t>, y: t)
+    req trans2(r, x, ys, zs) && pmem(y, ys);
+    ens trans1(r, x, y, zs) == true;
+{
+    match ys {
+        nil => {}
+        cons(h, ys0) => { if h == y {} else { trans2_at(r, x, ys0, zs, y); } }
+    }
+}
+
+lem order1_at<t>(r: fix(t, t, bool), xs: list<t>, zs: list<t>, x: t)
+    req order1(r, xs, zs) && pmem(x, xs);
+    ens asym1(r, x, zs) && trans2(r, x, zs, zs);
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { if h == x {} else { order1_at(r, xs0, zs, x); } }
+    }
+}
+
+lem order_asym<t>(r: fix(t, t, bool), xs: list<t>, x: t, y: t)
+    req order_on(r, xs) && pmem(x, xs) && pmem(y, xs);
+    ens !(r(x, y) && r(y, x));
+{
+    order1_at(r, xs, xs, x);
+    asym1_at(r, x, xs, y);
+}
+
+lem order_trans<t>(r: fix(t, t, bool), xs: list<t>, x: t, y: t, z: t)
+    req order_on(r, xs) && pmem(x, xs) && pmem(y, xs) && pmem(z, xs);
+    ens r(y, x) || r(z, y) || !r(z, x);
+{
+    order1_at(r, xs, xs, x);
+    trans2_at(r, x, xs, xs, y);
+    trans1_at(r, x, y, xs, z);
+}
+
+
+// ---- Inserting into a sorted list. All proved.
+
+fix all_in<t>(xs: list<t>, ys: list<t>) -> bool {
+    match xs {
+        nil => true,
+        cons(x, xs0) => pmem(x, ys) && all_in(xs0, ys)
+    }
+}
+
+lem all_in_at<t>(xs: list<t>, ys: list<t>, x: t)
+    req all_in(xs, ys) && pmem(x, xs);
+    ens pmem(x, ys) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { if h == x {} else { all_in_at(xs0, ys, x); } }
+    }
+}
+
+lem all_in_cons<t>(xs: list<t>, y: t, ys: list<t>)
+    req all_in(xs, ys) == true;
+    ens all_in(xs, cons(y, ys)) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { all_in_cons(xs0, y, ys); }
+    }
+}
+
+lem all_in_self<t>(xs: list<t>)
+    req true;
+    ens all_in(xs, xs) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { all_in_self(xs0); all_in_cons(xs0, h, xs0); }
+    }
+}
+
+lem all_in_append<t>(xs: list<t>, ys: list<t>, zs: list<t>)
+    req true;
+    ens all_in(append(xs, ys), zs) == (all_in(xs, zs) && all_in(ys, zs));
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { all_in_append(xs0, ys, zs); }
+    }
+}
+
+lem all_in_perm<t>(ws: list<t>, xs: list<t>, ys: list<t>)
+    req all_in(ws, xs) && perm(xs, ys);
+    ens all_in(ws, ys) == true;
+{
+    match ws {
+        nil => {}
+        cons(h, ws0) => { perm_pmem(xs, ys, h); all_in_perm(ws0, xs, ys); }
+    }
+}
+
+lem pmem_mid<t>(xs: list<t>, x: t, ys: list<t>)
+    req true;
+    ens pmem(x, append(xs, cons(x, ys))) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { pmem_mid(xs0, x, ys); }
+    }
+}
+
+lem take_front<t>(xs: list<t>, ys: list<t>)
+    req true;
+    ens take(length(xs), append(xs, ys)) == xs;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { take_front(xs0, ys); }
+    }
+}
+
+// An order on ys is an order on any list of elements of ys.
+lem asym1_sub<t>(r: fix(t, t, bool), x: t, xs: list<t>, ys: list<t>)
+    req asym1(r, x, ys) && all_in(xs, ys);
+    ens asym1(r, x, xs) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { asym1_at(r, x, ys, h); asym1_sub(r, x, xs0, ys); }
+    }
+}
+
+lem trans1_sub<t>(r: fix(t, t, bool), x: t, y: t, xs: list<t>, ys: list<t>)
+    req trans1(r, x, y, ys) && all_in(xs, ys);
+    ens trans1(r, x, y, xs) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { trans1_at(r, x, y, ys, h); trans1_sub(r, x, y, xs0, ys); }
+    }
+}
+
+lem trans2_sub<t>(r: fix(t, t, bool), x: t, ws: list<t>, xs: list<t>, ys: list<t>)
+    req trans2(r, x, ys, ys) && all_in(ws, ys) && all_in(xs, ys);
+    ens trans2(r, x, ws, xs) == true;
+{
+    match ws {
+        nil => {}
+        cons(h, ws0) => {
+            trans2_at(r, x, ys, ys, h);
+            trans1_sub(r, x, h, xs, ys);
+            trans2_sub(r, x, ws0, xs, ys);
+        }
+    }
+}
+
+lem order1_sub<t>(r: fix(t, t, bool), ws: list<t>, xs: list<t>, ys: list<t>)
+    req order1(r, ys, ys) && all_in(ws, ys) && all_in(xs, ys);
+    ens order1(r, ws, xs) == true;
+{
+    match ws {
+        nil => {}
+        cons(h, ws0) => {
+            order1_at(r, ys, ys, h);
+            asym1_sub(r, h, xs, ys);
+            trans2_sub(r, h, xs, xs, ys);
+            order1_sub(r, ws0, xs, ys);
+        }
+    }
+}
+
+// z is less than every element of ys.
+fix less_all<t>(r: fix(t, t, bool), z: t, ys: list<t>) -> bool {
+    match ys {
+        nil => true,
+        cons(y, ys0) => r(z, y) && less_all(r, z, ys0)
+    }
+}
+
+lem less_below<t>(r: fix(t, t, bool), os: list<t>, z: t, ys: list<t>)
+    req order_on(r, os) && pmem(z, os) && all_in(ys, os) && less_all(r, z, ys);
+    ens below_all(r, z, ys) == true;
+{
+    match ys {
+        nil => {}
+        cons(y, ys0) => { order_asym(r, os, z, y); less_below(r, os, z, ys0); }
+    }
+}
+
+lem below_all_at<t>(r: fix(t, t, bool), x: t, ys: list<t>, y: t)
+    req below_all(r, x, ys) && pmem(y, ys);
+    ens !r(y, x);
+{
+    match ys {
+        nil => {}
+        cons(h, ys0) => { if h == y {} else { below_all_at(r, x, ys0, y); } }
+    }
+}
+
+lem below_all_insert<t>(r: fix(t, t, bool), x: t, l: t, xs: list<t>, z: t, ys: list<t>)
+    req below_all(r, x, append(xs, cons(l, ys))) && !r(z, x);
+    ens below_all(r, x, append(xs, cons(l, cons(z, ys)))) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { below_all_insert(r, x, l, xs0, z, ys); }
+    }
+}
+
+// z goes after l, the last element that it isn't less than.
+lem insert_after<t>(r: fix(t, t, bool), os: list<t>, z: t, xs: list<t>, l: t, ys: list<t>)
+    req order_on(r, os) && pmem(z, os) && all_in(append(xs, cons(l, ys)), os) &*&
+        sorted_by(r, append(xs, cons(l, ys))) && !r(z, l) && less_all(r, z, ys);
+    ens sorted_by(r, append(xs, cons(l, cons(z, ys)))) == true;
+{
+    match xs {
+        nil => { less_below(r, os, z, ys); }
+        cons(h, xs0) => {
+            insert_after(r, os, z, xs0, l, ys);
+            pmem_mid(xs0, l, ys);
+            below_all_at(r, h, append(xs0, cons(l, ys)), l);
+            all_in_at(append(xs0, cons(l, ys)), os, l);
+            order_trans(r, os, h, l, z);
+            below_all_insert(r, h, l, xs0, z, ys);
+        }
+    }
+}
+
+// insert_tail has found the place: after l.
+lem insert_spot<t>(r: fix(t, t, bool), vs: list<t>, us: list<t>, z: t, xs: list<t>, l: t, ys: list<t>)
+    req vs == append(us, cons(z, nil)) &*& us == append(xs, cons(l, ys)) &*&
+        order_on(r, vs) && sorted_by(r, us) && !r(z, l) && less_all(r, z, ys);
+    ens sorted_by(r, append(xs, cons(l, cons(z, ys)))) == true;
+{
+    all_in_self(vs);
+    all_in_append(us, cons(z, nil), vs);
+    insert_after(r, vs, z, xs, l, ys);
+}
+
+// insert_tail has come to the front.
+lem insert_first<t>(r: fix(t, t, bool), vs: list<t>, us: list<t>, z: t)
+    req vs == append(us, cons(z, nil)) &*& order_on(r, vs) && sorted_by(r, us) && less_all(r, z, us);
+    ens sorted_by(r, cons(z, us)) == true;
+{
+    all_in_self(vs);
+    all_in_append(us, cons(z, nil), vs);
+    less_below(r, vs, z, us);
+}
+
+// Lists with one value only.
+fix all_are<t>(x: t, xs: list<t>) -> bool {
+    match xs {
+        nil => true,
+        cons(h, xs0) => h == x && all_are(x, xs0)
+    }
+}
+
+lem all_are_at<t>(x: t, xs: list<t>, y: t)
+    req all_are(x, xs) && pmem(y, xs);
+    ens y == x;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { if h == y {} else { all_are_at(x, xs0, y); } }
+    }
+}
+
+lem one_value_sorted<t>(r: fix(t, t, bool), x: t, xs: list<t>)
+    req all_are(x, xs) && !r(x, x);
+    ens below_all(r, x, xs) && sorted_by(r, xs);
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { one_value_sorted(r, x, xs0); }
+    }
+}
+
+lem one_value_not_less<t>(r: fix(t, t, bool), vs: list<t>, us: list<t>, z: t, xs: list<t>, x: t, ys: list<t>)
+    req vs == append(us, cons(z, nil)) &*& us == append(xs, cons(x, ys)) &*& order_on(r, vs) && all_are(head(vs), vs) && r(z, x);
+    ens false;
+{
+    pmem_mid(us, z, nil);
+    all_in_self(vs);
+    all_in_append(us, cons(z, nil), vs);
+    pmem_mid(xs, x, ys);
+    all_in_at(us, vs, x);
+    all_are_at(head(vs), vs, z);
+    all_are_at(head(vs), vs, x);
+    order_asym(r, vs, z, z);
+}
+
+lem one_value_order<t>(r: fix(t, t, bool), vs: list<t>, xs: list<t>)
+    req order_on(r, vs) && perm(xs, vs) && all_are(head(xs), xs);
+    ens sorted_by(r, xs) == true;
+{
+    match xs {
+        nil => {}
+        cons(x, xs0) => {
+            perm_pmem(xs, vs, x);
+            order_asym(r, vs, x, x);
+            one_value_sorted(r, x, xs);
+        }
+    }
+}
+
+lem array_length<T>(p: *T)
+    req p[..?n] |-> ?xs;
+    ens p[..n] |-> xs &*& length(xs) == n;
+{
+    open array::<T>(p, n, xs);
+    if n != 0 { array_length(p + 1); }
+    close array::<T>(p, n, xs);
+}
+
+lem insert_seg_nil<T>(p: *T, n: i32)
+    req insert_seg::<T>(?t, p, n, ?xs) &*& n == 0;
+    ens insert_seg::<T>(t, p, n, xs) &*& xs == nil;
+{
+    open insert_seg::<T>(t, p, n, xs);
+    open array::<T>(p, n, xs);
+    close array::<T>(p, n, xs);
+    close insert_seg::<T>(t, p, n, xs);
+}
+
+// insertion_sort_shift_left, one step: r is an order on the elements that insert_tail gets.
+lem order_part<t>(r: fix(t, t, bool), ds: list<t>, rest: list<t>, vs: list<t>)
+    req order_on(r, vs) && perm(append(ds, rest), vs);
+    ens order_on(r, append(ds, take(1, rest))) == true;
+{
+    let xs = append(ds, take(1, rest));
+    match rest { nil => {} cons(h, rest0) => {} }
+    append_assoc(ds, take(1, rest), drop(1, rest));
+    all_in_self(append(ds, rest));
+    all_in_append(xs, drop(1, rest), append(ds, rest));
+    all_in_perm(xs, append(ds, rest), vs);
+    order1_sub(r, xs, xs, vs);
+}
+
+lem short_sorted<t>(r: fix(t, t, bool), xs: list<t>)
+    req length(xs) <= 1;
+    ens sorted_by(r, xs) == true;
+{
+    match xs { nil => {} cons(h, xs0) => { match xs0 { nil => {} cons(h1, xs1) => {} } } }
+}
+
+// No relation in particular, for a caller that doesn't ask for sorted elements.
+fix no_relation<t>(a: t, b: t) -> bool { false }
 
 // Sorting networks: the slice stays folded, and each compare-exchange opens just its two cells and closes them again, so the
 // symbolic heap never holds more than two loose cells.
@@ -3565,6 +4171,73 @@ lem zst_arrays_eq<T>(p: *T, q: *T, n: i32)
     close array::<T>(q, n, ys);
 }
 
+lem zst_all_are<T>(q: *T, p: *T, n: i32)
+    req p[..n] |-> ?xs &*& *q |-> ?x &*& std::mem::size_of::<T>() <= 0;
+    ens p[..n] |-> xs &*& *q |-> x &*& all_are(x, xs) == true;
+{
+    open array::<T>(p, n, xs);
+    if n != 0 {
+        to_u8s_(p);
+        assert (p as *u8)[..std::mem::size_of::<T>()] |-?-> ?bs;
+        match bs { nil => {} cons(b, bs0) => {} }
+        from_u8s_(p);
+        to_u8s_(q);
+        assert (q as *u8)[..std::mem::size_of::<T>()] |-?-> ?cs;
+        match cs { nil => {} cons(c, cs0) => {} }
+        from_u8s_(q);
+        zst_all_are(q, p + 1, n - 1);
+    }
+    close array::<T>(p, n, xs);
+}
+
+// An array of a zero-sized T holds one value only.
+lem zst_one_value<T>(p: *T, n: i32)
+    req p[..n] |-> ?xs;
+    ens p[..n] |-> xs &*& 0 < std::mem::size_of::<T>() || all_are(head(xs), xs);
+{
+    if 0 < std::mem::size_of::<T>() {} else {
+        open array::<T>(p, n, xs);
+        if n != 0 { zst_all_are(p, p + 1, n - 1); }
+        close array::<T>(p, n, xs);
+    }
+}
+
+lem one_value4<T>(p: *T)
+    req p[..4] |-> ?xs;
+    ens p[..4] |-> xs &*& 0 < std::mem::size_of::<T>() || nth(1, xs) == nth(0, xs) && nth(2, xs) == nth(0, xs) && nth(3, xs) == nth(0, xs);
+{
+    zst_one_value(p, 4);
+    array_length(p);
+    list4_nth(xs);
+}
+
+// insert_tail's `sift == begin`. For a T with a size, nothing is left in front. A zero-sized T has one value only, which can't be less than itself.
+lem insert_at_front<T>(t: thread_id_t, p: *T, s: i32, r: fix(T, T, bool), vs: list<T>, us: list<T>, z: T, x: T, ys: list<T>, q: bool)
+    req insert_seg::<T>(t, p, s, ?xs) &*& p + s == p &*& 0 < std::mem::size_of::<T>() || all_are(head(vs), vs) &*&
+        (!q || vs == append(us, cons(z, nil)) && us == append(xs, cons(x, ys)) && order_on(r, vs) && sorted_by(r, us) && less_all(r, z, cons(x, ys)));
+    ens insert_seg::<T>(t, p, s, xs) &*& (!q || sorted_by(r, append(xs, cons(z, cons(x, ys)))));
+{
+    if q {
+        if 0 < std::mem::size_of::<T>() {
+            mul_cancel(s, 0, std::mem::size_of::<T>());
+            insert_seg_nil(p, s);
+            insert_first(r, vs, us, z);
+        } else {
+            one_value_not_less(r, vs, us, z, xs, x, ys);
+        }
+    }
+}
+
+// The same for the end of insertion_sort_shift_left's loop: for a T with a size, nothing is left.
+lem rest_empty<T>(p: *T, j: i32, n: i32)
+    req insert_seg::<T>(?t, p + j, n - j, ?xs) &*& p + j == p + n;
+    ens insert_seg::<T>(t, p + j, n - j, xs) &*& std::mem::size_of::<T>() <= 0 || xs == nil;
+{
+    if 0 < std::mem::size_of::<T>() {
+        mul_cancel(j, n, std::mem::size_of::<T>());
+        insert_seg_nil(p + j, n - j);
+    }
+}
 // After bidirectional_merge, when k has ended: the elements are back at x, and their ownership moves to dst (see merge_lend).
 // (For a zero-sized T, bidirectional_merge says nothing about the order, but then all values are equal.)
 lem merge_return<T>(k: lifetime_t, t: thread_id_t, x: *T, dst: *T, vs: list<T>)

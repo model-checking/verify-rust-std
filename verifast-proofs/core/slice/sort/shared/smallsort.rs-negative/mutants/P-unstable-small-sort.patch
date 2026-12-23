@@ -1,13 +1,13 @@
 Mutant: P-unstable-small-sort
 Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
-Focus: slice/sort/shared/smallsort.rs:149
+Focus: slice/sort/shared/smallsort.rs:151
 Run: first
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/slice/sort/shared/smallsort.rs
 +++ b/verified/slice/sort/shared/smallsort.rs
-@@ -155,7 +155,7 @@
+@@ -157,7 +157,7 @@
          *is_less |-> ?f0 &*& <F>.own(t, f0);
      @*/
      /*@

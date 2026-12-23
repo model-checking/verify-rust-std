@@ -1,13 +1,13 @@
 Mutant: U-swap-if-less
 Breaks: the postcondition after a panic is made false (1 == 2): the proof must not prove it.
-Focus: slice/sort/shared/smallsort.rs:1260
+Focus: slice/sort/shared/smallsort.rs:1286
 Run: panics
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)
 
 --- a/verified/slice/sort/shared/smallsort.rs
 +++ b/verified/slice/sort/shared/smallsort.rs
-@@ -1278,7 +1278,7 @@
+@@ -1304,7 +1304,7 @@
  // If the comparator panics, nothing has moved yet: the lemma swap_panicked gives both elements back, in their own places. VeriFast's
  // contracts don't rule out a panic in two other calls (see panic_site). The one of ptr::copy doesn't give the memory back then.
  /*@

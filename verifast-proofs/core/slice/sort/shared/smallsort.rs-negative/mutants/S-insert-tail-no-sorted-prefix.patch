@@ -1,0 +1,18 @@
+Mutant: S-insert-tail-no-sorted-prefix
+Breaks: insert_tail promises sorted elements without asking that all but the last were sorted. That is false: the proof must not prove it.
+Focus: slice/sort/shared/smallsort.rs:1843
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -1854,7 +1854,7 @@
+     *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+     // cs: the comparator's calls. If rel fits their answers and is an order on these values, and all but the last were sorted: all are sorted.
+     exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+-    (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) || !sorted_by(rel, take(n - 1, vs)) || sorted_by(rel, vs1));
++    (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) || sorted_by(rel, vs1));
+ @*/
+ // After a panic in the comparator, tail_panicked gives all elements back, each once. In the loop, the guard's drop has filled the gap.
+ /*@

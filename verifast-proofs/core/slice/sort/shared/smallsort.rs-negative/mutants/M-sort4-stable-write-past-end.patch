@@ -1,13 +1,13 @@
 Mutant: M-sort4-stable-write-past-end
 Breaks: sort4_stable writes the largest element one past the end of the four.
-Focus: slice/sort/shared/smallsort.rs:2375
+Focus: slice/sort/shared/smallsort.rs:2470
 Run: first
 Refused-by: verifast
 Expect: No matching heap chunks: array_<T>(ptr_add_(dst, 4,
 
 --- a/verified/slice/sort/shared/smallsort.rs
 +++ b/verified/slice/sort/shared/smallsort.rs
-@@ -2703,7 +2703,7 @@
+@@ -2798,7 +2798,7 @@
              close array::<T>(max + 1, 0, nil);
          }
          @*/

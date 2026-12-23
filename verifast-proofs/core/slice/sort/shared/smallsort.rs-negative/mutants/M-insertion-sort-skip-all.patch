@@ -1,0 +1,18 @@
+Mutant: M-insertion-sort-skip-all
+Breaks: insertion_sort_shift_left inserts nothing. Memory-safe, but only v[..offset] is sorted.
+Focus: slice/sort/shared/smallsort.rs:2120
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -2185,7 +2185,7 @@
+         }
+         @*/
+         //@ let q0 = is_Freeze(typeid(T)) && order_on(rel, vs) && sorted_by(rel, take(offset, vs));
+-        let mut tail = v_base.add(offset);
++        let mut tail = v_base.add(len);
+         while tail != v_end {
+             /*@
+             inv lifetime_token(func_lft) &*& thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fi &*& <F>.own(t, fi) &*&
