@@ -29,9 +29,11 @@ ownership of every element but the one at `pos`; and the ownership of the elemen
 element back exactly once. The two lemmas that VeriFast asks for such a predicate are proved: `Hole_own_mono` (the lifetime `'a` can
 be shortened; `T` is invariant) and `Hole_send`.
 
-Every unsafe contract asks exactly for the safety condition in the library's comment, and every caller in the library meets it:
-`sift_up`, `sift_down_range` and `sift_down_to_bottom` call `Hole::new` with `pos < len`, and `get` and `move_to` with an index below
-the end of the range and not the hole's position (the conditions of their loops).
+The index conditions of the unsafe contracts are the safety conditions in the library's comments. Besides them, all three ask for
+the slice's elements, and `move_to` also asks for `pos < data.len()`, which holds for every `Hole` (`Hole::new` makes it so and
+`move_to` keeps it). The callers in the library, checked by hand: `sift_up`, `sift_down_range` and `sift_down_to_bottom` call
+`Hole::new` with `pos < len`, and `get` and `move_to` with an index below the end of the range and not the hole's position (the
+conditions of their loops). That the callers meet the contracts is not yet proved by VeriFast: they are not verified yet.
 
 Not yet proved: the sift functions, the `TrustedLen` impls and the safe functions. They compare elements with the user's `Ord`, for
 which this VeriFast has no contract (see the board page for the text that would be needed).
@@ -43,13 +45,15 @@ VeriFast reports code that it never reaches. `verify.sh` checks that this is exa
 
 ## The VeriFast
 The proof needs VeriFast 26.10 with changes that are not yet in a release: commit 7b5439d7 of https://github.com/tonygair/verifast
-(branch `ch31-heap-2026-12-23`, on `ch24-ptrspecs-2026-12-23`). `build-verifast.sh` builds it and checks the Git tree of the source.
+(branch `ch31-heap-2026-12-23`, on `ch24-ptrspecs-2026-12-23`). That fork has many changes beyond 26.10, among them the trusted
+contracts of `[T]::get_unchecked`, `[T]::get_unchecked_mut` and `[T]::as_mut_ptr` that this proof calls; each is marked TRUSTED in
+`bin/rust/std/lib.rsspec`, with its reason. The paragraph below is about the last commit only. `build-verifast.sh` builds it and checks the Git tree of the source.
 The workflow `.github/workflows/verifast-challenge-31.yml` builds it and runs `verify.sh` and the negative tests in `../mod.rs-negative`.
 Run by hand:
 
     bash build-verifast.sh DIR && PATH=DIR/bin:$PATH bash verify.sh
 
-The commit changes VeriFast in four ways; none adds a contract or lemma that is taken on trust:
+That last commit changes VeriFast in four ways; none adds a contract or lemma that is taken on trust:
 - `std::vec::IntoIter` and `std::vec::Drain` are declared in `bin/rust/std/lib.rsspec`, with nothing known about their values, so that
   the structs of `binary_heap/mod.rs` that have fields of these types can be translated.
 - A `Drop` impl whose self type has an anonymous lifetime (`impl<T> Drop for Hole<'_, T>`) is accepted; contracts name that lifetime
