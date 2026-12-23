@@ -1,0 +1,16 @@
+Mutant: P-get-post
+Breaks: The postcondition of get says that the result points one element past index.
+Function: Hole::<'a, T>::get
+Refused-by: verifast
+
+--- a/collections/binary_heap/mod.rs
++++ b/collections/binary_heap/mod.rs
+@@ -1783,7 +1783,7 @@
+     ens [fs](*self).data |-> data &*& [fs](*self).pos |-> pos &*& [f/2](data as *T)[..data.len()] |-> vs &*&
+         slice_ref_readonly_end_token::<T>(?r, data as *T, data.len(), f/2) &*& [f/2]r[..data.len()] |-> vs &*&
+         [1/2]slice_ref_initialized::<T>(r, data.len()) &*& [1/2]slice_ref_initialized::<T>(r, index) &*& [1/2]ref_initialized::<T>(r + index) &*&
+-        [1/2]slice_ref_initialized::<T>(r + index + 1, data.len() - index - 1) &*& result as *T == r + index;
++        [1/2]slice_ref_initialized::<T>(r + index + 1, data.len() - index - 1) &*& result as *T == r + index + 1;
+     @*/
+     {
+         debug_assert!(index != self.pos);

@@ -1,0 +1,16 @@
+Mutant: C-new-read-end
+Breaks: new reads at index data.len(), one past the end of the slice.
+Function: Hole::<'a, T>::new
+Refused-by: verifast
+
+--- a/collections/binary_heap/mod.rs
++++ b/collections/binary_heap/mod.rs
+@@ -1747,7 +1747,7 @@
+         //@ let r0 = precreate_slice_ref::<T>(data as *T, data.len());
+         //@ init_slice_ref_readonly::<T>(r0);
+         let elt = unsafe {
+-            let elt_ref = data.get_unchecked(pos);
++            let elt_ref = data.get_unchecked(data.len());
+             //@ array_open_at::<T>(r0, pos);
+             ptr::read(elt_ref)
+         };

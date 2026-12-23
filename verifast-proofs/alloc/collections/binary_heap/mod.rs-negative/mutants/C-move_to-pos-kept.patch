@@ -1,0 +1,14 @@
+Mutant: C-move_to-pos-kept
+Breaks: move_to does not move the hole: pos still names the place that now holds the element from index.
+Function: Hole::<'a, T>::move_to
+Refused-by: verifast
+
+--- a/collections/binary_heap/mod.rs
++++ b/collections/binary_heap/mod.rs
+@@ -1849,5 +1849,5 @@
+             //@ array_close_at::<T>(ptr, pos);
+         }
+-        self.pos = index;
++        self.pos = self.pos;
+     }
+ }

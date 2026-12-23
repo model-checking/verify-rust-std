@@ -1,0 +1,14 @@
+Mutant: C-move_to-swapped
+Breaks: move_to copies the hole's place over the element at index, the wrong way round: the element at index is lost.
+Function: Hole::<'a, T>::move_to
+Refused-by: verifast
+
+--- a/collections/binary_heap/mod.rs
++++ b/collections/binary_heap/mod.rs
+@@ -1833,5 +1833,5 @@
+             //@ close array::<T>(ptr + pos, 1, [nth(pos, vs)]);
+             //@ array_to_array_::<T>(ptr + pos);
+-            ptr::copy_nonoverlapping(index_ptr, hole_ptr, 1);
++            ptr::copy_nonoverlapping(hole_ptr, index_ptr as *mut T, 1);
+             //@ open array::<T>(ptr + index, 1, _);
+             //@ open array::<T>(ptr + index + 1, 0, _);

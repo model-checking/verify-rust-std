@@ -1,0 +1,16 @@
+Mutant: C-get-end
+Breaks: get returns a reference to the place at index data.len(), one past the end of the slice.
+Function: Hole::<'a, T>::get
+Refused-by: verifast
+
+--- a/collections/binary_heap/mod.rs
++++ b/collections/binary_heap/mod.rs
+@@ -1792,7 +1792,7 @@
+         //@ let r0 = precreate_slice_ref::<T>(data as *T, data.len());
+         //@ init_slice_ref_readonly::<T>(r0);
+         //@ slice_ref_initialized_split::<T>(r0, data.len(), index);
+-        unsafe { self.data.get_unchecked(index) }
++        unsafe { self.data.get_unchecked(self.data.len()) }
+     }
+
+     /// Move hole to new location

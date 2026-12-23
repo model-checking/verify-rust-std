@@ -1,0 +1,34 @@
+=== collections/binary_heap/mod.rs
+403c403,404
+<     unsafe fn new(data: &'a mut [T], pos: usize) -> Self {
+---
+>     unsafe fn new(data: &'a mut [T], pos: usize) -> Self
+>     {
+405c406,409
+<         let elt = unsafe { ptr::read(data.get_unchecked(pos)) };
+---
+>         let elt = unsafe {
+>             let elt_ref = data.get_unchecked(pos);
+>             ptr::read(elt_ref)
+>         };
+417c421,422
+<     unsafe fn get(&self, index: usize) -> &T {
+---
+>     unsafe fn get(&self, index: usize) -> &T
+>     {
+423c428,429
+<     unsafe fn move_to(&mut self, index: usize) {
+---
+>     unsafe fn move_to(&mut self, index: usize)
+>     {
+437c443,444
+<     fn drop(&mut self) {
+---
+>     fn drop(&mut self)
+>     {
+440c447,449
+<             ptr::copy_nonoverlapping(&*self.elt, self.data.get_unchecked_mut(pos), 1);
+---
+>             let src = &*self.elt;
+>             let dst = self.data.get_unchecked_mut(pos);
+>             ptr::copy_nonoverlapping(src, dst, 1);

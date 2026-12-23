@@ -1,0 +1,14 @@
+Mutant: P-move_to-post
+Breaks: The postcondition of move_to says that the slice is unchanged: false when the element at index differs from the one at pos.
+Function: Hole::<'a, T>::move_to
+Refused-by: verifast
+
+--- a/collections/binary_heap/mod.rs
++++ b/collections/binary_heap/mod.rs
+@@ -1807,5 +1807,5 @@
+         slice_ptr_valid::<T>(data as *T, data.len()) == true &*& pos < data.len() &*& index != pos &*& index < data.len();
+     @*/
+-    //@ ens (*self).data |-> data &*& (*self).pos |-> index &*& (data as *T)[..data.len()] |-> upd(pos, nth(index, vs), vs);
++    //@ ens (*self).data |-> data &*& (*self).pos |-> index &*& (data as *T)[..data.len()] |-> vs;
+     {
+         debug_assert!(index != self.pos);

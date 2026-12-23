@@ -1,0 +1,16 @@
+Mutant: P-new-post
+Breaks: The postcondition of new says that the element taken out is the first one: false when pos is not 0 and the elements differ.
+Function: Hole::<'a, T>::new
+Refused-by: verifast
+
+--- a/collections/binary_heap/mod.rs
++++ b/collections/binary_heap/mod.rs
+@@ -1740,7 +1740,7 @@
+     #[inline]
+     unsafe fn new(data: &'a mut [T], pos: usize) -> Self
+     //@ req (data as *T)[..data.len()] |-> ?vs &*& slice_ptr_valid::<T>(data as *T, data.len()) == true &*& pos < data.len();
+-    //@ ens (data as *T)[..data.len()] |-> vs &*& result.data == data &*& result.pos == pos &*& result.elt == nth(pos, vs);
++    //@ ens (data as *T)[..data.len()] |-> vs &*& result.data == data &*& result.pos == pos &*& result.elt == nth(0, vs);
+     {
+         debug_assert!(pos < data.len());
+         // SAFETY: Caller ensures pos is inside the slice.
