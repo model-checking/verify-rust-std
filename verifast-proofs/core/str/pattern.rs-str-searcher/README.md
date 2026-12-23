@@ -80,6 +80,11 @@ functions' own `debug_assert!`s count as panics. Stack overflow, running out of 
   cannot panic.
 - Termination.
 - That no match is missed, or that successive steps are adjacent. The challenge does not ask for this.
+- The order of successive steps. Each step's contract says `a <= b <= len` on char boundaries, which is what the
+  challenge asks for. It does not say that a forward step starts at or after the end of the one before, that a backward
+  step ends at or before the start of the one before, or, for a `DoubleEndedSearcher`, that forward and backward steps
+  do not cross. Some unsafe callers in std rely on that order: `split`, `rsplit`, `replace`, `trim_matches` and
+  `String::remove_matches`. So this proof does not by itself make those callers safe.
 - `haystack()`, the derived `Clone` and `Debug`, and the other methods of `Pattern`.
 - The SIMD code (`simd_contains`, `small_slice_eq`), which is not compiled here.
 - The six char searchers, which are Challenge 20. Their 30 methods are skipped here, and VeriFast lists them by name.
