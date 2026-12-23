@@ -1,0 +1,12 @@
+Mutant: M-to_bytes-len-plus-1
+Breaks: to_bytes makes a slice one byte longer than the string with its nul.
+Function: ffi::c_str::CStr::to_bytes__VeriFast_copy
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1476,3 +1476,3 @@
+         // SAFETY: to_bytes_with_nul returns slice with length at least 1
+-        unsafe { slice::from_raw_parts(bytes.as_ptr(), bytes.len() - 1) }
++        unsafe { slice::from_raw_parts(bytes.as_ptr(), bytes.len() + 1) }
+     }

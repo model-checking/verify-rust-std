@@ -425,10 +425,35 @@ impl CStr {
     #[rustc_const_stable(feature = "const_cstr_from_ptr", since = "1.81.0")]
     #[requires(!ptr.is_null() && is_null_terminated(ptr))]
     #[ensures(|result: &&CStr| result.is_safe())]
-    pub const unsafe fn from_ptr<'a>(ptr: *const c_char) -> &'a CStr {
+    pub const unsafe fn from_ptr<'a>(ptr: *const c_char) -> &'a CStr
+    //@ req thread_token(?t) &*& [?f]ptr[..?n] |-> ?bs &*& is_cstr(bs) == true &*& n <= isize::MAX;
+    /*@
+    ens thread_token(t) &*& [?g]cstr_bytes(result, bs) &*& ref_initialized(result) &*& ptr_len(result) == n &*& 0 < g &*&
+        // What is left of the new slice of the bytes that the result was made from (the slice is never ended).
+        std::slice::slice_alive::<u8>(?p, n, _) &*& [?h]p[..n] |-> bs &*& 0 < h &*& (p as pointer).address == (ptr as pointer).address;
+    @*/
+    //@ on_unwind_ens false;
+    {
         // SAFETY: The caller has provided a pointer that points to a valid C
         // string with a NUL terminator less than `isize::MAX` from `ptr`.
         let len = unsafe { strlen(ptr) };
+        //@ close num::niche_types::UsizeNoHighBitMinusOne_own(t, len);
+        //@ is_cstr_nonempty(bs);
+        //@ array_open_at(ptr, 0);
+        //@ points_to_limits(ptr);
+        //@ array_close_at(ptr, 0, n, bs);
+        //@ assert ptr as usize != 0;
+        //@ assert pointer_within_limits(ptr) == true;
+        //@ assert pointer_within_limits(ptr + n) == true;
+        //@ assert std::mem::align_of::<u8>() == 1;
+        //@ div_rem_nonneg(ptr as usize, 1);
+        //@ assert std::mem::size_of::<u8>() == 1;
+        //@ assert slice_ptr_valid::<u8>(ptr, n) == true;
+        //@ let p = precreate_slice_ref::<u8>(ptr, n);
+        //@ cstr_init_bytes(p, ptr, n);
+        //@ leak cstr_end_tokens(p, ptr, n, f/2);
+        //@ leak slice_ref_initialized::<u8>(p, n);
+        //@ leak [f/2]ptr[..n] |-> bs;
 
         // SAFETY: The caller has provided a valid pointer with length less than
         // `isize::MAX`, so `from_raw_parts` is safe. The content remains valid
@@ -600,7 +625,28 @@ impl CStr {
     #[requires(!bytes.is_empty() && bytes[bytes.len() - 1] == 0 && !bytes[..bytes.len()-1].contains(&0))]
     // Postcondition: the resulting `CStr` upholds the safety invariant.
     #[ensures(|result: &&CStr| result.is_safe())]
-    pub const unsafe fn from_bytes_with_nul_unchecked(bytes: &[u8]) -> &CStr {
+    pub const unsafe fn from_bytes_with_nul_unchecked(bytes: &[u8]) -> &CStr
+    //@ req [?f](bytes as *u8)[..bytes.len()] |-> ?bs &*& is_cstr(bs) == true &*& slice_ptr_valid::<u8>(bytes as *u8, bytes.len()) == true;
+    //@ ens std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), std::slice::SliceRead(f/4, bs)) &*& [f/4](bytes as *u8)[..bytes.len()] |-> bs &*& [f/2]cstr_bytes(result, bs) &*& ref_initialized(result) &*& ptr_len(result) == bytes.len();
+    //@ on_unwind_ens false;
+    {
+        // The new reference is set up before the macro (VeriFast refuses ghost code in the arguments of a macro). The pointer
+        // is the same: the stand-in const_eval_select! binds a copy of `bytes`.
+        //@ let x = bytes as *CStr;
+        //@ let p = precreate_ref(x);
+        //@ open_ref_init_perm_CStr(p);
+        //@ open_ref_init_perm_slice(&(*p).inner);
+        //@ cstr_init_bytes(cstr_bytes_ptr(p), cstr_bytes_ptr(x), bytes.len());
+        //@ close_ref_initialized_slice(&(*p).inner);
+        //@ close_ref_initialized_CStr(p, 1);
+        //@ leak cstr_end_tokens(_, _, _, _);
+        //@ assert ptr_provenance_min_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_min_addr(ref_origin_provenance((x as pointer).provenance));
+        //@ assert ptr_provenance_max_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_max_addr(ref_origin_provenance((x as pointer).provenance));
+        //@ close [f/2]cstr_bytes(p, bs);
+        //@ is_cstr_nonempty(bs);
+        //@ is_cstr_last(bs);
+        //@ close [f/4]std::slice::elems_or_empty::<u8>(bytes as *u8, bytes.len(), bs);
+        //@ close std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), std::slice::SliceRead(f/4, bs));
         const_eval_select!(
             @capture { bytes: &[u8] } -> &CStr:
             if const {
@@ -695,8 +741,19 @@ impl CStr {
     #[rustc_const_stable(feature = "const_str_as_ptr", since = "1.32.0")]
     #[lint::as_ptr]
     #[lint::never_returns_null_ptr]
-    pub const fn as_ptr(&self) -> *const c_char {
-        self.inner.as_ptr()
+    pub const fn as_ptr<'a>(&'a self) -> *const c_char
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]CStr_share('a, t, self);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a);
+    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+    {
+        //@ let fp = cstr_open_share('a, t, self, q);
+        //@ assert [fp](cstr_bytes_ptr(self))[..ptr_len(self)] |-> ?bs;
+        //@ let p = precreate_slice_ref::<u8>(cstr_bytes_ptr(self), ptr_len(self));
+        //@ cstr_init_bytes(p, cstr_bytes_ptr(self), ptr_len(self));
+        let r = self.inner.as_ptr();
+        //@ cstr_end_bytes(p, cstr_bytes_ptr(self), ptr_len(self));
+        //@ cstr_close_share(self, fp);
+        r
     }
 
     /// We could eventually expose this publicly, if we wanted.
@@ -730,9 +787,18 @@ impl CStr {
     // both public byte views so it cannot silently drift from either.
     #[ensures(|result: &usize| *result == self.to_bytes().len())]
     #[ensures(|result: &usize| *result + 1 == self.to_bytes_with_nul().len())]
-    pub const fn count_bytes(&self) -> usize {
+    pub const fn count_bytes<'a>(&'a self) -> usize
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]CStr_share('a, t, self);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a);
+    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+    {
+        //@ let fp = cstr_open_share('a, t, self, q);
+        //@ assert [fp](cstr_bytes_ptr(self))[..ptr_len(self)] |-> ?bs;
+        //@ is_cstr_nonempty(bs);
         // SAFETY: This length includes the nul-terminator, so it's at least one.
-        unsafe { self.inner.len().unchecked_sub(1) }
+        let r = unsafe { self.inner.len().unchecked_sub(1) };
+        //@ cstr_close_share(self, fp);
+        r
     }
 
     /// Returns `true` if `self.to_bytes()` has a length of 0.
@@ -750,11 +816,25 @@ impl CStr {
     // byte views so it cannot silently drift from either.
     #[ensures(|result: &bool| *result == (self.to_bytes().len() == 0))]
     #[ensures(|result: &bool| *result == (self.to_bytes_with_nul().len() == 1))]
-    pub const fn is_empty(&self) -> bool {
+    pub const fn is_empty<'a>(&'a self) -> bool
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]CStr_share('a, t, self);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a);
+    //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+    {
+        //@ let fp = cstr_open_share('a, t, self, q);
+        //@ assert [fp](cstr_bytes_ptr(self))[..ptr_len(self)] |-> ?bs;
+        //@ is_cstr_nonempty(bs);
+        //@ let p = precreate_slice_ref::<u8>(cstr_bytes_ptr(self), ptr_len(self));
+        //@ cstr_init_bytes(p, cstr_bytes_ptr(self), ptr_len(self));
+        //@ open [fp/2]array::<u8>(p, ptr_len(self), bs);
         // SAFETY: We know there is at least one byte; for empty strings it
         // is the NUL terminator.
         // FIXME(const-hack): use get_unchecked
-        unsafe { *self.inner.as_ptr() == 0 }
+        let r = unsafe { *self.inner.as_ptr() == 0 };
+        //@ close [fp/2]array::<u8>(p, ptr_len(self), bs);
+        //@ cstr_end_bytes(p, cstr_bytes_ptr(self), ptr_len(self));
+        //@ cstr_close_share(self, fp);
+        r
     }
 
     /// Converts this C string to a byte slice.
@@ -1193,49 +1273,165 @@ lem cstr_open_bytes(l: *CStr)
     leak [f/2](cstr_bytes_ptr(l))[..ptr_len(l)] |-> bs;
 }
 
+// The ownership of CStr, from its bytes (needs VeriFast's model of a struct whose last field is a slice; see README.md).
+
+// A CStr value is owned when its bytes satisfy the invariant. (The full borrow content of a CStr place is now the array of its bytes,
+// with this own of the slice of them; see gen_adt_full_borrow_content.)
+pred <CStr>.own(t, v) = is_cstr(slice_elems(v.inner)) == true;
+
+// The bytes of a CStr at l, as a precise predicate, for borrows.
+pred_ctor cstr_bytes_(l: *CStr)(;) =
+    slice_ptr_valid::<u8>(cstr_bytes_ptr(l), ptr_len(l)) == true &*& (cstr_bytes_ptr(l))[..ptr_len(l)] |-> ?bs &*& is_cstr(bs) == true;
+
+// Sharing a CStr is sharing its bytes, for k.
+pred <CStr>.share(k, t, l) = [_]frac_borrow(k, cstr_bytes_(l));
+
+lem CStr_share_mono(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *CStr)
+    req lifetime_inclusion(k1, k) == true &*& [_]CStr_share(k, t, l);
+    ens [_]CStr_share(k1, t, l);
+{
+    open CStr_share(k, t, l);
+    frac_borrow_mono(k, k1, cstr_bytes_(l));
+    close CStr_share(k1, t, l);
+    leak CStr_share(k1, t, l);
+}
+
+lem CStr_share_full(k: lifetime_t, t: thread_id_t, l: *CStr)
+    req atomic_mask(MaskTop) &*& full_borrow(k, CStr_full_borrow_content(t, l)) &*& [?q]lifetime_token(k) &*& ref_origin(l) == l;
+    ens atomic_mask(MaskTop) &*& [_]CStr_share(k, t, l) &*& [q]lifetime_token(k);
+{
+    produce_lem_ptr_chunk implies(CStr_full_borrow_content(t, l), cstr_bytes_(l))() {
+        open CStr_full_borrow_content(t, l)();
+        open CStr_own(t, _);
+        close cstr_bytes_(l)();
+    } {
+        produce_lem_ptr_chunk implies(cstr_bytes_(l), CStr_full_borrow_content(t, l))() {
+            open cstr_bytes_(l)();
+            assert (cstr_bytes_ptr(l))[..ptr_len(l)] |-> ?bs;
+            close CStr_own(t, CStr { inner: slice_of_elems(bs) });
+            close CStr_full_borrow_content(t, l)();
+        } {
+            full_borrow_implies(k, CStr_full_borrow_content(t, l), cstr_bytes_(l));
+        }
+    }
+    full_borrow_into_frac_m(k, cstr_bytes_(l));
+    close CStr_share(k, t, l);
+    leak CStr_share(k, t, l);
+}
+
+// What is needed to end a new shared slice p of the bytes at x (with the address limits of x for n = 0).
+pred cstr_end_tokens(p: *u8, x: *u8, n: i32, f: real) =
+    if n <= 0 { pointer_within_limits(x) == true } else { ref_readonly_end_token::<u8>(p, x, f) &*& cstr_end_tokens(p + 1, x + 1, n - 1, f) };
+
+lem cstr_init_bytes(p: *u8, x: *u8, n: i32)
+    req slice_ref_init_perm::<u8>(p, x, n) &*& [?f]x[..n] |-> ?bs &*& (p as pointer).address == (x as pointer).address;
+    ens cstr_end_tokens(p, x, n, f/2) &*& [f/2]x[..n] |-> bs &*& [f/2]p[..n] |-> bs &*& slice_ref_initialized::<u8>(p, n);
+{
+    open slice_ref_init_perm::<u8>(p, x, n);
+    open array::<u8>(x, n, bs);
+    if n <= 0 {
+        assert ptr_provenance_min_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_min_addr(ref_origin_provenance((x as pointer).provenance));
+        assert ptr_provenance_max_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_max_addr(ref_origin_provenance((x as pointer).provenance));
+        close [f/2]array::<u8>(x, n, bs);
+        close [f/2]array::<u8>(x, n, bs);
+        close [f/2]array::<u8>(p, n, bs);
+        close slice_ref_initialized::<u8>(p, n);
+        close cstr_end_tokens(p, x, n, f/2);
+    } else {
+        init_ref_readonly(p, 1/2);
+        cstr_init_bytes(p + 1, x + 1, n - 1);
+        points_to_limits(p);
+        close [f/2]array::<u8>(x, n, bs);
+        close [f/2]array::<u8>(p, n, bs);
+        close slice_ref_initialized::<u8>(p, n);
+        close cstr_end_tokens(p, x, n, f/2);
+    }
+}
+
+lem cstr_end_bytes(p: *u8, x: *u8, n: i32)
+    req cstr_end_tokens(p, x, n, ?f) &*& [f]p[..n] |-> ?bs &*& slice_ref_initialized::<u8>(p, n);
+    ens [f]x[..n] |-> bs;
+{
+    open cstr_end_tokens(p, x, n, f);
+    open slice_ref_initialized::<u8>(p, n);
+    open array::<u8>(p, n, bs);
+    if n <= 0 {
+        close [f]array::<u8>(x, n, bs);
+    } else {
+        end_ref_readonly::<u8>(p);
+        cstr_end_bytes(p + 1, x + 1, n - 1);
+        points_to_limits(x);
+        close [f]array::<u8>(x, n, bs);
+    }
+}
+
+lem init_ref_CStr(p: *CStr)
+    req atomic_mask(Nlft) &*& ref_init_perm(p, ?x) &*& [_]CStr_share(?k, ?t, x) &*& [?q]lifetime_token(k);
+    ens atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]CStr_share(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
+{
+    open CStr_share(k, t, x);
+    ref_init_perm_inv::<CStr>();
+    open_frac_borrow_for_init_ref_lemma(cstr_bytes_(x), q);
+    open [?fr]cstr_bytes_(x)();
+    let n = ptr_len(x);
+    assert [fr](cstr_bytes_ptr(x))[..n] |-> ?bs;
+    open_ref_init_perm_CStr(p);
+    open_ref_init_perm_slice(&(*p).inner);
+    cstr_init_bytes(cstr_bytes_ptr(p), cstr_bytes_ptr(x), n);
+    close_ref_initialized_slice(&(*p).inner);
+    close_ref_initialized_CStr(p, 1);
+    assert ptr_provenance_min_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_min_addr(ref_origin_provenance((x as pointer).provenance));
+    assert ptr_provenance_max_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_max_addr(ref_origin_provenance((x as pointer).provenance));
+    close [fr/2]cstr_bytes_(p)();
+    {
+        pred Ctx() = cstr_end_tokens(cstr_bytes_ptr(p), cstr_bytes_ptr(x), n, fr/2) &*& [fr/2](cstr_bytes_ptr(x))[..n] |-> bs &*&
+            ptr_len(p) == n &*& slice_ptr_valid::<u8>(cstr_bytes_ptr(x), n) == true &*& is_cstr(bs) == true;
+        produce_lem_ptr_chunk close_frac_borrow_for_init_ref_lemma_premise<CStr>(Ctx, fr, cstr_bytes_(p), p, cstr_bytes_(x))() {
+            open Ctx();
+            open [fr/2]cstr_bytes_(p)();
+            open_ref_initialized_CStr(p);
+            open_ref_initialized_slice(&(*p).inner);
+            cstr_end_bytes(cstr_bytes_ptr(p), cstr_bytes_ptr(x), n);
+            close [fr]cstr_bytes_(x)();
+        } {
+            close Ctx();
+            close_frac_borrow_for_init_ref_lemma::<CStr>();
+        }
+    }
+    close CStr_share(k, t, p);
+    leak CStr_share(k, t, p);
+}
+
+// Opens the share of a CStr for a while: the bytes, with their invariant, and what is needed to close it again.
+lem cstr_open_share(k: lifetime_t, t: thread_id_t, l: *CStr, q: real) -> real
+    nonghost_callers_only
+    req [_]CStr_share(k, t, l) &*& [q]lifetime_token(k);
+    ens [result](cstr_bytes_ptr(l))[..ptr_len(l)] |-> ?bs &*& is_cstr(bs) == true &*& length(bs) == ptr_len(l) &*&
+        slice_ptr_valid::<u8>(cstr_bytes_ptr(l), ptr_len(l)) == true &*& close_frac_borrow_token(result, cstr_bytes_(l), q, k);
+{
+    open CStr_share(k, t, l);
+    let fp = open_frac_borrow(k, cstr_bytes_(l), q);
+    open [fp]cstr_bytes_(l)();
+    return fp;
+}
+
+lem cstr_close_share(l: *CStr, fp: real)
+    nonghost_callers_only
+    req [fp](cstr_bytes_ptr(l))[..ptr_len(l)] |-> ?bs &*& is_cstr(bs) == true &*& slice_ptr_valid::<u8>(cstr_bytes_ptr(l), ptr_len(l)) == true &*&
+        close_frac_borrow_token(fp, cstr_bytes_(l), ?q, ?k);
+    ens [q]lifetime_token(k);
+{
+    close [fp]cstr_bytes_(l)();
+    close_frac_borrow(fp, cstr_bytes_(l));
+}
+
 @*/
 
-// SCAFFOLDING for the proof: copies of the bodies of four safe methods above, as unsafe methods with a contract. VeriFast cannot check a
-// contract of the safe methods themselves against their types, because it has no model of a place of type CStr (a struct whose last
-// field is unsized): see README.md. The bodies are the library's (verify.sh checks this).
+// SCAFFOLDING for the proof: copies of the bodies of to_bytes_with_nul and to_bytes, as unsafe methods with a contract on the bytes.
+// The safe methods themselves are not checked against their types: their result, a `&[u8]`, has to be shared per byte with any
+// value, and the share of a CStr fixes the values (see README.md, "Not done"). The bodies are the library's, except that to_bytes
+// calls the copy of to_bytes_with_nul (verify.sh checks this).
 impl CStr {
-    unsafe fn as_ptr__VeriFast_copy(&self) -> *const c_char
-    //@ req [_]cstr_bytes(self, ?bs);
-    //@ ens [_]cstr_bytes(self, bs) &*& (result as pointer).address == (cstr_bytes_ptr(self) as pointer).address &*& [_]result[..length(bs)] |-> bs;
-    //@ on_unwind_ens false;
-    {
-        //@ cstr_open_bytes(self);
-        //@ let p = bytes_slice_ref(cstr_bytes_ptr(self), ptr_len(self));
-        self.inner.as_ptr()
-    }
-
-    unsafe fn count_bytes__VeriFast_copy(&self) -> usize
-    //@ req [_]cstr_bytes(self, ?bs);
-    //@ ens [_]cstr_bytes(self, bs) &*& result == length(bs) - 1;
-    //@ on_unwind_ens false;
-    {
-        //@ cstr_open_bytes(self);
-        //@ is_cstr_nonempty(bs);
-        // SAFETY: This length includes the nul-terminator, so it's at least one.
-        unsafe { self.inner.len().unchecked_sub(1) }
-    }
-
-    unsafe fn is_empty__VeriFast_copy(&self) -> bool
-    //@ req [_]cstr_bytes(self, ?bs);
-    //@ ens [_]cstr_bytes(self, bs) &*& result == (length(bs) == 1);
-    //@ on_unwind_ens false;
-    {
-        //@ cstr_open_bytes(self);
-        //@ let p = bytes_slice_ref(cstr_bytes_ptr(self), ptr_len(self));
-        //@ is_cstr_nonempty(bs);
-        //@ open [?fp]array::<u8>(p, ptr_len(self), bs);
-        //@ match bs { nil => {} cons(b, bs0) => { if b != 0 { is_cstr_nonempty(bs0); } } }
-        // SAFETY: We know there is at least one byte; for empty strings it
-        // is the NUL terminator.
-        // FIXME(const-hack): use get_unchecked
-        unsafe { *self.inner.as_ptr() == 0 }
-    }
-
     unsafe fn to_bytes_with_nul__VeriFast_copy(&self) -> &[u8]
     //@ req [_]cstr_bytes(self, ?bs);
     /*@
@@ -1251,6 +1447,7 @@ impl CStr {
         let bytes = unsafe { &*((&raw const self.inner) as *const [u8]) };
 
         //@ is_cstr_nonempty(bs);
+        //@ is_cstr_last(bs);
         //@ assert [?fb](bytes as *u8)[..length(bs)] |-> bs;
         //@ close [fb]std::slice::elems_or_empty::<u8>(bytes as *u8, bytes.len(), bs);
         //@ close std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), std::slice::SliceRead(fb, bs));
@@ -1261,6 +1458,23 @@ impl CStr {
         //@ open std::slice::elems_or_empty::<u8>(bytes as *u8, bytes.len(), bs);
         //@ leak [fb](bytes as *u8)[..length(bs)] |-> bs;
         bytes
+    }
+
+    // `self.to_bytes_with_nul__VeriFast_copy()` reborrows `self`, a `&CStr` (reborrow_ref_implicit for an unsized type).
+    unsafe fn to_bytes__VeriFast_copy<'a>(&'a self) -> &'a [u8]
+    //@ req [_]cstr_bytes(self, ?bs) &*& [_]frac_borrow('a, ref_initialized_(self)) &*& [?q]lifetime_token('a);
+    /*@
+    ens [q]lifetime_token('a) &*& result.len() == length(bs) - 1 &*& [_](result as *u8)[..length(bs) - 1] |-> take(length(bs) - 1, bs) &*&
+        no_nul(take(length(bs) - 1, bs)) == true;
+    @*/
+    //@ on_unwind_ens false;
+    {
+        let bytes = self.to_bytes_with_nul__VeriFast_copy();
+        //@ is_cstr_last(bs);
+        //@ let p = bytes_slice_ref(bytes as *u8, length(bs) - 1);
+        // FIXME(const-hack) replace with range index
+        // SAFETY: to_bytes_with_nul returns slice with length at least 1
+        unsafe { slice::from_raw_parts(bytes.as_ptr(), bytes.len() - 1) }
     }
 
 }

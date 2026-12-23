@@ -1,12 +1,13 @@
 Mutant: P-count_bytes
 Breaks: The postcondition also says 1 == 2.
-Function: ffi::c_str::CStr::count_bytes__VeriFast_copy
+Function: ffi::c_str::CStr::count_bytes
 Refused-by: verifast
 
 --- a/ffi/c_str.rs
 +++ b/ffi/c_str.rs
-@@ -1213,3 +1213,3 @@
-     //@ req [_]cstr_bytes(self, ?bs);
--    //@ ens [_]cstr_bytes(self, bs) &*& result == length(bs) - 1;
-+    //@ ens [_]cstr_bytes(self, bs) &*& result == length(bs) - 1 &*& 1 == 2;
-     //@ on_unwind_ens false;
+@@ -790,4 +790,4 @@
+     pub const fn count_bytes<'a>(&'a self) -> usize
+     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]CStr_share('a, t, self);
+-    //@ ens thread_token(t) &*& [q]lifetime_token('a);
++    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& 1 == 2;
+     //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);

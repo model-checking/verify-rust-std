@@ -1,12 +1,12 @@
 Mutant: M-is_empty-read-past
 Breaks: is_empty first reads the byte after the nul at the end, past the string.
-Function: ffi::c_str::CStr::is_empty__VeriFast_copy
+Function: ffi::c_str::CStr::is_empty
 Refused-by: verifast
 
 --- a/ffi/c_str.rs
 +++ b/ffi/c_str.rs
-@@ -1235,3 +1235,3 @@
+@@ -832,3 +832,3 @@
          // FIXME(const-hack): use get_unchecked
--        unsafe { *self.inner.as_ptr() == 0 }
-+        unsafe { *self.inner.as_ptr().add(self.inner.len()) == 0 || *self.inner.as_ptr() == 0 }
-     }
+-        let r = unsafe { *self.inner.as_ptr() == 0 };
++        let r = unsafe { *self.inner.as_ptr().add(self.inner.len()) == 0 || *self.inner.as_ptr() == 0 };
+         //@ close [fp/2]array::<u8>(p, ptr_len(self), bs);

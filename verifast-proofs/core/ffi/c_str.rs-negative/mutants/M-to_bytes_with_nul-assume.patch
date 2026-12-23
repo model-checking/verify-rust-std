@@ -5,7 +5,7 @@ Refused-by: verifast
 
 --- a/ffi/c_str.rs
 +++ b/ffi/c_str.rs
-@@ -1257,3 +1257,3 @@
+@@ -1454,3 +1454,3 @@
          // SAFETY: A valid `CStr` always contains at least its trailing nul byte.
 -        unsafe { crate::hint::assert_unchecked(!bytes.is_empty()) };
 +        unsafe { crate::hint::assert_unchecked(bytes.len() > 1) };

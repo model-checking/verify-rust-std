@@ -1,0 +1,12 @@
+Mutant: P-from_bytes_with_nul_unchecked
+Breaks: The postcondition also says 1 == 2.
+Function: ffi::c_str::CStr::from_bytes_with_nul_unchecked
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -629,3 +629,3 @@
+     //@ req [?f](bytes as *u8)[..bytes.len()] |-> ?bs &*& is_cstr(bs) == true &*& slice_ptr_valid::<u8>(bytes as *u8, bytes.len()) == true;
+-    //@ ens std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), std::slice::SliceRead(f/4, bs)) &*& [f/4](bytes as *u8)[..bytes.len()] |-> bs &*& [f/2]cstr_bytes(result, bs) &*& ref_initialized(result) &*& ptr_len(result) == bytes.len();
++    //@ ens std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), std::slice::SliceRead(f/4, bs)) &*& [f/4](bytes as *u8)[..bytes.len()] |-> bs &*& [f/2]cstr_bytes(result, bs) &*& ref_initialized(result) &*& ptr_len(result) == bytes.len() &*& 1 == 2;
+     //@ on_unwind_ens false;

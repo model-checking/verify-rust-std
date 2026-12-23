@@ -1,0 +1,12 @@
+Mutant: M-as_ptr-past-end
+Breaks: as_ptr offsets the pointer two bytes past the string's last byte, outside the allocation (undefined behaviour of add).
+Function: ffi::c_str::CStr::as_ptr
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -752,3 +752,3 @@
+         //@ cstr_init_bytes(p, cstr_bytes_ptr(self), ptr_len(self));
+-        let r = self.inner.as_ptr();
++        let r = unsafe { self.inner.as_ptr().add(self.inner.len() + 1) };
+         //@ cstr_end_bytes(p, cstr_bytes_ptr(self), ptr_len(self));

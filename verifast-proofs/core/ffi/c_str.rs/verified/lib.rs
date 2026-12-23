@@ -72,8 +72,11 @@ mod num {
     pub mod niche_types {
         /// Stand-in for core's UsizeNoHighBitMinusOne (a usize in 0..=isize::MAX - 1), with the three methods c_str.rs uses.
         /// `new` is an unsafe fn here only so that its contract needs no proof about ownership; c_str.rs calls it in strlen, an unsafe fn.
-        #[derive(Clone, Copy)]
+        /// Not Copy (core's is): c_str.rs uses each value once, and a Copy struct with an own predicate would need a share
+        /// predicate too. The own predicate is the type's range.
         pub struct UsizeNoHighBitMinusOne(usize);
+
+        //@ pred <UsizeNoHighBitMinusOne>.own(t, v) = v.0 <= isize::MAX - 1;
 
         impl UsizeNoHighBitMinusOne {
             pub const unsafe fn new(val: usize) -> Option<Self>
@@ -90,7 +93,12 @@ mod num {
             {
                 UsizeNoHighBitMinusOne(val)
             }
-            pub const fn as_inner(self) -> usize {
+            pub const fn as_inner(self) -> usize
+            //@ req thread_token(?t) &*& UsizeNoHighBitMinusOne_own(t, self);
+            //@ ens thread_token(t) &*& result == self.0;
+            //@ on_unwind_ens false;
+            {
+                //@ open UsizeNoHighBitMinusOne_own(t, self);
                 self.0
             }
         }

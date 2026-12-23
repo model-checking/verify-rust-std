@@ -2,6 +2,7 @@ set -e
 
 # Negative tests of ../c_str.rs: every mutant in mutants/ must be refused by VeriFast while it verifies the function named in its
 # header. Same PATH as ../c_str.rs/verify.sh. Give a prefix (e.g. M-) to run some of them.
+export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-09-25}
 VFTARGET=${VFTARGET:-aarch64-unknown-linux-gnu}
 
 cd "$(dirname "$0")"

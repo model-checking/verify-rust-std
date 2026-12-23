@@ -1,54 +1,80 @@
-# Challenge 13 (CStr): first functions, with VeriFast
+# Challenge 13 (CStr): a partial proof with VeriFast
 
 `original/ffi/c_str.rs` is `library/core/src/ffi/c_str.rs`, unchanged. `verified/` is a crate with a copy of it, with contracts
 and proofs. `verified/lib.rs` is scaffolding: it supplies the `crate::` items that c_str.rs uses (stand-ins for the
-core-private `const_eval_select!`, `UsizeNoHighBitMinusOne`, `ByteStr` and `ub_checks`). `verify.sh` runs everything;
-`../c_str.rs-negative/verify.sh` runs the negative tests.
+core-private `const_eval_select!`, `UsizeNoHighBitMinusOne`, `ByteStr` and `ub_checks`).
 
-VeriFast: the public branch `merged-oldx-2026-12-18` (commit cfc70522b68a5155a90811ee84c145078d2c7eb1) of
-github.com/tonygair/verifast, with its Rust toolchain nightly-2026-09-25 first on the PATH. Target aarch64-unknown-linux-gnu
-(c_char is u8 there). No trusted text is added: no `assume`, no new trusted specs, no `-allow_assume`.
+- `build-verifast.sh DIR` builds the VeriFast this proof needs: commit acb3ca13123ee7bc4ddcf55b642376df43261c3f of
+  github.com/tonygair/verifast (branch `unsized-tail-2026-12-23`), with its Rust toolchain nightly-2026-09-25. That commit
+  adds to VeriFast a model of a struct whose last field is a slice, such as CStr. VeriFast without it (cfc70522, its parent
+  branch) refuses this proof.
+- `verify.sh` checks that `original/` is the library's file, that the code of `verified/` differs from it only as
+  `verified-differences.txt` says, and runs VeriFast with debug assertions on (392 statements) and off (385).
+- `../c_str.rs-negative/verify.sh`: 16 mutants, a false postcondition and a code bug for each proved function, all refused.
+- `.github/workflows/verifast-challenge-13.yml` runs the three.
 
-## What is proved (no bound on the length)
+Target aarch64-unknown-linux-gnu (c_char is u8 there). Options `-skip_specless_fns -allow_dead_code`. The proof adds no
+trusted text: no `assume`, no trusted specs or axioms. The trusted parts are those of the VeriFast commit above.
 
-The invariant of the challenge is `is_cstr(bs)` (ghost, in `verified/ffi/c_str.rs`): the bytes end with a nul and have no other
-nul. `cstr_bytes(l, bs)`: the bytes of the CStr at `l` are `bs`, readable, and `is_cstr(bs)`.
+## The invariant (criterion 1)
 
-| Function | Contract (shortened) |
-|---|---|
-| `strlen` (the loop) | given the bytes up to and including the first nul, at most isize::MAX of them: returns their number minus 1; reads nothing else |
-| `as_ptr` | given `[_]cstr_bytes(self, bs)`: the result has the address of the bytes, and can read them |
-| `count_bytes` | `result == length(bs) - 1` |
-| `is_empty` | `result == (length(bs) == 1)` |
-| `to_bytes_with_nul` | the result is a slice of `bs`, of length `length(bs)`, valid, and `is_cstr(bs)` |
+`is_cstr(bs)`: the bytes end with a nul, and have no other nul. VeriFast's ownership of the type is that invariant:
+`<CStr>.own(t, v) = is_cstr(slice_elems(v.inner))`, and `<CStr>.share(k, t, l)` is a fractured borrow for `k` of the bytes
+with `is_cstr`. Its obligations `CStr_share_mono`, `CStr_share_full` and `init_ref_CStr` are proved. So every `&CStr` that
+safe code can hold has bytes that satisfy the invariant.
 
-All with the paths after a panic (none of them may panic), debug assertions on and off, 237 statements.
+## Scope
 
-## How the code differs from the library's (`verified-differences.txt`; `verify.sh` checks it)
+| Function | Kind | Status |
+|---|---|---|
+| `as_ptr` | safe | proved against its type |
+| `count_bytes` | safe | proved against its type |
+| `is_empty` | safe | proved against its type |
+| `from_bytes_with_nul_unchecked` | unsafe | proved: bytes with the invariant in, a set-up `&CStr` with those bytes out |
+| `from_ptr` | unsafe | proved, for its compile-time branch of `strlen` only (see below) |
+| `strlen` | unsafe | the loop of its `if const` branch is proved; its run-time branch (C's `strlen`) is not |
+| `to_bytes_with_nul` | safe | its body proved on an unsafe copy, with a contract on the bytes; not against its type |
+| `to_bytes` | safe | the same |
+| `from_bytes_until_nul`, `from_bytes_with_nul` | safe | not done: need a `memchr` spec (trusted text, not approved) |
+| `bytes`, `to_str`, `Index<RangeFrom>`, `CloneToUninit` | | not done |
 
-- `#[lang = "CStr"]` and `#[rustc_diagnostic_item = "cstr_type"]` are removed: the crate is not core, and core has them already.
+No bound on the length anywhere. Every function is verified with the paths after a panic (none of them may panic).
+
+## How the code differs from the library's (`verified-differences.txt`)
+
+- `#[lang = "CStr"]` and `#[rustc_diagnostic_item = "cstr_type"]` are removed: the crate is not core, and core has them.
 - `Default for &CStr`: `c""` is a value of core's CStr, so the body makes one of this crate's. Not in scope.
-- `strlen`: the body is the loop of its `if const` branch. The run-time branch calls C's `strlen`; that would need a trusted
-  contract for it (see "Not done").
-- Four unsafe methods `*__VeriFast_copy` with the bodies of `as_ptr`, `count_bytes`, `is_empty` and `to_bytes_with_nul`
-  (`verify.sh` checks that the bodies are the library's). The contracts are on these copies, not on the safe methods: VeriFast
-  checks a contract of a safe method against its type, and it has no model of a place of type CStr (see "Not done", 1).
+- `strlen`: the body is the loop of its `if const` branch. The stand-in `const_eval_select!` runs only the `else` block, and
+  that block (a call of C's `strlen`) cannot be compiled in a const fn without the real intrinsic.
+- `as_ptr`, `count_bytes`, `is_empty`: the elided lifetime of `&self` is named `'a` (the same type; a contract has to name it),
+  and the result is put in a local `r` that is then returned, so that ghost code can close the share after the last step.
+- The opening `{` of some functions is on its own line, after the contract.
+- Two unsafe methods, `to_bytes_with_nul__VeriFast_copy` and `to_bytes__VeriFast_copy`, with the library's bodies (to_bytes's copy
+  calls the copy of to_bytes_with_nul). `verify.sh` checks the bodies.
 
 ## Not done, and why
 
-1. **Tool: unsized struct places.** `CStr` is a struct whose last field is unsized (`[c_char]`). VeriFast models a place of
-   such a field as one points-to chunk with an opaque slice value, with no link to the bytes, and `<CStr>.own` takes such a
-   value. So `<CStr>.share` cannot be defined from the bytes and proved (`CStr_share_full` cannot get the bytes from the full
-   borrow), and the safe methods cannot be checked against their types. Needed: a model of a place of a struct with an
-   unsized slice tail as the array of its elements (and `<S>.own`/full borrow content on the list of elements).
-2. **Tool: `ref_initialized` for an unsized struct.** `from_bytes_with_nul_unchecked` makes `&*(bytes as *const [u8] as
-   *const CStr)`, which needs `ref_initialized::<CStr>` of the new reference. `close_ref_initialized_CStr` asks for
-   `ref_initialized::<[c_char]>` of the field, and nothing gives that from `slice_ref_initialized` of the bytes. Needed: a
-   rule from `slice_ref_initialized::<T>(p, n)` to `ref_initialized::<[T]>` of the slice pointer. Blocks it, and so `from_ptr`,
-   `from_bytes_until_nul`, `from_bytes_with_nul` and `Index<RangeFrom>`.
-3. **Tool: `reborrow_ref_implicit` asks for a sized type.** `to_bytes` calls `self.to_bytes_with_nul()`; VeriFast refuses:
-   "Type argument ffi::c_str::CStr for type parameter T must implement trait Sized". Needed: `T: ?Sized` on
-   `reborrow_ref_implicit` (rust_belt/aliasing.rsspec).
-4. **Trusted text: `memchr`.** Its spec says only that a found index holds the byte. `from_bytes_until_nul` and
-   `from_bytes_with_nul` need the first one, and `None` only without one.
-5. **Trusted text: C's `strlen`**, for the run-time branch of `strlen`.
+1. **`from_bytes_until_nul`, `from_bytes_with_nul`** need trusted text that is not approved: a `memchr` spec that says the index
+   is the *first* `x`, and `None` only without one. Now it says only that a found index holds `x`. The text needed:
+
+   ```
+   ens [f](text as *u8)[..text.len()] |-> bs &*&
+       match result {
+           Option::None => !mem(x, bs),
+           Option::Some(i) => i < text.len() &*& nth(i, bs) == x &*& !mem(x, take(i, bs))
+       };
+   ```
+2. **The run-time branch of `strlen`** (so of `from_ptr` at run time) calls C's `strlen`. It needs a trusted contract for it,
+   not approved:
+
+   ```
+   unsafe fn strlen(s: *const c_char) -> usize;
+   //@ req [?f]s[..?n] |-> ?bs &*& is_cstr(bs) == true &*& n <= isize::MAX;
+   //@ ens [f]s[..n] |-> bs &*& result == n - 1;
+   ```
+   and a stand-in `const_eval_select!` that keeps both branches.
+3. **`to_bytes_with_nul`, `to_bytes` against their types.** Their result, a `&[u8]`, has to be shared per byte with any value
+   (`<[u8]>.share`), and the share of a CStr fixes the values (it needs them for the invariant). The lifetime logic turns one
+   fractured borrow into another only both ways, so the per-byte shares can't be had from it. Needed: a borrow rule (a share
+   that carries both views, or a one-way weakening of a fractured borrow of points-to values). Until then their bodies are
+   proved on the copies.

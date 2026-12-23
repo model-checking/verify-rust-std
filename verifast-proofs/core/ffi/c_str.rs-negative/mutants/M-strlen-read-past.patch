@@ -5,7 +5,7 @@ Refused-by: verifast
 
 --- a/ffi/c_str.rs
 +++ b/ffi/c_str.rs
-@@ -1013,3 +1013,3 @@
+@@ -1093,3 +1093,3 @@
              // SAFETY: Outer caller has provided a pointer to a valid C string.
 -            while unsafe { *s.add(len) } != 0 {
 +            while unsafe { *s.add(len + 1) } != 0 {

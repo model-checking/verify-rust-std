@@ -19,7 +19,65 @@
      }
  }
  #[unstable(feature = "ub_checks", issue = "none")]
-@@ -337,22 +335,16 @@
+@@ -106,7 +104,8 @@
+     #[rustc_const_stable(feature = "const_cstr_from_ptr", since = "1.81.0")]
+     #[requires(!ptr.is_null() && is_null_terminated(ptr))]
+     #[ensures(|result: &&CStr| result.is_safe())]
+-    pub const unsafe fn from_ptr<'a>(ptr: *const c_char) -> &'a CStr {
++    pub const unsafe fn from_ptr<'a>(ptr: *const c_char) -> &'a CStr
++    {
+         let len = unsafe { strlen(ptr) };
+         unsafe {
+             Self::from_bytes_with_nul_unchecked(slice::from_raw_parts(
+@@ -168,7 +167,8 @@
+     #[rustc_allow_const_fn_unstable(const_eval_select)]
+     #[requires(!bytes.is_empty() && bytes[bytes.len() - 1] == 0 && !bytes[..bytes.len()-1].contains(&0))]
+     #[ensures(|result: &&CStr| result.is_safe())]
+-    pub const unsafe fn from_bytes_with_nul_unchecked(bytes: &[u8]) -> &CStr {
++    pub const unsafe fn from_bytes_with_nul_unchecked(bytes: &[u8]) -> &CStr
++    {
+         const_eval_select!(
+             @capture { bytes: &[u8] } -> &CStr:
+             if const {
+@@ -192,8 +192,10 @@
+     #[rustc_const_stable(feature = "const_str_as_ptr", since = "1.32.0")]
+     #[lint::as_ptr]
+     #[lint::never_returns_null_ptr]
+-    pub const fn as_ptr(&self) -> *const c_char {
+-        self.inner.as_ptr()
++    pub const fn as_ptr<'a>(&'a self) -> *const c_char
++    {
++        let r = self.inner.as_ptr();
++        r
+     }
+     #[inline]
+     #[must_use]
+@@ -208,16 +210,20 @@
+     #[rustc_const_stable(feature = "const_cstr_from_ptr", since = "1.81.0")]
+     #[ensures(|result: &usize| *result == self.to_bytes().len())]
+     #[ensures(|result: &usize| *result + 1 == self.to_bytes_with_nul().len())]
+-    pub const fn count_bytes(&self) -> usize {
+-        unsafe { self.inner.len().unchecked_sub(1) }
++    pub const fn count_bytes<'a>(&'a self) -> usize
++    {
++        let r = unsafe { self.inner.len().unchecked_sub(1) };
++        r
+     }
+     #[inline]
+     #[stable(feature = "cstr_is_empty", since = "1.71.0")]
+     #[rustc_const_stable(feature = "cstr_is_empty", since = "1.71.0")]
+     #[ensures(|result: &bool| *result == (self.to_bytes().len() == 0))]
+     #[ensures(|result: &bool| *result == (self.to_bytes_with_nul().len() == 1))]
+-    pub const fn is_empty(&self) -> bool {
+-        unsafe { *self.inner.as_ptr() == 0 }
++    pub const fn is_empty<'a>(&'a self) -> bool
++    {
++        let r = unsafe { *self.inner.as_ptr() == 0 };
++        r
+     }
+     #[inline]
+     #[must_use = "this returns the result of the operation, \
+@@ -337,22 +343,16 @@
          && unsafe { *ptr.add(len) } == 0
          && !(0..len).any(|i| unsafe { *ptr.add(i) } == 0)
  })]
@@ -47,30 +105,23 @@
  }
  #[must_use = "iterators are lazy and do nothing unless consumed"]
  #[unstable(feature = "cstr_bytes", issue = "112115")]
-@@ -415,6 +407,26 @@
- impl fmt::Display for Display<'_> {
-     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+@@ -417,6 +417,19 @@
          fmt::Display::fmt(crate::byte_str::ByteStr::from_bytes(self.c_str.to_bytes()), f)
-+    }
-+}
+     }
+ }
 +impl CStr {
-+    unsafe fn as_ptr__VeriFast_copy(&self) -> *const c_char
-+    {
-+        self.inner.as_ptr()
-+    }
-+    unsafe fn count_bytes__VeriFast_copy(&self) -> usize
-+    {
-+        unsafe { self.inner.len().unchecked_sub(1) }
-+    }
-+    unsafe fn is_empty__VeriFast_copy(&self) -> bool
-+    {
-+        unsafe { *self.inner.as_ptr() == 0 }
-+    }
 +    unsafe fn to_bytes_with_nul__VeriFast_copy(&self) -> &[u8]
 +    {
 +        let bytes = unsafe { &*((&raw const self.inner) as *const [u8]) };
 +        unsafe { crate::hint::assert_unchecked(!bytes.is_empty()) };
 +        bytes
-     }
- }
++    }
++    unsafe fn to_bytes__VeriFast_copy<'a>(&'a self) -> &'a [u8]
++    {
++        let bytes = self.to_bytes_with_nul__VeriFast_copy();
++        unsafe { slice::from_raw_parts(bytes.as_ptr(), bytes.len() - 1) }
++    }
++}
  #[cfg(kani)]
+ #[unstable(feature = "kani", issue = "none")]
+ mod verify {

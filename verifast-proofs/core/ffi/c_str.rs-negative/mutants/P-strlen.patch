@@ -5,7 +5,7 @@ Refused-by: verifast
 
 --- a/ffi/c_str.rs
 +++ b/ffi/c_str.rs
-@@ -1002,3 +1002,3 @@
+@@ -1082,3 +1082,3 @@
  //@ req [?f]ptr[..?n] |-> ?bs &*& is_cstr(bs) == true &*& n <= isize::MAX;
 -//@ ens [f]ptr[..n] |-> bs &*& result.0 == n - 1;
 +//@ ens [f]ptr[..n] |-> bs &*& result.0 == n - 1 &*& 1 == 2;
