@@ -6,7 +6,7 @@ with CBMC 6.11.0, Python 3 and sha256sum. Run from research/dragon.
     python3 verify.py
     python3 verify.py --full
 
-The first command runs six symbolic lemmas, a deliberately failing negative
+The first command runs six symbolic lemmas, the synthetic path, a deliberately failing negative
 control, and two concrete arithmetic replays. The second also runs the more
 expensive instrumented format_shortest harnesses. The driver checks input
 source hashes and cover counts. It generates files in a temporary directory.
@@ -70,9 +70,21 @@ The synthetic exponent lies outside the ordinary input envelope. See
 ## Results
 
 [Standalone transcript](results.txt) records six successful symbolic harnesses
-with six satisfied covers, and two successful arithmetic replays with one
+with six satisfied covers, one synthetic path check and two successful arithmetic replays with one
 satisfied cover per layout. The one FAILED result is expected only for the
 temporary mutant: high × 11 instead of high × 10 violates next ≤ ENTRY.
 Kani warns about caller_location and a foreign function and would reject
 a reachable instance. The successful checks did not require those constructs.
-The transcript does not include the slower full harnesses.
+[Full 64-bit limb run](full64.txt) checks the complete instrumented shortest call from Decoded. Its cover was satisfied after the second addition.
+
+### Independent certificate for the two loop decisions
+
+[path.rs](path.rs) computes the estimator on the witness. With U = 10^383
+for this section only, the exact scale ratio is
+S/U = (64/100) × (1024/1000)^127. Each of the 127 steps rounds the lower
+endpoint down and the upper endpoint up. Kani checks both quotient digits,
+the strict inequalities forcing continuation and then exit, and
+8S ≤ 110U ≤ R2 + 110U < 16S. Since S = 2^1276 the high bit is necessary
+and the sum fits. No path conditions are supplied via kani::assume.
+This harness checks the arithmetic path independently of the concrete
+Rust replay and the native trace.

@@ -36,6 +36,8 @@ if __name__ == "__main__":
         source = folder / "capacity.rs"
         shutil.copyfile(HERE / source.name, source)
         check(source)
+        shutil.copyfile(HERE / "path.rs", folder / "path.rs")
+        check(folder / "path.rs")
         mutant = folder / "mutant.rs"
         mutant.write_text(source.read_text().replace("high * 10 +", "high * 11 +"))
         check(mutant, "--harness", "loop_induction", expected_failure=True)
