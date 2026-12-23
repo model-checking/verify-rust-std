@@ -1,0 +1,17 @@
+Mutant: S-skip-overflow
+Breaks: The precondition of Skip::__iterator_get_unchecked no longer bounds idx + n, so `idx + self.n` can overflow.
+Function: iter::adapters::skip::<iter::adapters::skip::Skip<I> as core::iter::Iterator>::__iterator_get_unchecked
+Run: 2
+Refused-by: verifast
+
+--- a/iter/adapters/skip.rs
++++ b/iter/adapters/skip.rs
+@@ -175,7 +175,7 @@
+     where
+         Self: TrustedRandomAccessNoCoerce,
+     /*@
+-    req thread_token(?t) &*& (*self).iter |-> ?i0 &*& (*self).n |-> ?n &*& idx + n <= usize::MAX &*&
++    req thread_token(?t) &*& (*self).iter |-> ?i0 &*& (*self).n |-> ?n &*&
+         iter::adapters::zip::tra_index::<I>(&(*self).iter, idx + n) &*&
+         if idx == 0 { iter::adapters::zip::tra_indices::<I>(&(*self).iter, 0, n) } else { true };
+     @*/

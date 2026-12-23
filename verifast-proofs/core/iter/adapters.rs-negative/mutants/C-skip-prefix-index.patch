@@ -1,0 +1,17 @@
+Mutant: C-skip-prefix-index
+Breaks: The loop that drops the skipped prefix fetches index 0 every time: for n > 1, index 0 is fetched more than once.
+Function: iter::adapters::skip::<iter::adapters::skip::Skip<I> as core::iter::Iterator>::__iterator_get_unchecked
+Run: 2
+Refused-by: verifast
+
+--- a/iter/adapters/skip.rs
++++ b/iter/adapters/skip.rs
+@@ -202,7 +202,7 @@
+                         iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n);
+                     @*/
+                     //@ open iter::adapters::zip::tra_indices::<I>(&(*self).iter, skipped_idx, n);
+-                    drop(try_get_unchecked(&mut self.iter, skipped_idx));
++                    drop(try_get_unchecked(&mut self.iter, 0));
+                 }
+             }
+             //@ if idx == 0 { leak iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n); }

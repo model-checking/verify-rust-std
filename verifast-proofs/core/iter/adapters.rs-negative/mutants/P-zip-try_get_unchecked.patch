@@ -1,0 +1,17 @@
+Mutant: P-zip-try_get_unchecked
+Breaks: The postcondition of try_get_unchecked also says 1 == 2: a proof that still passed would prove nothing.
+Function: iter::adapters::zip::try_get_unchecked
+Run: 1
+Refused-by: verifast
+
+--- a/lib.rs
++++ b/lib.rs
+@@ -206,7 +206,7 @@
+             where
+                 I: Iterator,
+             //@ req thread_token(?t) &*& *it |-> ?v0 &*& tra_index::<I>(it, idx);
+-            //@ ens thread_token(t) &*& *it |-> ?v1 &*& < <I as std::iter::Iterator>::Item>.own(t, result);
++            //@ ens 1 == 2 &*& thread_token(t) &*& *it |-> ?v1 &*& < <I as std::iter::Iterator>::Item>.own(t, result);
+             //@ on_unwind_ens thread_token(t) &*& *it |-> ?v1;
+             {
+                 // SAFETY: the caller must uphold the contract for

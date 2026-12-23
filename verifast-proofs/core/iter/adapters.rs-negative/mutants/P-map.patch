@@ -1,0 +1,17 @@
+Mutant: P-map
+Breaks: The postcondition of Map::__iterator_get_unchecked also says 1 == 2: a proof that still passed would prove nothing.
+Function: iter::adapters::map::<iter::adapters::map::Map<I, F> as core::iter::Iterator>::__iterator_get_unchecked
+Run: 1
+Refused-by: verifast
+
+--- a/iter/adapters/map.rs
++++ b/iter/adapters/map.rs
+@@ -140,7 +140,7 @@
+     where
+         Self: TrustedRandomAccessNoCoerce,
+     //@ req thread_token(?t) &*& (*self).iter |-> ?it0 &*& iter::adapters::zip::tra_index::<I>(&(*self).iter, idx) &*& (*self).f |-> ?f0 &*& <F>.own(t, f0);
+-    //@ ens thread_token(t) &*& (*self).iter |-> ?it1 &*& (*self).f |-> ?f1 &*& <F>.own(t, f1) &*& <B>.own(t, result);
++    //@ ens 1 == 2 &*& thread_token(t) &*& (*self).iter |-> ?it1 &*& (*self).f |-> ?f1 &*& <F>.own(t, f1) &*& <B>.own(t, result);
+     //@ on_unwind_ens thread_token(t) &*& (*self).iter |-> ?it1 &*& (*self).f |-> ?f1 &*& <F>.own(t, f1);
+     {
+         // SAFETY: the caller must uphold the contract for
