@@ -88,3 +88,15 @@ the strict inequalities forcing continuation and then exit, and
 and the sum fits. No path conditions are supplied via kani::assume.
 This harness checks the arithmetic path independently of the concrete
 Rust replay and the native trace.
+
+### Instrumented Rust results
+
+| Digit layout | Checks failed | Unreachable checks | Second addition cover | Verification time |
+|---|---:|---:|---:|---:|
+| [20 × 64](full64.txt) | 0 / 1157 | 14 | 1 / 1 | 345 s |
+| [40 × 32](full32.txt) | 0 / 1157 | 12 | 1 / 1 | 1398 s |
+
+Both runs reached the bit-length assertion after the actual second loop
+addition and returned two digits. Unreachable checks are reported separately
+by Kani. Both builds used the same x86-64 host. These are two fixed-input
+verification runs, not universal checks of the entire formatting module.
