@@ -58,24 +58,25 @@ fn main(){
         code=re.sub(r'\b'+name+r'\b',lambda _:str(value),code)
     code=code.replace('#[cfg(any(target_pointer_width = "16", target_pointer_width = "32"))]', '#[cfg(limb32)]')
     return code.replace('#[cfg(target_pointer_width = "64")]', '#[cfg(limb64)]')
-with tempfile.TemporaryDirectory() as td:
-    for w in (64,32):
-        src=P(td)/'trace.rs'
-        src.write_text(build(w))
-        exe=src.with_suffix('')
-        subprocess.run(['rustc','--crate-name','trace','--edition=2021','--cfg',f'limb{w}',str(src),'-o',str(exe)],check=True,env=dict(os.environ,RUSTC_BOOTSTRAP='trace'))
-        out=subprocess.check_output([str(exe)],text=True)
-        print(w,out.rstrip())
-        # Keep numeric bit length separate from allocated prefix length.
-        def rows(label):
-            section = out.split(label+" shortest\n")[1].split(label+" exact\n")[0]
-            return [tuple(map(int,re.findall(r'\d+',line))) for line in section.splitlines()]
-        n = 1280//w
-        ordinary = 1080//w+1
-        assert rows("ordinary")[0][0] == ordinary
-        assert rows("wide")[0][0] == n
-        assert f"wide exact\nadd {n}:1142 {n}:1252" in out
-        first, loop1, loop2 = rows("rescale")
-        assert all(max(row[0],row[2]) < n for row in (first,loop1))
-        assert loop2[2] == n and loop2[3] > (n-1)*w
-        assert rows("last_bit")[2][2:] == (n,1280)
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as td:
+        for w in (64,32):
+            src=P(td)/'trace.rs'
+            src.write_text(build(w))
+            exe=src.with_suffix('')
+            subprocess.run(['rustc','--crate-name','trace','--edition=2021','--cfg',f'limb{w}',str(src),'-o',str(exe)],check=True,env=dict(os.environ,RUSTC_BOOTSTRAP='trace'))
+            out=subprocess.check_output([str(exe)],text=True)
+            print(w,out.rstrip())
+            # Keep numeric bit length separate from allocated prefix length.
+            def rows(label):
+                section = out.split(label+" shortest\n")[1].split(label+" exact\n")[0]
+                return [tuple(map(int,re.findall(r'\d+',line))) for line in section.splitlines()]
+            n = 1280//w
+            ordinary = 1080//w+1
+            assert rows("ordinary")[0][0] == ordinary
+            assert rows("wide")[0][0] == n
+            assert f"wide exact\nadd {n}:1142 {n}:1252" in out
+            first, loop1, loop2 = rows("rescale")
+            assert all(max(row[0],row[2]) < n for row in (first,loop1))
+            assert loop2[2] == n and loop2[3] > (n-1)*w
+            assert rows("last_bit")[2][2:] == (n,1280)

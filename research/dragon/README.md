@@ -51,3 +51,5 @@ All rows use minus = 1, inclusive = true and a 32-byte buffer. The synthetic rec
 |15|11|-1276|Second loop addition reads a 1280-bit upper margin in both layouts|
 
 In the last case k = -383 and S = 2^1276. The initial comparison leaves the margin unchanged. The first remainder and margin pass both continuation tests. Multiplication by ten then gives P = 11 × 10^384, between 2^1279 and 2^1280. The addition succeeds. Requiring full width does not imply overflow or undefined behavior.
+
+See [Kani proof and reproduction](KANI.md) and the [comparison of eight PRs](COVERAGE.md).
