@@ -246,6 +246,24 @@ done
 # The only assumed bodies are those of three functions of validations.rs (README.md, "Assumptions").
 [ "$(grep -c 'assume_correct' verified/str/validations.rs)" = 3 ] || stop "validations.rs should have three assumed functions."
 if grep -n 'assume_correct' verified/lib.rs verified/str/mod.rs verified/str/iter.rs; then stop "An assumed function outside validations.rs."; fi
-if grep -nE '(^|[^_[:alnum:]])assume\(' verified/lib.rs verified/str/*.rs; then stop "An assume statement."; fi
-echo "ok: three assumed functions, all in validations.rs, and no assume statement"
+# No assume statement. VeriFast runs with -allow_assume (for assume_correct), which also lets every ghost `assume(e);`
+# through, so this check carries weight. It looks for every whole-word token `assume` in verified/, wherever it is (code,
+# ghost code or a comment) and whatever follows it (spaces, a tab, a line break, a comment): a grep for `assume(` or
+# `assume *(` misses `assume<TAB>(`. Each line with one is listed, with the number of tokens on it, and the list has to be
+# exactly EXPECTED_ASSUME (here: empty). `assume_correct` is another token (checked above).
+assume_lines() {
+  (cd "$1" && find . -name '*.rs' | LC_ALL=C sort | while IFS= read -r F; do
+    awk -v f="${F#./}" '{ t = " " $0 " "; n = 0
+      while (match(t, /[^_[:alnum:]]assume[^_[:alnum:]]/)) { n++; t = substr(t, RSTART + 7) }
+      if (n) { l = $0; sub(/^[[:space:]]+/, "", l); print f ": " n ": " l } }' "$F"
+  done)
+}
+EXPECTED_ASSUME=''
+[ "$(assume_lines verified)" = "$EXPECTED_ASSUME" ] || { assume_lines verified; stop "An assume token in verified/ (see the lines above)."; }
+# Self-test: an assume statement with a tab before its `(` has to be noticed.
+cp -R verified "$TMP/assume-selftest"
+awk '!d && /^ *\/\/@ (open|close) / { print "        //@ assume\t(false);"; d = 1 } { print } END { if (!d) exit 1 }' \
+  verified/str/iter.rs > "$TMP/assume-selftest/str/iter.rs" || stop "Self-test: no ghost line in str/iter.rs to put an assume before."
+[ "$(assume_lines "$TMP/assume-selftest")" != "$EXPECTED_ASSUME" ] || stop "Self-test: an assume with a tab before ( was not noticed."
+echo "ok: three assumed functions, all in validations.rs, and no assume token (self-test with a tab ok)"
 echo "ALL CHECKS PASSED"
