@@ -468,6 +468,118 @@ lem Vec_inv<T, A>()
     close Vec(t, self_, alloc_id, ptr, capacity, length);
 }
 
+// Ownership of a vector: its buffer, the first `len` elements, each owned, and the uninitialized rest. Its variance
+// (Vec_own_mono) is proved.
+
+pred<T, A> <Vec<T, A>>.own(t, v) =
+    Vec(t, v, ?alloc_id, ?ptr, ?capacity, ?length) &*&
+    array_at_lft(alloc_id.lft, ptr, length, ?elems) &*& foreach(elems, own(t)) &*&
+    array_at_lft_(alloc_id.lft, ptr + length, capacity - length, _);
+
+fix upcast_list<T0, T1>(xs: list<T0>) -> list<T1> {
+    match xs {
+        nil => nil,
+        cons(x, xs0) => cons(upcast::<T0, T1>(x), upcast_list::<T0, T1>(xs0))
+    }
+}
+
+lem array_at_lft_upcast<T0, T1>(vs: list<T0>, p: *T0)
+    req is_subtype_of::<T0, T1>() == true &*& array_at_lft::<T0>(?k, p, ?n, vs);
+    ens array_at_lft::<T1>(k, p as *T1, n, upcast_list::<T0, T1>(vs));
+{
+    match vs {
+        nil => {
+            open array_at_lft::<T0>(k, p, n, vs);
+            close array_at_lft::<T1>(k, p as *T1, 0, nil);
+        }
+        cons(v, vs0) => {
+            open array_at_lft::<T0>(k, p, n, vs);
+            subtype_layout::<T0, T1>();
+            points_to_at_lft_upcast::<T0, T1>(p);
+            array_at_lft_upcast::<T0, T1>(vs0, p + 1);
+            close array_at_lft::<T1>(k, p as *T1, n, upcast_list::<T0, T1>(vs));
+        }
+    }
+}
+
+lem foreach_own_mono<T0, T1>(vs: list<T0>, t: thread_id_t)
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& foreach(vs, own::<T0>(t)) &*& is_subtype_of::<T0, T1>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& foreach(upcast_list::<T0, T1>(vs), own::<T1>(t));
+{
+    match vs {
+        nil => {
+            open foreach(vs, own::<T0>(t));
+            close foreach(nil, own::<T1>(t));
+        }
+        cons(x, vs0) => {
+            open foreach(vs, own::<T0>(t));
+            open own::<T0>(t)(x);
+            own_mono::<T0, T1>(t, x);
+            close own::<T1>(t)(upcast::<T0, T1>(x));
+            foreach_own_mono::<T0, T1>(vs0, t);
+            close foreach(upcast_list::<T0, T1>(vs), own::<T1>(t));
+        }
+    }
+}
+
+lem Vec_own_mono<T0, T1, A0, A1>()
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& Vec_own::<T0, A0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& Vec_own::<T1, A1>(t, Vec::<T1, A1> { buf: upcast(v.buf), len: upcast(v.len) });
+{
+    open Vec_own::<T0, A0>(t, v);
+    assert Vec::<T0, A0>(t, v, ?alloc_id, ?ptr, ?capacity, ?length) &*& array_at_lft(_, ptr, _, ?elems);
+    Vec_inv::<T0, A0>();
+    open Vec::<T0, A0>(t, v, alloc_id, ptr, capacity, length);
+    raw_vec::RawVec_inv::<T0, A0>();
+    raw_vec::RawVec_upcast_pred::<T0, T1, A0, A1>(v.buf);
+    Vec_upcast::<T0, T1, A0, A1>(v);
+    upcast_usize(v.len);
+    close Vec::<T1, A1>(t, upcast(v), alloc_id, ptr as *T1, capacity, length);
+    subtype_layout::<T0, T1>();
+    array_at_lft_upcast::<T0, T1>(elems, ptr);
+    foreach_own_mono::<T0, T1>(elems, t);
+    raw_vec::array_at_lft__upcast::<T0, T1>(ptr + length, capacity - length);
+    assert (ptr + length) as *T1 == (ptr as *T1) + length;
+    close Vec_own::<T1, A1>(t, upcast(v));
+}
+
+lem foreach_send<T>(vs: list<T>, t0: thread_id_t, t1: thread_id_t)
+    req type_interp::<T>() &*& is_Send(typeid(T)) == true &*& foreach(vs, own::<T>(t0));
+    ens type_interp::<T>() &*& foreach(vs, own::<T>(t1));
+{
+    match vs {
+        nil => {
+            open foreach(vs, own::<T>(t0));
+            close foreach(nil, own::<T>(t1));
+        }
+        cons(x, vs0) => {
+            open foreach(vs, own::<T>(t0));
+            open own::<T>(t0)(x);
+            Send::send::<T>(t0, t1, x);
+            close own::<T>(t1)(x);
+            foreach_send::<T>(vs0, t0, t1);
+            close foreach(vs, own::<T>(t1));
+        }
+    }
+}
+
+lem Vec_send<T, A>(t1: thread_id_t)
+    req type_interp::<T>() &*& type_interp::<A>() &*& is_Send(typeid(Vec<T, A>)) == true &*& Vec_own::<T, A>(?t0, ?v);
+    ens type_interp::<T>() &*& type_interp::<A>() &*& Vec_own::<T, A>(t1, v);
+{
+    open Vec_own::<T, A>(t0, v);
+    assert Vec::<T, A>(t0, v, ?alloc_id, ?ptr, ?capacity, ?length) &*& foreach(?elems, _);
+    open Vec::<T, A>(t0, v, alloc_id, ptr, capacity, length);
+    raw_vec::RawVec_send_::<T, A>(t1);
+    close Vec::<T, A>(t1, v, alloc_id, ptr, capacity, length);
+    foreach_send::<T>(elems, t0, t1);
+    close Vec_own::<T, A>(t1, v);
+}
+
+@*/
+
+/*@
+
 @*/
 
 ////////////////////////////////////////////////////////////////////////////////

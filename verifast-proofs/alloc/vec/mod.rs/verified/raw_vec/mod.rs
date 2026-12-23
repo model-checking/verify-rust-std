@@ -205,7 +205,27 @@ lem RawVecInner_own_mono<A0, A1>()
     req type_interp::<A0>() &*& type_interp::<A1>() &*& RawVecInner_own::<A0>(?t, ?v) &*& is_subtype_of::<A0, A1>() == true;
     ens type_interp::<A0>() &*& type_interp::<A1>() &*& RawVecInner_own::<A1>(t, RawVecInner::<A1> { ptr: upcast(v.ptr), cap: upcast(v.cap), alloc: upcast(v.alloc) });
 {
-    assume(false); // https://github.com/verifast/verifast/issues/610
+    // Proved (VeriFast issue 610) with upcast_refl.
+    open RawVecInner_own::<A0>(t, v);
+    open RawVecInner0::<A0>(v, ?elemLayout, ?ptr, ?capacity);
+    own_mono::<A0, A1>(t, v.alloc);
+    upcast_refl(v.ptr);
+    upcast_refl(v.cap);
+    close RawVecInner0::<A1>(RawVecInner::<A1> { ptr: upcast(v.ptr), cap: upcast(v.cap), alloc: upcast(v.alloc) }, elemLayout, ptr, capacity);
+    close RawVecInner_own::<A1>(t, RawVecInner::<A1> { ptr: upcast(v.ptr), cap: upcast(v.cap), alloc: upcast(v.alloc) });
+}
+
+// The non-own predicate at a supertype, for RawVec_own_mono and Vec_own_mono.
+lem RawVecInner_upcast_pred<A0, A1>(v: RawVecInner<A0>)
+    req RawVecInner::<A0>(?t, v, ?elemLayout, ?alloc_id, ?ptr, ?capacity) &*& is_subtype_of::<A0, A1>() == true;
+    ens RawVecInner::<A1>(t, upcast(v), elemLayout, alloc_id, ptr, capacity);
+{
+    open RawVecInner::<A0>(t, v, elemLayout, alloc_id, ptr, capacity);
+    RawVecInner_upcast::<A0, A1>(v);
+    std::alloc::Allocator_upcast::<A0, A1>(v.alloc);
+    upcast_refl(v.ptr);
+    upcast_refl(v.cap);
+    close RawVecInner::<A1>(t, upcast(v), elemLayout, alloc_id, ptr, capacity);
 }
 
 lem RawVecInner_send<A>(t1: thread_id_t)
@@ -762,11 +782,46 @@ lem RawVec_share_upcast<T0, T1, A0, A1>(k: lifetime_t, t: thread_id_t, l: *RawVe
     assume(false);
 }
 
+// The non-own predicate at a supertype.
+lem RawVec_upcast_pred<T0, T1, A0, A1>(v: RawVec<T0, A0>)
+    req RawVec::<T0, A0>(?t, v, ?alloc_id, ?ptr, ?capacity) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
+    ens RawVec::<T1, A1>(t, upcast(v), alloc_id, ptr as *T1, capacity);
+{
+    open RawVec::<T0, A0>(t, v, alloc_id, ptr, capacity);
+    RawVec_upcast::<T0, T1, A0, A1>(v);
+    subtype_layout::<T0, T1>();
+    RawVecInner_upcast_pred::<A0, A1>(v.inner);
+    close RawVec::<T1, A1>(t, upcast(v), alloc_id, ptr as *T1, capacity);
+}
+
+// Uninitialised memory at a supertype, through bytes (no new fact).
+lem array_at_lft__upcast<T0, T1>(p: *T0, n: usize)
+    req is_subtype_of::<T0, T1>() == true &*& array_at_lft_::<T0>(?k, p, n, _) &*& std::mem::size_of::<T0>() != 0 || p as usize != 0;
+    ens array_at_lft_::<T1>(k, p as *T1, n, _);
+{
+    subtype_layout::<T0, T1>();
+    if n == 0 {
+        open array_at_lft_::<T0>(k, p, 0, _);
+        close array_at_lft_::<T1>(k, p as *T1, 0, nil);
+    } else {
+        array_at_lft__to_u8s_at_lft_::<T0>(p, n);
+        u8s_at_lft__to_array_at_lft_::<T1>(p as *T1, n);
+    }
+}
+
 lem RawVec_own_mono<T0, T1, A0, A1>()
     req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& RawVec_own::<T0, A0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& RawVec_own::<T1, A1>(t, RawVec::<T1, A1> { inner: upcast(v.inner) });
 {
-    assume(false); // https://github.com/verifast/verifast/issues/610
+    open RawVec_own::<T0, A0>(t, v);
+    assert RawVec::<T0, A0>(t, v, ?alloc_id, ?ptr, ?capacity);
+    open RawVec::<T0, A0>(t, v, alloc_id, ptr, capacity);
+    RawVecInner_inv::<A0>();
+    close RawVec::<T0, A0>(t, v, alloc_id, ptr, capacity);
+    RawVec_upcast_pred::<T0, T1, A0, A1>(v);
+    array_at_lft__upcast::<T0, T1>(ptr, capacity);
+    RawVec_upcast::<T0, T1, A0, A1>(v);
+    close RawVec_own::<T1, A1>(t, RawVec::<T1, A1> { inner: upcast(v.inner) });
 }
 
 lem RawVec_send_<T, A>(t1: thread_id_t)
