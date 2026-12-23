@@ -1,0 +1,12 @@
+Mutant: M-set_len-req-uninit-new-elems
+Breaks: set_len asks only for the old length's elements to be initialized, not those up to new_len.
+Function: vec::Vec::<T, A>::set_len
+Refused-by: verifast
+
+--- a/vec/mod.rs
++++ b/vec/mod.rs
+@@ -2211,2 +2211,2 @@
+-        array_at_lft(alloc_id.lft, ptr, new_len, ?elems) &*& foreach(elems, own(t)) &*&
+-        array_at_lft_(alloc_id.lft, ptr + new_len, capacity - new_len, _);
++        array_at_lft(alloc_id.lft, ptr, length, ?elems) &*& foreach(elems, own(t)) &*&
++        array_at_lft_(alloc_id.lft, ptr + length, capacity - length, _);

@@ -1,0 +1,12 @@
+Mutant: M-from_raw_parts_in-req-uninit-prefix
+Breaks: from_raw_parts_in no longer requires the first length elements to be initialized (the whole buffer may be uninitialized).
+Function: vec::Vec::<T, A>::from_raw_parts_in
+Refused-by: verifast
+
+--- a/vec/mod.rs
++++ b/vec/mod.rs
+@@ -1170,2 +1170,2 @@
+-        array_at_lft(alloc_id.lft, ptr, length, ?elems) &*& foreach(elems, own(t)) &*&
+-        array_at_lft_(alloc_id.lft, ptr + length, capacity - length, _);
++        array_at_lft(alloc_id.lft, ptr, 0, ?elems) &*& foreach(elems, own(t)) &*&
++        array_at_lft_(alloc_id.lft, ptr, capacity, _);

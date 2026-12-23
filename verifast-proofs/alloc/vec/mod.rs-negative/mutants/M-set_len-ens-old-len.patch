@@ -5,6 +5,6 @@ Refused-by: verifast
 
 --- a/vec/mod.rs
 +++ b/vec/mod.rs
-@@ -2195 +2195 @@
--    //@ ens *self |-> ?self1 &*& Vec::<T, A>(t, self1, alloc_id, ptr, capacity, new_len) &*& self1.buf == self0.buf;
-+    //@ ens *self |-> ?self1 &*& Vec::<T, A>(t, self1, alloc_id, ptr, capacity, length) &*& self1.buf == self0.buf;
+@@ -2215 +2215 @@
+-    ens *self |-> ?self1 &*& Vec::<T, A>(t, self1, alloc_id, ptr, capacity, new_len) &*& self1.buf == self0.buf &*&
++    ens *self |-> ?self1 &*& Vec::<T, A>(t, self1, alloc_id, ptr, capacity, length) &*& self1.buf == self0.buf &*&

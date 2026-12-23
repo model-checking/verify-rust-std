@@ -1166,9 +1166,16 @@ impl<T, A: Allocator> Vec<T, A> {
             std::alloc::Layout::new::<T>().repeat(capacity) == some(pair(?allocLayout, ?stride)) &*&
             std::alloc::alloc_block_in(alloc_id, ptr as *u8, allocLayout)
         } &*&
-        length <= capacity;
+        length <= capacity &*&
+        array_at_lft(alloc_id.lft, ptr, length, ?elems) &*& foreach(elems, own(t)) &*&
+        array_at_lft_(alloc_id.lft, ptr + length, capacity - length, _);
     @*/
-    //@ ens raw_vec::RawVec::<T, A>(t, result.buf, alloc_id, ptr, ?capacity_) &*& result.len == length &*& capacity <= capacity_;
+    /*@
+    ens raw_vec::RawVec::<T, A>(t, result.buf, alloc_id, ptr, ?capacity_) &*& result.len == length &*&
+        length <= capacity_ &*& capacity <= capacity_ &*& // That is, Vec::<T, A>(t, result, alloc_id, ptr, capacity_, length).
+        array_at_lft(alloc_id.lft, ptr, length, elems) &*& foreach(elems, own(t)) &*&
+        array_at_lft_(alloc_id.lft, ptr + length, capacity - length, _);
+    @*/
     {
         ub_checks::assert_unsafe_precondition!(
             check_library_ub,
@@ -1272,9 +1279,16 @@ impl<T, A: Allocator> Vec<T, A> {
             std::alloc::Layout::new::<T>().repeat(capacity) == some(pair(?allocLayout, ?stride)) &*&
             std::alloc::alloc_block_in(alloc_id, ptr.as_ptr() as *u8, allocLayout)
         } &*&
-        length <= capacity;
+        length <= capacity &*&
+        array_at_lft(alloc_id.lft, ptr.as_ptr(), length, ?elems) &*& foreach(elems, own(t)) &*&
+        array_at_lft_(alloc_id.lft, ptr.as_ptr() + length, capacity - length, _);
     @*/
-    //@ ens raw_vec::RawVec::<T, A>(t, result.buf, alloc_id, ptr.as_ptr(), ?capacity_) &*& result.len == length &*& capacity <= capacity_;
+    /*@
+    ens raw_vec::RawVec::<T, A>(t, result.buf, alloc_id, ptr.as_ptr(), ?capacity_) &*& result.len == length &*&
+        length <= capacity_ &*& capacity <= capacity_ &*& // That is, Vec::<T, A>(t, result, alloc_id, ptr.as_ptr(), capacity_, length).
+        array_at_lft(alloc_id.lft, ptr.as_ptr(), length, elems) &*& foreach(elems, own(t)) &*&
+        array_at_lft_(alloc_id.lft, ptr.as_ptr() + length, capacity - length, _);
+    @*/
     {
         ub_checks::assert_unsafe_precondition!(
             check_library_ub,
@@ -2191,8 +2205,17 @@ impl<T, A: Allocator> Vec<T, A> {
     #[stable(feature = "rust1", since = "1.0.0")]
     #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
     pub const unsafe fn set_len(&mut self, new_len: usize)
-    //@ req *self |-> ?self0 &*& Vec::<T, A>(?t, self0, ?alloc_id, ?ptr, ?capacity, ?length) &*& new_len <= capacity;
-    //@ ens *self |-> ?self1 &*& Vec::<T, A>(t, self1, alloc_id, ptr, capacity, new_len) &*& self1.buf == self0.buf;
+    /*@
+    req *self |-> ?self0 &*& Vec::<T, A>(?t, self0, ?alloc_id, ?ptr, ?capacity, ?length) &*& new_len <= capacity &*&
+        // The documentation's condition: the first new_len elements are initialized (valid values of T).
+        array_at_lft(alloc_id.lft, ptr, new_len, ?elems) &*& foreach(elems, own(t)) &*&
+        array_at_lft_(alloc_id.lft, ptr + new_len, capacity - new_len, _);
+    @*/
+    /*@
+    ens *self |-> ?self1 &*& Vec::<T, A>(t, self1, alloc_id, ptr, capacity, new_len) &*& self1.buf == self0.buf &*&
+        array_at_lft(alloc_id.lft, ptr, new_len, elems) &*& foreach(elems, own(t)) &*&
+        array_at_lft_(alloc_id.lft, ptr + new_len, capacity - new_len, _);
+    @*/
     {
         ub_checks::assert_unsafe_precondition!(
             check_library_ub,

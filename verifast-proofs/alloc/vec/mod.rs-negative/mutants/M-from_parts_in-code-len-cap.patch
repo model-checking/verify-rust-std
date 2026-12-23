@@ -5,6 +5,6 @@ Refused-by: verifast
 
 --- a/vec/mod.rs
 +++ b/vec/mod.rs
-@@ -1285 +1285 @@
+@@ -1299 +1299 @@
 -        unsafe { Vec { buf: RawVec::from_nonnull_in(ptr, capacity, alloc), len: length } }
 +        unsafe { Vec { buf: RawVec::from_nonnull_in(ptr, capacity, alloc), len: capacity } }
