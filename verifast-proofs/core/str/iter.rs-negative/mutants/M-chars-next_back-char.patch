@@ -1,0 +1,16 @@
+Mutant: M-chars-next_back-char
+Breaks: Chars' next_back makes a char of a value that may not be a char.
+Function: <str::iter::Chars<'a> as core::iter::DoubleEndedIterator>::next_back
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -1158,7 +1158,7 @@
+                 Some(ch) => {
+                     //@ utf8_slice_window('a, l0, bs, 0, i1.as_slice().len(), i1.as_slice());
+                     //@ close <Chars<'a>>.own(t, Chars::<'a> { iter: i1 });
+-                    let c = char::from_u32_unchecked(ch);
++                    let c = char::from_u32_unchecked(ch + 1);
+                     //@ close char_own(t, c);
+                     //@ close <std::option::Option<char>>.own(t, std::option::Option::Some(c));
+                     Some(c)

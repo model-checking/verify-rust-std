@@ -1,0 +1,16 @@
+Mutant: M-adv-slurp
+Breaks: advance_by skips one byte more than the character has.
+Function: <str::iter::Chars<'a> as core::iter::Iterator>::advance_by
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -1076,7 +1076,7 @@
+             //@ lend_rest(p, m);
+             // SAFETY: utf8 validity requires that the string must contain
+             // the continuation bytes (if any)
+-            unsafe { self.iter.advance_by(slurp).unwrap_unchecked() };
++            unsafe { self.iter.advance_by(slurp + 1).unwrap_unchecked() };
+             //@ end_ref_mut_::<core::slice::Iter<'a, u8>>();
+             //@ return_rest(p, m, bs);
+         }

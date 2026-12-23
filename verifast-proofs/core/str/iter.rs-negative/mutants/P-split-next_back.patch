@@ -1,0 +1,16 @@
+Mutant: P-split-next_back
+Breaks: The postcondition of SplitInternal::<'a, P>::next_back also says 1 == 2: a proof that still passed would prove nothing.
+Function: SplitInternal::<'a, P>::next_back
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -2059,7 +2059,7 @@
+         front == 0 || is_double_ended_searcher::<'a, P>();
+     @*/
+     /*@
+-    ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*& SplitInternal_inv::<'a, P>(t, s1, hay, hb, front, _) &*& s1.start == s0.start &*& s1.end <= s0.end &*& s0.finished || s1.allow_trailing_empty &*&
++    ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*& SplitInternal_inv::<'a, P>(t, s1, hay, hb, front, _) &*& s1.start == s0.start &*& s1.end <= s0.end &*& s0.finished || s1.allow_trailing_empty &*&
+         <std::option::Option<&'a str>>.own(t, result);
+     @*/
+     // The searcher's methods can panic (user code). `start` hasn't changed then. `end` can only have moved inwards, to a char boundary, if

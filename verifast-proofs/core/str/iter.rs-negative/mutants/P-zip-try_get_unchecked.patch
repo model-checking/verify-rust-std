@@ -1,0 +1,16 @@
+Mutant: P-zip-try_get_unchecked
+Breaks: The postcondition of iter::try_get_unchecked also says 1 == 2: a proof that still passed would prove nothing.
+Function: iter::try_get_unchecked
+Refused-by: verifast
+
+--- a/lib.rs
++++ b/lib.rs
+@@ -137,7 +137,7 @@
+     pub(crate) unsafe fn try_get_unchecked<'a, T>(it: &mut core::slice::Iter<'a, T>, idx: usize) -> &'a T
+     //@ req *it |-> ?i &*& idx < i.as_slice().len() &*& std::slice::elems_alive::<T>(i.as_slice() as *T, i.as_slice().len(), ?a);
+     // The reborrow of `it` for the call hasn't ended yet, nor has that inside the call: the caller ends both (end_ref_mut_).
+-    //@ ens ref_mut_end_token(?p1, it) &*& ref_mut_end_token(?p2, p1) &*& *p2 |-> i &*& std::slice::elems_alive::<T>(i.as_slice() as *T, i.as_slice().len(), a) &*& result as *T == i.as_slice() as *T + idx;
++    //@ ens 1 == 2 &*& ref_mut_end_token(?p1, it) &*& ref_mut_end_token(?p2, p1) &*& *p2 |-> i &*& std::slice::elems_alive::<T>(i.as_slice() as *T, i.as_slice().len(), a) &*& result as *T == i.as_slice() as *T + idx;
+     //@ on_unwind_ens false;
+     {
+         // SAFETY: the caller must uphold the contract for

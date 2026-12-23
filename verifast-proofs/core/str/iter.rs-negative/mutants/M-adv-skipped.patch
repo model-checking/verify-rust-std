@@ -1,0 +1,16 @@
+Mutant: M-adv-skipped
+Breaks: advance_by counts one byte more per chunk than the chunk has.
+Function: <str::iter::Chars<'a> as core::iter::Iterator>::advance_by
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -977,7 +977,7 @@
+                     //@ chunks_to_bytes(cp, cn);
+                     //@ array_split(p + k0, 32);
+                     //@ chunk_ptr_step(cp, p, k0);
+-                    bytes_skipped += CHUNK_SIZE;
++                    bytes_skipped += CHUNK_SIZE + 1;
+ 
+                     let start_bytes = unsafe { start_bytes__VeriFast_wrapper(chunk) };
+ 

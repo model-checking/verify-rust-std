@@ -1,0 +1,15 @@
+Mutant: M-adv-count-chunk
+Breaks: advance_by counts each character in a chunk twice: a wrong count.
+Refused-by: refinement-checker
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -990,7 +990,7 @@
+                     //@ close <Chars<'a>>.own(t, c0);
+                     //@ close_closure_own::<{closure 0}>(t);
+                     //@ std::iter::closure_is_verified::<{closure 0}>();
+-                    remainder -=start_bytes.map(|i| i as u8).sum::<u8>() as usize;
++                    remainder -=start_bytes.map(|i| (i as u8) * 2).sum::<u8>() as usize;
+                     //@ open <Chars<'a>>.own(t, c0);
+                     //@ let qp1_ = open_utf8_slice('a, l0, bs, qa);
+                     //@ open_points_to(self);

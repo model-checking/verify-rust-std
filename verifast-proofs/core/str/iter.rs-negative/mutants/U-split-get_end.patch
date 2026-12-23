@@ -1,0 +1,16 @@
+Mutant: U-split-get_end
+Breaks: The postcondition after a panic of SplitInternal::<'a, P>::get_end also says 1 == 2: a proof that still passed would not reach its panics.
+Function: SplitInternal::<'a, P>::get_end
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -1833,7 +1833,7 @@
+     @*/
+     // Only `haystack`, which is user code, can panic. `finished` is set by then: the rest of the string will not be returned.
+     /*@
+-    on_unwind_ens
++    on_unwind_ens 1 == 2 &*&
+         (*self).start |-> s0.start &*& (*self).end |-> s0.end &*& (*self).allow_trailing_empty |-> s0.allow_trailing_empty &*& (*self).finished |-> true &*&
+         struct_SplitInternal_padding::<'a, P>(self) &*&
+         s0.start <= s0.end &*& s0.end <= hay.len() &*& is_char_boundary(hb, s0.start) == true &*& is_char_boundary(hb, s0.end) == true &*&

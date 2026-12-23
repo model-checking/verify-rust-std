@@ -1,0 +1,15 @@
+Mutant: M-adv-count-tail
+Breaks: advance_by does not count the characters after the chunks: a wrong count.
+Refused-by: refinement-checker
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -1061,7 +1061,7 @@
+             if !(len > 0) {
+                 break;
+             }
+-            remainder -= 1;
++            remainder -= 0;
+             //@ let r2b = precreate_ref(&(*self).iter);
+             //@ init_ref_readonly(r2b, 1/2);
+             //@ array_split(p, m);

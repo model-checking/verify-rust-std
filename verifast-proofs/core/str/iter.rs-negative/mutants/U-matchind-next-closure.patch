@@ -1,0 +1,16 @@
+Mutant: U-matchind-next-closure
+Breaks: The postcondition after a panic of MatchIndicesInternal::<'a, P>::next__VeriFast_closure also says 1 == 2: a proof that still passed would not reach its panics.
+Function: MatchIndicesInternal::<'a, P>::next__VeriFast_closure
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -2689,7 +2689,7 @@
+         <(usize, &'a str)>.own(t, result);
+     @*/
+     // Only `haystack`, which is user code, can panic.
+-    //@ on_unwind_ens [g]ref_initialized(m);
++    //@ on_unwind_ens 1 == 2 &*& [g]ref_initialized(m);
+     {
+         let (start, end) = x;
+         let h = haystack__VeriFast_wrapper/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'b>@*/(&*m);

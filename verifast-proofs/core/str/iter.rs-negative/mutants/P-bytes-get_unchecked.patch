@@ -1,0 +1,16 @@
+Mutant: P-bytes-get_unchecked
+Breaks: The postcondition of <str::iter::Bytes<'_> as core::iter::Iterator>::__iterator_get_unchecked also says 1 == 2: a proof that still passed would prove nothing.
+Function: <str::iter::Bytes<'_> as core::iter::Iterator>::__iterator_get_unchecked
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -1424,7 +1424,7 @@
+     #[requires(idx < self.0.len())]
+     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> u8
+     //@ req *self |-> ?b &*& [?f](b.0.it.as_slice() as *u8)[..b.0.it.as_slice().len()] |-> ?bs &*& idx < b.0.it.as_slice().len();
+-    //@ ens *self |-> b &*& [f](b.0.it.as_slice() as *u8)[..b.0.it.as_slice().len()] |-> bs &*& result == nth(idx, bs);
++    //@ ens 1 == 2 &*& *self |-> b &*& [f](b.0.it.as_slice() as *u8)[..b.0.it.as_slice().len()] |-> bs &*& result == nth(idx, bs);
+     //@ on_unwind_ens false;
+     {
+         // SAFETY: the caller must uphold the safety contract

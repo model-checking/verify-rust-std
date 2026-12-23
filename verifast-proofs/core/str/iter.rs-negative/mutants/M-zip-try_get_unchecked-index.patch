@@ -1,0 +1,16 @@
+Mutant: M-zip-try_get_unchecked-index
+Breaks: try_get_unchecked reads index 0 instead of idx.
+Function: iter::try_get_unchecked
+Refused-by: verifast
+
+--- a/lib.rs
++++ b/lib.rs
+@@ -142,7 +142,7 @@
+     {
+         // SAFETY: the caller must uphold the contract for
+         // `Iterator::__iterator_get_unchecked`.
+-        unsafe { it.try_get_unchecked(idx) }
++        unsafe { it.try_get_unchecked(0) }
+     }
+ 
+     unsafe trait SpecTrustedRandomAccess: Iterator {

@@ -1,0 +1,16 @@
+Mutant: M-copied-get_unchecked-index
+Breaks: Copied's __iterator_get_unchecked reads index 0, which the iterator may no longer own.
+Function: __iterator_get_unchecked
+Refused-by: verifast
+
+--- a/lib.rs
++++ b/lib.rs
+@@ -306,7 +306,7 @@
+         // `Iterator::__iterator_get_unchecked`.
+         //@ let p = c.it.as_slice() as *T;
+         //@ close std::slice::elems_alive::<T>(p, c.it.as_slice().len(), std::slice::ReadAccess(f, vs));
+-        let r = unsafe { iter::try_get_unchecked(&mut self.it, idx) };
++        let r = unsafe { iter::try_get_unchecked(&mut self.it, 0) };
+         // The borrows end, the innermost first: the one inside the second helper, the one inside the first, and `&mut self.it`.
+         //@ end_ref_mut_::<core::slice::Iter<'a, T>>();
+         //@ end_ref_mut_::<core::slice::Iter<'a, T>>();

@@ -1,0 +1,16 @@
+Mutant: P-chars-advance_by
+Breaks: The postcondition of <str::iter::Chars<'a> as core::iter::Iterator>::advance_by also says 1 == 2: a proof that still passed would prove nothing.
+Function: <str::iter::Chars<'a> as core::iter::Iterator>::advance_by
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -918,7 +918,7 @@
+     #[inline]
+     fn advance_by(&mut self, mut remainder: usize) -> Result<(), NonZero<usize>>
+     //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& *self |-> ?c0 &*& <Chars<'a>>.own(t, c0);
+-    //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?c1 &*& <Chars<'a>>.own(t, c1) &*& <std::result::Result<(), std::num::NonZero<usize>>>.own(t, result);
++    //@ ens 1 == 2 &*& thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?c1 &*& <Chars<'a>>.own(t, c1) &*& <std::result::Result<(), std::num::NonZero<usize>>>.own(t, result);
+     // Only `sum` can panic here, if overflow checks are on. The iterator is then what it was: it moves only after all the counting.
+     //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> c0 &*& <Chars<'a>>.own(t, c0);
+     {

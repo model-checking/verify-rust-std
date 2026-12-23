@@ -1,0 +1,16 @@
+Mutant: M-bytes-get_unchecked-index
+Breaks: Bytes' __iterator_get_unchecked reads one byte further than it may.
+Function: <str::iter::Bytes<'_> as core::iter::Iterator>::__iterator_get_unchecked
+Refused-by: verifast
+
+--- a/str/iter.rs
++++ b/str/iter.rs
+@@ -1431,7 +1431,7 @@
+         // for `Iterator::__iterator_get_unchecked`.
+         //@ open_points_to(self);
+         //@ close_points_to(&(*self).0);
+-        unsafe { self.0.__iterator_get_unchecked(idx) }
++        unsafe { self.0.__iterator_get_unchecked(idx + 1) }
+         //@ open_points_to(&(*self).0);
+         //@ close_points_to(self);
+     }
