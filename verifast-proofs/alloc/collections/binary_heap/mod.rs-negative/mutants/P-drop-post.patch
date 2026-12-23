@@ -1,0 +1,14 @@
+Mutant: P-drop-post
+Breaks: The postcondition of drop says that the element is written back at index 0: false when pos is not 0.
+Function: <collections::binary_heap::Hole<'_, T> as core::ops::Drop>::drop
+Refused-by: verifast
+
+--- a/collections/binary_heap/mod.rs
++++ b/collections/binary_heap/mod.rs
+@@ -1859,5 +1859,5 @@
+     /*@
+     ens thread_token(t) &*& (*self).data |-> v.data &*& (*self).elt |-> v.elt &*& (*self).pos |-> v.pos &*& struct_Hole_padding(self) &*&
+-        (v.data as *T)[..v.data.len()] |-> ?vs1 &*& foreach(vs1, own::<T>(t)) &*& nth(v.pos, vs1) == v.elt;
++        (v.data as *T)[..v.data.len()] |-> ?vs1 &*& foreach(vs1, own::<T>(t)) &*& nth(0, vs1) == v.elt;
+     @*/
+     //@ on_unwind_ens false;

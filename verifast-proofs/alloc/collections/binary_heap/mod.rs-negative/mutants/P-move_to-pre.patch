@@ -1,0 +1,14 @@
+Mutant: P-move_to-pre
+Breaks: The precondition of move_to no longer asks that the hole is inside the slice: the copy would write out of bounds.
+Function: Hole::<'a, T>::move_to
+Refused-by: verifast
+
+--- a/collections/binary_heap/mod.rs
++++ b/collections/binary_heap/mod.rs
+@@ -1805,5 +1805,5 @@
+     /*@
+     req (*self).data |-> ?data &*& (*self).pos |-> ?pos &*& (data as *T)[..data.len()] |-> ?vs &*&
+-        slice_ptr_valid::<T>(data as *T, data.len()) == true &*& pos < data.len() &*& index != pos &*& index < data.len();
++        slice_ptr_valid::<T>(data as *T, data.len()) == true &*& index != pos &*& index < data.len();
+     @*/
+     //@ ens (*self).data |-> data &*& (*self).pos |-> index &*& (data as *T)[..data.len()] |-> upd(pos, nth(index, vs), vs);

@@ -1,0 +1,16 @@
+Mutant: P-new-pre
+Breaks: The precondition of new allows pos == data.len(), one past the end, which the library's safety condition (pos within the slice) excludes.
+Function: Hole::<'a, T>::new
+Refused-by: verifast
+
+--- a/collections/binary_heap/mod.rs
++++ b/collections/binary_heap/mod.rs
+@@ -1739,7 +1739,7 @@
+     /// `pos` must be within the data slice.
+     #[inline]
+     unsafe fn new(data: &'a mut [T], pos: usize) -> Self
+-    //@ req (data as *T)[..data.len()] |-> ?vs &*& slice_ptr_valid::<T>(data as *T, data.len()) == true &*& pos < data.len();
++    //@ req (data as *T)[..data.len()] |-> ?vs &*& slice_ptr_valid::<T>(data as *T, data.len()) == true &*& pos <= data.len();
+     //@ ens (data as *T)[..data.len()] |-> vs &*& result.data == data &*& result.pos == pos &*& result.elt == nth(pos, vs);
+     {
+         debug_assert!(pos < data.len());

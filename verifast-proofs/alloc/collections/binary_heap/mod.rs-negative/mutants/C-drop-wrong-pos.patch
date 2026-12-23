@@ -1,0 +1,14 @@
+Mutant: C-drop-wrong-pos
+Breaks: drop writes the element back at index 0, not at pos: the element at 0 is lost and pos keeps a duplicate.
+Function: <collections::binary_heap::Hole<'_, T> as core::ops::Drop>::drop
+Refused-by: verifast
+
+--- a/collections/binary_heap/mod.rs
++++ b/collections/binary_heap/mod.rs
+@@ -1877,5 +1877,5 @@
+             //@ init_ref_readonly(pe, 1/2);
+             let src = &*self.elt;
+-            let dst = self.data.get_unchecked_mut(pos);
++            let dst = self.data.get_unchecked_mut(0);
+             //@ array_open_at::<T>(data as *T, pos);
+             //@ close array::<T>(data as *T + pos + 1, 0, nil);

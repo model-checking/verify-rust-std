@@ -1,0 +1,16 @@
+Mutant: P-get-pre
+Breaks: The precondition of get allows index == data.len(), out of bounds.
+Function: Hole::<'a, T>::get
+Refused-by: verifast
+
+--- a/collections/binary_heap/mod.rs
++++ b/collections/binary_heap/mod.rs
+@@ -1776,7 +1776,7 @@
+     unsafe fn get(&self, index: usize) -> &T
+     /*@
+     req [?fs](*self).data |-> ?data &*& [fs](*self).pos |-> ?pos &*& [?f](data as *T)[..data.len()] |-> ?vs &*&
+-        slice_ptr_valid::<T>(data as *T, data.len()) == true &*& index != pos &*& index < data.len();
++        slice_ptr_valid::<T>(data as *T, data.len()) == true &*& index != pos &*& index <= data.len();
+     @*/
+     // The result points into a new shared view `r` of the slice. The caller can close hole_view with what is left, and end the view with end_hole_view.
+     /*@
