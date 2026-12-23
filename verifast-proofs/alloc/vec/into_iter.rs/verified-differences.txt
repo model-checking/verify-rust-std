@@ -1,0 +1,11 @@
+=== vec/into_iter.rs
+143c143,144
+<     fn size_hint(&self) -> (usize, Option<usize>) {
+---
+>     fn size_hint(&self) -> (usize, Option<usize>)
+>     {
+149c150,151
+<         (exact, Some(exact))
+---
+>         let r = (exact, Some(exact));
+>         r

@@ -1,0 +1,16 @@
+Mutant: P-get_unchecked-post
+Breaks: The postcondition of __iterator_get_unchecked says the result is the first element, not the i-th.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::__iterator_get_unchecked
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -711,7 +711,7 @@
+     where
+         Self: TrustedRandomAccessNoCoerce,
+     //@ req *self |-> ?it &*& [?f](it.ptr.as_ptr())[..?n] |-> ?vs &*& into_iter_inv::<T>(it.ptr.as_ptr(), it.end, n) == true &*& i < n;
+-    //@ ens *self |-> it &*& [f](it.ptr.as_ptr())[..n] |-> vs &*& result == nth(i, vs);
++    //@ ens *self |-> it &*& [f](it.ptr.as_ptr())[..n] |-> vs &*& result == nth(0, vs);
+     //@ on_unwind_ens false;
+     {
+         //@ into_iter_inv_facts::<T>(it.ptr.as_ptr(), it.end, n);

@@ -72,7 +72,7 @@ pub struct IntoIter<
 // `end` is `ptr` moved by `n` bytes, with wrapping; otherwise it points one past the last element.
 fix into_iter_inv<T>(p: *T, e: *T, n: usize) -> bool {
     0 <= n && n <= usize::MAX && slice_ptr_valid::<T>(p, n) && pointer_within_limits(p) && pointer_within_limits(p + n) &&
-    if std::mem::size_of::<T>() == 0 { 0 <= e as usize && e as usize <= usize::MAX && std::num::wrapping_sub_usize(e as usize, p as usize) == n } else { e == p + n }
+    if std::mem::size_of::<T>() == 0 { 0 <= e as usize && e as usize <= usize::MAX && p as usize <= usize::MAX && std::num::wrapping_sub_usize(e as usize, p as usize) == n } else { e == p + n }
 }
 
 lem into_iter_inv_facts<T>(p: *T, e: *T, n: usize)
@@ -83,6 +83,45 @@ lem into_iter_inv_facts<T>(p: *T, e: *T, n: usize)
 {
     std::alloc::is_valid_layout_size_of_align_of::<T>();
     mul_mono_l(0, n, std::mem::size_of::<T>());
+}
+
+// A zero-sized T: `ptr` and `end` at different addresses means at least one element.
+lem into_iter_zst_nonempty<T>(p: *T, e: *T, n: usize)
+    req into_iter_inv::<T>(p, e, n) == true &*& std::mem::size_of::<T>() == 0 &*& p as usize != e as usize;
+    ens n != 0;
+{}
+
+// One element further is still aligned: the size of T is a multiple of its alignment.
+lem ptr_add_one_aligned<T>(p: *T)
+    req p as usize % std::mem::align_of::<T>() == 0 &*& 0 <= p as usize &*& 0 <= std::mem::size_of::<T>();
+    ens (p + 1) as usize % std::mem::align_of::<T>() == 0;
+{
+    let a = std::mem::align_of::<T>();
+    let s = std::mem::size_of::<T>();
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    size_align::<T>();
+    div_rem_nonneg(p as usize, a);
+    div_rem_nonneg(s, a);
+    div_rem_nonneg_unique((p as usize) + s, a, (p as usize) / a + s / a, 0);
+}
+
+lem foreach_take_drop<t>(xs: list<t>, k: i32)
+    req foreach(xs, ?p) &*& 0 <= k;
+    ens foreach(take(k, xs), p) &*& foreach(drop(k, xs), p);
+{
+    open foreach(xs, p);
+    match xs {
+        nil => { close foreach(nil, p); close foreach(nil, p); }
+        cons(x, xs0) => {
+            if k == 0 {
+                close foreach(nil, p);
+                close foreach(xs, p);
+            } else {
+                foreach_take_drop(xs0, k - 1);
+                close foreach(take(k, xs), p);
+            }
+        }
+    }
 }
 
 // The remaining elements, each owned.
@@ -509,14 +548,34 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     }
 
     #[inline]
-    fn size_hint(&self) -> (usize, Option<usize>) {
+    fn size_hint(&self) -> (usize, Option<usize>)
+    //@ req thread_token(?t) &*& [_](<IntoIter<T, A>>.share)(?k, t, self) &*& [?q]lifetime_token(k);
+    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*& result.1 == std::option::Option::Some(result.0);
+    //@ on_unwind_ens false;
+    {
+        //@ open <IntoIter<T, A>>.share(k, t, self);
+        //@ assert [_]exists::<IntoIter<T, A>>(?it) &*& [_]exists::<usize>(?n);
+        //@ into_iter_inv_facts::<T>(it.ptr.as_ptr(), it.end, n);
+        //@ let fq = open_frac_borrow(k, mk_points_to::<IntoIter<T, A>>(self, it), q);
+        //@ open [fq]mk_points_to::<IntoIter<T, A>>(self, it)();
         let exact = if T::IS_ZST {
             self.end.addr().wrapping_sub(self.ptr.as_ptr().addr())
         } else {
+            //@ open_points_to(self);
+            //@ points_to_limits(&(*self).end);
+            //@ std::ptr::ptr_place_to_NonNull_frac::<T>(&(*self).end);
             // ignore-tidy-undocumented-unsafe
             unsafe { non_null!(self.end, T).offset_from_unsigned(self.ptr) }
         };
-        (exact, Some(exact))
+        //@ if std::mem::size_of::<T>() != 0 { std::ptr::NonNull_place_to_ptr_frac::<T>(&(*self).end); close_points_to(self, fq); }
+        //@ close [fq]mk_points_to::<IntoIter<T, A>>(self, it)();
+        //@ close_frac_borrow(fq, mk_points_to::<IntoIter<T, A>>(self, it));
+        //@ close usize_own(t, exact);
+        //@ close usize_own(t, exact);
+        //@ close <std::option::Option<usize>>.own(t, std::option::Option::Some(exact));
+        let r = (exact, Some(exact));
+        //@ close_tuple_2_own::<usize, std::option::Option<usize>>(t, r);
+        r
     }
 
     #[inline]
@@ -651,7 +710,15 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     unsafe fn __iterator_get_unchecked(&mut self, i: usize) -> Self::Item
     where
         Self: TrustedRandomAccessNoCoerce,
+    //@ req *self |-> ?it &*& [?f](it.ptr.as_ptr())[..?n] |-> ?vs &*& into_iter_inv::<T>(it.ptr.as_ptr(), it.end, n) == true &*& i < n;
+    //@ ens *self |-> it &*& [f](it.ptr.as_ptr())[..n] |-> vs &*& result == nth(i, vs);
+    //@ on_unwind_ens false;
     {
+        //@ into_iter_inv_facts::<T>(it.ptr.as_ptr(), it.end, n);
+        //@ mul_mono_l(i, n, std::mem::size_of::<T>());
+        //@ array_split::<T>(it.ptr.as_ptr(), i);
+        //@ open array::<T>(it.ptr.as_ptr() + i, n - i, drop(i, vs));
+        //@ open_points_to(self);
         // SAFETY: the caller must guarantee that `i` is in bounds of the
         // `Vec<T>`, so `i` cannot overflow an `isize`, and the `self.ptr.add(i)`
         // is guaranteed to pointer to an element of the `Vec<T>` and
@@ -661,6 +728,11 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
         // that `T: Copy` so reading elements from the buffer doesn't invalidate
         // them for `Drop`.
         unsafe { self.ptr.add(i).read() }
+        //@ close_points_to(self);
+        //@ close [f]array::<T>(it.ptr.as_ptr() + i, n - i, drop(i, vs));
+        //@ array_join::<T>(it.ptr.as_ptr());
+        //@ append_take_drop_n(vs, i);
+        //@ nth_drop(0, i, vs);
     }
 }
 

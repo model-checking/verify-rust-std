@@ -1,0 +1,16 @@
+Mutant: P-get_unchecked-pre-wide
+Breaks: The precondition of __iterator_get_unchecked lets i be the length (the library's safety condition is i < self.len()): a read past the end.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::__iterator_get_unchecked
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -710,7 +710,7 @@
+     unsafe fn __iterator_get_unchecked(&mut self, i: usize) -> Self::Item
+     where
+         Self: TrustedRandomAccessNoCoerce,
+-    //@ req *self |-> ?it &*& [?f](it.ptr.as_ptr())[..?n] |-> ?vs &*& into_iter_inv::<T>(it.ptr.as_ptr(), it.end, n) == true &*& i < n;
++    //@ req *self |-> ?it &*& [?f](it.ptr.as_ptr())[..?n] |-> ?vs &*& into_iter_inv::<T>(it.ptr.as_ptr(), it.end, n) == true &*& i <= n;
+     //@ ens *self |-> it &*& [f](it.ptr.as_ptr())[..n] |-> vs &*& result == nth(i, vs);
+     //@ on_unwind_ens false;
+     {

@@ -1,0 +1,16 @@
+Mutant: P-size_hint-post
+Breaks: The postcondition of size_hint also says that no element remains: false whenever one does.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::size_hint
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -550,7 +550,7 @@
+     #[inline]
+     fn size_hint(&self) -> (usize, Option<usize>)
+     //@ req thread_token(?t) &*& [_](<IntoIter<T, A>>.share)(?k, t, self) &*& [?q]lifetime_token(k);
+-    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*& result.1 == std::option::Option::Some(result.0);
++    //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <(usize, std::option::Option<usize>)>.own(t, result) &*& result.1 == std::option::Option::Some(result.0) &*& result.0 == 0;
+     //@ on_unwind_ens false;
+     {
+         //@ open <IntoIter<T, A>>.share(k, t, self);

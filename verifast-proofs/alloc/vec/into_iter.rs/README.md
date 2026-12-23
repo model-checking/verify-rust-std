@@ -1,22 +1,55 @@
-# Challenge 24: `vec::IntoIter` (VeriFast), first stage
+# Challenge 24: `vec::IntoIter` (VeriFast), partial
 
 `original/vec/into_iter.rs` is `library/alloc/src/vec/into_iter.rs`, unchanged, and `original/raw_vec.rs` is
-`library/alloc/src/raw_vec/mod.rs`, unchanged (`verified/raw_vec.rs` too: it has no specs here). `lib.rs` and `vec/mod.rs` are a
-stand-in for the rest of `alloc`: what `into_iter.rs` needs. The refinement checker shows that `verified/` refines `original/`.
+`library/alloc/src/raw_vec/mod.rs`, unchanged (`verified/raw_vec.rs` too: no function of RawVec has a contract here). `lib.rs`
+and `vec/mod.rs` stand in for the rest of `alloc`: what `into_iter.rs` needs. The refinement checker shows that `verified/`
+refines `original/`. `verify.sh` also compares the text of the code without ghost code: the only difference is in
+`verified-differences.txt` (`size_hint` binds its result to a local, so that ghost code can follow it).
+
+## The VeriFast
+The proof needs VeriFast 26.10 with changes that are not yet in a release: commit 9b5f5fce of
+https://github.com/tonygair/verifast (branch `ch24-specs-2026-12-23`). `build-verifast.sh` builds it and checks the Git tree of
+the source. The workflow `.github/workflows/verifast-challenge-24.yml` builds it and runs `verify.sh` and the negative tests in
+`../into_iter.rs-negative`. Run by hand:
+
+    bash build-verifast.sh DIR && PATH=DIR/bin:$PATH bash verify.sh
+
+That commit adds these library specs (rules taken on trust, each with the reason written beside it in `bin/rust/std/lib.rsspec`):
+- `NonNull::<T>::read`: a read of an initialized place, which is given back unchanged.
+- `<*const T>::wrapping_byte_add` and `wrapping_byte_sub` (and for `*mut T`): the step is in bytes, and the provenance of the
+  result is left unknown. Their addresses are given by two lemmas in `prelude_core.rsspec`.
+- `ptr_place_to_NonNull_frac` and `NonNull_place_to_ptr_frac`: a place of type `*const T` read at type `NonNull<T>` through a
+  shared reference (`non_null!`). `NonNull<T>` is `repr(transparent)` over `*const T`.
 
 ## What is proved
-The type's invariant, and every proof obligation that VeriFast attaches to it, for any `T` (zero-sized or not) and any allocator:
+For any `T`, zero-sized or not, and any allocator, debug assertions on and off, with the paths after a panic:
 
-- `<IntoIter<T, A>>.own`: `ptr` and `end` describe `n` elements (`end == ptr + n`; for a zero-sized `T`, `end` is `ptr` moved by
-  `n` bytes, with wrapping), and the `n` values are owned.
-- `<IntoIter<T, A>>.share`: read access to the fields, which satisfy the invariant.
-- Proved: `IntoIter_own_mono`, `IntoIter_send`, `IntoIter_share_mono`, `IntoIter_share_full`, `IntoIter_sync`, `init_ref_IntoIter`,
-  `IntoIter_share_upcast` (variance, G132).
+| Function | Contract |
+|---|---|
+| `size_hint` | The generated one (safe), plus `result.1 == Some(result.0)` |
+| `__iterator_get_unchecked` | Unsafe. The caller gives read access to the `n` remaining elements, and `i < n` (the library's condition `i < self.len()`); the result is the `i`-th |
 
-No function of the challenge is verified yet. Each one needs something that this VeriFast lacks; see the notes of this stage.
+The type's invariant, `<IntoIter<T, A>>.own` and `.share`, and every obligation that VeriFast attaches to them are proved:
+`IntoIter_own_mono`, `IntoIter_send`, `IntoIter_share_mono`, `IntoIter_share_full`, `IntoIter_sync`, `init_ref_IntoIter`,
+`IntoIter_share_upcast`. The invariant: `ptr` and `end` describe `n` elements (`end == ptr + n`; for a zero-sized `T`, `end` is
+`ptr` moved by `n` bytes, with wrapping), and the `n` values are owned.
 
-## What is not proved
-- The own predicate does not yet hold the allocation (`buf`, `cap`, `alloc`). `drop` needs it.
-- The crate is built with `--cfg no_global_oom_handling`: `impl Clone for IntoIter` calls alloc's `[T]::to_vec_in`, whose result is
-  alloc's own `Vec`, so the file does not compile in a crate of its own otherwise. That leaves out `forget_allocation_drop_remaining`
-  and `into_vecdeque`.
+## What is not proved, and why
+- **`next`, `next_back`**: done for a `T` that is not zero-sized, but not committed. For a zero-sized `T`, the test
+  `self.ptr.as_ptr() == self.end as *mut T` compares two raw pointers. VeriFast reads `==` of raw pointers as equality of the
+  pointers, and Rust reads it as equality of the addresses. So VeriFast can't conclude from "not equal" that the addresses
+  differ, nor that an element remains (`p == q` can't be proved from `p as usize == q as usize`). The function has to be proved
+  for both kinds of `T` at once.
+- **`as_slice`, `as_mut_slice`, `advance_by`, `advance_back_by`, `next_chunk`, `drop`**: they call `self.len()`, which is core's
+  default `ExactSizeIterator::len`. VeriFast gives it only the contract of its signature, so its result is any `usize`. A
+  contract of `len` for `IntoIter` would be a new rule taken on trust; it is not in this proof.
+- **`fold`, `try_fold`**: for a zero-sized `T` they also compare raw pointers (`!=`), as `next` does.
+- **`drop`, and the deallocation in `fold`**: they need RawVec's contracts. VeriFast's proof of RawVec does not pass on this
+  VeriFast: it asks for `RawVecInner_share_upcast`, which needs the variance of `Allocator_share`. The own predicate does not
+  yet hold the allocation (`buf`, `cap`, `alloc`).
+- **`forget_allocation_drop_remaining`, `into_vecdeque`**: left out of the crate by `--cfg no_global_oom_handling`, which the
+  crate needs: `impl Clone for IntoIter` calls alloc's `[T]::to_vec_in`, whose result is alloc's own `Vec`.
+- **The functions of the other files** (`extract_if.rs`, `spec_extend.rs`, `spec_from_elem.rs`, `spec_from_iter.rs`,
+  `spec_from_iter_nested.rs`): they are about `Vec` itself; not started.
+- **Results beyond safety**: the contract of `size_hint` doesn't say that the count is right. That rests on the refinement checker:
+  the negative test `C-size_hint-zst-count` (one element fewer) is accepted by VeriFast and refused by the refinement checker.
