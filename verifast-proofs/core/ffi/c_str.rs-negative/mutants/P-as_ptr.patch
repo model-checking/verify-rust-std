@@ -5,9 +5,10 @@ Refused-by: verifast
 
 --- a/ffi/c_str.rs
 +++ b/ffi/c_str.rs
-@@ -744,4 +744,4 @@
+@@ -754,5 +754,5 @@
      pub const fn as_ptr<'a>(&'a self) -> *const c_char
      //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]CStr_share('a, t, self);
 -    //@ ens thread_token(t) &*& [q]lifetime_token('a);
 +    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& 1 == 2;
      //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+     {

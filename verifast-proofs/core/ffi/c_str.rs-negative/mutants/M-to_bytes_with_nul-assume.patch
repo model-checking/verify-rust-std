@@ -5,8 +5,10 @@ Refused-by: verifast
 
 --- a/ffi/c_str.rs
 +++ b/ffi/c_str.rs
-@@ -1454,3 +1454,3 @@
+@@ -1505,5 +1505,5 @@
+         //@ close std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), std::slice::SliceRead(fb, bs));
          // SAFETY: A valid `CStr` always contains at least its trailing nul byte.
 -        unsafe { crate::hint::assert_unchecked(!bytes.is_empty()) };
 +        unsafe { crate::hint::assert_unchecked(bytes.len() > 1) };
 
+         //@ open std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), _);

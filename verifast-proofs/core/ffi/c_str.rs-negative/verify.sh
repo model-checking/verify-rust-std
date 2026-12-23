@@ -34,6 +34,13 @@ for M in mutants/${1:-}*.patch; do
   [ -n "$FN" ] || stop "$NAME: no function named."
   rm -rf "$TMP/m"
   cp -R "$PROOF/verified" "$TMP/m"
+  # GNU patch takes a hunk with less context after the change than before it to be at the end of the file, and without fuzz it
+  # then refuses it (BSD patch applies it). So every hunk has as many context lines after its change as before it. An empty
+  # line in a hunk is an empty context line.
+  awk '/^@@/ { if (h && b != a) bad = 1; h = 1; b = 0; a = 0; ch = 0; next }
+       h && /^[-+]/ { ch = 1; next }
+       h && (/^ / || /^$/) { if (ch) a++; else b++ }
+       END { if (!h || b != a) bad = 1; exit bad }' "$M" || stop "$NAME: a hunk has not as many context lines after its change as before it."
   # No fuzz: a hunk must match its context exactly, or it could land in another function with the same lines.
   patch -s -F 0 -d "$TMP/m" -p1 < "$M" || stop "$NAME: the patch does not apply to ../c_str.rs/verified."
   N=$((N + 1))

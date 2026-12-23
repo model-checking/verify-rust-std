@@ -5,7 +5,7 @@ Refused-by: verifast
 
 --- a/ffi/c_str.rs
 +++ b/ffi/c_str.rs
-@@ -668,3 +668,3 @@
+@@ -677,3 +677,3 @@
                  // Chance at catching some UB at runtime with debug builds.
 -                debug_assert!(!bytes.is_empty() && bytes[bytes.len() - 1] == 0);
 +                debug_assert!(!bytes.is_empty() && bytes[bytes.len()] == 0);

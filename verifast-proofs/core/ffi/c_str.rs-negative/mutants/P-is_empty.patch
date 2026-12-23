@@ -5,9 +5,10 @@ Refused-by: verifast
 
 --- a/ffi/c_str.rs
 +++ b/ffi/c_str.rs
-@@ -829,4 +829,4 @@
+@@ -829,5 +829,5 @@
      pub const fn is_empty<'a>(&'a self) -> bool
      //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]CStr_share('a, t, self);
 -    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& result == (ptr_len(self) - 1 == 0);
 +    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& result == (ptr_len(self) - 1 == 0) &*& 1 == 2;
      //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+     {
