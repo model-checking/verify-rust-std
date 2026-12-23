@@ -3,7 +3,7 @@ set -e
 # Negative tests of ../c_str.rs: every mutant in mutants/ must be refused by VeriFast while it verifies the function named in its
 # header. Same PATH as ../c_str.rs/verify.sh. Give a prefix (e.g. M-) to run some of them.
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-09-25}
-VFTARGET=${VFTARGET:-aarch64-unknown-linux-gnu}
+VFTARGET=aarch64-unknown-linux-gnu # as in ../c_str.rs/verify.sh: c_char is u8 there
 
 cd "$(dirname "$0")"
 PROOF=../c_str.rs
@@ -15,7 +15,8 @@ rustc --crate-type proc-macro --out-dir "$TMP" "$PROOF/safety-stub/safety.rs"
 SAFETY=$(ls "$TMP"/libsafety.*)
 
 RUSTC_ARGS="--edition 2024 -C panic=unwind -C debug-assertions=on --extern safety=$SAFETY --target $VFTARGET"
-# -allow_assume as in ../c_str.rs/verify.sh, which checks that the one assume_correct is on c_strlen__VeriFast_trusted.
+# -allow_assume as in ../c_str.rs/verify.sh, which checks that the lines with an assume are those of its
+# expected-assume-lines.txt (the one assume_correct is on c_strlen__VeriFast_trusted).
 OPTIONS="-skip_specless_fns -allow_dead_code -allow_assume"
 
 # The proof without mutants has to pass with the same options; otherwise a mutant could fail for a reason of its own.

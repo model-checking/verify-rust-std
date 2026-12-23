@@ -1688,12 +1688,13 @@ impl CStr {
 
 }
 
-// TRUSTED: the contract of C's strlen, which VeriFast cannot check (extern "C"). A declaration in an extern block cannot carry
-// a contract in this VeriFast, so the contract is on this fn, whose body is strlen's extern block and the call, and which is
-// assume_correct (its body is not verified; needs -allow_assume, and verify.sh checks this is the only assume_correct and that
-// there is no assume). The contract: read access to exactly the bytes up to and including the first nul (is_cstr: the only
-// nul is the last byte), so the caller must show the nul is there and C's strlen gets nothing beyond it; the result is the
-// index of that nul.
+// TRUSTED (approved 23 Dec 2026; README.md, "Trusted text"): the contract of C's strlen, which VeriFast cannot check (extern
+// "C"). A declaration in an extern block cannot carry a contract in this VeriFast, so the contract is on this fn, whose body is
+// strlen's extern block and the call, and which is assume_correct (its body is not verified; needs -allow_assume). verify.sh
+// pins this fn's whole text and is_cstr's by SHA-256, and checks that the lines with an assume are exactly those of
+// expected-assume-lines.txt. The contract: read access to exactly the bytes up to and including the first nul (is_cstr: the
+// only nul is the last byte), so the caller must show the nul is there and C's strlen gets nothing beyond it; the result is
+// the index of that nul. It is stated where c_char is u8 (the target of this proof), and says nothing where c_char is i8.
 unsafe fn c_strlen__VeriFast_trusted(s: *const c_char) -> usize
 //@ req [?f]s[..?n] |-> ?bs &*& is_cstr(bs) == true;
 //@ ens [f]s[..n] |-> bs &*& result == n - 1;

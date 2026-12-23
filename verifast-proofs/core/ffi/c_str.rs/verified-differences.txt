@@ -1,3 +1,4 @@
+=== ffi/c_str.rs
 --- original/ffi/c_str.rs (code only)
 +++ verified/ffi/c_str.rs (code only)
 @@ -17,9 +17,7 @@
@@ -184,3 +185,108 @@
  #[cfg(kani)]
  #[unstable(feature = "kani", issue = "none")]
  mod verify {
+=== lib.rs
+--- (nothing: verified/lib.rs is the crate root, and original/ has no counterpart)
++++ verified/lib.rs (code only)
+@@ -0,0 +1,101 @@
++#![no_std]
++#![allow(internal_features)]
++#![allow(dead_code)]
++#![allow(unused_imports)]
++#![allow(unused_features)]
++#![feature(staged_api)]
++#![feature(rustc_attrs)]
++#![feature(const_trait_impl)]
++#![feature(derive_const)]
++#![feature(const_cmp)]
++#![feature(const_default)]
++#![feature(const_convert)]
++#![feature(slice_internals)]
++#![feature(slice_ptr_get)]
++#![feature(decl_macro)]
++#![feature(core_intrinsics)]
++#![feature(register_tool)]
++#![register_tool(lint)]
++#![stable(feature = "rust1", since = "1.0.0")]
++mod cmp { pub use core::cmp::*; }
++mod error { pub use core::error::*; }
++mod fmt { pub use core::fmt::*; }
++mod hint { pub use core::hint::*; }
++mod iter { pub use core::iter::*; }
++mod marker { pub use core::marker::*; }
++mod ops { pub use core::ops::*; }
++mod ptr { pub use core::ptr::*; }
++mod range { pub use core::range::*; }
++mod str { pub use core::str::*; }
++mod slice {
++    pub use core::slice::*;
++    pub use core::slice::memchr;
++}
++mod intrinsics {
++    pub(crate) macro const_eval_select {
++        (
++            @capture { $($arg:ident : $ty:ty = $val:expr),* $(,)? } $( -> $ret:ty )? :
++            if const
++                $compiletime:block
++            else
++                $runtime:block
++        ) => {{
++            $(let $arg: $ty = $val;)*
++            $runtime
++        }},
++        (
++            @capture { $($arg:ident : $ty:ty),* $(,)? } $( -> $ret:ty )? :
++            if const
++                $compiletime:block
++            else
++                $runtime:block
++        ) => {{
++            $runtime
++        }},
++    }
++}
++mod num {
++    pub mod niche_types {
++        pub struct UsizeNoHighBitMinusOne(usize);
++        impl UsizeNoHighBitMinusOne {
++            pub const unsafe fn new(val: usize) -> Option<Self>
++            {
++                if val <= isize::MAX as usize - 1 { Some(UsizeNoHighBitMinusOne(val)) } else { None }
++            }
++            pub const unsafe fn new_unchecked(val: usize) -> Self
++            {
++                UsizeNoHighBitMinusOne(val)
++            }
++            pub const fn as_inner(self) -> usize
++            {
++                self.0
++            }
++        }
++    }
++}
++mod byte_str {
++    pub struct ByteStr;
++    impl ByteStr {
++        pub fn from_bytes(_b: &[u8]) -> &ByteStr { &ByteStr }
++    }
++    impl core::fmt::Debug for ByteStr {
++        fn fmt(&self, _f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { Ok(()) }
++    }
++    impl core::fmt::Display for ByteStr {
++        fn fmt(&self, _f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { Ok(()) }
++    }
++}
++mod ub_checks {
++    #[unstable(feature = "ub_checks", issue = "none")]
++    pub trait Invariant {
++        fn is_safe(&self) -> bool;
++    }
++    pub fn can_dereference<T: ?Sized>(_p: *const T) -> bool { true }
++}
++#[stable(feature = "rust1", since = "1.0.0")]
++pub mod ffi {
++    #[stable(feature = "rust1", since = "1.0.0")]
++    pub use core::ffi::c_char;
++    #[stable(feature = "rust1", since = "1.0.0")]
++    pub mod c_str;
++}

@@ -1,9 +1,11 @@
 name: VeriFast Challenge 13
 
-# The proof of Challenge 13 (CStr) needs a VeriFast that models a struct whose last field is a slice (see
-# verifast-proofs/core/ffi/c_str.rs/README.md), so it has a workflow of its own, which builds that VeriFast from source.
-# Once a VeriFast release has the change, the proof can be called from check-verifast-proofs.sh, and this file and
-# build-verifast.sh can go.
+# The proof of Challenge 13 (CStr) needs VeriFast commit 9da284545ebc3f74f3c9784e98f6dd2cfa349572 of
+# github.com/tonygair/verifast (branch match-guards-2026-12-23): a model of a struct whose last field is a slice, the std
+# spec of memchr that gives the first match, and match guards that bind an enum's payload (see
+# verifast-proofs/core/ffi/c_str.rs/README.md). So it has a workflow of its own, which builds that VeriFast from source
+# (build-verifast.sh pins the commit and its Git tree). Once a VeriFast release has the changes, the proof can be called
+# from check-verifast-proofs.sh, and this file and build-verifast.sh can go.
 
 on:
   workflow_dispatch:

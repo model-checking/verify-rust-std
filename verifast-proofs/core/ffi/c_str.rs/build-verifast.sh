@@ -1,6 +1,9 @@
 #!/bin/bash
-# Builds the VeriFast that this proof needs: commit acb3ca13 of https://github.com/tonygair/verifast (branch
-# unsized-tail-2026-12-23), which models a struct whose last field is a slice, such as CStr (see README.md).
+# Builds the VeriFast that this proof needs: commit 9da28454 of https://github.com/tonygair/verifast (branch
+# match-guards-2026-12-23; see README.md). This proof uses three of its commits: acb3ca13 (branch
+# unsized-tail-2026-12-23) models a struct whose last field is a slice, such as CStr; 46a6ebea (branch
+# ch13-specs-2026-12-23) makes the std spec of memchr give the first match, and adds the fixpoint `mem`; 9da28454
+# verifies a match guard that binds an enum's payload, as from_bytes_with_nul's does.
 #
 #   bash build-verifast.sh DIRECTORY
 #
@@ -19,8 +22,8 @@ out=$(cd "$1" && pwd)
 
 # The commit, and the Git tree of its source. A Git tree hash covers the name, the mode and the content of every file.
 VF_REPO=https://github.com/tonygair/verifast
-VF_COMMIT=acb3ca13123ee7bc4ddcf55b642376df43261c3f
-VF_TREE=0c0bfb9005f826f5a1ea215d6e57dc616ed0ea0b
+VF_COMMIT=9da284545ebc3f74f3c9784e98f6dd2cfa349572
+VF_TREE=ced93aac470e699d826a6b2e32f2e511555f5395
 
 # The Rust toolchain of this VeriFast (its rust-toolchain.toml). The SHA-256 is that of its manifest, which in turn has
 # the SHA-256 of every component; rustup checks those.
