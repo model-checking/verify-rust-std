@@ -25,8 +25,10 @@ Every contract also says that the function does not panic, and the paths after a
   other seven unsafe functions, which call `clone` or `drop` of `Rc`, are not done.
 - **`get_mut_unchecked` is shown for a `T` whose last field has a fixed offset** (a sized `T`, or a slice). VeriFast takes the
   offset of a last field of type `T: ?Sized` to be one number for each type; for a trait object it depends on the value. The
-  challenge allows proofs for generic `T` to be limited to primitive types. The four `from_raw` functions do not depend on
-  this: they compute the offset from the value's alignment.
+  challenge allows proofs for generic `T` to be limited to primitive types. The four `from_raw` functions do not use that
+  offset: they compute it from the value's alignment. But they are not shown for trait objects either: `data_offset` calls
+  `Alignment::of_val_raw`, whose contract in VeriFast's library asks for nothing about the vtable, which the code needs to be
+  valid. So all five are shown for sized `T` and slices.
 
 ## The code
 
@@ -46,7 +48,7 @@ and six lines changed because the toolchain of the pinned VeriFast (nightly-2026
 
 `verify.sh` runs `../../check-proof.sh` (the checks that the VeriFast proofs share): the original is the library's file, the
 code of `verified/` differs from it only as `verified-differences.txt` says, nothing is assumed (the only lines with the
-word `assume` are three comments of the library), no trusted item, the one lemma is `lemmas.txt`'s, and every other input is
+word `assume` are three comments of the library), no trusted item in the proof's own files, the one lemma is `lemmas.txt`'s, and every other input is
 pinned by its SHA-256 in `inputs.txt`. Then it runs VeriFast with debug assertions on and off, and asks for 0 errors, 175
 statements, and each of the eleven functions and lemmas above among those verified.
 
@@ -57,7 +59,10 @@ bug in the code, at least two for each function. Each has to be refused while Ve
 
 The proof needs commit 31931626959f93feae338af86328f237fe2b2555 of https://github.com/tonygair/verifast (branch
 `ch16-adapters-2026-12-23`), VeriFast 26.10 with changes that are not yet in a release. `build-verifast.sh DIRECTORY` builds it
-from source, checking the commit and its Git tree. Then:
+from source, checking the commit and its Git tree. The proof relies on contracts in that VeriFast's library that are trusted,
+not proved, and that are not in the 26.10 release: those of `ptr::byte_sub`, `Alignment::of_val_raw`, `Layout::new`, `size` and
+`padding_needed_for`, the rule `close_Alignment_own`, and the layout rule for `repr(C)` structs (`c_struct_layout`); the lemma
+`align_up_unique` is from there too. Then:
 
     export PATH=DIRECTORY/bin:$HOME/.rustup/toolchains/nightly-2026-09-25-<host>/bin:$PATH
     bash verify.sh
