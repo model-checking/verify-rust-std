@@ -162,6 +162,9 @@ iter::adapters::zip::<I as iter::adapters::zip::SpecTrustedRandomAccess>::try_ge
 MAP="iter::adapters::map::<iter::adapters::map::Map<I, F> as core::iter::Iterator>::__iterator_get_unchecked"
 SKIP="iter::adapters::skip::<iter::adapters::skip::Skip<I> as core::iter::Iterator>::__iterator_get_unchecked"
 ENUMERATE="iter::adapters::enumerate::<iter::adapters::enumerate::Enumerate<I> as core::iter::Iterator>::__iterator_get_unchecked"
+FUSE="iter::adapters::fuse::<iter::adapters::fuse::Fuse<I> as core::iter::Iterator>::__iterator_get_unchecked"
+COPIED="iter::adapters::copied::<iter::adapters::copied::Copied<I> as core::iter::Iterator>::__iterator_get_unchecked"
+CLONED="iter::adapters::cloned::<iter::adapters::cloned::Cloned<I> as core::iter::Iterator>::__iterator_get_unchecked"
 # The obligations of StepBy's own and share predicates (its type invariant `step_minus_one < usize::MAX`), `new`, which
 # establishes it, and `original_step`, which uses it.
 STEPBY="iter::adapters::step_by::StepBy_drop
@@ -185,11 +188,14 @@ for DEBUG in on off; do
   # off, it wraps.
   RUSTC_ARGS=$BASE
   # Without overflow checks, Enumerate's overflow assert is not executed: one statement fewer.
-  if [ "$DEBUG" = on ]; then STATEMENTS=360; else STATEMENTS=359; fi
-  verify "zip helpers, Map, Skip, Enumerate, StepBy's own and share, with panics" $STATEMENTS "$ZIP
+  if [ "$DEBUG" = on ]; then STATEMENTS=399; else STATEMENTS=398; fi
+  verify "zip helpers, Map, Skip, Enumerate, Fuse, Copied, Cloned, StepBy's own and share, with panics" $STATEMENTS "$ZIP
 $MAP
 $SKIP
 $ENUMERATE
+$FUSE
+$COPIED
+$CLONED
 $STEPBY"
   refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$TMP/refinement" 2>&1 || { tail -n 20 "$TMP/refinement"; stop "verified/ does not refine original/ (debug assertions $DEBUG)."; }
   grep '^No refinement errors found' "$TMP/refinement" || stop "The refinement checker did not report success (debug assertions $DEBUG)."

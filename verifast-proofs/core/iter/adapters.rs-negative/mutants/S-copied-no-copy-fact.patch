@@ -1,0 +1,13 @@
+Mutant: S-copied-no-copy-fact
+Breaks: Copied's precondition without is_Copy(typeid(T)): share_Copy must refuse to give a read of the item.
+Function: iter::adapters::copied::<iter::adapters::copied::Copied<I> as core::iter::Iterator>::__iterator_get_unchecked
+Run: 1 4
+Refused-by: verifast
+
+--- a/iter/adapters/copied.rs
++++ b/iter/adapters/copied.rs
+@@ -110,3 +110,3 @@
+         Self: TrustedRandomAccessNoCoerce,
+-    //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& type_interp::<T>() &*& is_Copy(typeid(T)) == true &*& (*self).it |-> ?it0 &*& iter::adapters::zip::tra_index::<I>(&(*self).it, idx);
++    //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& type_interp::<T>() &*& (*self).it |-> ?it0 &*& iter::adapters::zip::tra_index::<I>(&(*self).it, idx);
+     //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& type_interp::<T>() &*& (*self).it |-> ?it1 &*& <T>.own(t, result);

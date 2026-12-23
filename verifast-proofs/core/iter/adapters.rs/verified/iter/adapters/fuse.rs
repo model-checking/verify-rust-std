@@ -123,7 +123,11 @@ where
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> Self::Item
     where
         Self: TrustedRandomAccessNoCoerce,
+    //@ req thread_token(?t) &*& (*self).iter |-> std::option::Option::Some(?i0) &*& iter::adapters::zip::tra_index::<I>(std::option::Option_Some_0_ptr::<I>(&(*self).iter), idx);
+    //@ ens thread_token(t) &*& std::option::Option_Some::<I>(&(*self).iter) &*& *std::option::Option_Some_0_ptr::<I>(&(*self).iter) |-> ?i1 &*& < <I as std::iter::Iterator>::Item>.own(t, result);
+    //@ on_unwind_ens thread_token(t) &*& std::option::Option_Some::<I>(&(*self).iter) &*& *std::option::Option_Some_0_ptr::<I>(&(*self).iter) |-> ?i1;
     {
+        //@ std::option::open_points_to_Option_Some(&(*self).iter);
         match self.iter {
             // SAFETY: the caller must uphold the contract for
             // `Iterator::__iterator_get_unchecked`.

@@ -72,10 +72,24 @@ where
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> T
     where
         Self: TrustedRandomAccessNoCoerce,
+    //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& type_interp::<T>() &*& (*self).it |-> ?it0 &*& iter::adapters::zip::tra_index::<I>(&(*self).it, idx);
+    //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& type_interp::<T>() &*& (*self).it |-> ?it1 &*& <T>.own(t, result);
+    //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& type_interp::<T>() &*& (*self).it |-> ?it1;
     {
         // SAFETY: the caller must uphold the contract for
         // `Iterator::__iterator_get_unchecked`.
-        unsafe { try_get_unchecked(&mut self.it, idx).clone() }
+        unsafe {
+            let r = try_get_unchecked(&mut self.it, idx);
+            //@ open Shared_ref_own::<'a, T>()(t, r);
+            //@ let p = precreate_ref(r);
+            //@ init_ref_share('a, t, p);
+            //@ let f = open_frac_borrow('a, ref_initialized_(p), qa/2);
+            //@ open [f]ref_initialized_::<T>(p)();
+            let c = r.clone()/*@ on_unwind { close [f]ref_initialized_::<T>(p)(); close_frac_borrow(f, ref_initialized_(p)); } @*/;
+            //@ close [f]ref_initialized_::<T>(p)();
+            //@ close_frac_borrow(f, ref_initialized_(p));
+            c
+        }
     }
 }
 

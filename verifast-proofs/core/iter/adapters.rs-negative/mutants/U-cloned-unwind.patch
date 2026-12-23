@@ -1,0 +1,13 @@
+Mutant: U-cloned-unwind
+Breaks: Without the on_unwind block, a panic in clone leaves the borrow of ref_initialized open, so the lifetime token is not given back on that path.
+Function: iter::adapters::cloned::<iter::adapters::cloned::Cloned<I> as core::iter::Iterator>::__iterator_get_unchecked
+Run: 1 4
+Refused-by: verifast
+
+--- a/iter/adapters/cloned.rs
++++ b/iter/adapters/cloned.rs
+@@ -87,3 +87,3 @@
+             //@ open [f]ref_initialized_::<T>(p)();
+-            let c = r.clone()/*@ on_unwind { close [f]ref_initialized_::<T>(p)(); close_frac_borrow(f, ref_initialized_(p)); } @*/;
++            let c = r.clone();
+             //@ close [f]ref_initialized_::<T>(p)();

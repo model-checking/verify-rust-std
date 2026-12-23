@@ -1,0 +1,13 @@
+Mutant: C-copied-index
+Breaks: Copied fetches index 0 of the inner iterator instead of idx: it has no right for that index.
+Function: iter::adapters::copied::<iter::adapters::copied::Copied<I> as core::iter::Iterator>::__iterator_get_unchecked
+Run: 1 4
+Refused-by: verifast
+
+--- a/iter/adapters/copied.rs
++++ b/iter/adapters/copied.rs
+@@ -116,3 +116,3 @@
+         // `Iterator::__iterator_get_unchecked`.
+-        let r = unsafe { try_get_unchecked(&mut self.it, idx) };
++        let r = unsafe { try_get_unchecked(&mut self.it, 0) };
+         //@ open Shared_ref_own::<'a, T>()(t, r);

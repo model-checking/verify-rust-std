@@ -108,10 +108,22 @@ where
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> T
     where
         Self: TrustedRandomAccessNoCoerce,
+    //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& type_interp::<T>() &*& is_Copy(typeid(T)) == true &*& (*self).it |-> ?it0 &*& iter::adapters::zip::tra_index::<I>(&(*self).it, idx);
+    //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& type_interp::<T>() &*& (*self).it |-> ?it1 &*& <T>.own(t, result);
+    //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& type_interp::<T>() &*& (*self).it |-> ?it1;
     {
         // SAFETY: the caller must uphold the contract for
         // `Iterator::__iterator_get_unchecked`.
-        *unsafe { try_get_unchecked(&mut self.it, idx) }
+        let r = unsafe { try_get_unchecked(&mut self.it, idx) };
+        //@ open Shared_ref_own::<'a, T>()(t, r);
+        //@ share_Copy('a, t, r);
+        //@ open exists::<T>(?v);
+        //@ let f = open_frac_borrow('a, mk_points_to::<T>(r, v), qa);
+        //@ open [f]mk_points_to::<T>(r, v)();
+        let x = *r;
+        //@ close [f]mk_points_to::<T>(r, v)();
+        //@ close_frac_borrow(f, mk_points_to::<T>(r, v));
+        x
     }
 }
 

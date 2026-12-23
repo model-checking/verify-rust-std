@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds the VeriFast that this proof needs: commit ee912488aa3f69f6b771c73e141c5f7dc1aa008e of
-# https://github.com/tonygair/verifast (branch ch16-spec-a-2026-12-23), which is release 26.10 plus not yet released
+# Builds the VeriFast that this proof needs: commit 31931626959f93feae338af86328f237fe2b2555 of
+# https://github.com/tonygair/verifast (branch ch16-adapters-2026-12-23), which is release 26.10 plus not yet released
 # changes (README.md).
 #
 #   bash build-verifast.sh DIRECTORY
@@ -20,8 +20,8 @@ out=$(cd "$1" && pwd)
 
 # The commit, and the Git tree of its source. A Git tree hash covers the name, the mode and the content of every file.
 VF_REPO=https://github.com/tonygair/verifast
-VF_COMMIT=ee912488aa3f69f6b771c73e141c5f7dc1aa008e
-VF_TREE=52edaf95d951820ff02724eaccd3ba3423ad5bc9
+VF_COMMIT=31931626959f93feae338af86328f237fe2b2555
+VF_TREE=a593a097a6598ed09a9d99260107984f1bbf12e0
 
 # The Rust toolchain of VeriFast 26.10 (its rust-toolchain.toml at that commit). The SHA-256 is that of its manifest,
 # which in turn has the SHA-256 of every component; rustup checks those.

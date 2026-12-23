@@ -1,0 +1,13 @@
+Mutant: S-fuse-none
+Breaks: Fuse's precondition allows any Option, also None, for which the None arm's unreachable() would be reached. Refused where the Option is opened: open_points_to_Option_Some asks for a Some.
+Function: iter::adapters::fuse::<iter::adapters::fuse::Fuse<I> as core::iter::Iterator>::__iterator_get_unchecked
+Run: 1 4
+Refused-by: verifast
+
+--- a/iter/adapters/fuse.rs
++++ b/iter/adapters/fuse.rs
+@@ -125,3 +125,3 @@
+         Self: TrustedRandomAccessNoCoerce,
+-    //@ req thread_token(?t) &*& (*self).iter |-> std::option::Option::Some(?i0) &*& iter::adapters::zip::tra_index::<I>(std::option::Option_Some_0_ptr::<I>(&(*self).iter), idx);
++    //@ req thread_token(?t) &*& (*self).iter |-> ?o0 &*& iter::adapters::zip::tra_index::<I>(std::option::Option_Some_0_ptr::<I>(&(*self).iter), idx);
+     //@ ens thread_token(t) &*& std::option::Option_Some::<I>(&(*self).iter) &*& *std::option::Option_Some_0_ptr::<I>(&(*self).iter) |-> ?i1 &*& < <I as std::iter::Iterator>::Item>.own(t, result);
