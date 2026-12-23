@@ -23,7 +23,7 @@ for F in vec/cow.rs vec/drain.rs vec/extract_if.rs vec/in_place_collect.rs vec/i
          vec/is_zero.rs vec/mod.rs vec/partial_eq.rs vec/peek_mut.rs vec/set_len_on_drop.rs vec/spec_extend.rs \
          vec/spec_extend_with.rs vec/spec_from_elem.rs vec/spec_from_iter.rs vec/spec_from_iter_nested.rs \
          vec/splice.rs vec/sve_retain.rs raw_vec/mod.rs; do
-  diff "original/$F" "$LIB/$F" || stop "original/$F differs from library/alloc/src/$F. Run update.sh."
+  diff "original/$F" "$LIB/$F" || stop "original/$F differs from library/alloc/src/$F: the proof has to be brought up to date with it."
 done
 [ "$(ls original/vec | wc -l)" = "$(ls "$LIB/vec" | wc -l)" ] || stop "library/alloc/src/vec has other files than original/vec."
 echo "ok: original/vec and original/raw_vec/mod.rs are the library's"

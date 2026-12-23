@@ -16,8 +16,9 @@ function it changes).
 | `Vec::from_parts_in` (the challenge's `from_nonnull_in`) | the safety conditions of its documentation: an allocator, an aligned pointer, and unless the buffer has no bytes, a block of that allocator of the layout of `capacity` elements; `length <= capacity`; the first `length` elements initialized and owned as `T`, the rest of the buffer uninitialized memory. After: the RawVec of that buffer, `len == length`, `length <= capacity_` (that is, the body of the predicate `Vec`, which a caller closes), and the same elements |
 | `Vec::from_raw_parts_in` (not in the challenge's list; the same with a raw pointer) | as `from_parts_in`, with `ptr != 0` |
 
-The predicate `Vec` itself says nothing about the elements; the contracts carry them as separate chunks, so that no
-ownership predicate for `Vec` is needed (see Limits). The bound `length <= capacity` is stated, and is also implied
+The predicate `Vec` itself says nothing about the elements; the contracts of the unsafe functions carry them as
+separate chunks. The ownership predicate `<Vec<T, A>>.own` (the buffer, the first `len` elements owned, the rest
+uninitialized), used by the safe functions, is defined from them, with `Vec_own_mono` and `Vec_send` proved. The bound `length <= capacity` is stated, and is also implied
 by the chunk of the uninitialized rest, whose size `capacity - length` is a `usize`: deleting only the bound still
 verifies, deleting the bound and that chunk is refused (mutant `*-req-no-len-bound`).
 
@@ -62,7 +63,10 @@ checks), with two changes: `current_memory` returns `self.ptr` as the library do
   the code allocates `size * capacity` bytes (`repeat_packed`), while RawVec's predicates describe a block of the
   layout `repeat(capacity)`, which is padded, may differ, and may not exist. Removing the gap means changing RawVec's
   predicates (its type invariant) to describe the packed layout.
-- `-ignore_unwind_paths`, as for RawVec.
+- Panic paths are not checked: the proof runs with `-ignore_unwind_paths`, as for RawVec. So what happens when a
+  destructor panics is not verified. For example, a `truncate` that set `len` after `drop_in_place` instead of before
+  (so that a panicking destructor leaves the dropped elements in the vector, to be dropped again) would be accepted by
+  VeriFast; only the refinement checker, which compares the code with the library's, refuses it.
 - `swap_remove`, `remove`, `insert` and every other function that calls `len()`, `as_ptr()` or another `&self`
   method: these need a sharing predicate for `Vec` (`Vec` has no public fields, so VeriFast's default `.share` is
   `true`, and the safety proof of `len` cannot read the field). A user-written `.share` brings the obligations

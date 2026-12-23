@@ -196,8 +196,8 @@ lem RawVecInner_share_upcast<A0, A1>(k: lifetime_t, t: thread_id_t, l: *RawVecIn
     req type_interp::<A0>() &*& type_interp::<A1>() &*& [_]RawVecInner_share::<A0>(k, t, l) &*& is_subtype_of::<A0, A1>() == true &*& is_subtype_of::<RawVecInner<A0>, RawVecInner<A1>>() == true;
     ens type_interp::<A0>() &*& type_interp::<A1>() &*& [_]RawVecInner_share::<A1>(k, t, l as *RawVecInner<A1>);
 {
-    // NOT PROVED (nor is RawVecInner_own_mono below). It would take a lemma for the variance of std::alloc::Allocator_share, like
-    // std::alloc::Allocator_upcast for Allocator.
+    // NOT PROVED (RawVecInner_own_mono below is proved). It would take a lemma for the variance of
+    // std::alloc::Allocator_share, like std::alloc::Allocator_upcast for Allocator.
     assume(false);
 }
 
@@ -777,8 +777,8 @@ lem RawVec_share_upcast<T0, T1, A0, A1>(k: lifetime_t, t: thread_id_t, l: *RawVe
     req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& [_]RawVec_share::<T0, A0>(k, t, l) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true &*& is_subtype_of::<RawVec<T0, A0>, RawVec<T1, A1>>() == true;
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& [_]RawVec_share::<T1, A1>(k, t, l as *RawVec<T1, A1>);
 {
-    // NOT PROVED (nor is RawVec_own_mono below). It would take the same as RawVecInner_share_upcast: a lemma for the variance of
-    // std::alloc::Allocator_share.
+    // NOT PROVED (RawVec_own_mono below is proved). It would take the same as RawVecInner_share_upcast: a lemma for the
+    // variance of std::alloc::Allocator_share.
     assume(false);
 }
 
