@@ -245,19 +245,11 @@ mod iter {
             }
         }
 
-        // enumerate.rs and skip.rs have fns with #[rustc_inherit_overflow_checks]; they are checked in a run of their own
-        // (README.md).
-        #[cfg(not(overflow_attr_run))]
         pub mod cloned;
-        #[cfg(not(overflow_attr_run))]
         pub mod copied;
-        #[cfg(overflow_attr_run)]
         pub mod enumerate;
-        #[cfg(not(overflow_attr_run))]
         pub mod fuse;
-        #[cfg(not(overflow_attr_run))]
         pub mod map;
-        #[cfg(overflow_attr_run)]
         pub mod skip;
     }
 }

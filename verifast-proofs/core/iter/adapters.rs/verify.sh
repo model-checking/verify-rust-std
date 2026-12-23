@@ -31,10 +31,81 @@ echo "ok: original/iter/adapters/*.rs are the library's files (enumerate.rs with
 
 # The text of the code, without comments and ghost code: every difference from original/ has to be in
 # verified-differences.txt, and nothing else. README.md lists them in words.
-runtime_text() { sed -E -e 's|/\*@[^@]*@\*/||g' -e '/\/\*@/,/@\*\//d' "$1" | sed -E -e 's|[[:space:]]*//.*$||' -e '/^[[:space:]]*$/d'; }
+#
+# runtime_text takes out each ghost comment /*@ ... @*/ and each // comment, and nothing else of its line, then the empty
+# lines. It reads the file as rustc does: strings, raw strings, chars and nested /* */ comments, so a // or a /*@ in a
+# string is code. A line with code beside the /*@ that opens, or the @*/ that closes, a ghost comment over several lines
+# is refused (exit 1), as is a file that ends inside a comment or a string.
+RUNTIME_TEXT='
+BEGIN { depth = 0; ghost = 0; instr = 0; rawh = -1; bad = 0; sq = sprintf("%c", 39) }
+{
+  line = $0; n = length(line); out = ""; code = 0; opened = 0; closed = 0; i = 1
+  while (i <= n) {
+    c = substr(line, i, 1); c2 = substr(line, i, 2)
+    if (depth > 0) {
+      if (c2 == "/*") { depth++; if (!ghost) out = out c2; i += 2; continue }
+      if (c2 == "*/") {
+        depth--; if (!ghost) out = out c2; i += 2
+        if (depth == 0 && ghost) { ghost = 0; if (ghostline != NR) closed = 1 }
+        continue
+      }
+      if (!ghost) out = out c
+      i++; continue
+    }
+    if (instr) {
+      code = 1
+      if (rawh >= 0) {
+        h = ""; for (k = 0; k < rawh; k++) h = h "#"
+        if (c == "\"" && substr(line, i + 1, rawh) == h) { out = out c h; i += 1 + rawh; instr = 0; rawh = -1; continue }
+        out = out c; i++; continue
+      }
+      if (c == "\\") { out = out c2; i += 2; continue }
+      if (c == "\"") instr = 0
+      out = out c; i++; continue
+    }
+    if (c2 == "//") { sub(/[ \t]+$/, "", out); break }
+    if (substr(line, i, 3) == "/*@") { depth = 1; ghost = 1; ghostline = NR; i += 3; continue }
+    if (c2 == "/*") { depth = 1; ghost = 0; out = out c2; i += 2; continue }
+    if (c == "\"") { instr = 1; rawh = -1; out = out c; i++; code = 1; continue }
+    p = (i > 1) ? substr(line, i - 1, 1) : " "
+    if ((c == "r" || c == "b" || c == "c") && p !~ /[A-Za-z0-9_]/ && match(substr(line, i), /^[bc]?r#*"/)) {
+      tok = substr(line, i, RLENGTH); h = tok; gsub(/[^#]/, "", h)
+      out = out tok; i += RLENGTH; instr = 1; rawh = length(h); code = 1; continue
+    }
+    if (c == sq) {
+      if (substr(line, i + 1, 1) == "\\") {
+        j = index(substr(line, i + 3), sq)
+        tok = (j > 0) ? substr(line, i, j + 3) : c
+      } else {
+        k = i + 1; ch = substr(line, k, 1); k++
+        if (ch >= "\200") while (k <= n && substr(line, k, 1) >= "\200" && substr(line, k, 1) < "\300") k++
+        tok = (ch != "" && substr(line, k, 1) == sq) ? substr(line, i, k - i + 1) : c
+      }
+      out = out tok; i += length(tok); code = 1; continue
+    }
+    if (c !~ /[ \t]/) code = 1
+    out = out c; i++
+  }
+  if (ghost && ghostline == NR) opened = 1
+  if ((opened || closed) && code) { bad = 1; print "::error::code beside a ghost comment over several lines: " FILENAME ":" NR ": " line > "/dev/stderr" }
+  if (out !~ /^[ \t]*$/) print out
+}
+END { if (depth > 0 || instr) { bad = 1; print "::error::" FILENAME " ends inside a comment or a string" > "/dev/stderr" } exit bad }'
+runtime_text() { LC_ALL=C awk "$RUNTIME_TEXT" "$1"; }
+
+# A test of runtime_text. Code beside a ghost comment over several lines is refused, at either end (a loop hidden so once
+# passed this check). A @ in a ghost comment on one line, and a // in a string, hide nothing.
+printf '%s\n' 'fn f() {' '    if n > 3 { loop { /*@ inv true; @*/ } } /*@' '    lemma();' '    @*/' '}' > "$TMP/plant.rs"
+if runtime_text "$TMP/plant.rs" > /dev/null 2>&1; then stop "runtime_text accepts code before a /*@ that opens a ghost comment over several lines."; fi
+printf '%s\n' 'fn f() {' '    /*@' '    lemma();' '    @*/ loop {}' '}' > "$TMP/plant.rs"
+if runtime_text "$TMP/plant.rs" > /dev/null 2>&1; then stop "runtime_text accepts code after a @*/ that closes a ghost comment over several lines."; fi
+printf '%s\n' '    let s = "a//b"; /*@ assert x@y; @*/ g(); // c' '    /*@ assert a@b; @*/' '    h();' > "$TMP/plant.rs"
+[ "$(runtime_text "$TMP/plant.rs")" = "$(printf '%s\n' '    let s = "a//b";  g();' '    h();')" ] || stop "runtime_text hides code after a @ in a ghost comment or a // in a string."
+echo "ok: runtime_text refuses code beside a ghost comment over several lines"
+
 for F in lib.rs iter/adapters/cloned.rs iter/adapters/copied.rs iter/adapters/enumerate.rs iter/adapters/fuse.rs iter/adapters/map.rs iter/adapters/skip.rs; do
-  runtime_text "original/$F" > "$TMP/original"
-  runtime_text "verified/$F" > "$TMP/verified"
+  runtime_text "original/$F" > "$TMP/original" || stop "runtime_text refuses original/$F."
+  runtime_text "verified/$F" > "$TMP/verified" || stop "runtime_text refuses verified/$F."
   awk -v f="=== $F" '/^=== / { p = ($0 == f); next } p { print }' verified-differences.txt > "$TMP/differences"
   if [ -s "$TMP/differences" ]; then
     patch -s -o "$TMP/patched" "$TMP/original" "$TMP/differences" || stop "The differences in verified-differences.txt don't fit original/$F."
@@ -75,24 +146,18 @@ SKIP="iter::adapters::skip::<iter::adapters::skip::Skip<I> as core::iter::Iterat
 ENUMERATE="iter::adapters::enumerate::<iter::adapters::enumerate::Enumerate<I> as core::iter::Iterator>::__iterator_get_unchecked"
 
 for DEBUG in on off; do
-  BASE="--edition 2024 -C panic=unwind -C debug-assertions=$DEBUG --extern safety=$SAFETY"
+  BASE="--edition 2024 -C panic=unwind -C debug-assertions=$DEBUG -C overflow-checks=$DEBUG --extern safety=$SAFETY"
 
-  # 1. cloned, copied, fuse, map: everything, with the paths after a panic, and nothing overflows.
+  # One run: all six adapters, with the paths after a panic. With debug assertions on, the build has overflow checks, so
+  # `self.count + idx` in Enumerate (a fn with #[rustc_inherit_overflow_checks]) panics on overflow; with them off, it wraps.
   RUSTC_ARGS=$BASE
-  verify "1. zip helpers and Map, with panics" 120 "$ZIP
-$MAP"
+  # Without overflow checks, Enumerate's overflow assert is not executed: one statement fewer.
+  if [ "$DEBUG" = on ]; then STATEMENTS=158; else STATEMENTS=157; fi
+  verify "zip helpers, Map, Skip, Enumerate, with panics" $STATEMENTS "$ZIP
+$MAP
+$SKIP
+$ENUMERATE"
   refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$TMP/refinement" 2>&1 || { tail -n 20 "$TMP/refinement"; stop "verified/ does not refine original/ (debug assertions $DEBUG)."; }
   grep '^No refinement errors found' "$TMP/refinement" || stop "The refinement checker did not report success (debug assertions $DEBUG)."
-
-  # 2. Skip, nothing overflows, without the paths after a panic: VeriFast does not yet support leaving a loop that has
-  # a loop spec by a panic (README.md).
-  RUSTC_ARGS="$BASE --cfg overflow_attr_run"
-  LINE=$(grep -n 'unsafe fn __iterator_get_unchecked' verified/iter/adapters/skip.rs | cut -d: -f1)
-  verify "2. Skip, without panics" 24 "$SKIP" -ignore_unwind_paths -focus "verified/iter/adapters/skip.rs:$LINE"
-
-  # 3. Enumerate, with the paths after a panic, as in a build without overflow checks: `self.count + idx` wraps.
-  RUSTC_ARGS="$BASE --cfg overflow_attr_run -C overflow-checks=off"
-  LINE=$(grep -n 'unsafe fn __iterator_get_unchecked' verified/iter/adapters/enumerate.rs | cut -d: -f1)
-  verify "3. Enumerate, with panics, wrapping" 11 "$ENUMERATE" -wrapping_arithmetic -focus "verified/iter/adapters/enumerate.rs:$LINE"
 done
 echo "ALL CHECKS PASSED"

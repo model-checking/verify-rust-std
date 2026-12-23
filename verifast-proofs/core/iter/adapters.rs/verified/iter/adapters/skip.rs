@@ -137,6 +137,7 @@ where
     }
 
     #[inline]
+    #[rustc_inherit_overflow_checks]
     fn advance_by(&mut self, mut n: usize) -> Result<(), NonZero<usize>> {
         if self.n > 0 && n == 0 {
             // If we try to process our skips now, we might witness the end of the inner iterator,
@@ -197,12 +198,15 @@ where
                 for skipped_idx in 0..self.n {
                     /*@
                     req thread_token(t) &*& iter |-> ?r &*& (*self).iter |-> ?iv &*& r.end == n &*&
-                        iter::adapters::zip::tra_indices::<I>(&(*self).iter, r.start, n);
+                        iter::adapters::zip::tra_indices::<I>(&(*self).iter, r.start, n) &*&
+                        iter::adapters::zip::tra_index::<I>(&(*self).iter, idx + n);
                     ens thread_token(t) &*& iter |-> _ &*& (*self).iter |-> ?iv1 &*&
-                        iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n);
+                        iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n) &*&
+                        iter::adapters::zip::tra_index::<I>(&(*self).iter, idx + n);
+                    on_unwind_ens thread_token(t) &*& iter |-> _ &*& (*self).iter |-> ?iv1;
                     @*/
                     //@ open iter::adapters::zip::tra_indices::<I>(&(*self).iter, skipped_idx, n);
-                    drop(try_get_unchecked(&mut self.iter, skipped_idx));
+                    drop(try_get_unchecked(&mut self.iter, skipped_idx)/*@ on_unwind { leak iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n) &*& iter::adapters::zip::tra_index::<I>(&(*self).iter, idx + n); } @*/)/*@ on_unwind { leak iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n) &*& iter::adapters::zip::tra_index::<I>(&(*self).iter, idx + n); } @*/;
                 }
             }
             //@ if idx == 0 { leak iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n); }

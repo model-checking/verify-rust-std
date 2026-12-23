@@ -6,12 +6,12 @@ Refused-by: verifast
 
 --- a/iter/adapters/skip.rs
 +++ b/iter/adapters/skip.rs
-@@ -202,7 +202,7 @@
-                         iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n);
+@@ -206,7 +206,7 @@
+                     on_unwind_ens thread_token(t) &*& iter |-> _ &*& (*self).iter |-> ?iv1;
                      @*/
                      //@ open iter::adapters::zip::tra_indices::<I>(&(*self).iter, skipped_idx, n);
--                    drop(try_get_unchecked(&mut self.iter, skipped_idx));
-+                    drop(try_get_unchecked(&mut self.iter, 0));
+-                    drop(try_get_unchecked(&mut self.iter, skipped_idx)/*@ on_unwind { leak iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n) &*& iter::adapters::zip::tra_index::<I>(&(*self).iter, idx + n); } @*/)/*@ on_unwind { leak iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n) &*& iter::adapters::zip::tra_index::<I>(&(*self).iter, idx + n); } @*/;
++                    drop(try_get_unchecked(&mut self.iter, 0)/*@ on_unwind { leak iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n) &*& iter::adapters::zip::tra_index::<I>(&(*self).iter, idx + n); } @*/)/*@ on_unwind { leak iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n) &*& iter::adapters::zip::tra_index::<I>(&(*self).iter, idx + n); } @*/;
                  }
              }
              //@ if idx == 0 { leak iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n); }

@@ -25,12 +25,11 @@ BASE="--edition 2024 -C panic=unwind -C debug-assertions=on --extern safety=$SAF
 run() {
   case "$1" in
     1) verifast -verbose 1 -skip_specless_fns -allow_dead_code -rustc_args "$BASE" "$2/lib.rs" ;;
-    2) L=$(grep -n 'unsafe fn __iterator_get_unchecked' "$2/iter/adapters/skip.rs" | cut -d: -f1)
-       verifast -verbose 1 -skip_specless_fns -allow_dead_code -ignore_unwind_paths -focus "$2/iter/adapters/skip.rs:$L" \
-         -rustc_args "$BASE --cfg overflow_attr_run" "$2/lib.rs" ;;
-    3) L=$(grep -n 'unsafe fn __iterator_get_unchecked' "$2/iter/adapters/enumerate.rs" | cut -d: -f1)
-       verifast -verbose 1 -skip_specless_fns -allow_dead_code -wrapping_arithmetic -focus "$2/iter/adapters/enumerate.rs:$L" \
-         -rustc_args "$BASE --cfg overflow_attr_run -C overflow-checks=off" "$2/lib.rs" ;;
+    # Since the VeriFast of ch16-fixes-2026-12-23, Skip and Enumerate are in the one run of ../adapters.rs/verify.sh; runs 2
+    # and 3 are that run too. Run 3 is also checked without overflow checks (Enumerate's `count + idx` then wraps).
+    2) verifast -verbose 1 -skip_specless_fns -allow_dead_code -rustc_args "$BASE" "$2/lib.rs" ;;
+    3) verifast -verbose 1 -skip_specless_fns -allow_dead_code -rustc_args "$BASE" "$2/lib.rs" &&
+       verifast -verbose 1 -skip_specless_fns -allow_dead_code -rustc_args "${BASE/debug-assertions=on/debug-assertions=off}" "$2/lib.rs" ;;
     *) return 2 ;;
   esac
 }

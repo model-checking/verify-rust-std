@@ -4,19 +4,6 @@
 ---
 >                 default unsafe fn try_get_unchecked(&mut self, _: usize) -> Self::Item
 >                 {
-=== iter/adapters/enumerate.rs
-33d32
-<     #[rustc_inherit_overflow_checks]
-45d43
-<     #[rustc_inherit_overflow_checks]
-68d65
-<             #[rustc_inherit_overflow_checks]
-87d83
-<             #[rustc_inherit_overflow_checks]
-97d92
-<     #[rustc_inherit_overflow_checks]
-107d101
-<     #[rustc_inherit_overflow_checks]
 === iter/adapters/map.rs
 79c79,84
 <         unsafe { (self.f)(try_get_unchecked(&mut self.iter, idx)) }
@@ -27,6 +14,3 @@
 >                 item
 >             })
 >         }
-=== iter/adapters/skip.rs
-110d109
-<     #[rustc_inherit_overflow_checks]
