@@ -1,0 +1,16 @@
+Mutant: C-next_back-skip-two
+Breaks: next_back (T not zero-sized) moves `end` two elements back: before `ptr` when one element remains, and it reads the wrong element.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::DoubleEndedIterator>::next_back
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -863,7 +863,7 @@
+             //@ open foreach(tail(drop(n - 1, vs)), own::<T>(t));
+             // ignore-tidy-undocumented-unsafe
+             let r = unsafe {
+-                self.end = self.end.sub(1);
++                self.end = self.end.sub(2);
+                 ptr::read(self.end)
+             };
+             //@ leak *(self0.ptr.as_ptr() + (n - 1)) |-> _;

@@ -542,26 +542,70 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     type Item = T;
 
     #[inline]
-    fn next(&mut self) -> Option<T> {
+    fn next(&mut self) -> Option<T>
+    //@ req thread_token(?t) &*& *self |-> ?self0 &*& <IntoIter<T, A>>.own(t, self0);
+    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1) &*& <std::option::Option<T>>.own(t, result);
+    //@ on_unwind_ens false;
+    {
+        //@ open <IntoIter<T, A>>.own(t, self0);
+        //@ open into_iter_elems::<T>(t, self0.ptr.as_ptr(), ?n);
+        //@ assert array::<T>(_, _, ?vs);
+        //@ into_iter_inv_facts::<T>(self0.ptr.as_ptr(), self0.end, n);
+        //@ open_points_to(self);
         let ptr = if T::IS_ZST {
             if self.ptr.as_ptr() == self.end as *mut T {
+                //@ close_points_to(self);
+                //@ close into_iter_elems::<T>(t, self0.ptr.as_ptr(), n);
+                //@ close <IntoIter<T, A>>.own(t, self0);
+                //@ close <std::option::Option<T>>.own(t, std::option::Option::None);
                 return None;
             }
             // `ptr` has to stay where it is to remain aligned, so we reduce the length by 1 by
             // reducing the `end`.
+            //@ into_iter_zst_nonempty::<T>(self0.ptr.as_ptr(), self0.end, n);
             self.end = self.end.wrapping_byte_sub(1);
+            //@ ptr_wrapping_sub_u8_address(self0.end as *u8, 1);
             self.ptr
         } else {
+            //@ std::ptr::ptr_place_to_NonNull::<T>(&(*self).end);
+            //@ let pr = precreate_ref(&(*self).ptr);
+            //@ std::ptr::init_ref_NonNull(pr, 1/2);
             if self.ptr == non_null!(self.end, T) {
+                //@ std::ptr::end_ref_NonNull(pr);
+                //@ std::ptr::NonNull_place_to_ptr::<T>(&(*self).end);
+                //@ close_points_to(self);
+                //@ close into_iter_elems::<T>(t, self0.ptr.as_ptr(), n);
+                //@ close <IntoIter<T, A>>.own(t, self0);
+                //@ close <std::option::Option<T>>.own(t, std::option::Option::None);
                 return None;
             }
+            //@ std::ptr::end_ref_NonNull(pr);
+            //@ std::ptr::NonNull_place_to_ptr::<T>(&(*self).end);
+            //@ assert n != 0;
+            //@ mul_mono_l(1, n, std::mem::size_of::<T>());
+            //@ ptr_add_one_aligned::<T>(self0.ptr.as_ptr());
             let old = self.ptr;
             // ignore-tidy-undocumented-unsafe
             self.ptr = unsafe { old.add(1) };
             old
         };
+        //@ close_points_to(self);
+        //@ assert *self |-> ?self1;
+        //@ open array::<T>(ptr.as_ptr(), n, vs);
+        //@ open foreach(vs, own::<T>(t));
         // ignore-tidy-undocumented-unsafe
-        Some(unsafe { ptr.read() })
+        let r = unsafe { ptr.read() };
+        //@ leak *ptr.as_ptr() |-> _;
+        //@ assert self1.ptr.as_ptr() as usize != 0;
+        //@ assert pointer_within_limits(self1.ptr.as_ptr()) == true;
+        //@ assert pointer_within_limits(self1.ptr.as_ptr() + (n - 1)) == true;
+        //@ assert self1.ptr.as_ptr() as usize % std::mem::align_of::<T>() == 0;
+        //@ assert std::mem::size_of::<T>() == 0 || self1.end == self1.ptr.as_ptr() + (n - 1);
+        //@ close into_iter_elems::<T>(t, self1.ptr.as_ptr(), n - 1);
+        //@ close <IntoIter<T, A>>.own(t, self1);
+        //@ open own::<T>(t)(r);
+        //@ close <std::option::Option<T>>.own(t, std::option::Option::Some(r));
+        Some(r)
     }
 
     #[inline]
@@ -757,27 +801,80 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<T, A: Allocator> DoubleEndedIterator for IntoIter<T, A> {
     #[inline]
-    fn next_back(&mut self) -> Option<T> {
+    fn next_back(&mut self) -> Option<T>
+    //@ req thread_token(?t) &*& *self |-> ?self0 &*& <IntoIter<T, A>>.own(t, self0);
+    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1) &*& <std::option::Option<T>>.own(t, result);
+    //@ on_unwind_ens false;
+    {
+        //@ open <IntoIter<T, A>>.own(t, self0);
+        //@ open into_iter_elems::<T>(t, self0.ptr.as_ptr(), ?n);
+        //@ assert array::<T>(_, _, ?vs);
+        //@ into_iter_inv_facts::<T>(self0.ptr.as_ptr(), self0.end, n);
+        //@ open_points_to(self);
         if T::IS_ZST {
             if self.ptr.as_ptr() == self.end as *mut _ {
+                //@ close_points_to(self);
+                //@ close into_iter_elems::<T>(t, self0.ptr.as_ptr(), n);
+                //@ close <IntoIter<T, A>>.own(t, self0);
+                //@ close <std::option::Option<T>>.own(t, std::option::Option::None);
                 return None;
             }
+            //@ into_iter_zst_nonempty::<T>(self0.ptr.as_ptr(), self0.end, n);
             // See above for why 'ptr.offset' isn't used
             self.end = self.end.wrapping_byte_sub(1);
+            //@ ptr_wrapping_sub_u8_address(self0.end as *u8, 1);
+            //@ open array::<T>(self0.ptr.as_ptr(), n, vs);
+            //@ open foreach(vs, own::<T>(t));
             // Note that even though this is next_back() we're reading from `self.ptr`, not
             // `self.end`. We track our length using the byte offset from `self.ptr` to `self.end`,
             // so the end pointer may not be suitably aligned for T.
             // ignore-tidy-undocumented-unsafe
-            Some(unsafe { ptr::read(self.ptr.as_ptr()) })
+            let r = unsafe { ptr::read(self.ptr.as_ptr()) };
+            //@ close_points_to(self);
+            //@ assert *self |-> ?self1;
+            //@ leak *self0.ptr.as_ptr() |-> _;
+            //@ close into_iter_elems::<T>(t, self1.ptr.as_ptr(), n - 1);
+            //@ close <IntoIter<T, A>>.own(t, self1);
+            //@ open own::<T>(t)(r);
+            //@ close <std::option::Option<T>>.own(t, std::option::Option::Some(r));
+            Some(r)
         } else {
+            //@ std::ptr::ptr_place_to_NonNull::<T>(&(*self).end);
+            //@ let pr = precreate_ref(&(*self).ptr);
+            //@ std::ptr::init_ref_NonNull(pr, 1/2);
             if self.ptr == non_null!(self.end, T) {
+                //@ std::ptr::end_ref_NonNull(pr);
+                //@ std::ptr::NonNull_place_to_ptr::<T>(&(*self).end);
+                //@ close_points_to(self);
+                //@ close into_iter_elems::<T>(t, self0.ptr.as_ptr(), n);
+                //@ close <IntoIter<T, A>>.own(t, self0);
+                //@ close <std::option::Option<T>>.own(t, std::option::Option::None);
                 return None;
             }
+            //@ std::ptr::end_ref_NonNull(pr);
+            //@ std::ptr::NonNull_place_to_ptr::<T>(&(*self).end);
+            //@ assert n != 0;
+            //@ mul_mono_l(1, n, std::mem::size_of::<T>());
+            //@ array_split::<T>(self0.ptr.as_ptr(), n - 1);
+            //@ foreach_take_drop(vs, n - 1);
+            //@ open array::<T>(self0.ptr.as_ptr() + (n - 1), 1, drop(n - 1, vs));
+            //@ open array::<T>(self0.ptr.as_ptr() + (n - 1) + 1, 0, _);
+            //@ open foreach(drop(n - 1, vs), own::<T>(t));
+            //@ open foreach(tail(drop(n - 1, vs)), own::<T>(t));
             // ignore-tidy-undocumented-unsafe
-            unsafe {
+            let r = unsafe {
                 self.end = self.end.sub(1);
-                Some(ptr::read(self.end))
-            }
+                ptr::read(self.end)
+            };
+            //@ leak *(self0.ptr.as_ptr() + (n - 1)) |-> _;
+            //@ close_points_to(self);
+            //@ assert *self |-> ?self1;
+            //@ close into_iter_elems::<T>(t, self1.ptr.as_ptr(), n - 1);
+            //@ close <IntoIter<T, A>>.own(t, self1);
+            //@ let v = head(drop(n - 1, vs));
+            //@ open own::<T>(t)(v);
+            //@ close <std::option::Option<T>>.own(t, std::option::Option::Some(v));
+            Some(r)
         }
     }
 

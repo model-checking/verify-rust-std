@@ -9,6 +9,12 @@ needs) and `C-` mutants plant a bug in the code.
 
 | Mutant | Function | What it breaks |
 |---|---|---|
+| `P-next-post` | `next` | The postcondition also says the result is `None` |
+| `C-next-skip-two` | `next` | `ptr` moves on by two elements (`T` not zero-sized) |
+| `C-next-zst-no-step` | `next` | For a zero-sized `T`, `end` is not moved back: the element returned is still counted |
+| `P-next_back-post` | `next_back` | The postcondition also says the result is `None` |
+| `C-next_back-skip-two` | `next_back` | `end` moves back by two elements (`T` not zero-sized) |
+| `C-next_back-zst-no-step` | `next_back` | For a zero-sized `T`, `end` is not moved back |
 | `P-size_hint-post` | `size_hint` | The count is said to be one more than the number of elements |
 | `C-size_hint-offset-swapped` | `size_hint` | `offset_from_unsigned` with its pointers swapped (UB) |
 | `C-size_hint-zst-count` | `size_hint` | For a zero-sized `T`, one element fewer is counted |

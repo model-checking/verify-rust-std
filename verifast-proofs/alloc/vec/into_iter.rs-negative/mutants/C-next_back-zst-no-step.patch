@@ -1,0 +1,16 @@
+Mutant: C-next_back-zst-no-step
+Breaks: next_back (zero-sized T) does not shorten the iterator: the element it returns is still counted, so it would be returned (and dropped) again.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::DoubleEndedIterator>::next_back
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -821,7 +821,7 @@
+             }
+             //@ into_iter_zst_nonempty::<T>(self0.ptr.as_ptr(), self0.end, n);
+             // See above for why 'ptr.offset' isn't used
+-            self.end = self.end.wrapping_byte_sub(1);
++            self.end = self.end.wrapping_byte_sub(0);
+             //@ ptr_wrapping_sub_u8_address(self0.end as *u8, 1);
+             //@ open array::<T>(self0.ptr.as_ptr(), n, vs);
+             //@ open foreach(vs, own::<T>(t));

@@ -1,11 +1,42 @@
 === vec/into_iter.rs
-143c143,144
+125c125,126
+<     fn next(&mut self) -> Option<T> {
+---
+>     fn next(&mut self) -> Option<T>
+>     {
+140c141,142
+<         Some(unsafe { ptr.read() })
+---
+>         let r = unsafe { ptr.read() };
+>         Some(r)
+143c145,146
 <     fn size_hint(&self) -> (usize, Option<usize>) {
 ---
 >     fn size_hint(&self) -> (usize, Option<usize>)
 >     {
-149c150,151
+149c152,153
 <         (exact, Some(exact))
 ---
 >         let r = (exact, Some(exact));
 >         r
+253c257,258
+<     fn next_back(&mut self) -> Option<T> {
+---
+>     fn next_back(&mut self) -> Option<T>
+>     {
+259c264,265
+<             Some(unsafe { ptr::read(self.ptr.as_ptr()) })
+---
+>             let r = unsafe { ptr::read(self.ptr.as_ptr()) };
+>             Some(r)
+264c270
+<             unsafe {
+---
+>             let r = unsafe {
+266,267c272,274
+<                 Some(ptr::read(self.end))
+<             }
+---
+>                 ptr::read(self.end)
+>             };
+>             Some(r)
