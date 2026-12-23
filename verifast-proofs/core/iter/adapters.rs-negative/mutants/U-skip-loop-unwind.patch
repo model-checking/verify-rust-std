@@ -1,0 +1,17 @@
+Mutant: U-skip-loop-unwind
+Breaks: The loop spec of Skip's prefix drop also says 1 == 2 after a panic in the loop: refused only if the paths after a panic out of the loop are checked.
+Function: iter::adapters::skip::<iter::adapters::skip::Skip<I> as core::iter::Iterator>::__iterator_get_unchecked
+Run: 2
+Refused-by: verifast
+
+--- a/iter/adapters/skip.rs
++++ b/iter/adapters/skip.rs
+@@ -203,7 +203,7 @@
+                     ens thread_token(t) &*& iter |-> _ &*& (*self).iter |-> ?iv1 &*&
+                         iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n) &*&
+                         iter::adapters::zip::tra_index::<I>(&(*self).iter, idx + n);
+-                    on_unwind_ens thread_token(t) &*& iter |-> _ &*& (*self).iter |-> ?iv1;
++                    on_unwind_ens 1 == 2 &*& thread_token(t) &*& iter |-> _ &*& (*self).iter |-> ?iv1;
+                     @*/
+                     //@ open iter::adapters::zip::tra_indices::<I>(&(*self).iter, skipped_idx, n);
+                     drop(try_get_unchecked(&mut self.iter, skipped_idx)/*@ on_unwind { leak iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n) &*& iter::adapters::zip::tra_index::<I>(&(*self).iter, idx + n); } @*/)/*@ on_unwind { leak iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n) &*& iter::adapters::zip::tra_index::<I>(&(*self).iter, idx + n); } @*/;

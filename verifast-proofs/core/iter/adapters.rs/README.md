@@ -4,8 +4,8 @@ What is proved: the `__iterator_get_unchecked` functions of `Map` (map.rs), `Ski
 (enumerate.rs), and the helper `try_get_unchecked` of zip.rs that they call, have no undefined behaviour when their
 caller meets their contract, for every inner iterator type `I` (no monomorphization) and every length.
 
-Run `bash verify.sh` with the `bin` directory of VeriFast commit d6c9fa291660e40041ae01c2f5f24ef4b8c354f5 of
-https://github.com/tonygair/verifast (branch `merged-2026-12-18b`) on the PATH, and, without rustup, the `bin` directory
+Run `bash verify.sh` with the `bin` directory of VeriFast commit ca4eeac0673b75fa148185e06f70c47d9e9b2f10 of
+https://github.com/tonygair/verifast (branch `ch16-fixes-2026-12-23`) on the PATH, and, without rustup, the `bin` directory
 of toolchain nightly-2026-09-25 before any other `rustc`. `../adapters.rs-negative/verify.sh` runs the negative tests.
 
 ## Layout
@@ -32,28 +32,23 @@ proof, so each function can only pass on rights its caller gave it, and the proo
 - `Skip`: needs the right for `idx + n` and, when `idx == 0`, the rights for `0..n` (the prefix it drops when the inner
   iterator may have side effects; when it has none, they are not used). `idx + n <= usize::MAX` is part of the
   contract: TrustedRandomAccess implies it, as `idx < size() = inner.size() - n`.
-- `Enumerate`: needs the right for `idx`. `self.count + idx` is not bounded: it is checked as it runs in a build without
-  overflow checks, where it wraps. With overflow checks it panics, which is not undefined behaviour.
+- `Enumerate`: needs the right for `idx`. `self.count + idx` is not bounded: with overflow checks it panics, which is
+  not undefined behaviour, and without them it wraps.
 
 Callers (by `git grep '__iterator_get_unchecked('` in library/): zip.rs, take.rs, array_chunks.rs, char/mod.rs,
 vec/in_place_collect.rs, vec_deque. All call it through the trait, under the conditions above; no contract here asks
 for more than those conditions.
 
-## Runs (verify.sh, each with debug assertions on and off)
+## Runs (verify.sh)
 
-1. cloned, copied, fuse, map, with the paths after a panic and overflow checks: `try_get_unchecked`,
-   `SpecTrustedRandomAccess::try_get_unchecked` (the default impl, which panics) and `Map`. The refinement checker shows
-   that `verified/` refines `original/`.
-2. `Skip`, without the paths after a panic (`-ignore_unwind_paths`): VeriFast does not yet support leaving a loop that
-   has a loop spec by a panic ("Returning out of a requires-ensures loop is not yet supported").
-3. `Enumerate`, with the paths after a panic, `-wrapping_arithmetic` and `-C overflow-checks=off`.
+One run of all six files, with the paths after a panic, twice: with debug assertions and overflow checks on, and with
+both off. The library's `#[rustc_inherit_overflow_checks]` attributes are kept, so in Enumerate `self.count + idx`
+panics on overflow in the first build and wraps in the second; both are checked. The refinement checker shows, in both
+builds, that `verified/` refines `original/`. `verify.sh` also compares the text of the code without ghost code with
+the library's (`verified-differences.txt`); that comparison refuses code beside a ghost comment over several lines,
+and tests itself on such a plant first.
 
-Runs 2 and 3 build enumerate.rs and skip.rs (`--cfg overflow_attr_run`). `verified/` drops their seven attributes
-`#[rustc_inherit_overflow_checks]`: VeriFast's MIR exporter stops on the checked additions that the attribute makes
-(`AddWithOverflow` is not yet supported). VeriFast builds with `-C overflow-checks=off` and checks every addition
-itself, so this only makes the checks stricter. For the same reason the refinement checker cannot read
-`original/` with these two files, so runs 2 and 3 rest on the text comparison of `verify.sh` (only those attribute lines
-differ) instead of the refinement checker.
+`../adapters.rs-negative/verify.sh`: 12 mutants, each refused in the function it changes.
 
 ## What is not proved
 
