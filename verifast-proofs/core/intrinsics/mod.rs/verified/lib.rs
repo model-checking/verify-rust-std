@@ -131,6 +131,8 @@ impl<T> ConstPtr<T> for *const T {
                 }
         };
     @*/
+    // Not a claim: the postcondition is the `ens` in each case of the precondition above. VeriFast's syntax needs an `ens` clause
+    // here, but when the precondition has an `ens` in it, VeriFast neither checks this one nor gives it to a caller.
     //@ ens true;
     //@ on_unwind_ens false;
     {
@@ -152,7 +154,8 @@ impl<T> ConstPtr<T> for *const T {
 
 impl<T> MutPtr<T> for *mut T {
     // The body calls core's `<*const T>::offset_from`, which VeriFast reads as the intrinsic `ptr_offset_from`; so the
-    // conditions are that intrinsic's, with a T that is not zero-sized.
+    // conditions are that intrinsic's, with a T that is not zero-sized. NARROWER than core: for a zero-sized T, core's method
+    // panics, and this contract does not cover that case (see README.md, "Scope").
     unsafe fn offset_from(self, origin: *const T) -> isize
     where
         T: Sized,
@@ -198,6 +201,8 @@ impl<T> MutPtr<T> for *mut T {
                 }
         };
     @*/
+    // Not a claim: the postcondition is the `ens` in each case of the precondition above. VeriFast's syntax needs an `ens` clause
+    // here, but when the precondition has an `ens` in it, VeriFast neither checks this one nor gives it to a caller.
     //@ ens true;
     //@ on_unwind_ens false;
     {
@@ -244,6 +249,8 @@ impl<T> MutPtr<T> for *mut T {
                 }
         };
     @*/
+    // Not a claim: the postcondition is the `ens` in each case of the precondition above. VeriFast's syntax needs an `ens` clause
+    // here, but when the precondition has an `ens` in it, VeriFast neither checks this one nor gives it to a caller.
     //@ ens true;
     //@ on_unwind_ens false;
     {
@@ -275,7 +282,8 @@ impl<T> MutPtr<T> for *mut T {
 }
 
 impl<T> NonNullPtr<T> for NonNull<T> {
-    // The body calls core's `<*mut T>::offset_from`, which VeriFast reads as the intrinsic `ptr_offset_from`.
+    // The body calls core's `<*mut T>::offset_from`, which VeriFast reads as the intrinsic `ptr_offset_from`. NARROWER than core,
+    // as for `<*mut T>::offset_from`: a zero-sized T is not covered.
     unsafe fn offset_from(self, origin: NonNull<T>) -> isize
     where
         T: Sized,
@@ -321,6 +329,8 @@ impl<T> NonNullPtr<T> for NonNull<T> {
                 }
         };
     @*/
+    // Not a claim: the postcondition is the `ens` in each case of the precondition above. VeriFast's syntax needs an `ens` clause
+    // here, but when the precondition has an `ens` in it, VeriFast neither checks this one nor gives it to a caller.
     //@ ens true;
     //@ on_unwind_ens false;
     {
@@ -367,6 +377,8 @@ impl<T> NonNullPtr<T> for NonNull<T> {
                 }
         };
     @*/
+    // Not a claim: the postcondition is the `ens` in each case of the precondition above. VeriFast's syntax needs an `ens` clause
+    // here, but when the precondition has an `ens` in it, VeriFast neither checks this one nor gives it to a caller.
     //@ ens true;
     //@ on_unwind_ens false;
     {

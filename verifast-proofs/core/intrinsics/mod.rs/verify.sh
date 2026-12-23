@@ -93,41 +93,78 @@ diff "$TMP/original" "$TMP/verified" || stop "The code of verified/lib.rs differ
 if grep -n '@' original/lib.rs; then stop "original/lib.rs has ghost code."; fi
 echo "ok: original/lib.rs is verified/lib.rs without ghost code"
 
-# Each method of verified/lib.rs is core's: the same signature (without `pub const`, which a trait method cannot have), the same
-# where clause and the same body, compared without comments. The library's signature is found by its full text, at the indent of
-# a method, and is there once.
+# The whole code of verified/lib.rs, without comments and ghost code, is rebuilt here, and the two have to be the same, line for
+# line. It is: the crate attributes and `use` lines below; the three traits, whose methods are the signatures of the table; and
+# the three impl blocks, whose methods are core's, taken from library/core/src/ptr/ (the signature without `pub const`, which a
+# trait method cannot have, the where clause and the body). So verified/lib.rs has no other item (a function, a `use`, a macro,
+# an attribute) than these: a call in a body can only reach core's functions and the methods of the table.
+# The library's signature is found by its full text, at the indent of a method, and is there once.
 method() { awk -v s="$1" 'index($0, s) == 1 && length($0) == length(s) && !p { p = 1 } p { print } p && /^    }$/ { exit }'; }
-impl_block() { awk -v h="$1" '$0 == h { p = 1; next } p && /^}$/ { exit } p { print }'; }
-N=0
-while IFS='|' read -r HEADER FILE SIG; do
-  [ "$(grep -cF -x -- "    pub const unsafe fn $SIG" "$LIB/ptr/$FILE")" = 1 ] || stop "Not once in library/core/src/ptr/$FILE: $SIG"
-  runtime_text "$LIB/ptr/$FILE" > "$TMP/lib" || stop "runtime_text refuses library/core/src/ptr/$FILE."
-  method "    pub const unsafe fn $SIG" < "$TMP/lib" | sed -e '1s/^    pub const unsafe fn /    unsafe fn /' > "$TMP/core"
-  [ "$(wc -l < "$TMP/core")" -ge 5 ] || stop "The method wasn't found in library/core/src/ptr/$FILE: $SIG"
-  impl_block "$HEADER" < "$TMP/verified" | method "    unsafe fn $SIG" > "$TMP/copy"
-  diff "$TMP/core" "$TMP/copy" || stop "The copy in '$HEADER' differs from core's: $SIG"
-  N=$((N + 1))
-done <<'EOF'
-impl<T> ConstPtr<T> for *const T {|const_ptr.rs|offset_from(self, origin: *const T) -> isize
-impl<T> ConstPtr<T> for *const T {|const_ptr.rs|copy_to(self, dest: *mut T, count: usize)
-impl<T> ConstPtr<T> for *const T {|const_ptr.rs|copy_to_nonoverlapping(self, dest: *mut T, count: usize)
-impl<T> MutPtr<T> for *mut T {|mut_ptr.rs|offset_from(self, origin: *const T) -> isize
-impl<T> MutPtr<T> for *mut T {|mut_ptr.rs|copy_to(self, dest: *mut T, count: usize)
-impl<T> MutPtr<T> for *mut T {|mut_ptr.rs|copy_to_nonoverlapping(self, dest: *mut T, count: usize)
-impl<T> MutPtr<T> for *mut T {|mut_ptr.rs|copy_from(self, src: *const T, count: usize)
-impl<T> MutPtr<T> for *mut T {|mut_ptr.rs|copy_from_nonoverlapping(self, src: *const T, count: usize)
-impl<T> MutPtr<T> for *mut T {|mut_ptr.rs|write_bytes(self, val: u8, count: usize)
-impl<T> NonNullPtr<T> for NonNull<T> {|non_null.rs|offset_from(self, origin: NonNull<T>) -> isize
-impl<T> NonNullPtr<T> for NonNull<T> {|non_null.rs|copy_to(self, dest: NonNull<T>, count: usize)
-impl<T> NonNullPtr<T> for NonNull<T> {|non_null.rs|copy_to_nonoverlapping(self, dest: NonNull<T>, count: usize)
-impl<T> NonNullPtr<T> for NonNull<T> {|non_null.rs|copy_from(self, src: NonNull<T>, count: usize)
-impl<T> NonNullPtr<T> for NonNull<T> {|non_null.rs|copy_from_nonoverlapping(self, src: NonNull<T>, count: usize)
-impl<T> NonNullPtr<T> for NonNull<T> {|non_null.rs|write_bytes(self, val: u8, count: usize)
+cat > "$TMP/table" <<'EOF'
+ConstPtr|impl<T> ConstPtr<T> for *const T {|const_ptr.rs|offset_from(self, origin: *const T) -> isize
+ConstPtr|impl<T> ConstPtr<T> for *const T {|const_ptr.rs|copy_to(self, dest: *mut T, count: usize)
+ConstPtr|impl<T> ConstPtr<T> for *const T {|const_ptr.rs|copy_to_nonoverlapping(self, dest: *mut T, count: usize)
+MutPtr|impl<T> MutPtr<T> for *mut T {|mut_ptr.rs|offset_from(self, origin: *const T) -> isize
+MutPtr|impl<T> MutPtr<T> for *mut T {|mut_ptr.rs|copy_to(self, dest: *mut T, count: usize)
+MutPtr|impl<T> MutPtr<T> for *mut T {|mut_ptr.rs|copy_to_nonoverlapping(self, dest: *mut T, count: usize)
+MutPtr|impl<T> MutPtr<T> for *mut T {|mut_ptr.rs|copy_from(self, src: *const T, count: usize)
+MutPtr|impl<T> MutPtr<T> for *mut T {|mut_ptr.rs|copy_from_nonoverlapping(self, src: *const T, count: usize)
+MutPtr|impl<T> MutPtr<T> for *mut T {|mut_ptr.rs|write_bytes(self, val: u8, count: usize)
+NonNullPtr|impl<T> NonNullPtr<T> for NonNull<T> {|non_null.rs|offset_from(self, origin: NonNull<T>) -> isize
+NonNullPtr|impl<T> NonNullPtr<T> for NonNull<T> {|non_null.rs|copy_to(self, dest: NonNull<T>, count: usize)
+NonNullPtr|impl<T> NonNullPtr<T> for NonNull<T> {|non_null.rs|copy_to_nonoverlapping(self, dest: NonNull<T>, count: usize)
+NonNullPtr|impl<T> NonNullPtr<T> for NonNull<T> {|non_null.rs|copy_from(self, src: NonNull<T>, count: usize)
+NonNullPtr|impl<T> NonNullPtr<T> for NonNull<T> {|non_null.rs|copy_from_nonoverlapping(self, src: NonNull<T>, count: usize)
+NonNullPtr|impl<T> NonNullPtr<T> for NonNull<T> {|non_null.rs|write_bytes(self, val: u8, count: usize)
 EOF
-[ "$N" = 15 ] || stop "$N methods compared instead of 15."
-# Every method in an impl block of verified/lib.rs is one of these 15.
-[ "$(grep -c '^    unsafe fn ' "$TMP/verified")" = 30 ] || stop "verified/lib.rs should declare 15 trait methods and define 15."
-echo "ok: the 15 methods have core's signatures and bodies"
+cat > "$TMP/expected" <<'EOF'
+#![no_std]
+#![allow(internal_features)]
+#![allow(dead_code)]
+#![feature(core_intrinsics)]
+use core::intrinsics;
+use core::ptr::{self, NonNull, copy, copy_nonoverlapping, write_bytes};
+EOF
+TRAITS='ConstPtr MutPtr NonNullPtr'
+for TRAIT in $TRAITS; do
+  echo "pub trait $TRAIT<T> {"
+  while IFS='|' read -r TR HEADER FILE SIG; do
+    [ "$TR" = "$TRAIT" ] || continue
+    printf '    unsafe fn %s\n    where\n        T: Sized;\n' "$SIG"
+  done < "$TMP/table"
+  echo "}"
+done >> "$TMP/expected"
+N=0
+for TRAIT in $TRAITS; do
+  awk -F'|' -v t="$TRAIT" '$1 == t { print $2; exit }' "$TMP/table" >> "$TMP/expected"
+  while IFS='|' read -r TR HEADER FILE SIG; do
+    [ "$TR" = "$TRAIT" ] || continue
+    [ "$(grep -cF -x -- "    pub const unsafe fn $SIG" "$LIB/ptr/$FILE")" = 1 ] || stop "Not once in library/core/src/ptr/$FILE: $SIG"
+    runtime_text "$LIB/ptr/$FILE" > "$TMP/lib" || stop "runtime_text refuses library/core/src/ptr/$FILE."
+    method "    pub const unsafe fn $SIG" < "$TMP/lib" | sed -e '1s/^    pub const unsafe fn /    unsafe fn /' > "$TMP/core"
+    [ "$(wc -l < "$TMP/core")" -ge 5 ] || stop "The method wasn't found in library/core/src/ptr/$FILE: $SIG"
+    cat "$TMP/core" >> "$TMP/expected"
+    N=$((N + 1))
+  done < "$TMP/table"
+  echo "}" >> "$TMP/expected"
+done
+[ "$N" = 15 ] || stop "$N methods taken from the library instead of 15."
+check_text() { runtime_text "$1" > "$TMP/text" || return 1; diff "$TMP/expected" "$TMP/text"; }
+
+# A test of check_text: a free function in place of an imported one, and an extra item, are refused.
+mkdir "$TMP/plant"
+awk '$0 == "use core::ptr::{self, NonNull, copy, copy_nonoverlapping, write_bytes};" {
+       print "use core::ptr::{self, NonNull, copy, copy_nonoverlapping};"
+       print "unsafe fn write_bytes<T>(dst: *mut T, val: u8, count: usize) { let _ = (dst, val, count); }"; next }
+     { print }' verified/lib.rs > "$TMP/plant/lib.rs"
+! cmp -s verified/lib.rs "$TMP/plant/lib.rs" || stop "The plant of check_text changes nothing."
+if check_text "$TMP/plant/lib.rs" > /dev/null 2>&1; then stop "check_text accepts a free write_bytes in place of core's."; fi
+{ cat verified/lib.rs; echo 'fn extra() {}'; } > "$TMP/plant/lib.rs"
+if check_text "$TMP/plant/lib.rs" > /dev/null 2>&1; then stop "check_text accepts an extra item."; fi
+echo "ok: check_text refuses a free function in place of an import, and an extra item"
+
+check_text verified/lib.rs || stop "The code of verified/lib.rs is not the scaffolding above and core's 15 methods."
+echo "ok: the whole code of verified/lib.rs is the scaffolding and core's 15 methods (signatures, where clauses, bodies)"
 
 # Nothing is assumed in this crate.
 if grep -nE 'assume_correct|(^|[^_[:alnum:]])assume\(|-trust_fn|lem_auto|^ *//@ *lem |^ *lem ' verified/lib.rs; then stop "Something is assumed or a lemma is declared in verified/lib.rs."; fi
