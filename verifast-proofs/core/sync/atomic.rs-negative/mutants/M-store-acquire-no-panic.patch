@@ -1,0 +1,16 @@
+Mutant: M-store-acquire-no-panic
+Breaks: atomic_store returns for Acquire, where its contract says that it panics.
+Function: sync::atomic::atomic_store
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -4620,7 +4620,7 @@
+             Relaxed => intrinsics::atomic_store::<T, { AO::Relaxed }, VOLATILE>(dst, val),
+             Release => intrinsics::atomic_store::<T, { AO::Release }, VOLATILE>(dst, val),
+             SeqCst => intrinsics::atomic_store::<T, { AO::SeqCst }, VOLATILE>(dst, val),
+-            Acquire => panic!("there is no such thing as an acquire store"),
++            Acquire => intrinsics::atomic_store::<T, { AO::Relaxed }, VOLATILE>(dst, val),
+             AcqRel => panic!("there is no such thing as an acquire-release store"),
+         }
+     }

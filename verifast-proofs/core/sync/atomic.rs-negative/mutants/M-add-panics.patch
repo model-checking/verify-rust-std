@@ -1,0 +1,16 @@
+Mutant: M-add-panics
+Breaks: atomic_add panics for SeqCst, where its contract says that it never panics.
+Function: sync::atomic::atomic_add
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -4686,7 +4686,7 @@
+             Acquire => intrinsics::atomic_xadd::<T, U, { AO::Acquire }>(dst, val),
+             Release => intrinsics::atomic_xadd::<T, U, { AO::Release }>(dst, val),
+             AcqRel => intrinsics::atomic_xadd::<T, U, { AO::AcqRel }>(dst, val),
+-            SeqCst => intrinsics::atomic_xadd::<T, U, { AO::SeqCst }>(dst, val),
++            SeqCst => panic!("no SeqCst add"),
+         }
+     }
+ }

@@ -1,0 +1,16 @@
+Mutant: M-bool-from-ptr-next
+Breaks: AtomicBool::from_ptr makes a reference to the byte after the one it was given.
+Function: sync::atomic::Atomic::<bool>::from_ptr
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -945,7 +945,7 @@
+         // SAFETY: guaranteed by the caller
+         unsafe {
+             //@ let p = atomic_from_ptr_begin::<bool>('a, currentThread, ptr, q);
+-            let r = &*ptr.cast(); //~atomic_place_ref
++            let r = &*ptr.wrapping_add(1).cast(); //~atomic_place_ref
+             //@ atomic_from_ptr_end::<bool>('a, currentThread, ptr, p);
+             r
+         }

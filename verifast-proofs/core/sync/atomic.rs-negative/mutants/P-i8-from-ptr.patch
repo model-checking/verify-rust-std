@@ -1,0 +1,16 @@
+Mutant: P-i8-from-ptr
+Breaks: the postcondition of sync::atomic::Atomic::<i8>::from_ptr is made false (1 == 2): the proof must not prove it.
+Function: sync::atomic::Atomic::<i8>::from_ptr
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -3297,7 +3297,7 @@
+             #[rustc_const_stable(feature = "const_atomic_from_ptr", since = "1.84.0")]
+             pub const unsafe fn from_ptr<'a>(ptr: *mut $int_type) -> &'a $atomic_type
+             //@ req [?q]lifetime_token('a) &*& atomic_from_ptr_perm('a, currentThread, ptr, ?form);
+-            //@ ens [q]lifetime_token('a) &*& [_]Atomic_share('a, currentThread, result);
++            //@ ens 1 == 2 &*& [q]lifetime_token('a) &*& [_]Atomic_share('a, currentThread, result);
+             //@ on_unwind_ens false;
+             {
+                 // SAFETY: guaranteed by the caller

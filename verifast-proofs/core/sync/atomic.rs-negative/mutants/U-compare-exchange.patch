@@ -1,0 +1,16 @@
+Mutant: U-compare-exchange
+Breaks: the postcondition after a panic of sync::atomic::atomic_compare_exchange is made false (1 == 2): the proof must not prove it.
+Function: sync::atomic::atomic_compare_exchange
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -4732,7 +4732,7 @@
+ ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& !atomic_failure_panics(failure) &*&
+     match result { Result::Ok(v) => inv_(v) == true, Result::Err(v) => inv_(v) == true };
+ @*/
+-//@ on_unwind_ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& atomic_failure_panics(failure) == true;
++//@ on_unwind_ens 1 == 2 &*& thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& atomic_failure_panics(failure) == true;
+ {
+     // SAFETY: the caller must uphold the safety contract for `atomic_compare_exchange`.
+     let (val, ok) = unsafe {
