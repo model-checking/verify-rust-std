@@ -643,7 +643,38 @@ fn ge__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> bool
     r
 }
 fn is_zero__VeriFast_wrapper<'b>(x: &'b Big) -> bool { x.is_zero() }
-fn sub__VeriFast_wrapper<'b>(x: &mut Big, y: &'b Big) { { x }.sub(y); }
+fn sub__VeriFast_wrapper<'b>(x: &mut Big, y: &'b Big)
+//@ req thread_token(?t) &*& t == currentThread &*& *x |-> ?v0 &*& Big64x20_own(t, v0) &*& [?q]lifetime_token('b) &*& [_]Big64x20_share('b, t, y);
+//@ ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1) &*& [q]lifetime_token('b);
+// After a panic (Big::sub's `assert!(noborrow)` or an index): its borrow of *x is given up, so the loan ends and *x is back.
+//@ on_unwind_ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1) &*& [q]lifetime_token('b);
+//@ safety_proof { call(); }
+{
+    //@ big_mut_done(x);
+    //@ Big64x20_fbc_close(t, x);
+    //@ let k = begin_lifetime();
+    //@ borrow(k, Big64x20_full_borrow_content(t, x));
+    // `y` is passed as a new shared reference (create_ref), shared for 'b as y is (as in ge__VeriFast_wrapper).
+    //@ lifetime_token_inv('b);
+    //@ let py = precreate_ref(y);
+    //@ produce_type_interp::<Big64x20>();
+    //@ init_ref_share::<Big64x20>('b, t, py);
+    //@ leak type_interp::<Big64x20>();
+    //@ let fy = open_frac_borrow('b, ref_initialized_(py), q/2);
+    //@ open [fy]ref_initialized_::<Big64x20>(py)();
+    {
+        //@ let_lft 'a = k;
+        //@ on_unwind { end_lifetime(k); borrow_end(k, Big64x20_full_borrow_content(t, x)); Big64x20_fbc_open(t, x); big_mut(t, x); close [fy]ref_initialized_::<Big64x20>(py)(); close_frac_borrow(fy, ref_initialized_(py)); }
+        { x }.sub/*@::<'a, 'b>@*/(y);
+        //@ leak full_borrow(_, _);
+    }
+    //@ close [fy]ref_initialized_::<Big64x20>(py)();
+    //@ close_frac_borrow(fy, ref_initialized_(py));
+    //@ end_lifetime(k);
+    //@ borrow_end(k, Big64x20_full_borrow_content(t, x));
+    //@ Big64x20_fbc_open(t, x);
+    //@ big_mut(t, x);
+}
 fn cmp_mul_small__VeriFast_wrapper<'b>(x: &'b Big, y: &mut Big, n: Digit) -> Ordering
 //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]Big64x20_share('b, t, x) &*& *y |-> ?v0 &*& Big64x20_own(t, v0);
 //@ ens thread_token(t) &*& [q]lifetime_token('b) &*& *y |-> ?v1 &*& Big64x20_own(t, v1) &*& <Ordering>.own(t, result);

@@ -246,21 +246,181 @@ macro_rules! define_bignum {
             }
 
             /// Adds `other` to itself and returns its own mutable reference.
-            pub fn add<'a>(&'a mut self, other: &$name) -> &'a mut $name {
+            pub fn add<'a, 'b>(&'a mut self, other: &'b $name) -> &'a mut $name
+            //@ req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a) &*& full_borrow('a, <Self>.full_borrow_content(t, self)) &*& [?qb]lifetime_token('b) &*& [_](<Self>.share('b, t, other));
+            //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qb]lifetime_token('b) &*& full_borrow('a, <Self>.full_borrow_content(t, result));
+            //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qb]lifetime_token('b);
+            //@ safety_proof { call(); }
+            {
                 use crate::{cmp, iter};
 
+                // self's digits: the whole borrow is open for the call. other's: a fraction of its share, lent to the
+                // reference `&other.base` (base_lend, as in `Ord::cmp`).
+                //@ lifetime_token_inv('b);
+                //@ open_full_borrow(qa, 'a, <Self>.full_borrow_content(t, self));
+                //@ open <Self>.full_borrow_content(t, self)();
+                //@ open <Self>.share('b, t, other);
+                //@ let go = open_frac_borrow('b, <Self>.full_borrow_content(t, other), qb/2);
+                //@ open [go]<Self>.full_borrow_content(t, other)();
+                //@ Array_to_array(&(*self).base);
+                //@ assert [1]array(?P, ?N, ?vs0);
+                //@ open array(P, N, vs0);
+                //@ points_to_limits(P);
+                //@ open points_to(P, ?v0);
+                //@ to_u8s_(P);
+                //@ from_u8s_(P);
+                //@ close points_to(P, v0);
+                //@ close array(P, N, vs0);
                 let mut sz = cmp::max(self.size, other.size);
+                //@ let Q = num::imp::bignum::base_lend(&(*other).base, sz);
+                //@ assert num::imp::bignum::base_lent(&(*other).base, _, Q, sz, ?ws0, go);
+                // The zip gets half of the first sz digits of self (the index of the whole array the other half); the first
+                // iteration puts them together (the `if` in the loop's `req`).
+                /*@
+                if sz == 0 {
+                    close array(P, 0, nil);
+                    close array(P, 0, nil);
+                } else if sz <= N {
+                    close [1/2]std::slice::elems_or_empty(P, N, vs0);
+                    array_split(P, sz);
+                    open [1/2]std::slice::elems_or_empty(P, N, vs0);
+                    close array(P, 0, nil);
+                }
+                @*/
+                //@ close [go/4]array(Q, 0, nil);
                 let mut carry = false;
-                for (a, b) in iter::zip(&mut self.base[..sz], &other.base[..sz]) {
+                // (The two indexes on lines of their own: each can panic, and each has its on_unwind block.) After a panic of
+                // one of them (sz > N): the digits are put together again, the borrow of *self is closed and given up, and
+                // other's fraction goes back to its share. In the first, the reference to other's digits is not made yet.
+                /*@
+                on_unwind {
+                    leak ref_precreated_token(&(*other).base, _);
+                    open [go/4]array(Q, 0, _);
+                    if sz == 0 {
+                        open array(P, 0, _);
+                        open array(P, 0, _);
+                    } else if sz <= N {
+                        open array(P, 0, _);
+                        close [1/2]std::slice::elems_or_empty(P, N, vs0);
+                        array_join(P);
+                        open [1/2]std::slice::elems_or_empty(P, N, vs0);
+                    }
+                    array_to_Array(&(*self).base);
+                    close <Self>.full_borrow_content(t, self)();
+                    close_full_borrow(<Self>.full_borrow_content(t, self));
+                    leak full_borrow('a, _);
+                    if sz <= N { close std::slice::elems_alive(Q, sz, std::slice::ReadAccess(go/4, take(sz, ws0))); }
+                    num::imp::bignum::base_unlend_any(&(*other).base);
+                    close [go]<Self>.full_borrow_content(t, other)();
+                    close_frac_borrow(go, <Self>.full_borrow_content(t, other));
+                }
+                @*/
+                let digits = &mut self.base[..sz];
+                /*@
+                on_unwind {
+                    open [go/4]array(Q, 0, _);
+                    if sz == 0 {
+                        open array(P, 0, _);
+                        open array(P, 0, _);
+                    } else if sz <= N {
+                        open array(P, 0, _);
+                        close [1/2]std::slice::elems_or_empty(P, N, vs0);
+                        array_join(P);
+                        open [1/2]std::slice::elems_or_empty(P, N, vs0);
+                    }
+                    array_to_Array(&(*self).base);
+                    close <Self>.full_borrow_content(t, self)();
+                    close_full_borrow(<Self>.full_borrow_content(t, self));
+                    leak full_borrow('a, _);
+                    if sz <= N { close std::slice::elems_alive(Q, sz, std::slice::ReadAccess(go/4, take(sz, ws0))); }
+                    num::imp::bignum::base_unlend_any(&(*other).base);
+                    close [go]<Self>.full_borrow_content(t, other)();
+                    close_frac_borrow(go, <Self>.full_borrow_content(t, other));
+                }
+                @*/
+                let other_digits = &other.base[..sz];
+                for (a, b) in iter::zip(digits, other_digits) {
+                    /*@
+                    req thread_token(t) &*& iter |-> ?z &*& 0 <= std::iter::Zip_len(z) &*& std::iter::Zip_len(z) <= sz &*& sz <= N &*&
+                        std::iter::Zip_a(z) == P + (sz - std::iter::Zip_len(z)) &*& std::iter::Zip_b(z) == Q + (sz - std::iter::Zip_len(z)) &*&
+                        (if std::iter::Zip_len(z) == sz && sz != 0 {
+                            [1/2]P[..N] |-> vs0 &*& [1/2]P[..sz] |-> take(sz, vs0) &*& [1/2](P + sz)[..N - sz] |-> drop(sz, vs0) &*& P[..0] |-> ?_
+                        } else {
+                            P[..sz - std::iter::Zip_len(z)] |-> ?_ &*& (P + (sz - std::iter::Zip_len(z)))[..std::iter::Zip_len(z)] |-> ?_ &*&
+                            (P + sz)[..N - sz] |-> ?_
+                        }) &*&
+                        [go/4]Q[..sz - std::iter::Zip_len(z)] |-> ?w1 &*& [go/4](Q + (sz - std::iter::Zip_len(z)))[..std::iter::Zip_len(z)] |-> ?w2 &*&
+                        append(w1, w2) == take(sz, ws0);
+                    ens thread_token(t) &*& iter |-> ?_ &*& P[..sz] |-> ?_ &*& (P + sz)[..0] |-> ?_ &*& (P + sz)[..N - sz] |-> ?_ &*&
+                        [go/4]Q[..sz] |-> ?w1e &*& [go/4](Q + sz)[..0] |-> ?w2e &*& append(w1e, w2e) == take(sz, ws0);
+                    @*/
+                    //@ let len = std::iter::Zip_len(z);
+                    //@ let k = sz - len;
+                    /*@
+                    if len == sz {
+                        open array(P, 0, _);
+                        close [1/2]std::slice::elems_or_empty(P, N, vs0);
+                        array_join(P);
+                        open [1/2]std::slice::elems_or_empty(P, N, vs0);
+                        array_split(P, sz);
+                        close array(P, 0, nil);
+                    }
+                    @*/
+                    // (At k == 0 the empty prefixes are at the same address as the rest: they are set aside first.)
+                    //@ if k == 0 { open array(P, 0, _); open [go/4]array(Q, 0, _); }
+                    //@ array_split(P + k, 1);
+                    //@ open array(P + k, 1, _);
+                    //@ array_split(Q + k, 1);
+                    //@ open [go/4]array(Q + k, 1, _);
+                    //@ if k == 0 { close array(P, 0, nil); close [go/4]array(Q, 0, nil); }
                     let (v, c) = (*a).carrying_add(*b, carry);
                     *a = v;
                     carry = c;
+                    //@ close array(P + k, 1, _);
+                    //@ array_join(P);
+                    //@ close [go/4]array(Q + k, 1, _);
+                    //@ assert [go/4]array(Q + k, 1, ?wh) &*& [go/4]array(Q + k + 1, len - 1, ?wt);
+                    //@ append_assoc(w1, wh, wt);
+                    //@ array_join(Q);
                 }
+                //@ assert [go/4]array(Q, sz, ?w1f) &*& [go/4]array(Q + sz, 0, ?w2f);
+                //@ open [go/4]array(Q + sz, 0, w2f);
+                //@ open array(P + sz, 0, _);
+                /*@
+                if sz < N {
+                    open array(P + sz, N - sz, _);
+                }
+                @*/
                 if carry {
+                    // After a panic (sz == N: the index is out of range): as above, with the digits whole.
+                    /*@
+                    on_unwind {
+                        if sz < N { close array(P + sz, N - sz, _); }
+                        if sz == 0 { open array(P, 0, _); } else { array_join(P); }
+                        array_to_Array(&(*self).base);
+                        close <Self>.full_borrow_content(t, self)();
+                        close_full_borrow(<Self>.full_borrow_content(t, self));
+                        leak full_borrow('a, _);
+                        close std::slice::elems_alive(Q, sz, std::slice::ReadAccess(go/4, take(sz, ws0)));
+                        num::imp::bignum::base_unlend(&(*other).base);
+                        close [go]<Self>.full_borrow_content(t, other)();
+                        close_frac_borrow(go, <Self>.full_borrow_content(t, other));
+                    }
+                    @*/
                     self.base[sz] = 1;
                     sz += 1;
                 }
+                //@ let sz0 = if carry { sz - 1 } else { sz };
+                //@ if sz0 < N { close array(P + sz0, N - sz0, _); }
+                //@ if sz0 == 0 { open array(P, 0, _); } else { array_join(P); }
+                //@ array_to_Array(&(*self).base);
                 self.size = sz;
+                //@ close <Self>.full_borrow_content(t, self)();
+                //@ close_full_borrow(<Self>.full_borrow_content(t, self));
+                //@ close std::slice::elems_alive(Q, sz0, std::slice::ReadAccess(go/4, take(sz0, ws0)));
+                //@ num::imp::bignum::base_unlend(&(*other).base);
+                //@ close [go]<Self>.full_borrow_content(t, other)();
+                //@ close_frac_borrow(go, <Self>.full_borrow_content(t, other));
                 self
             }
 
@@ -281,18 +441,157 @@ macro_rules! define_bignum {
             }
 
             /// Subtracts `other` from itself and returns its own mutable reference.
-            pub fn sub<'a>(&'a mut self, other: &$name) -> &'a mut $name {
+            pub fn sub<'a, 'b>(&'a mut self, other: &'b $name) -> &'a mut $name
+            //@ req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a) &*& full_borrow('a, <Self>.full_borrow_content(t, self)) &*& [?qb]lifetime_token('b) &*& [_](<Self>.share('b, t, other));
+            //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qb]lifetime_token('b) &*& full_borrow('a, <Self>.full_borrow_content(t, result));
+            //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qb]lifetime_token('b);
+            //@ safety_proof { call(); }
+            {
                 use crate::{cmp, iter};
 
+                // As in `add`, with `!*b` and `assert!(noborrow)` (which can panic) at the end.
+                //@ lifetime_token_inv('b);
+                //@ open_full_borrow(qa, 'a, <Self>.full_borrow_content(t, self));
+                //@ open <Self>.full_borrow_content(t, self)();
+                //@ open <Self>.share('b, t, other);
+                //@ let go = open_frac_borrow('b, <Self>.full_borrow_content(t, other), qb/2);
+                //@ open [go]<Self>.full_borrow_content(t, other)();
+                //@ Array_to_array(&(*self).base);
+                //@ assert [1]array(?P, ?N, ?vs0);
+                //@ open array(P, N, vs0);
+                //@ points_to_limits(P);
+                //@ open points_to(P, ?v0);
+                //@ to_u8s_(P);
+                //@ from_u8s_(P);
+                //@ close points_to(P, v0);
+                //@ close array(P, N, vs0);
                 let sz = cmp::max(self.size, other.size);
+                //@ let Q = num::imp::bignum::base_lend(&(*other).base, sz);
+                //@ assert num::imp::bignum::base_lent(&(*other).base, _, Q, sz, ?ws0, go);
+                /*@
+                if sz == 0 {
+                    close array(P, 0, nil);
+                    close array(P, 0, nil);
+                } else if sz <= N {
+                    close [1/2]std::slice::elems_or_empty(P, N, vs0);
+                    array_split(P, sz);
+                    open [1/2]std::slice::elems_or_empty(P, N, vs0);
+                    close array(P, 0, nil);
+                }
+                @*/
+                //@ close [go/4]array(Q, 0, nil);
                 let mut noborrow = true;
-                for (a, b) in iter::zip(&mut self.base[..sz], &other.base[..sz]) {
+                // (The two indexes on lines of their own, as in `add`.)
+                /*@
+                on_unwind {
+                    leak ref_precreated_token(&(*other).base, _);
+                    open [go/4]array(Q, 0, _);
+                    if sz == 0 {
+                        open array(P, 0, _);
+                        open array(P, 0, _);
+                    } else if sz <= N {
+                        open array(P, 0, _);
+                        close [1/2]std::slice::elems_or_empty(P, N, vs0);
+                        array_join(P);
+                        open [1/2]std::slice::elems_or_empty(P, N, vs0);
+                    }
+                    array_to_Array(&(*self).base);
+                    close <Self>.full_borrow_content(t, self)();
+                    close_full_borrow(<Self>.full_borrow_content(t, self));
+                    leak full_borrow('a, _);
+                    if sz <= N { close std::slice::elems_alive(Q, sz, std::slice::ReadAccess(go/4, take(sz, ws0))); }
+                    num::imp::bignum::base_unlend_any(&(*other).base);
+                    close [go]<Self>.full_borrow_content(t, other)();
+                    close_frac_borrow(go, <Self>.full_borrow_content(t, other));
+                }
+                @*/
+                let digits = &mut self.base[..sz];
+                /*@
+                on_unwind {
+                    open [go/4]array(Q, 0, _);
+                    if sz == 0 {
+                        open array(P, 0, _);
+                        open array(P, 0, _);
+                    } else if sz <= N {
+                        open array(P, 0, _);
+                        close [1/2]std::slice::elems_or_empty(P, N, vs0);
+                        array_join(P);
+                        open [1/2]std::slice::elems_or_empty(P, N, vs0);
+                    }
+                    array_to_Array(&(*self).base);
+                    close <Self>.full_borrow_content(t, self)();
+                    close_full_borrow(<Self>.full_borrow_content(t, self));
+                    leak full_borrow('a, _);
+                    if sz <= N { close std::slice::elems_alive(Q, sz, std::slice::ReadAccess(go/4, take(sz, ws0))); }
+                    num::imp::bignum::base_unlend_any(&(*other).base);
+                    close [go]<Self>.full_borrow_content(t, other)();
+                    close_frac_borrow(go, <Self>.full_borrow_content(t, other));
+                }
+                @*/
+                let other_digits = &other.base[..sz];
+                for (a, b) in iter::zip(digits, other_digits) {
+                    /*@
+                    req thread_token(t) &*& iter |-> ?z &*& 0 <= std::iter::Zip_len(z) &*& std::iter::Zip_len(z) <= sz &*& sz <= N &*&
+                        std::iter::Zip_a(z) == P + (sz - std::iter::Zip_len(z)) &*& std::iter::Zip_b(z) == Q + (sz - std::iter::Zip_len(z)) &*&
+                        (if std::iter::Zip_len(z) == sz && sz != 0 {
+                            [1/2]P[..N] |-> vs0 &*& [1/2]P[..sz] |-> take(sz, vs0) &*& [1/2](P + sz)[..N - sz] |-> drop(sz, vs0) &*& P[..0] |-> ?_
+                        } else {
+                            P[..sz - std::iter::Zip_len(z)] |-> ?_ &*& (P + (sz - std::iter::Zip_len(z)))[..std::iter::Zip_len(z)] |-> ?_ &*&
+                            (P + sz)[..N - sz] |-> ?_
+                        }) &*&
+                        [go/4]Q[..sz - std::iter::Zip_len(z)] |-> ?w1 &*& [go/4](Q + (sz - std::iter::Zip_len(z)))[..std::iter::Zip_len(z)] |-> ?w2 &*&
+                        append(w1, w2) == take(sz, ws0);
+                    ens thread_token(t) &*& iter |-> ?_ &*& P[..sz] |-> ?_ &*& (P + sz)[..0] |-> ?_ &*& (P + sz)[..N - sz] |-> ?_ &*&
+                        [go/4]Q[..sz] |-> ?w1e &*& [go/4](Q + sz)[..0] |-> ?w2e &*& append(w1e, w2e) == take(sz, ws0);
+                    @*/
+                    //@ let len = std::iter::Zip_len(z);
+                    //@ let k = sz - len;
+                    /*@
+                    if len == sz {
+                        open array(P, 0, _);
+                        close [1/2]std::slice::elems_or_empty(P, N, vs0);
+                        array_join(P);
+                        open [1/2]std::slice::elems_or_empty(P, N, vs0);
+                        array_split(P, sz);
+                        close array(P, 0, nil);
+                    }
+                    @*/
+                    //@ if k == 0 { open array(P, 0, _); open [go/4]array(Q, 0, _); }
+                    //@ array_split(P + k, 1);
+                    //@ open array(P + k, 1, _);
+                    //@ array_split(Q + k, 1);
+                    //@ open [go/4]array(Q + k, 1, _);
+                    //@ if k == 0 { close array(P, 0, nil); close [go/4]array(Q, 0, nil); }
                     let (v, c) = (*a).carrying_add(!*b, noborrow);
                     *a = v;
                     noborrow = c;
+                    //@ close array(P + k, 1, _);
+                    //@ array_join(P);
+                    //@ close [go/4]array(Q + k, 1, _);
+                    //@ assert [go/4]array(Q + k, 1, ?wh) &*& [go/4]array(Q + k + 1, len - 1, ?wt);
+                    //@ append_assoc(w1, wh, wt);
+                    //@ array_join(Q);
                 }
+                //@ assert [go/4]array(Q, sz, ?w1f) &*& [go/4]array(Q + sz, 0, ?w2f);
+                //@ open [go/4]array(Q + sz, 0, w2f);
+                //@ open array(P + sz, 0, _);
+                //@ if sz == 0 { open array(P, 0, _); } else { array_join(P); }
+                //@ array_to_Array(&(*self).base);
+                //@ close std::slice::elems_alive(Q, sz, std::slice::ReadAccess(go/4, take(sz, ws0)));
+                //@ num::imp::bignum::base_unlend(&(*other).base);
+                //@ close [go]<Self>.full_borrow_content(t, other)();
+                //@ close_frac_borrow(go, <Self>.full_borrow_content(t, other));
+                /*@
+                on_unwind {
+                    close <Self>.full_borrow_content(t, self)();
+                    close_full_borrow(<Self>.full_borrow_content(t, self));
+                    leak full_borrow('a, _);
+                }
+                @*/
                 assert!(noborrow);
                 self.size = sz;
+                //@ close <Self>.full_borrow_content(t, self)();
+                //@ close_full_borrow(<Self>.full_borrow_content(t, self));
                 self
             }
 
