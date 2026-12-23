@@ -73,10 +73,23 @@ done
 # What is assumed in the proof itself (README.md, "Trusted"): three functions with assume_correct (String's Index, Deref and
 # DerefMut), and four `assume(false)`: the bodies of the lemmas S9 and String_retain_permit_create, and two safety proofs.
 # The retain permit is made in one place only, in String::retain.
-[ "$(grep -c 'assume_correct' verified/string.rs)" = 4 ] || stop "verified/string.rs should name assume_correct 4 times (3 uses, 1 comment)."
-[ "$(grep -c '^ *//@ assume_correct$' verified/string.rs)" = 3 ] || stop "There should be three assumed functions."
-[ "$(grep -cE '(^|[^_[:alnum:]])assume\(' verified/string.rs)" = 5 ] || stop "verified/string.rs should name assume( 5 times (4 uses, 1 comment)."
-if grep -nE 'assume_correct|(^|[^_[:alnum:]])assume\(' verified/lib.rs; then stop "An assumption in lib.rs."; fi
-[ "$(grep -c 'String_retain_permit_create(' verified/string.rs)" = 2 ] || stop "String_retain_permit_create should be declared once and called once."
-echo "ok: three assumed functions, four assumed lemma or safety-proof bodies, one place that makes the retain permit"
+# Every whole-word token `assume` or `assume_correct` is counted, whatever follows it (a space, a line break, a comment), so
+# that no other spelling of an assumption goes unnoticed. In string.rs one `assume` is in a comment.
+tokens() { grep -ow "$1" "$2" | wc -l | tr -d ' '; }
+check_assumptions() {
+  [ "$(tokens assume_correct "$1/string.rs")" = 4 ] || return 1   # 3 uses and 1 comment
+  [ "$(grep -c '^ *//@ assume_correct$' "$1/string.rs")" = 3 ] || return 1
+  [ "$(tokens assume "$1/string.rs")" = 5 ] || return 1           # 4 uses and 1 comment
+  [ "$(tokens assume "$1/lib.rs")" = 0 ] && [ "$(tokens assume_correct "$1/lib.rs")" = 0 ] || return 1
+  [ "$(grep -c 'String_retain_permit_create(' "$1/string.rs")" = 2 ] || return 1
+}
+check_assumptions verified || stop "The assumptions in verified/ are not those that README.md lists (see the counts above)."
+# Self-test of the count: insert's last ghost step replaced by `assume (false)`, with a space, has to be noticed.
+mkdir "$TMP/selftest"
+cp verified/lib.rs "$TMP/selftest/lib.rs"
+awk '!s && index($0, "pub fn insert(&mut self, idx: usize, ch: char)") { s = 1 }
+  s && !d && $0 == "        //@ close <String>.own(t, *self);" { print "        //@ assume (false);"; d = 1; next } { print }
+  END { if (!d) exit 1 }' verified/string.rs > "$TMP/selftest/string.rs" || stop "Self-test: the line to replace in insert was not found."
+if check_assumptions "$TMP/selftest"; then stop "Self-test: an \`assume (false)\` in insert was not noticed."; fi
+echo "ok: three assumed functions, four assumed lemma or safety-proof bodies, one place that makes the retain permit (self-test ok)"
 echo "ALL CHECKS PASSED"

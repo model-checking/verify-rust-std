@@ -35,6 +35,14 @@ captures the searcher by `&mut`, which this VeriFast does not support. (That is 
 - **Big-endian targets.** On a little-endian target `cfg!(target_endian = "big")` is a constant, so only the little-endian paths of
   `from_utf16le`/`from_utf16be` are explored.
 - **Results beyond safety**, for example that `remove` returns the char it removed. That rests on the comparison with the original code.
+- **The three lossy functions rest on unverified code of this file.** `from_utf16_lossy`, `from_utf16le_lossy` and `from_utf16be_lossy` call
+  `collect()` into a `String`. S20f (below) takes that `collect` on trust: it runs this file's own `FromIterator<char> for String`,
+  `FromCharIterSpec`, `Extend<char> for String` and `SpecExtendChars::spec_extend_into`, none of which is verified. So the safety of these three
+  rests on that code being correct. S20f's result type `B` is not restricted to `String`, although here it is only used with `String`.
+- **The sysroot's `core` and `alloc` are the 09-25 toolchain's** (see "The harness"), not this repository's `library/core` and
+  `library/alloc`. Method resolution, and the MIR of calls into `core`, come from that older `core`. The refinement checker cannot see this,
+  since it uses the same sysroot for `original/` and `verified/`. For everything the 14 functions call, the two agree today; a later change to
+  the library could make them differ without `verify.sh` noticing.
 - `-allow_dead_code`: the panic branch of the `debug_assert!` in the guard's `drop` is dead, because `new_len <= len` is proved.
 
 ## The harness
@@ -49,7 +57,8 @@ captures the searcher by `&mut`, which this VeriFast does not support. (That is 
   (its `--sysroot` option), so what is trusted about the standard library is its specifications in VeriFast's `lib.rsspec`, as usual.
 
 ## Trusted
-**In the proof** (`verify.sh` counts them):
+**In the proof** (`verify.sh` counts every `assume` and `assume_correct` token, and tests that count on a copy with an extra
+`assume (false)`):
 - **S9**, the lemma `String_share_ref_initialized`, body `assume(false)`: a share of a `String` comes with the evidence that the reference was made.
   It stands in for a gap in VeriFast's generated contract for `&self`, and is used only in `deref`'s safety proof.
 - **S11b**, `<String as Index<I>>::index` is `assume_correct`, for `I = RangeFrom<usize>` only (its precondition). The body is
@@ -71,7 +80,8 @@ captures the searcher by `&mut`, which this VeriFast does not support. (That is 
   values, and gives back exactly the original bytes. A shared byte slice's aligned middle is a shared `[u16]` (S27); a shared byte slice of even
   length is a shared `[[u8; 2]]` (S28).
 - Safe-signature rules (ownership in, ownership out): `copied`, `map`, `u16::from_le_bytes`/`from_be_bytes`, `Result::unwrap_or` (S20a, S20b,
-  S20e); `collect` of `Map<DecodeUtf16<I>, F>` into a `String` (S20f; it takes this crate's `FromIterator<char> for String` on trust);
+  S20e); `collect` of `Map<DecodeUtf16<I>, F>` (S20f; for `String` it takes this file's `FromIterator<char>`/`Extend<char>` code on trust, see
+  "What is not covered");
   `Vec<u8>::extend_from_slice` appends the slice's bytes (S29).
 - A std fn item that passes the checks of the VeriFast change below owns nothing (`close_fn_item_own`, `open_fn_item_own`).
 - Opaque declarations, without contracts: `vec::IntoIter`, `vec::Drain`, `vec::Splice`.
@@ -90,7 +100,8 @@ tree hash of the result. The changes this proof needs, besides the specification
   without the loop's postcondition;
 - a struct local or parameter whose storage is one whole chunk is freed as such;
 - a type predicate of a struct declared inside a function.
-Each change has tests in VeriFast's `tests/rust`; the branch passed all 1580 when it was published.
+`verifast-26.10.patch` carries only the folders `src` and `bin`. The tests of these changes are not in it: they are in `tests/rust` of the
+branch `ch10-on-oldx-2026-12-19` of https://github.com/tonygair/verifast, which passed all 1580 of its `tests/rust` tests when it was published.
 
 The elided lifetimes of the `from_utf16*` functions are named by VeriFast after rustc's item index (`'__669` to `'__674`). A change elsewhere in
 `string.rs` may renumber them; the proof then needs the new names.
