@@ -79,5 +79,5 @@ workflow `.github/workflows/verifast-challenge-17.yml` runs it, then `verify.sh`
 The toolchain's `bin` has to come before any other `rustc` and `cargo` (VeriFast's Rust front end loads that toolchain's
 rustc_driver). On GitHub's runner, rustup's proxies make this automatic.
 
-The negative suite (`../mod.rs-negative/mutants.txt`) has 20 mutants, at least two per function: a postcondition that also says
+The negative suite (`../mod.rs-negative/mutants.txt`) has 21 mutants, at least two per function: a postcondition that also says
 something false, and bugs planted in the code or a weaker precondition. VeriFast must refuse each while it verifies that function.
