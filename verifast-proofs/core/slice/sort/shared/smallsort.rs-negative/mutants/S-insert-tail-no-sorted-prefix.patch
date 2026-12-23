@@ -1,6 +1,6 @@
 Mutant: S-insert-tail-no-sorted-prefix
 Breaks: insert_tail promises sorted elements without asking that all but the last were sorted. That is false: the proof must not prove it.
-Focus: slice/sort/shared/smallsort.rs:1848
+Focus: slice/sort/shared/smallsort.rs:1856
 Run: first
 Refused-by: verifast
 Expect: Cannot prove condition.

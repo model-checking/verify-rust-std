@@ -1,6 +1,6 @@
 Mutant: P-small-sort-network
 Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
-Focus: slice/sort/shared/smallsort.rs:1082
+Focus: slice/sort/shared/smallsort.rs:1088
 Run: first
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove 1 = 2.)

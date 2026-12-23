@@ -1,0 +1,18 @@
+Mutant: M-merge-up-compare-swapped
+Breaks: merge_up asks is_less(left, right) instead of is_less(right, left), so it takes the greater element. Memory-safe, but the front of the result is not sorted. Refused where the references for the call are passed: they are not the ones the proof set up for this order of arguments.
+Focus: slice/sort/shared/smallsort.rs:5042
+Run: first
+Refused-by: verifast
+Expect: No matching heap chunks: own(std_tuple_2__type_info(ref_typeid(typeid_of_lft(k), T_typeid)
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -5106,7 +5106,7 @@
+             //@ close_ref_own::<'a, T>(rl);
+             //@ close_tuple_2_own::<&'a T, &'a T>(t, std_tuple_2_::<&'a T, &'a T> { 0: rr, 1: rl });
+             //@ close merge_lent::<T>(k, q, rr, rl, fr, fl);
+-            is_l = !is_less/*@::<F, (&'a T, &'a T), 'static>@*/(&*right_src, &*left_src);
++            is_l = !is_less/*@::<F, (&'a T, &'a T), 'static>@*/(&*left_src, &*right_src);
+             //@ open merge_lent::<T>(k, q, rr, rl, fr, fl);
+             //@ leak < <F as std::ops::FnOnce<(&'a T, &'a T)>>::Output>.own(_, _);
+             //@ close [fr]ref_initialized_::<T>(rr)();

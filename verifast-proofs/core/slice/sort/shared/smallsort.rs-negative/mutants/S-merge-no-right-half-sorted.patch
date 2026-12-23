@@ -1,0 +1,18 @@
+Mutant: S-merge-no-right-half-sorted
+Breaks: bidirectional_merge promises a sorted result without asking that the right half was sorted. That is false: the proof must not prove it.
+Focus: slice/sort/shared/smallsort.rs:5259
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -5279,7 +5279,7 @@
+     // (For a zero-sized T nothing is said here; all its values are equal, see merge_return.)
+     exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+     (std::mem::size_of::<T>() <= 0 || !is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) ||
+-     !sorted_by(rel, take(v.len() / 2, vs)) || !sorted_by(rel, drop(v.len() / 2, vs)) || sorted_by(rel, ds));
++     !sorted_by(rel, take(v.len() / 2, vs)) || sorted_by(rel, ds));
+ @*/
+ {
+     // It helps to visualize the merge:

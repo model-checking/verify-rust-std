@@ -1,6 +1,6 @@
 Mutant: M-sort4-lo-hi-swapped
 Breaks: sort4_stable writes the larger of the two middle elements before the smaller one. Memory-safe, and still a permutation (the ghost call of sort4_out_perm is changed to match), but not sorted.
-Focus: slice/sort/shared/smallsort.rs:2475
+Focus: slice/sort/shared/smallsort.rs:2483
 Run: first
 Refused-by: verifast
 Expect: Cannot prove condition.

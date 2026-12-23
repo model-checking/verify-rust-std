@@ -643,7 +643,9 @@ safety_proof {
             }
             @*/
             // SAFETY: scratch_base is valid and has enough space.
+            //@ close exists::<fix(T, T, bool)>(no_relation);
             sort8_stable(v_base, scratch_base, scratch_base.add(len), is_less);
+            //@ leak exists::<list<answer<F, T>>>(_);
             /*@
             {
                 to_raw(v_base, 8);
@@ -652,12 +654,14 @@ safety_proof {
                 half_open(t, v_base + half, scratch_base + half, len - half, 8);
             }
             @*/
+            //@ close exists::<fix(T, T, bool)>(no_relation);
             sort8_stable(
                 v_base.add(len_div_2),
                 scratch_base.add(len_div_2),
                 scratch_base.add(len + 8),
                 is_less,
             );
+            //@ leak exists::<list<answer<F, T>>>(_);
             /*@
             {
                 to_raw(v_base + half, 8);
@@ -844,11 +848,13 @@ safety_proof {
         //@ let sp = merge_lend(k, t, scratch_base, len, ss);
         //@ let g = open_frac_borrow(k, sref_init::<T>(sp, len), 1/4);
         //@ open [g]sref_init::<T>(sp, len)();
+        //@ close exists::<fix(T, T, bool)>(no_relation);
         bidirectional_merge(
             slice::from_raw_parts(drop_guard.src, drop_guard.len),
             drop_guard.dst,
             is_less,
         );
+        //@ leak exists::<list<answer<F, T>>>(_);
         //@ close [g]sref_init::<T>(sp, len)();
         //@ close_frac_borrow(g, sref_init::<T>(sp, len));
         //@ open_lifetime_intersection_token(1/2, k0, func_lft);
@@ -1255,7 +1261,9 @@ ens thread_token(t) &*&
         //@ let sp = merge_lend(k, t, vp, len, mv);
         //@ let g = open_frac_borrow(k, sref_init::<T>(sp, len), 1/4);
         //@ open [g]sref_init::<T>(sp, len)();
+        //@ close exists::<fix(T, T, bool)>(no_relation);
         bidirectional_merge(v_slice, scratch_base, is_less);
+        //@ leak exists::<list<answer<F, T>>>(_);
         //@ close [g]sref_init::<T>(sp, len)();
         //@ close_frac_borrow(g, sref_init::<T>(sp, len));
         //@ open_lifetime_intersection_token(1/2, k0, func_lft);
@@ -2957,35 +2965,44 @@ unsafe fn sort8_stable<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
 req thread_token(?t) &*& t == currentThread &*& type_interp::<T>() &*& is_Freeze(typeid(T)) == true &*&
     v_base[..8] |-> ?vs &*& foreach(vs, own::<T>(t)) &*&
     scratch_base[..8] |-> _ &*& scratch_base as usize != 0 &*& scratch_base as usize % std::mem::align_of::<T>() == 0 &*&
-    dst[..8] |-> _ &*& *is_less |-> ?f0 &*& <F>.own(t, f0);
+    dst[..8] |-> _ &*& *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
+    exists::<fix(T, T, bool)>(?rel); // any relation, chosen by the caller
 @*/
 /*@
 // v is unchanged, and the eight elements' ownership ends in dst, which holds a permutation of v.
 ens thread_token(t) &*& type_interp::<T>() &*&
     v_base[..8] |-> vs &*& scratch_base[..8] |-> ?ss &*&
     dst[..8] |-> ?ds &*& perm(ds, vs) == true &*& foreach(ds, own::<T>(t)) &*&
-    *is_less |-> ?f1 &*& <F>.own(t, f1);
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    // cs: the comparator's calls. If rel fits their answers and is an order on these values: dst is sorted.
+    exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+    (!fits(rel, cs) || !order_on(rel, vs) || sorted_by(rel, ds));
 @*/
 {
     /*@
     {
+        open exists::<fix(T, T, bool)>(rel);
         array_split(v_base, 4);
         foreach_split(vs, own::<T>(t), 4);
+        one_value4(v_base);
         cells4_open(t, v_base);
         array__split(scratch_base, 4);
     }
     @*/
     // SAFETY: these pointers are all in-bounds by the precondition of our function.
     unsafe {
-        //@ close exists::<fix(T, T, bool)>(no_relation);
+        //@ close exists::<fix(T, T, bool)>(rel);
         sort4_stable(v_base, scratch_base, is_less);
-        //@ leak exists::<list<answer<F, T>>>(_);
+        //@ open exists::<list<answer<F, T>>>(?cs1);
+        //@ assert *is_less |-> ?g1;
         //@ assert scratch_base[..4] |-> ?ds1;
         //@ own4_foreach(t, ds1);
+        //@ one_value4(v_base + 4);
         //@ cells4_open(t, v_base + 4);
-        //@ close exists::<fix(T, T, bool)>(no_relation);
+        //@ close exists::<fix(T, T, bool)>(rel);
         sort4_stable(v_base.add(4), scratch_base.add(4), is_less);
-        //@ leak exists::<list<answer<F, T>>>(_);
+        //@ open exists::<list<answer<F, T>>>(?cs2);
+        //@ assert *is_less |-> ?g2;
         //@ assert (scratch_base + 4)[..4] |-> ?ds2;
         //@ own4_foreach(t, ds2);
     }
@@ -3016,7 +3033,9 @@ ens thread_token(t) &*& type_interp::<T>() &*&
         //@ let sp = merge_lend(k, t, scratch_base, 8, sv);
         //@ let g = open_frac_borrow(k, sref_init::<T>(sp, 8), 1/4);
         //@ open [g]sref_init::<T>(sp, 8)();
+        //@ close exists::<fix(T, T, bool)>(rel);
         bidirectional_merge(slice::from_raw_parts(scratch_base, 8), dst, is_less);
+        //@ open exists::<list<answer<F, T>>>(?cs3);
         //@ close [g]sref_init::<T>(sp, 8)();
         //@ close_frac_borrow(g, sref_init::<T>(sp, 8));
         //@ open_lifetime_intersection_token(1/2, k0, func_lft);
@@ -3025,6 +3044,33 @@ ens thread_token(t) &*& type_interp::<T>() &*&
         //@ merge_return(k, t, scratch_base, dst, sv);
         //@ assert dst[..8] |-> ?ds;
         //@ perm_trans(ds, append(ds1, ds2), vs);
+        /*@
+        {
+            // The calls of the two sorts and the merge, and the order.
+            assert *is_less |-> ?g3;
+            calls_append::<F, T>(g1, cs2, g2, cs3, g3);
+            calls_append::<F, T>(f0, cs1, g1, append(cs2, cs3), g3);
+            fits_append(rel, cs2, cs3);
+            fits_append(rel, cs1, append(cs2, cs3));
+            let cs = append(cs1, append(cs2, cs3));
+            if fits(rel, cs) && order_on(rel, vs) {
+                all_in_take(4, vs);
+                order_sub_list(rel, take(4, vs), vs);
+                all_in_drop(4, vs);
+                order_sub_list(rel, drop(4, vs), vs);
+                if 0 < std::mem::size_of::<T>() {
+                    all_in_self(sv);
+                    all_in_perm(sv, sv, vs);
+                    order_sub_list(rel, sv, vs);
+                    take_front(ds1, ds2);
+                    drop_append(4, ds1, ds2);
+                } else {
+                    zst_sorted(dst, 8, rel, vs);
+                }
+            }
+            close exists::<list<answer<F, T>>>(cs);
+        }
+        @*/
     }
 }
 
@@ -4332,6 +4378,30 @@ lem merge_return<T>(k: lifetime_t, t: thread_id_t, x: *T, dst: *T, vs: list<T>)
     foreach_perm(ds, vs);
 }
 
+// An order on vs is one on each part of it.
+lem order_sub_list<t>(r: fix(t, t, bool), ws: list<t>, vs: list<t>)
+    req order_on(r, vs) && all_in(ws, vs);
+    ens order_on(r, ws) == true;
+{
+    order1_sub(r, ws, ws, vs);
+}
+
+// A zero-sized T has one value only, which an order doesn't put before itself: its elements are sorted in any order.
+lem zst_sorted<T>(p: *T, n: i32, r: fix(T, T, bool), vs: list<T>)
+    req p[..n] |-> ?ds &*& std::mem::size_of::<T>() <= 0 &*& perm(ds, vs) && order_on(r, vs);
+    ens p[..n] |-> ds &*& sorted_by(r, ds) == true;
+{
+    zst_one_value(p, n);
+    match ds {
+        nil => {}
+        cons(h, ds0) => {
+            perm_pmem(ds, vs, h);
+            order_asym(r, vs, h, h);
+            one_value_sorted(r, h, ds);
+        }
+    }
+}
+
 lem drop_all<t>(n: i32, xs: list<t>)
     req n == length(xs);
     ens drop(n, xs) == nil;
@@ -4512,6 +4582,460 @@ lem array__limits_at<T>(p: *T, n: i32, j: i32)
     }
     close [f]array_::<T>(p, n, vs);
 }
+
+// ---- bidirectional_merge puts the elements in order. All proved.
+// The front part of dst is sorted, and none of it is greater than what the forward pointers have left. The back part is sorted,
+// and none of what the backward pointers have left is greater than any of it. After the final check, the forward pointers have
+// left exactly what the backward pointers took, so front ++ back is sorted.
+// No element of ys is greater than b.
+fix above_all<t>(r: fix(t, t, bool), b: t, ys: list<t>) -> bool {
+    match ys {
+        nil => true,
+        cons(y, ys0) => !r(b, y) && above_all(r, b, ys0)
+    }
+}
+
+// No element of xs is greater than an element of ys.
+fix le_all<t>(r: fix(t, t, bool), xs: list<t>, ys: list<t>) -> bool {
+    match xs {
+        nil => true,
+        cons(x, xs0) => below_all(r, x, ys) && le_all(r, xs0, ys)
+    }
+}
+
+lem pmem_nth<t>(xs: list<t>, i: i32)
+    req 0 <= i && i < length(xs);
+    ens pmem(nth(i, xs), xs) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { if i != 0 { pmem_nth(xs0, i - 1); } }
+    }
+}
+
+lem pmem_append<t>(x: t, xs: list<t>, ys: list<t>)
+    req true;
+    ens pmem(x, append(xs, ys)) == (pmem(x, xs) || pmem(x, ys));
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { pmem_append(x, xs0, ys); }
+    }
+}
+
+lem all_in_app_l<t>(xs: list<t>, ys: list<t>, zs: list<t>)
+    req all_in(xs, ys) == true;
+    ens all_in(xs, append(ys, zs)) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { pmem_append(h, ys, zs); all_in_app_l(xs0, ys, zs); }
+    }
+}
+
+lem all_in_app_r<t>(xs: list<t>, ys: list<t>, zs: list<t>)
+    req all_in(xs, zs) == true;
+    ens all_in(xs, append(ys, zs)) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { pmem_append(h, ys, zs); all_in_app_r(xs0, ys, zs); }
+    }
+}
+
+lem all_in_append_mono<t>(a: list<t>, b: list<t>, c: list<t>, d: list<t>)
+    req all_in(a, c) && all_in(b, d);
+    ens all_in(append(a, b), append(c, d)) == true;
+{
+    all_in_app_l(a, c, d);
+    all_in_app_r(b, c, d);
+    all_in_append(a, b, append(c, d));
+}
+
+lem all_in_trans<t>(xs: list<t>, ys: list<t>, zs: list<t>)
+    req all_in(xs, ys) && all_in(ys, zs);
+    ens all_in(xs, zs) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { all_in_at(ys, zs, h); all_in_trans(xs0, ys, zs); }
+    }
+}
+
+lem all_in_take<t>(n: i32, xs: list<t>)
+    req true;
+    ens all_in(take(n, xs), xs) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => {
+            if n != 0 { all_in_take(n - 1, xs0); all_in_cons(take(n - 1, xs0), h, xs0); }
+        }
+    }
+}
+
+lem all_in_drop<t>(n: i32, xs: list<t>)
+    req true;
+    ens all_in(drop(n, xs), xs) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => {
+            if n != 0 { all_in_drop(n - 1, xs0); all_in_cons(drop(n - 1, xs0), h, xs0); } else { all_in_self(xs); }
+        }
+    }
+}
+
+lem all_in_take_mono<t>(m: i32, n: i32, xs: list<t>)
+    req 0 <= m && m <= n;
+    ens all_in(take(m, xs), take(n, xs)) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => {
+            if m != 0 { all_in_take_mono(m - 1, n - 1, xs0); all_in_cons(take(m - 1, xs0), h, take(n - 1, xs0)); }
+        }
+    }
+}
+
+lem all_in_drop_mono<t>(m: i32, n: i32, xs: list<t>)
+    req 0 <= m && m <= n;
+    ens all_in(drop(n, xs), drop(m, xs)) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => {
+            if m != 0 { all_in_drop_mono(m - 1, n - 1, xs0); } else { all_in_drop(n, xs); }
+        }
+    }
+}
+
+lem below_all_append<t>(r: fix(t, t, bool), x: t, ys: list<t>, zs: list<t>)
+    req true;
+    ens below_all(r, x, append(ys, zs)) == (below_all(r, x, ys) && below_all(r, x, zs));
+{
+    match ys {
+        nil => {}
+        cons(h, ys0) => { below_all_append(r, x, ys0, zs); }
+    }
+}
+
+lem above_all_append<t>(r: fix(t, t, bool), b: t, ys: list<t>, zs: list<t>)
+    req true;
+    ens above_all(r, b, append(ys, zs)) == (above_all(r, b, ys) && above_all(r, b, zs));
+{
+    match ys {
+        nil => {}
+        cons(h, ys0) => { above_all_append(r, b, ys0, zs); }
+    }
+}
+
+lem le_all_append_l<t>(r: fix(t, t, bool), xs: list<t>, ys: list<t>, zs: list<t>)
+    req true;
+    ens le_all(r, append(xs, ys), zs) == (le_all(r, xs, zs) && le_all(r, ys, zs));
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { le_all_append_l(r, xs0, ys, zs); }
+    }
+}
+
+lem le_all_nil_r<t>(r: fix(t, t, bool), xs: list<t>)
+    req true;
+    ens le_all(r, xs, nil) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { le_all_nil_r(r, xs0); }
+    }
+}
+
+// What bidirectional_merge's loop keeps: front and back sorted, front not greater than what the forward pointers have left (at lf
+// in l and rf in rr), what the backward ones have left (the first nl of l and nr of rr) not greater than back, and back taken from
+// the rest.
+fix merge_sorted_so_far<t>(r: fix(t, t, bool), l: list<t>, rr: list<t>, front: list<t>, back: list<t>, lf: i32, rf: i32, nl: i32, nr: i32) -> bool {
+    sorted_by(r, front) && le_all(r, front, append(drop(lf, l), drop(rf, rr))) &&
+    sorted_by(r, back) && le_all(r, append(take(nl, l), take(nr, rr)), back) && all_in(back, append(drop(nl, l), drop(nr, rr)))
+}
+
+lem le_all_cons_r<t>(r: fix(t, t, bool), xs: list<t>, b: t, ys: list<t>)
+    req true;
+    ens le_all(r, xs, cons(b, ys)) == (above_all(r, b, xs) && le_all(r, xs, ys));
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { le_all_cons_r(r, xs0, b, ys); }
+    }
+}
+
+lem below_all_sub<t>(r: fix(t, t, bool), x: t, ys: list<t>, zs: list<t>)
+    req below_all(r, x, zs) && all_in(ys, zs);
+    ens below_all(r, x, ys) == true;
+{
+    match ys {
+        nil => {}
+        cons(h, ys0) => { below_all_at(r, x, zs, h); below_all_sub(r, x, ys0, zs); }
+    }
+}
+
+lem le_all_sub<t>(r: fix(t, t, bool), xs: list<t>, ys: list<t>, zs: list<t>)
+    req le_all(r, xs, zs) && all_in(ys, zs);
+    ens le_all(r, xs, ys) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { below_all_sub(r, h, ys, zs); le_all_sub(r, xs0, ys, zs); }
+    }
+}
+
+lem le_all_at<t>(r: fix(t, t, bool), xs: list<t>, ys: list<t>, x: t)
+    req le_all(r, xs, ys) && pmem(x, xs);
+    ens below_all(r, x, ys) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { if h != x { le_all_at(r, xs0, ys, x); } }
+    }
+}
+
+lem le_all_sub_l<t>(r: fix(t, t, bool), ws: list<t>, xs: list<t>, ys: list<t>)
+    req le_all(r, xs, ys) && all_in(ws, xs);
+    ens le_all(r, ws, ys) == true;
+{
+    match ws {
+        nil => {}
+        cons(h, ws0) => { le_all_at(r, xs, ys, h); le_all_sub_l(r, ws0, xs, ys); }
+    }
+}
+
+lem sorted_append<t>(r: fix(t, t, bool), xs: list<t>, ys: list<t>)
+    req true;
+    ens sorted_by(r, append(xs, ys)) == (sorted_by(r, xs) && sorted_by(r, ys) && le_all(r, xs, ys));
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { below_all_append(r, h, xs0, ys); sorted_append(r, xs0, ys); }
+    }
+}
+
+lem below_all_trans<t>(r: fix(t, t, bool), vs: list<t>, x: t, y: t, ys: list<t>)
+    req order_on(r, vs) && pmem(x, vs) && pmem(y, vs) && all_in(ys, vs) && !r(y, x) && below_all(r, y, ys);
+    ens below_all(r, x, ys) == true;
+{
+    match ys {
+        nil => {}
+        cons(z, ys0) => { order_trans(r, vs, x, y, z); below_all_trans(r, vs, x, y, ys0); }
+    }
+}
+
+lem above_all_trans<t>(r: fix(t, t, bool), vs: list<t>, b: t, y: t, ys: list<t>)
+    req order_on(r, vs) && pmem(b, vs) && pmem(y, vs) && all_in(ys, vs) && !r(b, y) && above_all(r, y, ys);
+    ens above_all(r, b, ys) == true;
+{
+    match ys {
+        nil => {}
+        cons(g, ys0) => { order_trans(r, vs, g, y, b); above_all_trans(r, vs, b, y, ys0); }
+    }
+}
+
+// In a sorted list, no later element is less than the one at i, and no earlier one is greater.
+lem sorted_drop_below<t>(r: fix(t, t, bool), xs: list<t>, i: i32)
+    req sorted_by(r, xs) && 0 <= i && i < length(xs);
+    ens below_all(r, nth(i, xs), drop(i + 1, xs)) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { if i != 0 { sorted_drop_below(r, xs0, i - 1); } }
+    }
+}
+
+lem sorted_take_above<t>(r: fix(t, t, bool), xs: list<t>, i: i32)
+    req sorted_by(r, xs) && 0 <= i && i < length(xs);
+    ens above_all(r, nth(i, xs), take(i, xs)) == true;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => {
+            if i != 0 {
+                sorted_take_above(r, xs0, i - 1);
+                pmem_nth(xs0, i - 1);
+                below_all_at(r, h, xs0, nth(i - 1, xs0));
+            }
+        }
+    }
+}
+
+// One step of merge_up, with the comparator's answer c for (y, x): the front stays sorted and not greater than what is left.
+lem merge_fwd_step<t>(r: fix(t, t, bool), vs: list<t>, l: list<t>, rr: list<t>, front: list<t>, lf: i32, rf: i32, c: bool)
+    req order_on(r, vs) && all_in(l, vs) && all_in(rr, vs) && sorted_by(r, l) && sorted_by(r, rr) &*&
+        0 <= lf &*& lf < length(l) &*& 0 <= rf &*& rf < length(rr) &*&
+        sorted_by(r, front) && le_all(r, front, append(drop(lf, l), drop(rf, rr))) &*&
+        c == r(nth(rf, rr), nth(lf, l));
+    ens sorted_by(r, append(front, cons(if c { nth(rf, rr) } else { nth(lf, l) }, nil))) &&
+        le_all(r, append(front, cons(if c { nth(rf, rr) } else { nth(lf, l) }, nil)),
+               append(drop(if c { lf } else { lf + 1 }, l), drop(if c { rf + 1 } else { rf }, rr)));
+{
+    let x = nth(lf, l);
+    let y = nth(rf, rr);
+    drop_n_plus_one(lf, l);
+    drop_n_plus_one(rf, rr);
+    let dl = drop(lf + 1, l);
+    let dr = drop(rf + 1, rr);
+    let old = append(cons(x, dl), cons(y, dr));
+    pmem_nth(l, lf);
+    pmem_nth(rr, rf);
+    all_in_at(l, vs, x);
+    all_in_at(rr, vs, y);
+    all_in_drop(lf + 1, l);
+    all_in_trans(dl, l, vs);
+    all_in_drop(rf + 1, rr);
+    all_in_trans(dr, rr, vs);
+    sorted_drop_below(r, l, lf);
+    sorted_drop_below(r, rr, rf);
+    all_in_self(dl);
+    all_in_self(dr);
+    if c {
+        order_asym(r, vs, x, y);
+        below_all_trans(r, vs, y, x, dl);
+        let nw = append(cons(x, dl), dr);
+        below_all_append(r, y, cons(x, dl), dr);
+        all_in_cons(dl, x, dl);
+        all_in_cons(dr, y, dr);
+        all_in_append_mono(cons(x, dl), dr, cons(x, dl), cons(y, dr));
+        le_all_sub(r, front, nw, old);
+        pmem_mid(cons(x, dl), y, dr);
+        le_all_sub(r, front, cons(y, nil), old);
+        sorted_append(r, front, cons(y, nil));
+        le_all_append_l(r, front, cons(y, nil), nw);
+    } else {
+        below_all_trans(r, vs, x, y, dr);
+        let nw = append(dl, cons(y, dr));
+        below_all_append(r, x, dl, cons(y, dr));
+        all_in_cons(dl, x, dl);
+        all_in_cons(dr, y, dr);
+        all_in_append_mono(dl, cons(y, dr), cons(x, dl), cons(y, dr));
+        le_all_sub(r, front, nw, old);
+        le_all_sub(r, front, cons(x, nil), old);
+        sorted_append(r, front, cons(x, nil));
+        le_all_append_l(r, front, cons(x, nil), nw);
+    }
+}
+
+// One step of merge_down, with nl and nr elements left for the backward pointers and the answer c for (y, x), the last of each.
+lem merge_bwd_step<t>(r: fix(t, t, bool), vs: list<t>, l: list<t>, rr: list<t>, back: list<t>, nl: i32, nr: i32, c: bool)
+    req order_on(r, vs) && all_in(l, vs) && all_in(rr, vs) && sorted_by(r, l) && sorted_by(r, rr) &*&
+        0 < nl &*& nl <= length(l) &*& 0 < nr &*& nr <= length(rr) &*&
+        sorted_by(r, back) && le_all(r, append(take(nl, l), take(nr, rr)), back) &&
+        all_in(back, append(drop(nl, l), drop(nr, rr))) &*&
+        c == r(nth(nr - 1, rr), nth(nl - 1, l));
+    ens sorted_by(r, cons(if c { nth(nl - 1, l) } else { nth(nr - 1, rr) }, back)) &&
+        le_all(r, append(take(if c { nl - 1 } else { nl }, l), take(if c { nr } else { nr - 1 }, rr)),
+               cons(if c { nth(nl - 1, l) } else { nth(nr - 1, rr) }, back)) &&
+        all_in(cons(if c { nth(nl - 1, l) } else { nth(nr - 1, rr) }, back),
+               append(drop(if c { nl - 1 } else { nl }, l), drop(if c { nr } else { nr - 1 }, rr)));
+{
+    let x = nth(nl - 1, l);
+    let y = nth(nr - 1, rr);
+    take_snoc(nl - 1, l);
+    take_snoc(nr - 1, rr);
+    drop_n_plus_one(nl - 1, l);
+    drop_n_plus_one(nr - 1, rr);
+    let tl = take(nl - 1, l);
+    let tr = take(nr - 1, rr);
+    let dl = drop(nl, l);
+    let dr = drop(nr, rr);
+    let old = append(append(tl, cons(x, nil)), append(tr, cons(y, nil)));
+    pmem_nth(l, nl - 1);
+    pmem_nth(rr, nr - 1);
+    all_in_at(l, vs, x);
+    all_in_at(rr, vs, y);
+    all_in_take(nl - 1, l);
+    all_in_trans(tl, l, vs);
+    all_in_take(nr - 1, rr);
+    all_in_trans(tr, rr, vs);
+    sorted_take_above(r, l, nl - 1);
+    sorted_take_above(r, rr, nr - 1);
+    all_in_self(dl);
+    all_in_self(dr);
+    all_in_self(take(nl, l));
+    all_in_self(take(nr, rr));
+    pmem_append(x, tl, cons(x, nil));
+    pmem_append(y, tr, cons(y, nil));
+    if c {
+        pmem_append(x, take(nl, l), take(nr, rr));
+        le_all_at(r, old, back, x);
+        all_in_cons(dl, x, dl);
+        all_in_append_mono(dl, dr, cons(x, dl), dr);
+        all_in_trans(back, append(dl, dr), append(cons(x, dl), dr));
+        order_asym(r, vs, x, y);
+        above_all_trans(r, vs, x, y, tr);
+        above_all_append(r, x, tr, cons(y, nil));
+        all_in_take_mono(nl - 1, nl, l);
+        all_in_append_mono(tl, take(nr, rr), take(nl, l), take(nr, rr));
+        le_all_sub_l(r, append(tl, take(nr, rr)), old, back);
+        above_all_append(r, x, tl, take(nr, rr));
+        le_all_cons_r(r, append(tl, take(nr, rr)), x, back);
+    } else {
+        pmem_append(y, take(nl, l), take(nr, rr));
+        le_all_at(r, old, back, y);
+        all_in_cons(dr, y, dr);
+        all_in_append_mono(dl, dr, dl, cons(y, dr));
+        all_in_trans(back, append(dl, dr), append(dl, cons(y, dr)));
+        pmem_mid(dl, y, dr);
+        above_all_trans(r, vs, y, x, tl);
+        above_all_append(r, y, tl, cons(x, nil));
+        all_in_take_mono(nr - 1, nr, rr);
+        all_in_append_mono(take(nl, l), tr, take(nl, l), take(nr, rr));
+        le_all_sub_l(r, append(take(nl, l), tr), old, back);
+        above_all_append(r, y, take(nl, l), tr);
+        le_all_cons_r(r, append(take(nl, l), tr), y, back);
+    }
+}
+
+// The end of an even merge: the forward pointers have left exactly what the backward ones took.
+lem merge_even_done<t>(r: fix(t, t, bool), l: list<t>, rr: list<t>, front: list<t>, back: list<t>, lf: i32, rf: i32)
+    req sorted_by(r, front) && le_all(r, front, append(drop(lf, l), drop(rf, rr))) &&
+        sorted_by(r, back) && all_in(back, append(drop(lf, l), drop(rf, rr)));
+    ens sorted_by(r, append(front, back)) == true;
+{
+    le_all_sub(r, front, back, append(drop(lf, l), drop(rf, rr)));
+    sorted_append(r, front, back);
+}
+
+// The end of an odd merge: the middle element o, at index lf of l (left) or rf of rr, and then as for an even merge.
+lem merge_odd_done<t>(r: fix(t, t, bool), l: list<t>, rr: list<t>, front: list<t>, back: list<t>, lf: i32, rf: i32, nl: i32, nr: i32, left: bool)
+    req sorted_by(r, front) && le_all(r, front, append(drop(lf, l), drop(rf, rr))) &&
+        sorted_by(r, back) && le_all(r, append(take(nl, l), take(nr, rr)), back) &&
+        all_in(back, append(drop(nl, l), drop(nr, rr))) &*&
+        0 <= lf &*& 0 <= rf &*& nl <= length(l) &*& nr <= length(rr) &*&
+        if left { lf + 1 == nl &*& rf == nr } else { lf == nl &*& rf + 1 == nr };
+    ens sorted_by(r, append(append(front, cons(if left { nth(lf, l) } else { nth(rf, rr) }, nil)), back)) == true;
+{
+    let o = if left { nth(lf, l) } else { nth(rf, rr) };
+    let rem = append(drop(lf, l), drop(rf, rr));
+    if left {
+        drop_n_plus_one(lf, l);
+        pmem_nth(take(nl, l), lf);
+        pmem_append(o, take(nl, l), take(nr, rr));
+        all_in_drop_mono(lf, nl, l);
+        all_in_self(drop(rf, rr));
+        all_in_append_mono(drop(nl, l), drop(nr, rr), drop(lf, l), drop(rf, rr));
+    } else {
+        drop_n_plus_one(rf, rr);
+        pmem_nth(take(nr, rr), rf);
+        pmem_append(o, take(nl, l), take(nr, rr));
+        pmem_mid(drop(lf, l), o, drop(rf + 1, rr));
+        all_in_drop_mono(rf, nr, rr);
+        all_in_self(drop(lf, l));
+        all_in_append_mono(drop(nl, l), drop(nr, rr), drop(lf, l), drop(rf, rr));
+    }
+    le_all_at(r, append(take(nl, l), take(nr, rr)), back, o);
+    all_in_trans(back, append(drop(nl, l), drop(nr, rr)), rem);
+    pmem_append(o, drop(lf, l), drop(rf, rr));
+    le_all_sub(r, front, cons(o, back), rem);
+    sorted_append(r, front, cons(o, back));
+    append_assoc(front, cons(o, nil), back);
+}
 @*/
 
 #[inline(always)]
@@ -4532,6 +5056,8 @@ req thread_token(?t) &*& type_interp::<T>() &*& [?q]lifetime_token(?k) &*&
 /*@
 ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
     result.2 == dst + 1 &*& exists::<bool>(?is_l) &*&
+    // The comparator was called once, for (rv, lv), and answered !is_l.
+    said::<F, T>(f0, rv, lv, !is_l, f1) == true &*&
     if is_l {
         result.0 == left_src + 1 &*& result.1 == right_src &*& *dst |-> lv
     } else {
@@ -4565,9 +5091,13 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
         {
             //@ let_lft 'a = k;
             //@ let rr = precreate_ref(right_src);
-            //@ init_ref_share::<T>(k, t, rr);
+            //@ close cell_known::<T>(k, right_src, rv);
+            //@ leak cell_known::<T>(k, right_src, rv);
+            //@ cell_ref::<T>(k, t, rr);
             //@ let rl = precreate_ref(left_src);
-            //@ init_ref_share::<T>(k, t, rl);
+            //@ close cell_known::<T>(k, left_src, lv);
+            //@ leak cell_known::<T>(k, left_src, lv);
+            //@ cell_ref::<T>(k, t, rl);
             //@ let fr = open_frac_borrow(k, ref_initialized_(rr), q/4);
             //@ open [fr]ref_initialized_::<T>(rr)();
             //@ let fl = open_frac_borrow(k, ref_initialized_(rl), q/4);
@@ -4583,6 +5113,8 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
             //@ close_frac_borrow(fr, ref_initialized_(rr));
             //@ close [fl]ref_initialized_::<T>(rl)();
             //@ close_frac_borrow(fl, ref_initialized_(rl));
+            //@ assert *is_less |-> ?g;
+            //@ if is_l { cell_answer::<'a, F, T>(k, f0, rr, rl, false, g); } else { cell_answer::<'a, F, T>(k, f0, rr, rl, true, g); }
         }
         let src = if is_l { left_src } else { right_src };
         //@ let sv = if is_l { lv } else { rv };
@@ -4626,6 +5158,8 @@ req thread_token(?t) &*& type_interp::<T>() &*& [?q]lifetime_token(?k) &*&
 /*@
 ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
     result.2 == dst - 1 &*& exists::<bool>(?is_l) &*&
+    // The comparator was called once, for (rv, lv), and answered !is_l.
+    said::<F, T>(f0, rv, lv, !is_l, f1) == true &*&
     if is_l {
         result.0 == left_src &*& result.1 == ptr_wrapping_sub(right_src, 1) &*& *dst |-> rv
     } else {
@@ -4659,9 +5193,13 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
         {
             //@ let_lft 'a = k;
             //@ let rr = precreate_ref(right_src);
-            //@ init_ref_share::<T>(k, t, rr);
+            //@ close cell_known::<T>(k, right_src, rv);
+            //@ leak cell_known::<T>(k, right_src, rv);
+            //@ cell_ref::<T>(k, t, rr);
             //@ let rl = precreate_ref(left_src);
-            //@ init_ref_share::<T>(k, t, rl);
+            //@ close cell_known::<T>(k, left_src, lv);
+            //@ leak cell_known::<T>(k, left_src, lv);
+            //@ cell_ref::<T>(k, t, rl);
             //@ let fr = open_frac_borrow(k, ref_initialized_(rr), q/4);
             //@ open [fr]ref_initialized_::<T>(rr)();
             //@ let fl = open_frac_borrow(k, ref_initialized_(rl), q/4);
@@ -4677,6 +5215,8 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
             //@ close_frac_borrow(fr, ref_initialized_(rr));
             //@ close [fl]ref_initialized_::<T>(rl)();
             //@ close_frac_borrow(fl, ref_initialized_(rl));
+            //@ assert *is_less |-> ?g;
+            //@ if is_l { cell_answer::<'a, F, T>(k, f0, rr, rl, false, g); } else { cell_answer::<'a, F, T>(k, f0, rr, rl, true, g); }
         }
         let src = if is_l { right_src } else { left_src };
         //@ let sv = if is_l { rv } else { lv };
@@ -4727,13 +5267,19 @@ req thread_token(?t) &*& t == currentThread &*& type_interp::<T>() &*& 2 <= v.le
     v.len() <= usize::MAX &*& // always true; VeriFast's ptr_len carries no usize range fact
     [_]frozen_seg::<T>(?k, t, v as *T, ?vs) &*& length(vs) == v.len() &*& [?q]lifetime_token(k) &*&
     lifetime_inclusion(k, lft_of_type::<T>()) == true &*& // T outlives k, as Rust requires for a &'k T
-    dst[..v.len()] |-> _ &*& *is_less |-> ?f0 &*& <F>.own(t, f0);
+    dst[..v.len()] |-> _ &*& *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
+    exists::<fix(T, T, bool)>(?rel); // any relation, chosen by the caller
 @*/
 /*@
 // On return (the no-panic path) dst holds a permutation of v. The elements' ownership is still with the caller (merge_return).
 ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*&
     dst[..v.len()] |-> ?ds &*& std::mem::size_of::<T>() <= 0 || perm(ds, vs) &*&
-    *is_less |-> ?f1 &*& <F>.own(t, f1);
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    // cs: the comparator's calls. If rel fits their answers, is an order on these values, and both halves were sorted: dst is sorted.
+    // (For a zero-sized T nothing is said here; all its values are equal, see merge_return.)
+    exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+    (std::mem::size_of::<T>() <= 0 || !is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) ||
+     !sorted_by(rel, take(v.len() / 2, vs)) || !sorted_by(rel, drop(v.len() / 2, vs)) || sorted_by(rel, ds));
 @*/
 {
     // It helps to visualize the merge:
@@ -4814,6 +5360,16 @@ ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*&
                                    dst_1, dst_rev, 0, 0, 0, 0, nil, nil);
         }
         @*/
+        // The two halves, and when the order part of the contract applies.
+        //@ open exists::<fix(T, T, bool)>(rel);
+        //@ let mL = take(len_div_2, vs);
+        //@ let mR = drop(len_div_2, vs);
+        //@ let mn = len - len_div_2;
+        //@ let ok = is_Freeze(typeid(T)) && order_on(rel, vs) && sorted_by(rel, mL) && sorted_by(rel, mR);
+        //@ all_in_take(len_div_2, vs);
+        //@ all_in_drop(len_div_2, vs);
+        //@ le_all_nil_r(rel, append(take(len_div_2, mL), take(mn, mR)));
+        //@ close exists::<list<answer<F, T>>>(nil);
 
         for _ in 0..len_div_2 {
             /*@
@@ -4821,11 +5377,15 @@ ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*&
                 thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*&
                 *is_less |-> ?fi &*& <F>.own(t, fi) &*&
                 merge_state::<T>(k, t, src, vs, dst0, len, len_div_2, r.start, left, right, left_rev, right_rev,
-                                 dst_1, dst_rev, ?lf, ?rf, ?lb, ?rb, ?front, ?back);
+                                 dst_1, dst_rev, ?lf, ?rf, ?lb, ?rb, ?front, ?back) &*&
+                exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, fi) == true &*&
+                (!ok || !fits(rel, cs) || merge_sorted_so_far(rel, mL, mR, front, back, lf, rf, len_div_2 - lb, mn - rb));
             ens iter |-> _ &*& thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*&
                 *is_less |-> ?fe &*& <F>.own(t, fe) &*&
                 merge_state::<T>(k, t, src, vs, dst0, len, len_div_2, len_div_2, left, right, left_rev, right_rev,
-                                 dst_1, dst_rev, _, _, _, _, _, _);
+                                 dst_1, dst_rev, ?lf2, ?rf2, ?lb2, ?rb2, ?front2, ?back2) &*&
+                exists::<list<answer<F, T>>>(?cs2) &*& calls::<F, T>(f0, cs2, fe) == true &*&
+                (!ok || !fits(rel, cs2) || merge_sorted_so_far(rel, mL, mR, front2, back2, lf2, rf2, len_div_2 - lb2, mn - rb2));
             @*/
             /*@
             {
@@ -4862,8 +5422,10 @@ ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*&
             @*/
             (left, right, dst) = merge_up(left, right, dst, is_less);
             //@ open exists::<bool>(?u1);
+            //@ assert *is_less |-> ?fm;
             (left_rev, right_rev, dst_rev) = merge_down(left_rev, right_rev, dst_rev, is_less);
             //@ open exists::<bool>(?d1);
+            //@ assert *is_less |-> ?fe1;
             /*@
             {
                 let i = r.start;
@@ -4906,6 +5468,20 @@ ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*&
                 append_assoc(front1, cons(bv, nil), back);
                 close merge_state::<T>(k, t, src, vs, dst0, len, len_div_2, i + 1, left, right, left_rev, right_rev,
                                        dst_1, dst_rev, lf1, rf1, lb1, rb1, front1, cons(bv, back));
+                // The two calls, and the order: merge_fwd_step for the front, merge_bwd_step for the back.
+                let a1 = answer(fi, nth(len_div_2 + rf, vs), nth(lf, vs), !u1, fm);
+                let a2 = answer(fm, nth(len - 1 - rb, vs), nth(len_div_2 - 1 - lb, vs), !d1, fe1);
+                open exists::<list<answer<F, T>>>(cs);
+                calls_append::<F, T>(f0, cs, fi, cons(a1, cons(a2, nil)), fe1);
+                fits_append(rel, cs, cons(a1, cons(a2, nil)));
+                let cs1 = append(cs, cons(a1, cons(a2, nil)));
+                if ok && fits(rel, cs1) {
+                    nth_drop(rf, len_div_2, vs);
+                    nth_drop(mn - rb - 1, len_div_2, vs);
+                    merge_fwd_step(rel, vs, mL, mR, front, lf, rf, !u1);
+                    merge_bwd_step(rel, vs, mL, mR, back, len_div_2 - lb, mn - rb, !d1);
+                }
+                close exists::<list<answer<F, T>>>(cs1);
             }
             @*/
         }
@@ -4918,6 +5494,7 @@ ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*&
                               dst_1, dst_rev, ?lf1, ?rf1, ?lb1, ?rb1, ?front1, ?back1);
         @*/
         //@ close merge_done::<T>(append(front1, back1), vs, len_div_2, len, lf1, lb1, rf1, rb1);
+        //@ open exists::<list<answer<F, T>>>(?csf);
 
         // Odd length, so one element is left unconsumed in the input.
         if !len.is_multiple_of(2) {
@@ -4973,6 +5550,12 @@ ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*&
                     perm_ins4_34(front1, back1, take(lfo, l0), drop(len_div_2 - lbo, l0), take(rfo, r0), drop(nr - rbo, r0), sv);
                     close merge_done::<T>(append(append(front1, cons(sv, nil)), back1), vs, len_div_2, len, lfo, lbo, rfo + 1, rbo);
                 }
+                // The order, if the final check below passes: then the middle cell was the only one left.
+                if ok && fits(rel, csf) &&
+                    (if left_nonempty { lfo + 1 == len_div_2 - lbo && rfo == mn - rbo } else { lfo == len_div_2 - lbo && rfo + 1 == mn - rbo }) {
+                    if !left_nonempty { nth_drop(rfo, len_div_2, vs); }
+                    merge_odd_done(rel, mL, mR, front1, back1, lfo, rfo, len_div_2 - lbo, mn - rbo, left_nonempty);
+                }
             }
             @*/
         }
@@ -4999,7 +5582,12 @@ ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*&
                 take_drop_join(rfz, drop(len_div_2, vs));
                 take_drop_join(len_div_2, vs);
                 assert perm(ds, vs) == true;
+                // The order, for an even length (for an odd one, see above).
+                if ok && fits(rel, csf) && len < 2 * len_div_2 + 1 {
+                    merge_even_done(rel, mL, mR, front1, back1, lfz, rfz);
+                }
             }
+            close exists::<list<answer<F, T>>>(csf);
             if len < 2 * len_div_2 + 1 {
                 open array_::<T>(dst0 + len_div_2, 0, _);
                 array_join(dst0);

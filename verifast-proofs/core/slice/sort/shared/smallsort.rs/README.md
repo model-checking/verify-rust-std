@@ -8,11 +8,11 @@ pointer, one slice, and the `()` of `insert_tail` in `insertion_sort_shift_left`
 
 **This is a partial solution.** The challenge asks for two things: memory safety of seven functions, and contracts saying that the three
 `small_sort` functions sort. **Only the first is done for the three `small_sort` functions.** Three of the functions below them have a sorted
-contract: `insert_tail`, `insertion_sort_shift_left`, `small_sort_fallback` and `sort4_stable` (see "Sorted").
+contract: `insert_tail`, `insertion_sort_shift_left`, `small_sort_fallback`, `sort4_stable`, `bidirectional_merge` and `sort8_stable` (see "Sorted").
 
 
 ## What is proved
-For any `T` and slices of any length (2838 statements, 0 errors), free of undefined behavior when the contract is met:
+For any `T` and slices of any length (3118 statements, 0 errors), free of undefined behavior when the contract is met:
 - `<T as StableSmallSortTypeImpl>::small_sort`, `<T as UnstableSmallSortTypeImpl>::small_sort` and
   `<T as UnstableSmallSortFreezeTypeImpl>::small_sort`, each in both of its impls (the default one and the specialized one);
 - `swap_if_less`, `insertion_sort_shift_left`, `sort4_stable` and `has_efficient_in_place_swap`.
@@ -26,22 +26,26 @@ afterwards, in some order. Not the unstable `small_sort` for `Freeze` types, whi
 `small_sort` versions promise it only for `Freeze` types, which Rust never uses them for.
 
 ## Sorted
-For a `Freeze` T, `insert_tail`, `insertion_sort_shift_left`, `small_sort_fallback` and `sort4_stable` also promise that the result is sorted, in this form.
+For a `Freeze` T, `insert_tail`, `insertion_sort_shift_left`, `small_sort_fallback`, `sort4_stable`, `bidirectional_merge` and `sort8_stable` also promise that the result is sorted, in this form.
 The caller chooses a relation `rel` (a ghost argument). The postcondition names the calls `cs` of the comparator during the call, one after the
 other, with the two values and the answer of each. It says: if every answer in `cs` is what `rel` says, and `rel` is an order on the elements (a
 strict weak order: asymmetric, and "not less than" is transitive), then the result is sorted by `rel` (no later element is less than an earlier
 one). `insert_tail` asks for this of all elements but the last, and `insertion_sort_shift_left` of `v[..offset]`, as their comments say.
+`bidirectional_merge` asks it of both halves, and promises it only for a `T` with a size (a zero-sized `T` has one value, so its callers get
+the order from that). Its proof needs no assumption that the two pointer pairs meet: the merge's own final check gives that, and the order
+comes from the front part being sorted and no greater than what the forward pointers have left, and the same for the back part.
+`merge_up` and `merge_down` say which call of the comparator they made. `sort8_stable` gets its order from its two `sort4_stable` and the merge.
 Together with the permutation that the contracts already promise, this is a sort. Nothing is assumed about the comparator: a caller that
 wants the sorted result has to show that the answers fit `rel`.
 
 The facts about a call come from VeriFast's contract of `FnMut::call_mut` (`fn_called`) and the lemma `std::ops::answered_intro`, both in
 `bin/rust/std/lib.rsspec` of the VeriFast named below, where they are marked as trusted. `answered_intro` says that a call with two references
-that point to fixed values for the whole call answered about those values. These four functions are also checked with the paths after a panic,
-and so are the 43 lemmas added for this.
+that point to fixed values for the whole call answered about those values. Of these functions, all but `bidirectional_merge` and `sort8_stable`, and also `merge_up` and `merge_down`, are checked with the paths after a panic,
+and so are the 73 lemmas added for this.
 
 ## What is not proved
 - **Order, for the `small_sort` functions.** No contract of a `small_sort` says that the result is sorted. This part of the challenge isn't met.
-  Only `insert_tail`, `insertion_sort_shift_left`, `small_sort_fallback` and `sort4_stable` say it (see "Sorted"). Their callers pass no relation, so they
+  Only `insert_tail`, `insertion_sort_shift_left`, `small_sort_fallback`, `sort4_stable`, `bidirectional_merge` and `sort8_stable` say it (see "Sorted"). Their callers pass no relation, so they
   promise what they did before.
 - **Panics, for most functions.** Only the functions in the first table below are checked for what happens after a panic. For the others nothing is
   promised then: not safety, and not that the same elements are still there. That includes four of the six versions of `small_sort`: all but the
