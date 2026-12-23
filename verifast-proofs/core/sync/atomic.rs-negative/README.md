@@ -48,6 +48,17 @@ any invariant if the caller proves that the operation keeps it (for an `AtomicBo
 **`V-*` (3): `false` after a call** of `atomic_and`, `atomic_or` or `atomic_xor` on a bool's byte, with the proof that the bit is
 kept. A proof that still passed would show that the wider contracts can prove anything.
 
+**`N-*` (6): the wider `from_ptr` and the I/O memory of `atomic_load` and `atomic_store` ask for less than they need.**
+- `N-store-io-any-volatile`, `N-load-io-any-volatile`: the helper lets I/O memory be used without asking that `VOLATILE` is true
+  (a non-volatile access to I/O memory). Refused by VeriFast.
+- `N-int-from-ptr-no-marker`: the integer `from_ptr` without `//~atomic_place_ref`, so the reference needs memory that the
+  `shared_slot` form doesn't have. Refused by VeriFast.
+- `N-shared-slot-no-valid-address`, `N-shared-slot-other-size`, `N-shared-slot-no-origin`: the `shared_slot` form without a valid
+  address for the `Atomic<T>`, without `size_of::<Atomic<T>>() == size_of::<T>()`, or without `ptr` being its own origin. Refused by
+  VeriFast.
+
+49 mutants, so 98 cases (debug assertions on and off).
+
 Each patch was made from `../atomic.rs/verified/` by changing one line (or adding a caller) and running `diff -u`; its header says
 what it breaks.
 The whole run takes a few seconds.

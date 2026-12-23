@@ -5,12 +5,12 @@ Refused-by: verifast
 
 --- a/sync/atomic.rs
 +++ b/sync/atomic.rs
-@@ -3231,7 +3231,7 @@
-                     //@ let l = atomic_of_prim(ptr);
-                     //@ atomic_from_prim_full_borrow('a, t, ptr, q);
-                     //@ let p = atomic_open_and_precreate('a, t, l, q);
--                    let r = &*ptr.cast();
-+                    let r = &*ptr.wrapping_add(1).cast();
-                     //@ atomic_close_and_share('a, t, l, p);
+@@ -3303,7 +3303,7 @@
+                 // SAFETY: guaranteed by the caller
+                 unsafe {
+                     //@ let p = atomic_from_ptr_begin('a, currentThread, ptr, q);
+-                    let r = &*ptr.cast(); //~atomic_place_ref
++                    let r = &*ptr.wrapping_add(1).cast(); //~atomic_place_ref
+                     //@ atomic_from_ptr_end('a, currentThread, ptr, p);
                      r
                  }

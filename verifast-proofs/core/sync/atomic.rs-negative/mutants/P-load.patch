@@ -5,12 +5,12 @@ Refused-by: verifast
 
 --- a/sync/atomic.rs
 +++ b/sync/atomic.rs
-@@ -4633,7 +4633,7 @@
+@@ -4706,7 +4706,7 @@
  /*@
- req thread_token(?t) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_);
+ req thread_token(?t) &*& [?f]std::intrinsics::atomic_access::<T>(dst, ?io, ?inv_) &*& (!io || int_of_const(typeid(VOLATILE)) == 1);
  @*/
--//@ ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& inv_(result) == true &*& !atomic_load_panics(order);
-+//@ ens 1 == 2 &*& thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& inv_(result) == true &*& !atomic_load_panics(order);
- //@ on_unwind_ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& atomic_load_panics(order) == true;
+-//@ ens thread_token(t) &*& [f]std::intrinsics::atomic_access::<T>(dst, io, inv_) &*& inv_(result) == true &*& !atomic_load_panics(order);
++//@ ens 1 == 2 &*& thread_token(t) &*& [f]std::intrinsics::atomic_access::<T>(dst, io, inv_) &*& inv_(result) == true &*& !atomic_load_panics(order);
+ //@ on_unwind_ens thread_token(t) &*& [f]std::intrinsics::atomic_access::<T>(dst, io, inv_) &*& atomic_load_panics(order) == true;
  {
      // SAFETY: the caller must uphold the safety contract for `atomic_load`.

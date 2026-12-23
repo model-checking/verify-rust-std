@@ -433,12 +433,7 @@ lem atomic_slot_ptr_of_prim<T>(p: *T)
 // type: every type argument below is inferred from a pointer argument.
 pred_ctor atomic_prim_fbc<T>(t: thread_id_t, l: *T)(;) = *l |-> ?_;
 
-lem atomic_of_prim<T>(p: *T) -> *Atomic<T>
-    req true;
-    ens result == p as *Atomic<T>;
-{
-    return p as *Atomic<T>;
-}
+fix atomic_of_prim<T>(p: *T) -> *Atomic<T> { p as *Atomic<T> }
 
 lem atomic_type_interp<T>(l: *Atomic<T>)
     nonghost_callers_only
@@ -594,6 +589,134 @@ lem atomic_close_and_share<T>(k: lifetime_t, t: thread_id_t, l: *Atomic<T>, p: *
     close ref_initialized_::<Atomic<T> >(p)();
     borrow(k, ref_initialized_(p));
     full_borrow_into_frac(k, ref_initialized_(p));
+    leak borrow_end_token(_, _);
+}
+
+// What from_ptr accepts for the memory at ptr, for 'a.
+// - borrowed: the memory itself, as a full borrow. Nobody else uses it, except through the result. (The old contract.)
+// - shared_slot: an atomic permission at type T, as a fractured borrow, which others can have and use at the same time (atomic accesses of
+//   the same size). ptr is its own origin, because the share is keyed by the origin.
+inductive atomic_from_ptr_form = borrowed | shared_slot;
+
+// An Atomic<T> is as large as a T. The docs say so for each type, so this excludes no call. VeriFast doesn't know the size of a struct, so
+// the caller compares the two with size_of.
+fix atomic_same_size<T>(p: *T) -> bool { std::mem::size_of::<Atomic<T>>() == std::mem::size_of::<T>() }
+
+pred atomic_from_ptr_perm<T>(k: lifetime_t, t: thread_id_t, p: *T, form: atomic_from_ptr_form) =
+    match form {
+        borrowed => atomic_aligned(p) == true &*& full_borrow(k, atomic_prim_fbc::<T>(t, p)),
+        shared_slot => ref_origin(p) == p &*& is_valid_ref_address(atomic_of_prim(p)) == true &*& atomic_same_size(p) == true &*&
+            object_pointer_within_limits(atomic_of_prim(p), std::mem::size_of::<Atomic<T> >()) == true &*&
+            [_]frac_borrow(k, Atomic_slot::<T>(atomic_of_prim(p)))
+    };
+
+// The old contract is a special case.
+lem atomic_from_ptr_perm_of_full_borrow<T>(k: lifetime_t, t: thread_id_t, p: *T)
+    req atomic_aligned(p) == true &*& full_borrow(k, atomic_prim_fbc::<T>(t, p));
+    ens atomic_from_ptr_perm::<T>(k, t, p, borrowed);
+{
+    close atomic_from_ptr_perm::<T>(k, t, p, borrowed);
+}
+
+// A shared Atomic<T> that is already there gives the second form. The share stays: it can be duplicated.
+lem atomic_from_ptr_perm_of_share<T>(k: lifetime_t, t: thread_id_t, r: *Atomic<T>, p: *T)
+    req [_]Atomic_share::<T>(k, ?t0, r) &*& p == ref_origin(r) as *T &*& atomic_same_size(p) == true &*&
+        object_pointer_within_limits(atomic_of_prim(p), std::mem::size_of::<Atomic<T> >()) == true;
+    ens atomic_from_ptr_perm::<T>(k, t, p, shared_slot);
+{
+    open Atomic_share::<T>(k, t0, r);
+    ref_origin_ref_origin(r);
+    close atomic_from_ptr_perm::<T>(k, t, p, shared_slot);
+}
+
+// While from_ptr makes the reference, ref_place has a part of the memory, and this has the rest.
+pred atomic_from_ptr_pending<T>(k: lifetime_t, t: thread_id_t, p: *T, form: atomic_from_ptr_form, q: real, m: ref_place_kind<Atomic<T> >) =
+    match form {
+        borrowed => exists::<Atomic<T> >(?a) &*& m == place_memory(1, some(a)) &*& Atomic_own::<T>(t, a) &*&
+            close_full_borrow_token(Atomic_full_borrow_content::<T>(t, atomic_of_prim(p)), q, k),
+        shared_slot => m == place_atomic &*& is_valid_ref_address(ref_origin(atomic_of_prim(p))) == true &*& ref_origin(p) == p &*&
+            [_]frac_borrow(k, Atomic_slot::<T>(atomic_of_prim(p))) &*&
+            std::intrinsics::atomic_place_token::<Atomic<T>, T>(atomic_of_prim(p), p, ?f, std::intrinsics::atomic_inv_true) &*&
+            close_frac_borrow_token(f, Atomic_slot::<T>(atomic_of_prim(p)), q, k)
+    };
+
+lem atomic_from_ptr_begin<T>(k: lifetime_t, t: thread_id_t, p: *T, q: real) -> *Atomic<T>
+    nonghost_callers_only
+    req atomic_from_ptr_perm::<T>(k, t, p, ?form) &*& [q]lifetime_token(k) &*& 0 < std::mem::size_of::<T>();
+    ens ref_precreated_token::<Atomic<T> >(atomic_of_prim(p), result) &*& ref_initialized::<Atomic<T> >(result) &*&
+        ref_origin(result) == ref_origin(atomic_of_prim(p)) &*& ref_place::<Atomic<T> >(atomic_of_prim(p), ?m) &*&
+        atomic_from_ptr_pending::<T>(k, t, p, form, q, m);
+{
+    let l = atomic_of_prim(p);
+    open atomic_from_ptr_perm::<T>(k, t, p, form);
+    atomic_slot_ptr_of_prim::<T>(p);
+    match form {
+        borrowed => {
+            atomic_from_prim_full_borrow::<T>(k, t, p, q);
+            open_full_borrow(q, k, Atomic_full_borrow_content::<T>(t, l));
+            open Atomic_full_borrow_content::<T>(t, l)();
+            points_to_valid_ref_address(l);
+            assert *l |-> ?a;
+            open points_to(l, a);
+            close exists::<Atomic<T> >(a);
+            close atomic_from_ptr_pending::<T>(k, t, p, form, q, place_memory(1, some(a)));
+            close ref_place::<Atomic<T> >(l, place_memory(1, some(a)));
+        }
+        shared_slot => {
+            let f = open_frac_borrow(k, Atomic_slot::<T>(l), q);
+            open [f]Atomic_slot::<T>(l)();
+            std::intrinsics::begin_atomic_place::<Atomic<T>, T>(l, p);
+            close atomic_from_ptr_pending::<T>(k, t, p, form, q, place_atomic);
+            close ref_place::<Atomic<T> >(l, place_atomic);
+        }
+    }
+    let r = precreate_ref(l);
+    ref_init_perm_inv();
+    ref_origin_min_addr((l as pointer).provenance);
+    ref_origin_min_addr((r as pointer).provenance);
+    ref_origin_max_addr((l as pointer).provenance);
+    ref_origin_max_addr((r as pointer).provenance);
+    open_ref_init_perm_Atomic(r);
+    close_ref_initialized_Atomic(r, 1);
+    return r;
+}
+
+lem atomic_from_ptr_end<T>(k: lifetime_t, t: thread_id_t, p: *T, r: *Atomic<T>)
+    nonghost_callers_only
+    req atomic_from_ptr_pending::<T>(k, t, p, ?form, ?q, ?m) &*& ref_place::<Atomic<T> >(atomic_of_prim(p), m) &*&
+        ref_initialized::<Atomic<T> >(r) &*& ref_origin(r) == ref_origin(atomic_of_prim(p));
+    ens [q]lifetime_token(k) &*& [_]Atomic_share::<T>(k, t, r) &*& [_]frac_borrow(k, ref_initialized_::<Atomic<T> >(r));
+{
+    let l = atomic_of_prim(p);
+    open atomic_from_ptr_pending::<T>(k, t, p, form, q, m);
+    open ref_place::<Atomic<T> >(l, m);
+    atomic_slot_ptr_of_prim::<T>(p);
+    match form {
+        borrowed => {
+            assert Atomic_own::<T>(t, ?a);
+            open exists::<Atomic<T> >(a);
+            close points_to(l, a);
+            close Atomic_full_borrow_content::<T>(t, l)();
+            close_full_borrow(Atomic_full_borrow_content::<T>(t, l));
+            produce_type_interp::<Atomic<T>>();
+            share_full_borrow::<Atomic<T>>(k, t, l);
+            leak type_interp::<Atomic<T>>();
+            open Atomic_share::<T>(k, t, l);
+            close Atomic_share::<T>(k, t, r);
+            leak Atomic_share::<T>(k, t, r);
+        }
+        shared_slot => {
+            std::intrinsics::end_atomic_place::<Atomic<T>, T>(l);
+            assert [?f]std::intrinsics::atomic_points_to::<T>(p, 1, _);
+            close [f]Atomic_slot::<T>(l)();
+            close_frac_borrow(f, Atomic_slot::<T>(l));
+            close Atomic_share::<T>(k, t, r);
+            leak Atomic_share::<T>(k, t, r);
+        }
+    }
+    close ref_initialized_::<Atomic<T> >(r)();
+    borrow(k, ref_initialized_(r));
+    full_borrow_into_frac(k, ref_initialized_(r));
     leak borrow_end_token(_, _);
 }
 
@@ -815,39 +938,15 @@ impl AtomicBool {
     #[stable(feature = "atomic_from_ptr", since = "1.75.0")]
     #[rustc_const_stable(feature = "const_atomic_from_ptr", since = "1.84.0")]
     pub const unsafe fn from_ptr<'a>(ptr: *mut bool) -> &'a AtomicBool
-    //@ req [?q]lifetime_token('a) &*& full_borrow('a, bool_full_borrow_content(currentThread, ptr)) &*& ptr as usize % std::mem::align_of::<Atomic<bool>>() == 0;
+    //@ req [?q]lifetime_token('a) &*& atomic_from_ptr_perm::<bool>('a, currentThread, ptr, ?form);
     //@ ens [q]lifetime_token('a) &*& [_](<Atomic<bool>>.share('a, currentThread, result));
     //@ on_unwind_ens false;
     {
         // SAFETY: guaranteed by the caller
         unsafe {
-            //@ let t = currentThread;
-            //@ let l = ptr as *Atomic<bool>;
-            //@ let klong = open_full_borrow_strong('a, bool_full_borrow_content(t, ptr), q);
-            //@ open bool_full_borrow_content(t, ptr)();
-            //@ atomic_slot_ptr_of_prim::<bool>(ptr);
-            //@ atomic_prim_to_storage::<bool>(l);
-            //@ close Atomic_own::<bool>(t, *l);
-            //@ close Atomic_full_borrow_content::<bool>(t, l)();
-            /*@
-            {
-                pred Ctx() = true;
-                produce_lem_ptr_chunk full_borrow_convert_strong(Ctx, Atomic_full_borrow_content::<bool>(t, l), klong, bool_full_borrow_content(t, ptr))() {
-                    open Ctx();
-                    open Atomic_full_borrow_content::<bool>(t, l)();
-                    open Atomic_own::<bool>(t, _);
-                    atomic_storage_to_prim::<bool>(l);
-                    close bool_full_borrow_content(t, ptr)();
-                } {
-                    close Ctx();
-                    close_full_borrow_strong(klong, bool_full_borrow_content(t, ptr), Atomic_full_borrow_content::<bool>(t, l));
-                    full_borrow_mono(klong, 'a, Atomic_full_borrow_content::<bool>(t, l));
-                }
-            }
-            @*/
-            //@ let p = atomic_open_and_precreate::<bool>('a, t, l, q);
-            let r = &*ptr.cast();
-            //@ atomic_close_and_share::<bool>('a, t, l, p);
+            //@ let p = atomic_from_ptr_begin::<bool>('a, currentThread, ptr, q);
+            let r = &*ptr.cast(); //~atomic_place_ref
+            //@ atomic_from_ptr_end::<bool>('a, currentThread, ptr, p);
             r
         }
     }
@@ -1886,39 +1985,15 @@ impl<T> AtomicPtr<T> {
     #[stable(feature = "atomic_from_ptr", since = "1.75.0")]
     #[rustc_const_stable(feature = "const_atomic_from_ptr", since = "1.84.0")]
     pub const unsafe fn from_ptr<'a>(ptr: *mut *mut T) -> &'a AtomicPtr<T>
-    //@ req [?q]lifetime_token('a) &*& full_borrow('a, raw_ptr_full_borrow_content::<T>(currentThread, ptr)) &*& ptr as usize % std::mem::align_of::<Atomic<*mut T>>() == 0;
+    //@ req [?q]lifetime_token('a) &*& atomic_from_ptr_perm::<*mut T>('a, currentThread, ptr, ?form);
     //@ ens [q]lifetime_token('a) &*& [_](<Atomic<*mut T>>.share('a, currentThread, result));
     //@ on_unwind_ens false;
     {
         // SAFETY: guaranteed by the caller
         unsafe {
-            //@ let t = currentThread;
-            //@ let l = ptr as *Atomic<*mut T>;
-            //@ let klong = open_full_borrow_strong('a, raw_ptr_full_borrow_content::<T>(t, ptr), q);
-            //@ open raw_ptr_full_borrow_content::<T>(t, ptr)();
-            //@ atomic_slot_ptr_of_prim::<*mut T>(ptr);
-            //@ atomic_prim_to_storage::<*mut T>(l);
-            //@ close Atomic_own::<*mut T>(t, *l);
-            //@ close Atomic_full_borrow_content::<*mut T>(t, l)();
-            /*@
-            {
-                pred Ctx() = true;
-                produce_lem_ptr_chunk full_borrow_convert_strong(Ctx, Atomic_full_borrow_content::<*mut T>(t, l), klong, raw_ptr_full_borrow_content::<T>(t, ptr))() {
-                    open Ctx();
-                    open Atomic_full_borrow_content::<*mut T>(t, l)();
-                    open Atomic_own::<*mut T>(t, _);
-                    atomic_storage_to_prim::<*mut T>(l);
-                    close raw_ptr_full_borrow_content::<T>(t, ptr)();
-                } {
-                    close Ctx();
-                    close_full_borrow_strong(klong, raw_ptr_full_borrow_content::<T>(t, ptr), Atomic_full_borrow_content::<*mut T>(t, l));
-                    full_borrow_mono(klong, 'a, Atomic_full_borrow_content::<*mut T>(t, l));
-                }
-            }
-            @*/
-            //@ let p = atomic_open_and_precreate::<*mut T>('a, t, l, q);
-            let r = &*ptr.cast();
-            //@ atomic_close_and_share::<*mut T>('a, t, l, p);
+            //@ let p = atomic_from_ptr_begin::<*mut T>('a, currentThread, ptr, q);
+            let r = &*ptr.cast(); //~atomic_place_ref
+            //@ atomic_from_ptr_end::<*mut T>('a, currentThread, ptr, p);
             r
         }
     }
@@ -3221,18 +3296,15 @@ macro_rules! atomic_int {
             #[stable(feature = "atomic_from_ptr", since = "1.75.0")]
             #[rustc_const_stable(feature = "const_atomic_from_ptr", since = "1.84.0")]
             pub const unsafe fn from_ptr<'a>(ptr: *mut $int_type) -> &'a $atomic_type
-            //@ req [?q]lifetime_token('a) &*& full_borrow('a, atomic_prim_fbc(currentThread, ptr)) &*& atomic_aligned(ptr) == true;
+            //@ req [?q]lifetime_token('a) &*& atomic_from_ptr_perm('a, currentThread, ptr, ?form);
             //@ ens [q]lifetime_token('a) &*& [_]Atomic_share('a, currentThread, result);
             //@ on_unwind_ens false;
             {
                 // SAFETY: guaranteed by the caller
                 unsafe {
-                    //@ let t = currentThread;
-                    //@ let l = atomic_of_prim(ptr);
-                    //@ atomic_from_prim_full_borrow('a, t, ptr, q);
-                    //@ let p = atomic_open_and_precreate('a, t, l, q);
-                    let r = &*ptr.cast();
-                    //@ atomic_close_and_share('a, t, l, p);
+                    //@ let p = atomic_from_ptr_begin('a, currentThread, ptr, q);
+                    let r = &*ptr.cast(); //~atomic_place_ref
+                    //@ atomic_from_ptr_end('a, currentThread, ptr, p);
                     r
                 }
             }
@@ -4609,10 +4681,11 @@ fix atomic_failure_panics(failure: Ordering) -> bool {
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 const unsafe fn atomic_store<T: Copy, const VOLATILE: bool>(dst: *mut T, val: T, order: Ordering)
 /*@
-req thread_token(?t) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*& atomic_store_panics(order) || inv_(val);
+req thread_token(?t) &*& [?f]std::intrinsics::atomic_access::<T>(dst, ?io, ?inv_) &*& (!io || int_of_const(typeid(VOLATILE)) == 1) &*&
+    atomic_store_panics(order) || inv_(val);
 @*/
-//@ ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& !atomic_store_panics(order);
-//@ on_unwind_ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& atomic_store_panics(order) == true;
+//@ ens thread_token(t) &*& [f]std::intrinsics::atomic_access::<T>(dst, io, inv_) &*& !atomic_store_panics(order);
+//@ on_unwind_ens thread_token(t) &*& [f]std::intrinsics::atomic_access::<T>(dst, io, inv_) &*& atomic_store_panics(order) == true;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_store`.
     unsafe {
@@ -4631,10 +4704,10 @@ req thread_token(?t) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*
 #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
 const unsafe fn atomic_load<T: Copy, const VOLATILE: bool>(dst: *const T, order: Ordering) -> T
 /*@
-req thread_token(?t) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_);
+req thread_token(?t) &*& [?f]std::intrinsics::atomic_access::<T>(dst, ?io, ?inv_) &*& (!io || int_of_const(typeid(VOLATILE)) == 1);
 @*/
-//@ ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& inv_(result) == true &*& !atomic_load_panics(order);
-//@ on_unwind_ens thread_token(t) &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& atomic_load_panics(order) == true;
+//@ ens thread_token(t) &*& [f]std::intrinsics::atomic_access::<T>(dst, io, inv_) &*& inv_(result) == true &*& !atomic_load_panics(order);
+//@ on_unwind_ens thread_token(t) &*& [f]std::intrinsics::atomic_access::<T>(dst, io, inv_) &*& atomic_load_panics(order) == true;
 {
     // SAFETY: the caller must uphold the safety contract for `atomic_load`.
     unsafe {

@@ -5,10 +5,10 @@ Refused-by: verifast
 
 --- a/sync/atomic.rs
 +++ b/sync/atomic.rs
-@@ -1887,7 +1887,7 @@
+@@ -1986,7 +1986,7 @@
      #[rustc_const_stable(feature = "const_atomic_from_ptr", since = "1.84.0")]
      pub const unsafe fn from_ptr<'a>(ptr: *mut *mut T) -> &'a AtomicPtr<T>
-     //@ req [?q]lifetime_token('a) &*& full_borrow('a, raw_ptr_full_borrow_content::<T>(currentThread, ptr)) &*& ptr as usize % std::mem::align_of::<Atomic<*mut T>>() == 0;
+     //@ req [?q]lifetime_token('a) &*& atomic_from_ptr_perm::<*mut T>('a, currentThread, ptr, ?form);
 -    //@ ens [q]lifetime_token('a) &*& [_](<Atomic<*mut T>>.share('a, currentThread, result));
 +    //@ ens 1 == 2 &*& [q]lifetime_token('a) &*& [_](<Atomic<*mut T>>.share('a, currentThread, result));
      //@ on_unwind_ens false;

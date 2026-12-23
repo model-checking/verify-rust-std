@@ -16,18 +16,18 @@ fix only_value<T>(v0: T, v: T) -> bool { v == v0 }
 @*/
 
 unsafe fn store_panic_changes_nothing<T: Copy>(dst: *mut T, val: T, order: Ordering)
-//@ req thread_token(?t) &*& exists::<T>(?v0) &*& std::intrinsics::atomic_points_to(dst, 1, (only_value)(v0)) &*& (order == Ordering::Acquire || order == Ordering::AcqRel);
+//@ req thread_token(?t) &*& exists::<T>(?v0) &*& std::intrinsics::atomic_access(dst, false, (only_value)(v0)) &*& (order == Ordering::Acquire || order == Ordering::AcqRel);
 //@ ens false;
-//@ on_unwind_ens thread_token(t) &*& std::intrinsics::atomic_points_to(dst, 1, (only_value)(v0));
+//@ on_unwind_ens thread_token(t) &*& std::intrinsics::atomic_access(dst, false, (only_value)(v0));
 {
     //@ open exists(v0);
     unsafe { atomic_store::<T, false>(dst, val, order) }
 }
 
 unsafe fn load_panic_changes_nothing<T: Copy>(dst: *mut T, order: Ordering) -> T
-//@ req thread_token(?t) &*& exists::<T>(?v0) &*& std::intrinsics::atomic_points_to(dst, 1, (only_value)(v0)) &*& (order == Ordering::Release || order == Ordering::AcqRel);
+//@ req thread_token(?t) &*& exists::<T>(?v0) &*& std::intrinsics::atomic_access(dst, false, (only_value)(v0)) &*& (order == Ordering::Release || order == Ordering::AcqRel);
 //@ ens false;
-//@ on_unwind_ens thread_token(t) &*& std::intrinsics::atomic_points_to(dst, 1, (only_value)(v0));
+//@ on_unwind_ens thread_token(t) &*& std::intrinsics::atomic_access(dst, false, (only_value)(v0));
 {
     //@ open exists(v0);
     unsafe { atomic_load::<T, false>(dst, order) }
@@ -58,8 +58,10 @@ unsafe fn use_after_panic<T: Copy>(dst: *mut T, val: T) -> T
 //@ on_unwind_ens false;
 {
     //@ open exists(v0);
+    //@ close std::intrinsics::atomic_access(dst, false, (only_value)(v0));
     unsafe {
         let before = atomic_load::<T, false>(dst, Ordering::SeqCst);
+        //@ open std::intrinsics::atomic_access(dst, false, (only_value)(v0));
         //@ std::intrinsics::open_atomic_points_to(dst);
         *dst = val;
         before

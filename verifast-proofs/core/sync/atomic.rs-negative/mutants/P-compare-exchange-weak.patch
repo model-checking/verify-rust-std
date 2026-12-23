@@ -5,7 +5,7 @@ Refused-by: verifast
 
 --- a/sync/atomic.rs
 +++ b/sync/atomic.rs
-@@ -4802,7 +4802,7 @@
+@@ -4875,7 +4875,7 @@
  ) -> Result<T, T>
  //@ req thread_token(?t) &*& [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*& atomic_failure_panics(failure) || inv_(new);
  /*@
