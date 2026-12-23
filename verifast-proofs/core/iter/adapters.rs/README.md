@@ -3,7 +3,8 @@
 What is proved: the `__iterator_get_unchecked` functions of `Map` (map.rs), `Skip` (skip.rs) and `Enumerate`
 (enumerate.rs), and the helper `try_get_unchecked` of zip.rs that they call, have no undefined behaviour when their
 caller meets their contract, for every inner iterator type `I` (no monomorphization) and every length. StepBy's type
-invariant (`step_minus_one < usize::MAX`) is a proved `.own`/`.share`, and `StepBy::new` is verified to establish it.
+invariant (`step_minus_one < usize::MAX`) is a proved `.own`/`.share`, `StepBy::new` is verified to establish it, and
+`StepBy::original_step` is verified to use it (with one trusted contract, of `NonZero::new_unchecked`; see B).
 
 What these claims do NOT cover, plainly:
 
@@ -34,7 +35,7 @@ This is a partial solution. The table says, for each function of the challenge, 
 | `__iterator_get_unchecked` | fuse.rs | VeriFast limit: taking the address of a field of a variant of a generic enum (`Some(ref mut iter)`) |
 | `__iterator_get_unchecked`, `get_unchecked` | zip.rs | needs a trusted contract (A below) and trusted lemmas that make rights from `size()` |
 | `next_unchecked` | cloned.rs, map.rs | gone from the library |
-| `original_step` | step_by.rs | needs trusted contracts (B below). Its invariant, `.share` and `new` are done |
+| `original_step` | step_by.rs | done, with the trusted contract B of `NonZero::new_unchecked` |
 | `spec_fold`, `spec_for_each` | take.rs | needs contract A and `size()` lemmas |
 | `fold` | array_chunks.rs | needs contract A |
 | `fold`, `next`, `nth`, `next_back`, `spec_fold` | zip.rs | needs contract A and lemmas |
@@ -52,26 +53,26 @@ terms of this proof would be, in `std/lib.rsspec` (with `tra_index` moved there)
     //@ ens thread_token(t) &*& *self |-> ?v1 &*& < <Self as std::iter::Iterator>::Item>.own(t, result);
     //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1;
 
-B. `original_step` calls `NonZero::new_unchecked` and `intrinsics::unchecked_add`, which have no contract in VeriFast.
-For example, for `usize` only:
+B. `original_step` calls `NonZero::new_unchecked` and `intrinsics::unchecked_add`. The pinned VeriFast has this trusted
+contract for the first, in `bin/rust/std/lib.rsspec` (`impl<T> NonZero<T>`), for `usize` only:
 
-    unsafe fn new_unchecked(n: T) -> NonZero<T>;          // impl<T> NonZero<T>
-    //@ req typeid(T) == typeid(usize) &*& n as usize != 0;
+    unsafe fn new_unchecked(n: usize) -> NonZero<usize>;
+    //@ req typeid(T) == typeid(usize) &*& n != 0;
     //@ ens result.get() == n;
     //@ on_unwind_ens false;
-    unsafe fn unchecked_add<T>(x: T, y: T) -> T;          // mod intrinsics
-    //@ req typeid(T) == typeid(usize) &*& x as usize + y as usize <= usize::MAX;
-    //@ ens result as usize == x as usize + y as usize;
-    //@ on_unwind_ens false;
 
-Both would be trusted text. With them, the proof of `original_step` is ready (it reads `step_minus_one` from the
-share).
+That is core's safety condition ("The value must not be zero"); its body cannot unwind when `n != 0`. The second needs
+no text: rustc lowers `unchecked_add` to the MIR operator `AddUnchecked`, which VeriFast checks for overflow. The proof
+of `original_step` reads `step_minus_one` from the share, whose invariant `step_minus_one < usize::MAX` makes the
+`+ 1` fit and the result non-zero. Its one code change, `let r = ...; r` in place of the tail expression, lets the
+ghost code close the borrow after the read (`verified-differences.txt`).
 
 ## Running it
 
-`bash build-verifast.sh DIR` builds VeriFast commit ca4eeac0673b75fa148185e06f70c47d9e9b2f10 of
-https://github.com/tonygair/verifast (branch `ch16-fixes-2026-12-23`: release 26.10 plus not yet released changes, among
-them overflow-checked operators of `#[rustc_inherit_overflow_checks]` fns, and a panic out of a loop with a loop spec).
+`bash build-verifast.sh DIR` builds VeriFast commit ee912488aa3f69f6b771c73e141c5f7dc1aa008e (source tree
+52edaf95d951820ff02724eaccd3ba3423ad5bc9) of https://github.com/tonygair/verifast (branch `ch16-spec-a-2026-12-23`:
+release 26.10 plus not yet released changes, among them overflow-checked operators of `#[rustc_inherit_overflow_checks]`
+fns, a panic out of a loop with a loop spec, and contract B of `NonZero::new_unchecked`).
 Then run `bash verify.sh` with `DIR/bin` on the PATH; without rustup, put the `bin` directory of toolchain
 nightly-2026-09-25 before any other `rustc`. `../adapters.rs-negative/verify.sh` runs the negative tests.
 `.github/workflows/verifast-challenge-16.yml` does all three.
@@ -109,15 +110,15 @@ for more than those conditions.
 
 ## Runs (verify.sh)
 
-One run of all seven files, with the paths after a panic, twice (349 and 348 statements): with debug assertions and overflow checks on, and with
+One run of all seven files, with the paths after a panic, twice (360 and 359 statements): with debug assertions and overflow checks on, and with
 both off. The library's `#[rustc_inherit_overflow_checks]` attributes are kept, so in Enumerate `self.count + idx`
 panics on overflow in the first build and wraps in the second; both are checked. The refinement checker shows, in both
 builds, that `verified/` refines `original/`. `verify.sh` also compares the text of the code without ghost code with
 the library's (`verified-differences.txt`); that comparison refuses code beside a ghost comment over several lines,
 and tests itself on such a plant first.
 
-`../adapters.rs-negative/verify.sh`: 17 mutants, each refused in the function or lemma it changes. The three mutants of
-Enumerate are tried with overflow checks on and off: 20 refusals.
+`../adapters.rs-negative/verify.sh`: 22 mutants, each refused in the function or lemma it changes. The three mutants of
+Enumerate and the five of `original_step` are tried with overflow checks on and off: 30 refusals.
 
 ## StepBy (step_by.rs)
 
@@ -125,6 +126,8 @@ StepBy's type invariant `step_minus_one < usize::MAX` is part of a user `.own`. 
 shared as its type says, and freezes `step_minus_one` (with the invariant) and `first_take`. VeriFast's eight
 obligations for them are proved: drop, own_mono, send, share_mono, share_full, share_upcast, init_ref and sync.
 `StepBy::new` is verified: it asserts `step != 0` and stores `step - 1`, so it establishes the invariant.
+`StepBy::original_step` is verified: it opens the share's frozen `step_minus_one`, so `step_minus_one + 1` cannot
+overflow and is not zero, and it returns a valid `NonZero<usize>` (B above).
 
 The local trait fn `SpecRangeSetup::setup` gets the contract of a safe fn (the inner iterator's own in and out), and its
 default impl is verified. Its ten integer-range impls, made by the macro `spec_int_ranges!`, are not. Their bodies call
@@ -133,8 +136,8 @@ the macro cannot name the type of the instance. Their result only feeds the inne
 range holds nothing; the invariant does not depend on them. verify.sh checks that the skipped impls are exactly these
 ten and the zip impl below.
 
-step_by.rs is the library's file plus ghost code, and `{` on its own line after two contracts
-(`verified-differences.txt`). Its stand-ins in `lib.rs` are `range::RangeIter` (its field is private in the toolchain's
+step_by.rs is the library's file plus ghost code, `{` on its own line after three contracts, and `let r = ...; r` in
+`original_step` (`verified-differences.txt`). Its stand-ins in `lib.rs` are `range::RangeIter` (its field is private in the toolchain's
 core), `ub_checks::Invariant` and `iter::from_fn`.
 
 ## What is not proved

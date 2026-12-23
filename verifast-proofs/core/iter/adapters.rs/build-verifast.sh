@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds the VeriFast that this proof needs: commit ca4eeac0673b75fa148185e06f70c47d9e9b2f10 of
-# https://github.com/tonygair/verifast (branch ch16-fixes-2026-12-23), which is release 26.10 plus not yet released
+# Builds the VeriFast that this proof needs: commit ee912488aa3f69f6b771c73e141c5f7dc1aa008e of
+# https://github.com/tonygair/verifast (branch ch16-spec-a-2026-12-23), which is release 26.10 plus not yet released
 # changes (README.md).
 #
 #   bash build-verifast.sh DIRECTORY
@@ -18,9 +18,10 @@ out=$(cd "$1" && pwd)
 
 # ---- What is pinned ----
 
-# The commit of VeriFast. A Git commit hash covers the whole tree of the source.
+# The commit, and the Git tree of its source. A Git tree hash covers the name, the mode and the content of every file.
 VF_REPO=https://github.com/tonygair/verifast
-VF_COMMIT=ca4eeac0673b75fa148185e06f70c47d9e9b2f10
+VF_COMMIT=ee912488aa3f69f6b771c73e141c5f7dc1aa008e
+VF_TREE=52edaf95d951820ff02724eaccd3ba3423ad5bc9
 
 # The Rust toolchain of VeriFast 26.10 (its rust-toolchain.toml at that commit). The SHA-256 is that of its manifest,
 # which in turn has the SHA-256 of every component; rustup checks those.
@@ -68,8 +69,8 @@ download() {
 
 # ---- Already built? ----
 
-if [ -e "$out/finished" ] && [ "$(cat "$out/finished")" = "$VF_COMMIT" ]; then
-  step "VeriFast $VF_COMMIT is already built in $out"
+if [ -e "$out/finished" ] && [ "$(cat "$out/finished")" = "$VF_TREE" ]; then
+  step "VeriFast with source tree $VF_TREE is already built in $out"
   exit 0
 fi
 [ -z "$(ls -A "$out")" ] || die "$out is not empty and has no finished build of this source. Remove it and try again."
@@ -83,7 +84,9 @@ git config core.autocrlf false
 git fetch --quiet --depth 1 "$VF_REPO" "$VF_COMMIT"
 git checkout --quiet --detach FETCH_HEAD
 [ "$(git rev-parse HEAD)" = "$VF_COMMIT" ] || die "fetched $(git rev-parse HEAD), expected $VF_COMMIT"
-git diff --quiet || die "the files in $out/source differ from the commit"
+tree=$(git rev-parse 'HEAD^{tree}')
+[ "$tree" = "$VF_TREE" ] || die "the VeriFast source has tree $tree, expected $VF_TREE"
+git diff --quiet || die "the files in $out/source differ from the checked tree"
 
 # ---- Tools ----
 
@@ -137,5 +140,5 @@ WRAPPER
   chmod +x "$out/bin/$tool"
 done
 
-echo "$VF_COMMIT" > "$out/finished"
+echo "$VF_TREE" > "$out/finished"
 step "Built $out/bin/verifast and $out/bin/refinement-checker"

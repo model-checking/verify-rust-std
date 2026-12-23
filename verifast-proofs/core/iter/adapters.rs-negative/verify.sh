@@ -25,7 +25,8 @@ OFF="--edition 2024 -C panic=unwind -C debug-assertions=off -C overflow-checks=o
 # Runs VeriFast on the crate in directory $2, as ../adapters.rs/verify.sh does. Since the VeriFast of
 # ch16-fixes-2026-12-23 that script has one run, with overflow checks on and with them off. Runs 1, 2 and 3 are that run
 # with them on (1: zip, Map, StepBy; 2: Skip; 3: Enumerate). Run 4 is that run with them off: then Enumerate's
-# `count + idx` wraps instead of panicking, so a mutant of Enumerate is tried in both 3 and 4.
+# `count + idx` wraps instead of panicking, so a mutant of Enumerate is tried in both 3 and 4. A mutant of
+# StepBy::original_step is tried in both 1 and 4: `unchecked_add` is checked for overflow in both builds.
 run() {
   case "$1" in
     1|2|3) verifast -verbose 1 -skip_specless_fns -allow_dead_code -rustc_args "$ON" "$2/lib.rs" ;;

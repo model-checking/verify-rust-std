@@ -20,7 +20,15 @@
 ---
 >     pub(in crate::iter) fn new(iter: I, step: usize) -> StepBy<I>
 >     {
-117c118,119
+31,32c32,35
+<     fn original_step(&self) -> NonZero<usize> {
+<         unsafe { NonZero::new_unchecked(intrinsics::unchecked_add(self.step_minus_one, 1)) }
+---
+>     fn original_step(&self) -> NonZero<usize>
+>     {
+>         let r = unsafe { NonZero::new_unchecked(intrinsics::unchecked_add(self.step_minus_one, 1)) };
+>         r
+117c120,121
 <     default fn setup(inner: T, _step: usize) -> T {
 ---
 >     default fn setup(inner: T, _step: usize) -> T

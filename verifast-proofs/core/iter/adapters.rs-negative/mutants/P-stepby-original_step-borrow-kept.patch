@@ -1,0 +1,16 @@
+Mutant: P-stepby-original_step-borrow-kept
+Breaks: StepBy::original_step does not close the frac borrow of step_minus_one that it opened: the fraction of the lifetime token it took is not given back, so its postcondition cannot hold.
+Function: iter::adapters::step_by::StepBy::<I>::original_step
+Run: 1 4
+Refused-by: verifast
+
+--- a/iter/adapters/step_by.rs
++++ b/iter/adapters/step_by.rs
+@@ -361,7 +361,6 @@
+         // means the addition cannot overflow and the result cannot be zero.
+         let r = unsafe { NonZero::new_unchecked(intrinsics::unchecked_add(self.step_minus_one, 1)) };
+         //@ close [f]StepBy_step::<I>(self)();
+-        //@ close_frac_borrow(f, StepBy_step::<I>(self));
+         //@ std::num::close_NonZero_usize_own(t, r);
+         r
+     }

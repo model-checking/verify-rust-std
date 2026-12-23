@@ -349,10 +349,21 @@ impl<I> StepBy<I> {
     /// The `step` that was originally passed to `Iterator::step_by(step)`,
     /// aka `self.step_minus_one + 1`.
     #[inline]
-    fn original_step(&self) -> NonZero<usize> {
+    fn original_step(&self) -> NonZero<usize>
+    //@ req thread_token(?t) &*& [?q]lifetime_token('_) &*& [_]StepBy_share::<I>('_, t, self);
+    //@ ens thread_token(t) &*& [q]lifetime_token('_) &*& <std::num::NonZero<usize>>.own(t, result);
+    //@ on_unwind_ens false;
+    {
+        //@ open StepBy_share::<I>('_, t, self);
+        //@ let f = open_frac_borrow('_, StepBy_step::<I>(self), q);
+        //@ open [f]StepBy_step::<I>(self)();
         // SAFETY: By type invariant, `step_minus_one` cannot be `MAX`, which
         // means the addition cannot overflow and the result cannot be zero.
-        unsafe { NonZero::new_unchecked(intrinsics::unchecked_add(self.step_minus_one, 1)) }
+        let r = unsafe { NonZero::new_unchecked(intrinsics::unchecked_add(self.step_minus_one, 1)) };
+        //@ close [f]StepBy_step::<I>(self)();
+        //@ close_frac_borrow(f, StepBy_step::<I>(self));
+        //@ std::num::close_NonZero_usize_own(t, r);
+        r
     }
 }
 

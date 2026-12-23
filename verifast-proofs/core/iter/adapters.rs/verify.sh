@@ -162,7 +162,8 @@ iter::adapters::zip::<I as iter::adapters::zip::SpecTrustedRandomAccess>::try_ge
 MAP="iter::adapters::map::<iter::adapters::map::Map<I, F> as core::iter::Iterator>::__iterator_get_unchecked"
 SKIP="iter::adapters::skip::<iter::adapters::skip::Skip<I> as core::iter::Iterator>::__iterator_get_unchecked"
 ENUMERATE="iter::adapters::enumerate::<iter::adapters::enumerate::Enumerate<I> as core::iter::Iterator>::__iterator_get_unchecked"
-# The obligations of StepBy's own and share predicates (its type invariant `step_minus_one < usize::MAX`).
+# The obligations of StepBy's own and share predicates (its type invariant `step_minus_one < usize::MAX`), `new`, which
+# establishes it, and `original_step`, which uses it.
 STEPBY="iter::adapters::step_by::StepBy_drop
 iter::adapters::step_by::StepBy_own_mono
 iter::adapters::step_by::StepBy_send
@@ -172,6 +173,7 @@ iter::adapters::step_by::init_ref_StepBy
 iter::adapters::step_by::StepBy_sync
 iter::adapters::step_by::StepBy_share_upcast
 iter::adapters::step_by::StepBy::<I>::new
+iter::adapters::step_by::StepBy::<I>::original_step
 iter::adapters::step_by::SpecRangeSetup::setup#spec_follows_from_generated_contract
 iter::adapters::step_by::<T as iter::adapters::step_by::SpecRangeSetup<T>>::setup"
 
@@ -183,7 +185,7 @@ for DEBUG in on off; do
   # off, it wraps.
   RUSTC_ARGS=$BASE
   # Without overflow checks, Enumerate's overflow assert is not executed: one statement fewer.
-  if [ "$DEBUG" = on ]; then STATEMENTS=349; else STATEMENTS=348; fi
+  if [ "$DEBUG" = on ]; then STATEMENTS=360; else STATEMENTS=359; fi
   verify "zip helpers, Map, Skip, Enumerate, StepBy's own and share, with panics" $STATEMENTS "$ZIP
 $MAP
 $SKIP

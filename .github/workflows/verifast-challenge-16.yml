@@ -1,6 +1,6 @@
 name: VeriFast Challenge 16
 
-# The proof of Challenge 16 needs a VeriFast that is not yet released (commit ca4eeac0 of tonygair/verifast; see
+# The proof of Challenge 16 needs a VeriFast that is not yet released (commit ee912488 of tonygair/verifast; see
 # verifast-proofs/core/iter/adapters.rs/README.md), so it has a workflow of its own, which builds that VeriFast from
 # source. Once a VeriFast release has the changes, the proof can be called from check-verifast-proofs.sh, and this file
 # and build-verifast.sh can go.
@@ -40,7 +40,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build VeriFast ca4eeac0
+      - name: Build VeriFast ee912488
         run: bash build-verifast.sh "$RUNNER_TEMP/verifast"
 
       - name: Check the proof
