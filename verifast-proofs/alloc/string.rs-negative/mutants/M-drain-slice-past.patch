@@ -1,0 +1,16 @@
+Mutant: M-drain-slice-past
+Breaks: drain's iterator covers one byte past the range (possibly past the end).
+Function: string::String::drain
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -3379,7 +3379,7 @@
+         //@ char_boundary_drop(bs, start, end);
+         //@ utf8_split(drop(start, bs), end - start);
+         // SAFETY: `slice::range` and `is_char_boundary` do the appropriate bounds checks.
+-        let chars_iter = unsafe { self.get_unchecked(start..end) }.chars();
++        let chars_iter = unsafe { self.get_unchecked(start..end + 1) }.chars();
+         //@ assert chars_iter.as_str().len() == end - start;
+         //@ assert chars_iter.as_str() as *u8 == buf + start;
+         //@ std::str::Chars_upcast::<'static, 'a>(chars_iter);

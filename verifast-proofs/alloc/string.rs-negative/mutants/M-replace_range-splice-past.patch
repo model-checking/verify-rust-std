@@ -1,0 +1,16 @@
+Mutant: M-replace_range-splice-past
+Breaks: replace_range replaces one byte more than the checked range.
+Function: string::String::replace_range
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -3575,7 +3575,7 @@
+         // unwind from `splice` that would leave the string in an invalid state
+         // would be from an error growing the allocation, which we protect against
+         // by reserving it preemptively.
+-        unsafe { self.as_mut_vec() }.splice(checked_range, replace_with.bytes());
++        unsafe { self.as_mut_vec() }.splice(checked_range.start..checked_range.end + 1, replace_with.bytes());
+         //@ utf8_append(cs, drop(e, bs));
+         //@ utf8_append(take(s, bs), append(cs, drop(e, bs)));
+         //@ close_points_to(self);

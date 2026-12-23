@@ -1,0 +1,16 @@
+Mutant: P-into_boxed_str
+Breaks: the postcondition also says 1 == 2
+Function: string::String::into_boxed_str
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -3664,7 +3664,7 @@
+     #[inline]
+     pub fn into_boxed_str(self) -> Box<str>
+     //@ req thread_token(?t) &*& <String>.own(t, self);
+-    //@ ens thread_token(t) &*& <std::boxed::Box<str, std::alloc::Global>>.own(t, result);
++    //@ ens 1 == 2 &*& thread_token(t) &*& <std::boxed::Box<str, std::alloc::Global>>.own(t, result);
+     {
+         //@ open <String>.own(t, self);
+         let slice = self.vec.into_boxed_slice();

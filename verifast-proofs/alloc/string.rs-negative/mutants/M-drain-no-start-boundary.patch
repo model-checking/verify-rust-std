@@ -1,0 +1,15 @@
+Mutant: M-drain-no-start-boundary
+Breaks: drain does not check that start is a char boundary.
+Function: string::String::drain
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -3334,7 +3334,6 @@
+         //@ borrow(k1, scaledp(1/2, ref_initialized_::<String>(r1)));
+         //@ full_borrow_into_frac(k1, scaledp(1/2, ref_initialized_::<String>(r1)));
+         //@ frac_borrow_implies_scaled(k1, 1/2, ref_initialized_::<String>(r1));
+-        assert!(self.is_char_boundary(start));
+         //@ String_vec_ref_end(&(*r1).vec);
+         //@ end_lifetime(k1);
+         //@ borrow_end(k1, scaledp(1/2, ref_initialized_::<String>(r1)));

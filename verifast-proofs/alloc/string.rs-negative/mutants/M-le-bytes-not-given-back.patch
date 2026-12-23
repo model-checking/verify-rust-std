@@ -1,0 +1,15 @@
+Mutant: M-le-bytes-not-given-back
+Breaks: from_utf16le does not give back the bytes read as u16 values.
+Function: string::String::from_utf16le
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -1291,7 +1291,6 @@
+         match (cfg!(target_endian = "little"), unsafe { v.align_to::<u16>() /*@ |r| {
+             assert std::slice::u16_view::<u8, u16>(?mp, ?mn, ?mbs, ?mws, ?f);
+             assert [f](r.0 as *u8)[..r.0.len()] |-> ?b0;
+-            std::slice::u16s_to_u8s(r.1 as *u16, r.1.len());
+             assert bytes_lent(_, _, p, _, ?vs0, _, _);
+             if v.len() == 0 {
+                 // An empty slice at an odd address: std gives dangling empty parts (S19 then says nothing of their addresses).

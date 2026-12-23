@@ -1,0 +1,16 @@
+Mutant: P-retain-guard-drop
+Breaks: the postcondition also says 1 == 2
+Function: string::<string::String::retain::SetLenOnDrop<'a> as core::ops::Drop>::drop
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2659,7 +2659,7 @@
+             fn drop(&mut self)
+             //@ req thread_token(?t) &*& *self |-> ?g &*& <String::retain::SetLenOnDrop<'a>>.own(t, g);
+             /*@
+-            ens thread_token(t) &*& (*self).s |-> g.s &*& (*self).idx |-> ?_ &*& (*self).del_bytes |-> ?_ &*&
++            ens 1 == 2 &*& thread_token(t) &*& (*self).s |-> g.s &*& (*self).idx |-> ?_ &*& (*self).del_bytes |-> ?_ &*&
+                 String::retain::struct_SetLenOnDrop_padding(self) &*&
+                 (*g.s).vec |-> ?v1 &*& <String>.own(t, String { vec: v1 });
+             @*/

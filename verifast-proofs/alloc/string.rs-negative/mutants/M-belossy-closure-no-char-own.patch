@@ -1,0 +1,15 @@
+Mutant: M-belossy-closure-no-char-own
+Breaks: the closure of from_utf16be_lossy does not show that U+FFFD is a char it owns.
+Function: string::String::from_utf16be_lossy::{closure#0}
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -1595,7 +1595,6 @@
+                     std::slice::iter_own_from_share::<'__674, [u8; 2]>(it);
+                 } @*/ .copied().map(u16::from_be_bytes))
+                     .map(|r| {
+-                        //@ close char_own(_t, 0xFFFD as char);
+                         r.unwrap_or(char::REPLACEMENT_CHARACTER)
+                     })
+                     .collect();

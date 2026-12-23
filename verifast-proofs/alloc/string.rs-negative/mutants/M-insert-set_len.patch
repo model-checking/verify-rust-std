@@ -1,0 +1,16 @@
+Mutant: M-insert-set_len
+Breaks: insert sets the length one byte too long (a byte that was never written).
+Function: string::String::insert
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2924,7 +2924,7 @@
+         // Update the length to include the newly added bytes.
+         // SAFETY: We just wrote to all locations in the range `idx..len + ch_len`.
+         unsafe {
+-            self.vec.set_len(len + ch_len);
++            self.vec.set_len(len + ch_len + 1);
+         }
+         //@ array__to_array(buf + idx + ch_len, drop(idx, bs));
+         //@ array_join(buf + idx);

@@ -1,0 +1,15 @@
+Mutant: M-le-no-middle-share
+Breaks: from_utf16le calls from_utf16 on the aligned middle without a share of it as u16 values.
+Function: string::String::from_utf16le
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -1307,7 +1307,6 @@
+             } else {
+                 join3_frac(p, r.0.len(), r.0.len() + 2 * r.1.len(), v.len(), vs0);
+                 end_lend_bytes(p);
+-                std::slice::share_u8_middle_as_u16('__671, t, v, r.1, r.0.len());
+             }
+         } @*/ }) {
+             (true, ([], v, [])) => Self::from_utf16/*@::<'__671>@*/(v),

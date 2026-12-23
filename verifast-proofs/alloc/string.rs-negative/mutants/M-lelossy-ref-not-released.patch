@@ -1,0 +1,15 @@
+Mutant: M-lelossy-ref-not-released
+Breaks: from_utf16le_lossy does not release a one-byte reference, so the caller's lifetime is not given back.
+Function: string::String::from_utf16le_lossy
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -1393,7 +1393,6 @@
+             (true, ([], v, [_remainder])) => {
+                 //@ assert [?fr]ref_initialized::<u8>(?r0) &*& close_frac_borrow_token(fr, _, _, _);
+                 //@ close [fr]ref_initialized_::<u8>(r0)();
+-                //@ close_frac_borrow(fr, ref_initialized_(r0));
+                 Self::from_utf16_lossy/*@::<'__672>@*/(v) + "\u{FFFD}"
+             }
+             _ => {

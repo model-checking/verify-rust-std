@@ -1,0 +1,15 @@
+Mutant: M-be-no-chunks-share
+Breaks: from_utf16be does not make the share of the bytes as 2-byte chunks.
+Function: string::String::from_utf16be
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -1485,7 +1485,6 @@
+             return Err(FromUtf16Error { kind: FromUtf16ErrorKind::OddBytes });
+         };
+         //@ end_lend_bytes(p);
+-        //@ std::slice::share_u8_as_chunks2('__673, t, v, chunks);
+         //@ lend_bytes('__673, t, p, v.len(), q/2);
+         // SAFETY: The aligned part of `v` can be transmuted into a valid u16 slice.
+         match (cfg!(target_endian = "big"), unsafe { v.align_to::<u16>() /*@ |r| {

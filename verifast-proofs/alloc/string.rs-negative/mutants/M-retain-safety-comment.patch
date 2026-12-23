@@ -1,0 +1,15 @@
+Mutant: M-retain-safety-comment
+Breaks: the proof leans on the SAFETY comment's claim del_bytes >= len_utf8, which is false.
+Function: string::String::retain
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2760,6 +2760,7 @@
+                 guard.del_bytes += ch_len;
+             } else if guard.del_bytes > 0 {
+                 //@ let p = idx - del;
++                //@ assert del >= n;
+                 //@ array_split(buf, p);
+                 //@ array_split(buf + p, n);
+                 //@ assert (buf + p)[..n] |-> ?ws;

@@ -1,0 +1,16 @@
+Mutant: M-pop-one-byte
+Breaks: pop assumes that the last char is one byte long.
+Function: string::String::pop
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2403,7 +2403,7 @@
+         //@ open_ref_init_perm_String(r2);
+         //@ std::vec::init_ref_Vec(&(*r2).vec);
+         //@ close_ref_initialized_String(r2, 1);
+-        let newlen = self.len() - ch.len_utf8();
++        let newlen = self.len() - 1;
+         //@ String_vec_ref_end(&(*r2).vec);
+         //@ open_ref_initialized_String(r2);
+         //@ std::vec::end_ref_Vec(&(*r2).vec);

@@ -1,0 +1,16 @@
+Mutant: M-remove-one-byte
+Breaks: remove assumes that the removed char is one byte long.
+Function: string::String::remove
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2489,7 +2489,7 @@
+         //@ std::vec::end_ref_Vec(&(*self_ref).vec);
+         //@ std::vec::Vec_unseparate_buffer(self0.vec);
+ 
+-        let next = idx + ch.len_utf8();
++        let next = idx + 1;
+         //@ let r2 = precreate_ref(self);
+         //@ open_ref_init_perm_String(r2);
+         //@ std::vec::init_ref_Vec(&(*r2).vec);

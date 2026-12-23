@@ -1,0 +1,16 @@
+Mutant: M-remove-copy-len
+Breaks: remove moves one byte more than there is (reads past the end).
+Function: string::String::remove
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2521,7 +2521,7 @@
+         //   Both pointers are valid for `len - next` bytes.
+         // * new length is less than old length.
+         unsafe {
+-            ptr::copy(self.vec.as_ptr().add(next), self.vec.as_mut_ptr().add(idx), len - next);
++            ptr::copy(self.vec.as_ptr().add(next), self.vec.as_mut_ptr().add(idx), len - next + 1);
+             //@ std::vec::end_ref_Vec(vr);
+             //@ array__to_array(buf + idx, rest);
+             /*@
