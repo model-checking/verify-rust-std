@@ -1,0 +1,10 @@
+Mutant: M-set_len-req-no-bound
+Breaks: set_len no longer requires new_len <= capacity, so the length can pass the capacity.
+Function: vec::Vec::<T, A>::set_len
+Refused-by: verifast
+
+--- a/vec/mod.rs
++++ b/vec/mod.rs
+@@ -2194 +2194 @@
+-    //@ req *self |-> ?self0 &*& Vec::<T, A>(?t, self0, ?alloc_id, ?ptr, ?capacity, ?length) &*& new_len <= capacity;
++    //@ req *self |-> ?self0 &*& Vec::<T, A>(?t, self0, ?alloc_id, ?ptr, ?capacity, ?length);

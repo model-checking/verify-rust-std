@@ -1155,7 +1155,21 @@ impl<T, A: Allocator> Vec<T, A> {
         length: usize,
         capacity: usize,
         alloc: A,
-    ) -> Self {
+    ) -> Self
+    /*@
+    req std::alloc::Allocator(?t, alloc, ?alloc_id) &*&
+        ptr as usize != 0 &*&
+        ptr as usize % std::mem::align_of::<T>() == 0 &*&
+        if capacity * std::mem::size_of::<T>() == 0 {
+            true
+        } else {
+            std::alloc::Layout::new::<T>().repeat(capacity) == some(pair(?allocLayout, ?stride)) &*&
+            std::alloc::alloc_block_in(alloc_id, ptr as *u8, allocLayout)
+        } &*&
+        length <= capacity;
+    @*/
+    //@ ens raw_vec::RawVec::<T, A>(t, result.buf, alloc_id, ptr, ?capacity_) &*& result.len == length &*& capacity <= capacity_;
+    {
         ub_checks::assert_unsafe_precondition!(
             check_library_ub,
             "Vec::from_raw_parts_in requires that length <= capacity",
@@ -1247,7 +1261,21 @@ impl<T, A: Allocator> Vec<T, A> {
         length: usize,
         capacity: usize,
         alloc: A,
-    ) -> Self {
+    ) -> Self
+    /*@
+    req std::alloc::Allocator(?t, alloc, ?alloc_id) &*&
+        ptr.as_ptr() as usize % std::mem::align_of::<T>() == 0 &*&
+        pointer_within_limits(ptr.as_ptr()) == true &*&
+        if capacity * std::mem::size_of::<T>() == 0 {
+            true
+        } else {
+            std::alloc::Layout::new::<T>().repeat(capacity) == some(pair(?allocLayout, ?stride)) &*&
+            std::alloc::alloc_block_in(alloc_id, ptr.as_ptr() as *u8, allocLayout)
+        } &*&
+        length <= capacity;
+    @*/
+    //@ ens raw_vec::RawVec::<T, A>(t, result.buf, alloc_id, ptr.as_ptr(), ?capacity_) &*& result.len == length &*& capacity <= capacity_;
+    {
         ub_checks::assert_unsafe_precondition!(
             check_library_ub,
             "Vec::from_parts_in requires that length <= capacity",

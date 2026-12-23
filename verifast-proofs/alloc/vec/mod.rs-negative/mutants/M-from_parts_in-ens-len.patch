@@ -1,0 +1,10 @@
+Mutant: M-from_parts_in-ens-len
+Breaks: The postcondition of from_parts_in says the length is the capacity.
+Function: vec::Vec::<T, A>::from_parts_in
+Refused-by: verifast
+
+--- a/vec/mod.rs
++++ b/vec/mod.rs
+@@ -1277 +1277 @@
+-    //@ ens raw_vec::RawVec::<T, A>(t, result.buf, alloc_id, ptr.as_ptr(), ?capacity_) &*& result.len == length &*& capacity <= capacity_;
++    //@ ens raw_vec::RawVec::<T, A>(t, result.buf, alloc_id, ptr.as_ptr(), ?capacity_) &*& result.len == capacity &*& capacity <= capacity_;
