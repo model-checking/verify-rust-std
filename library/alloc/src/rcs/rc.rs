@@ -1675,9 +1675,10 @@ impl<T: ?Sized> Rc<T> {
     #[inline]
     #[stable(feature = "rc_mutate_strong_count", since = "1.53.0")]
     #[requires(unsafe { rc_raw_valid(ptr) })]
-    // A final decrement may destroy the value and deallocate the allocation.
-    // Since the current Kani function-contract API has no `frees` clause, the
-    // postcondition constrains only non-final decrements whose allocation survives.
+    // A final decrement (`strong_before == 1`) may also update `weak`, drop `value`,
+    // and deallocate the allocation. Since Kani's contract API has no `frees` clause,
+    // the postcondition and `kani::modifies` clause constrain non-final decrements;
+    // final-decrement destruction is verified by the `Rc::drop` harnesses.
     #[ensures(|_: &()| {
             let (strong_ptr, strong_before) = old({
                 let strong_ptr = unsafe { rc_strong_ptr(ptr) };
@@ -2053,9 +2054,10 @@ impl<T: ?Sized, A: Allocator> Rc<T, A> {
     #[inline]
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
     #[requires(unsafe { rc_raw_valid(ptr) })]
-    // A final decrement may destroy the value and deallocate the allocation.
-    // Since the current Kani function-contract API has no `frees` clause, the
-    // postcondition constrains only non-final decrements whose allocation survives.
+    // A final decrement (`strong_before == 1`) may also update `weak`, drop `value`,
+    // and deallocate the allocation. Since Kani's contract API has no `frees` clause,
+    // the postcondition and `kani::modifies` clause constrain non-final decrements;
+    // final-decrement destruction is verified by the `Rc::drop` harnesses.
     #[ensures(|_: &()| {
             let (strong_ptr, strong_before) = old({
                 let strong_ptr = unsafe { rc_strong_ptr(ptr) };
@@ -8715,10 +8717,7 @@ mod verify {
                         kani::cover(true, "try_unwrap unique returns the stored value");
                     }
                     // The setup creates exactly one strong owner, so this branch is unreachable.
-                    Err(rest) => {
-                        assert!(*rest == expected);
-                        kani::cover(true, "try_unwrap unique error branch is unreachable");
-                    }
+                    Err(_) => unreachable!(),
                 }
             }
 
@@ -8733,10 +8732,7 @@ mod verify {
                 // with multiple strong owners.
                 match Rc::<$ty, Global>::try_unwrap(rc) {
                     // Two strong owners make the success branch unreachable.
-                    Ok(value) => {
-                        assert!(value == expected);
-                        kani::cover(true, "try_unwrap shared success branch is unreachable");
-                    }
+                    Ok(_) => unreachable!(),
                     Err(rest) => {
                         assert!(
                             core::ptr::eq(Rc::as_ptr(&rest), expected_ptr)
@@ -8773,10 +8769,7 @@ mod verify {
                         kani::cover(true, "try_unwrap with weak preserves the allocation");
                     }
                     // The setup creates exactly one strong owner, so this branch is unreachable.
-                    Err(rest) => {
-                        assert!(*rest == expected);
-                        kani::cover(true, "try_unwrap with weak error branch is unreachable");
-                    }
+                    Err(_) => unreachable!(),
                 }
             }
 
@@ -8809,10 +8802,7 @@ mod verify {
                         kani::cover(true, "try_unwrap Vec unique preserves Vec metadata");
                     }
                     // The setup creates exactly one strong owner, so this branch is unreachable.
-                    Err(rest) => {
-                        assert!(rest.len() == expected_len && rest.capacity() == expected_capacity);
-                        kani::cover(true, "try_unwrap Vec unique error branch is unreachable");
-                    }
+                    Err(_) => unreachable!(),
                 }
             }
 
@@ -8829,12 +8819,7 @@ mod verify {
                 // with multiple strong owners.
                 match Rc::<Vec<$elem>, Global>::try_unwrap(rc) {
                     // Two strong owners make the success branch unreachable.
-                    Ok(value) => {
-                        assert!(
-                            value.len() == expected_len && value.capacity() == expected_capacity
-                        );
-                        kani::cover(true, "try_unwrap Vec shared success branch is unreachable");
-                    }
+                    Ok(_) => unreachable!(),
                     Err(rest) => {
                         assert!(
                             core::ptr::eq(Rc::as_ptr(&rest), expected_rc_ptr)
@@ -8882,10 +8867,7 @@ mod verify {
                         kani::cover(true, "try_unwrap Vec with weak preserves the allocation");
                     }
                     // The setup creates exactly one strong owner, so this branch is unreachable.
-                    Err(rest) => {
-                        assert!(rest.len() == expected_len && rest.capacity() == expected_capacity);
-                        kani::cover(true, "try_unwrap Vec with weak error branch is unreachable");
-                    }
+                    Err(_) => unreachable!(),
                 }
             }
 
