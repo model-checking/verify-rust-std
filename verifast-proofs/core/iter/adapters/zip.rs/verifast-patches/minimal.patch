@@ -1,0 +1,1504 @@
+diff --git a/src/frontend/ast.ml b/src/frontend/ast.ml
+index e55645c..e49978f 100644
+--- a/src/frontend/ast.ml
++++ b/src/frontend/ast.ml
+@@ -144,6 +144,9 @@ type rust_ref_kind =
+   Mutable
+ | Shared
+ 
++type projected_item = { item_name: string; has_sized_bound: bool }
++let projected_item item_name has_sized_bound = { item_name; has_sized_bound }
++
+ type type_ = (* ?type_ *)
+     Bool
+   | Void
+@@ -181,7 +184,7 @@ type type_ = (* ?type_ *)
+   | RefType of type_ (* not a real type; used only for locals whose address is taken *)
+   | AbstractType of string
+   | StaticLifetime (* 'static in Rust *)
+-  | ProjectionType of type_ * string (* trait name *) * type_ list (* trait generic args *) * string (* associated type name *) (* In Rust: <T as X<GArgs>>::Y *)
++  | ProjectionType of type_ * string (* trait name *) * type_ list (* trait generic args *) * projected_item (* In Rust: <T as X<GArgs>>::Y *)
+   | Slice of type_  (* Rust slice type [T] *)
+   | Str (* Rust's `str` type *)
+ and inferred_type_state =
+@@ -248,7 +251,7 @@ let is_instance (l: loc) (t1: type_) (t2: type_) =
+     | AbstractType n1, AbstractType n2 -> if n1 = n2 then Some substs else None
+     | StaticLifetime, StaticLifetime -> Some substs
+     | ProjectionType (t1, trait1, targs1, assoc_tn1), ProjectionType (t2, trait2, targs2, assoc_tn2) ->
+-      if trait1 = trait2 && assoc_tn1 = assoc_tn2 then fold_left2_opt iter substs (t1::targs1) (t2::targs2) else None
++      if trait1 = trait2 && assoc_tn1.item_name = assoc_tn2.item_name then fold_left2_opt iter substs (t1::targs1) (t2::targs2) else None
+     | _ -> None
+   in iter [] t1 t2
+ 
+@@ -413,7 +416,7 @@ type type_expr = (* ?type_expr *)
+   | PureFuncTypeExpr of loc * (type_expr * (loc * string) option) list * expr (* 'requires' clause *) option   (* Potentially uncurried *)
+   | LValueRefTypeExpr of loc * type_expr
+   | ConstTypeExpr of loc * type_expr
+-  | ProjectionTypeExpr of loc * type_expr * string (* trait name *) * type_expr list (* trait generic args *) * string (* associated type name *) (* In Rust: <T as X<GArgs>>::Y *)
++  | ProjectionTypeExpr of loc * type_expr * string (* trait name *) * type_expr list (* trait generic args *) * projected_item (* In Rust: <T as X<GArgs>>::Y *)
+   | InferredTypeExpr of loc (* A placeholder `_` to be filled by the typechecker. *)
+   | SliceTypeExpr of loc * type_expr  (* Rust slice type [T] *)
+ and
+diff --git a/src/frontend/ocaml_expr_of_ast.ml b/src/frontend/ocaml_expr_of_ast.ml
+index 959ce64..e2b0ca3 100644
+--- a/src/frontend/ocaml_expr_of_ast.ml
++++ b/src/frontend/ocaml_expr_of_ast.ml
+@@ -237,7 +237,7 @@ let rec of_type_expr = function
+     of_type_expr tp;
+     S traitName;
+     of_list of_type_expr traitArgs;
+-    S assocTypeName
++    Call ("projected_item", [S assocTypeName.item_name; B assocTypeName.has_sized_bound])
+   ])
+ | InferredTypeExpr l ->
+   C ("InferredTypeExpr", [of_loc l])
+diff --git a/src/frontend/verifast0.ml b/src/frontend/verifast0.ml
+index 65c5bc0..09ca0e3 100644
+--- a/src/frontend/verifast0.ml
++++ b/src/frontend/verifast0.ml
+@@ -271,7 +271,7 @@ let rec rust_string_of_type t =
+   | RefType(t) -> "ref " ^ (rust_string_of_type t)
+   | AbstractType x -> x
+   | StaticLifetime -> "'static"
+-  | ProjectionType (t, traitName, traitArgs, assocTypeName) -> Printf.sprintf "<%s as %s<%s>>::%s" (rust_string_of_type t) traitName (String.concat ", " (List.map rust_string_of_type traitArgs)) assocTypeName
++  | ProjectionType (t, traitName, traitArgs, assocTypeName) -> Printf.sprintf "<%s as %s<%s>>::%s" (rust_string_of_type t) traitName (String.concat ", " (List.map rust_string_of_type traitArgs)) assocTypeName.item_name
+   | Str -> "str"
+   | Slice t -> "[" ^ rust_string_of_type t ^ "]"
+ 
+diff --git a/src/refinement_checker/refinement_checker.ml b/src/refinement_checker/refinement_checker.ml
+index 77c3c28..cbf9b8c 100644
+--- a/src/refinement_checker/refinement_checker.ml
++++ b/src/refinement_checker/refinement_checker.ml
+@@ -117,6 +117,7 @@ and ty =
+ | FnDef of string * gen_arg list
+ | FnPtr of ty_kind_fn_ptr_ty
+ | Closure of string * gen_arg list
++| ProjectionAlias of def_path_hash * gen_arg list
+ | Never
+ | Tuple of ty list
+ | Param of string
+@@ -162,6 +163,7 @@ let rec string_of_ty = function
+ | FnDef (id, args) -> Printf.sprintf "FnDef %s %s" id (String.concat "; " (List.map string_of_gen_arg args))
+ | FnPtr _ -> "FnPtr <info elided>"
+ | Closure (id, args) -> Printf.sprintf "Closure %s %s" id (String.concat "; " (List.map string_of_gen_arg args))
++| ProjectionAlias (hash, args) -> Printf.sprintf "ProjectionAlias %s:%s [%s]" (Stdint.Uint64.to_string hash.stable_crate_id) (Stdint.Uint64.to_string hash.local_hash) (String.concat "; " (List.map string_of_gen_arg args))
+ | Never -> "Never"
+ | Tuple tys -> Printf.sprintf "Tuple [%s]" (String.concat "; " (List.map string_of_ty tys))
+ | Param param -> Printf.sprintf "Param %s" param
+@@ -212,6 +214,10 @@ let decode_lifetime genv: Vf_mir_decoder.region -> region = function
+   try List.assoc id genv.lifetimes
+   with Not_found -> failwith (Printf.sprintf "No such lifetime: %s (known lifetimes: %s)" id (String.concat ", " (List.map fst genv.lifetimes)))
+ 
++let projection_identity = function
++  | Something hash -> hash
++  | Nothing -> failwith "Missing DefPathHash for associated type"
++
+ let rec decode_ty (genv: generic_env) (ty_cpn: Vf_mir_decoder.ty) =
+   match ty_cpn.kind with
+     Bool -> Bool
+@@ -271,7 +277,9 @@ let rec decode_ty (genv: generic_env) (ty_cpn: Vf_mir_decoder.ty) =
+   | CoroutineWitness -> failwith "TODO: CoroutineWitness"
+   | Never -> Never
+   | Tuple tys -> Tuple (List.map (decode_ty genv) tys)
+-  | Alias _ -> failwith "TODO: Alias"
++  | Alias {kind=Projection; def_path_hash; args} ->
++    ProjectionAlias (projection_identity def_path_hash, List.map (decode_gen_arg genv) args)
++  | Alias _ -> failwith "Only projection aliases are supported"
+   | Param param -> (try List.assoc param genv.types with Not_found -> failwith ("No such type parameter: " ^ param))
+   | Bound -> failwith "TODO: Bound"
+   | Placeholder -> failwith "TODO: Placeholder"
+@@ -525,7 +533,8 @@ let fns_to_be_inlined: (string * body) list =
+               target=Something {index=Stdint.Uint32.of_int 1};
+               unwind_action=Cleanup {index=Stdint.Uint32.of_int 3};
+               call_span=span;
+-              ghost_generic_arg_list=Nothing
++              ghost_generic_arg_list=Nothing;
++              resolved_local=Nothing
+             };
+             source_info={span}
+           };
+@@ -600,6 +609,10 @@ let fns_to_be_inlined: (string * body) list =
+       ghost_stmts=[];
+       ghost_decl_blocks=[];
+       loop_spec_blocks=[];
++      local_index=Stdint.Uint32.zero;
++      local_trait_bounds=[];
++      negative_local_trait_bounds=[];
++      closed_private_domain=[];
+       unsafety=Safe;
+       impl_block_hir_generics=Nothing;
+       impl_block_generics=[];
+@@ -697,6 +710,10 @@ let fns_to_be_inlined: (string * body) list =
+     ghost_stmts=[];
+     ghost_decl_blocks=[];
+     loop_spec_blocks=[];
++    local_index=Stdint.Uint32.zero;
++    local_trait_bounds=[];
++    negative_local_trait_bounds=[];
++    closed_private_domain=[];
+     unsafety=Safe;
+     impl_block_hir_generics=Nothing;
+     impl_block_generics=[];
+@@ -866,7 +883,8 @@ let fns_to_be_inlined: (string * body) list =
+             target=Something {index=Stdint.Uint32.of_int 4};
+             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
+             call_span=span;
+-            ghost_generic_arg_list=Nothing
++            ghost_generic_arg_list=Nothing;
++            resolved_local=Nothing
+           };
+           source_info={span}
+         };
+@@ -932,6 +950,10 @@ let fns_to_be_inlined: (string * body) list =
+     ghost_stmts=[];
+     ghost_decl_blocks=[];
+     loop_spec_blocks=[];
++    local_index=Stdint.Uint32.zero;
++    local_trait_bounds=[];
++    negative_local_trait_bounds=[];
++    closed_private_domain=[];
+     unsafety=Safe;
+     impl_block_hir_generics=Nothing;
+     impl_block_generics=[];
+@@ -1104,7 +1126,8 @@ let fns_to_be_inlined: (string * body) list =
+             target=Something {index=Stdint.Uint32.of_int 4};
+             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
+             call_span=span;
+-            ghost_generic_arg_list=Nothing
++            ghost_generic_arg_list=Nothing;
++            resolved_local=Nothing
+           };
+           source_info={span}
+         };
+@@ -1170,6 +1193,10 @@ let fns_to_be_inlined: (string * body) list =
+     ghost_stmts=[];
+     ghost_decl_blocks=[];
+     loop_spec_blocks=[];
++    local_index=Stdint.Uint32.zero;
++    local_trait_bounds=[];
++    negative_local_trait_bounds=[];
++    closed_private_domain=[];
+     unsafety=Safe;
+     impl_block_hir_generics=Nothing;
+     impl_block_generics=[];
+@@ -1322,7 +1349,8 @@ let fns_to_be_inlined: (string * body) list =
+             target=Something {index=Stdint.Uint32.of_int 4};
+             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
+             call_span=span;
+-            ghost_generic_arg_list=Nothing
++            ghost_generic_arg_list=Nothing;
++            resolved_local=Nothing
+           };
+           source_info={span}
+         };
+@@ -1388,6 +1416,10 @@ let fns_to_be_inlined: (string * body) list =
+     ghost_stmts=[];
+     ghost_decl_blocks=[];
+     loop_spec_blocks=[];
++    local_index=Stdint.Uint32.zero;
++    local_trait_bounds=[];
++    negative_local_trait_bounds=[];
++    closed_private_domain=[];
+     unsafety=Safe;
+     impl_block_hir_generics=Nothing;
+     impl_block_generics=[];
+@@ -1485,7 +1517,8 @@ let fns_to_be_inlined: (string * body) list =
+             target=Something {index=Stdint.Uint32.of_int 6};
+             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
+             call_span=span;
+-            ghost_generic_arg_list=Nothing
++            ghost_generic_arg_list=Nothing;
++            resolved_local=Nothing
+           };
+           source_info={span}
+         };
+@@ -1570,6 +1603,10 @@ let fns_to_be_inlined: (string * body) list =
+     ghost_stmts=[];
+     ghost_decl_blocks=[];
+     loop_spec_blocks=[];
++    local_index=Stdint.Uint32.zero;
++    local_trait_bounds=[];
++    negative_local_trait_bounds=[];
++    closed_private_domain=[];
+     unsafety=Safe;
+     impl_block_hir_generics=Nothing;
+     impl_block_generics=[];
+@@ -2016,7 +2053,7 @@ let check_operand_refines_operand i genv0 env0 span0 caller0 operand0 genv1 env1
+       begin match check_place_refines_place env0 caller0 placeExpr0 env1 caller1 placeExpr1 with
+         (Local x0, Local x1) | (LocalProjection x0, LocalProjection x1) ->
+           begin match List.assoc x0 env0, List.assoc x1 env1 with
+-            Value v0, Value v1 -> if not (values_equal env0 env1 v0 v1) then failwith (Printf.sprintf "The values of the %d'th operand of %s and %s are not equal: %s versus %s" i (string_of_span span0) (string_of_span span1) (string_of_term v0) (string_of_term v1))
++            Value v0, Value v1 -> if not (values_equal env0 env1 v0 v1) then error (Printf.sprintf "The values of the %d'th operand of %s and %s are not equal: %s versus %s" i (string_of_span span0) (string_of_span span1) (string_of_term v0) (string_of_term v1))
+           | Address a1, Address a2 -> if not (values_equal env0 env1 a1 a2) then failwith (Printf.sprintf "The addresses of the %d'th operand of %s and %s are not equal" i (string_of_span span0) (string_of_span span1))
+           | _ -> failwith "Operand mismatch"
+           end
+@@ -2260,9 +2297,7 @@ let check_clause_refines_clause genv0 clause0 genv1 clause1 =
+   | Projection projection_clause0, Projection projection_clause1 ->
+       let proj_term0 = projection_clause0.projection_term in
+       let proj_term1 = projection_clause1.projection_term in
+-      let proj_term_def_id0 = proj_term0.def_id in
+-      let proj_term_def_id1 = proj_term1.def_id in
+-      if proj_term_def_id0 <> proj_term_def_id1 then failwith "The two projection clauses have different alias identifiers";
++      if projection_identity proj_term0.def_path_hash <> projection_identity proj_term1.def_path_hash then error "The two projection clauses have different DefPathHash identities";
+       let bound_regions_map =
+         match List.combine projection_clause0.bound_regions projection_clause1.bound_regions with
+           exception Invalid_argument _ -> failwith "The two trait clauses have different numbers of bound regions"
+@@ -2340,7 +2375,8 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+   let inputs1 = body1.inputs in
+   let inputs0 = List.map (decode_ty root_genv0) inputs0 in
+   let inputs1 = List.map (decode_ty root_genv1) inputs1 in
+-  if inputs0 <> inputs1 then failwith "The two functions have different input types";
++  if inputs0 <> inputs1 then error (Printf.sprintf "The two functions have different input types: [%s] versus [%s]"
++    (String.concat ", " (List.map string_of_ty inputs0)) (String.concat ", " (List.map string_of_ty inputs1)));
+   let locals0 = Array.of_list body0.local_decls in
+   let locals1 = Array.of_list body1.local_decls in
+   let inputs = List.map (fun _ -> fresh_symbol ()) inputs0 in
+diff --git a/src/rust_frontend/vf_mir/vf_mir.capnp b/src/rust_frontend/vf_mir/vf_mir.capnp
+index 9e81d09..7080a66 100644
+--- a/src/rust_frontend/vf_mir/vf_mir.capnp
++++ b/src/rust_frontend/vf_mir/vf_mir.capnp
+@@ -281,6 +281,11 @@ struct AdtDef {
+     isReprC @11: Bool;
+ }
+ 
++struct DefPathHash {
++    stableCrateId @0: UInt64;
++    localHash @1: UInt64;
++}
++
+ enum AliasTyKind {
+     projection @0;
+     inherent @1;
+@@ -334,6 +339,8 @@ struct TyKind {
+         kind @0: AliasTyKind;
+         defId @1: Text;
+         args @2: List(GenericArg);
++        defPathHash @3: Option(DefPathHash);
++        hasSizedBound @4: Bool;
+     }
+ 
+     struct ArrayTy {
+@@ -407,6 +414,8 @@ struct Clause {
+         struct AliasTerm { # <T as Trait<A, B, C>>::AssocType<D, E, F>
+             defId @0: Text; # DefId of the associated type Trait::AssocType
+             args @1: List(GenericArg); # The Self type (T) followed by the trait args (A, B, C) and the associated type args (D, E, F)
++            defPathHash @2: Option(DefPathHash);
++            normalizedArgs @3: List(GenericArg); # Additional rustc evidence for verifying this body
+         }
+         struct Term {
+             union {
+@@ -741,6 +750,11 @@ struct UnwindAction {
+     }
+ }
+ 
++struct ResolvedLocalBody {
++    bodyIndex @0: UInt32;
++    args @1: List(GenericArg);
++}
++
+ struct TerminatorKind {
+     struct SwitchIntData {
+         discr @0: Operand;
+@@ -758,6 +772,7 @@ struct TerminatorKind {
+         # The span of the call, without the dot and receiver e.g. `foo(a, b)` in `x.foo(a, b)`
+         callSpan @3: SpanData;
+         ghostGenericArgList @4: Option(Annotation);
++        resolvedLocal @7: Option(ResolvedLocalBody);
+     }
+ 
+     struct DropData {
+@@ -827,6 +842,16 @@ struct Contract {
+     span @1: SpanData;
+ }
+ 
++struct LocalTraitBound {
++    parameter @0: Text;
++    traitPath @1: Text;
++}
++
++struct ConcreteTraitBound {
++    subject @0: Ty;
++    traitPath @1: Text;
++}
++
+ struct Body {
+     struct DefKind {
+         union {
+@@ -862,6 +887,10 @@ struct Body {
+     ghostStmts @9: List(Annotation);
+     ghostDeclBlocks @15: List(GhostDeclBlock); # A Rust block starting with a ghost range containing ghost declarations (local predicates and lemmas)
+     loopSpecBlocks @25: List(LoopSpecBlock); # A Rust block starting with a ghost range containing a loop specification (req and ens clause)
++    localIndex @26: UInt32;
++    localTraitBounds @27: List(LocalTraitBound);
++    negativeLocalTraitBounds @28: List(ConcreteTraitBound);
++    closedPrivateDomain @29: List(LocalTraitBound); # Nonempty only for a checked private forwarding domain.
+     unsafety @10: Unsafety;
+     implBlockHirGenerics @14: Option(Hir.Generics);
+     implBlockGenerics @23: List(GenericParamDef);
+diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+index 9621ba9..02cd02c 100644
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -35,6 +35,8 @@ extern crate rustc_driver;
+ extern crate rustc_hir;
+ extern crate rustc_index;
+ extern crate rustc_interface;
++extern crate rustc_infer;
++extern crate rustc_trait_selection;
+ extern crate rustc_middle;
+ extern crate rustc_session;
+ extern crate rustc_span;
+@@ -470,6 +472,508 @@ impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx> {
+ //     })
+ // }
+ 
++mod closed_methods {
++    use rustc_hir as hir;
++    use rustc_hir::def::DefKind;
++    use rustc_hir::def_id::DefId;
++    use rustc_hir::intravisit::{self, Visitor as HirVisitor};
++    use rustc_infer::infer::TyCtxtInferExt;
++    use rustc_middle::mir::visit::{TyContext, Visitor};
++    use rustc_middle::mir::{
++        self, BasicBlock, Body, Location, Operand, Rvalue, StatementKind, TerminatorKind,
++        UnwindAction,
++    };
++    use rustc_middle::ty::{self, TyCtxt};
++    use rustc_span::{Span, Symbol};
++    use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt;
++    use rustc_trait_selection::traits::{EvaluationResult, Obligation, ObligationCause};
++    use std::collections::{HashMap, HashSet};
++
++    /// Extracts a positive, binder-free trait reference from a predicate clause.
++    pub(super) fn positive_trait_ref<'tcx>(clause: ty::Clause<'tcx>) -> Option<ty::TraitRef<'tcx>> {
++        let bound = clause.as_trait_clause()?.no_bound_vars()?;
++        (bound.polarity == ty::ClausePolarity::Positive).then_some(bound.trait_ref)
++    }
++
++    /// Resolves a call to a concrete local implementation distinct from `trait_fn`.
++    pub(super) fn resolve_local_impl<'tcx>(
++        tcx: TyCtxt<'tcx>,
++        env: ty::TypingEnv<'tcx>,
++        callee: DefId,
++        args: ty::GenericArgsRef<'tcx>,
++        trait_fn: DefId,
++    ) -> Option<(DefId, ty::GenericArgsRef<'tcx>)> {
++        let instance = ty::Instance::try_resolve(tcx, env, callee, args).ok()??;
++        match instance.def {
++            ty::InstanceKind::Item(target) if target.is_local() && target != trait_fn => {
++                Some((target, instance.args))
++            }
++            _ => None,
++        }
++    }
++
++    fn trait_item_or_self(tcx: TyCtxt<'_>, id: DefId) -> DefId {
++        tcx.opt_associated_item(id)
++            .and_then(|item| item.trait_item_def_id())
++            .unwrap_or(id)
++    }
++
++    /// Checks that `body` forwards its arguments unchanged to `target` and returns the result directly.
++    fn forwards_unchanged_to<'tcx>(
++        tcx: TyCtxt<'tcx>,
++        body: &Body<'tcx>,
++        target: DefId,
++        call_args: ty::GenericArgsRef<'tcx>,
++    ) -> bool {
++        let entry = &body.basic_blocks[mir::START_BLOCK];
++        let TerminatorKind::Call {
++            func,
++            args,
++            destination,
++            target: Some(ret),
++            unwind,
++            ..
++        } = &entry.terminator().kind
++        else {
++            return false;
++        };
++        if !func.const_fn_def().is_some_and(|(id, args)| {
++            trait_item_or_self(tcx, id) == trait_item_or_self(tcx, target) && args == call_args
++        }) {
++            return false;
++        }
++        if destination.as_local() != Some(mir::RETURN_PLACE) || args.len() != body.arg_count {
++            return false;
++        }
++        let mut origins: HashMap<_, _> = body.args_iter().map(|arg| (arg, arg)).collect();
++        for stmt in &entry.statements {
++            match &stmt.kind {
++                StatementKind::StorageLive(_)
++                | StatementKind::StorageDead(_)
++                | StatementKind::Nop => (),
++                StatementKind::Assign(assignment) => {
++                    let (dst, Rvalue::Use(Operand::Move(src), _)) = &**assignment else {
++                        return false;
++                    };
++                    let (Some(dst), Some(src)) = (dst.as_local(), src.as_local()) else {
++                        return false;
++                    };
++                    if dst.as_usize() <= body.arg_count {
++                        return false;
++                    }
++                    let Some(&origin) = origins.get(&src) else {
++                        return false;
++                    };
++                    if origins.insert(dst, origin).is_some() {
++                        return false;
++                    }
++                }
++                _ => return false,
++            }
++        }
++        let is_plain_cleanup = |bb: BasicBlock| {
++            body.basic_blocks[bb].statements.iter().all(|stmt| {
++                matches!(
++                    stmt.kind,
++                    StatementKind::StorageDead(_) | StatementKind::Nop
++                )
++            })
++        };
++        let unwind_ok = match unwind {
++            UnwindAction::Cleanup(bb) => {
++                is_plain_cleanup(*bb)
++                    && matches!(
++                        body.basic_blocks[*bb].terminator().kind,
++                        TerminatorKind::UnwindResume
++                    )
++            }
++            UnwindAction::Continue | UnwindAction::Unreachable => true,
++            _ => false,
++        };
++        unwind_ok
++            && is_plain_cleanup(*ret)
++            && matches!(
++                body.basic_blocks[*ret].terminator().kind,
++                TerminatorKind::Return
++            )
++            && args.iter().zip(body.args_iter()).all(|(arg, expected)| {
++                matches!(
++                    &arg.node,
++                    Operand::Move(place)
++                        if place.as_local().and_then(|local| origins.get(&local)) == Some(&expected)
++                )
++            })
++    }
++
++    /// Checks whether `root` uses only nominal types and primitives with injective VeriFast type identities.
++    fn is_faithful_ty<'tcx>(
++        tcx: TyCtxt<'tcx>,
++        root: ty::Ty<'tcx>,
++        allow_param: impl Fn(ty::Ty<'tcx>) -> bool,
++    ) -> bool {
++        root.walk().all(|arg| {
++            arg.as_type().is_some_and(|t| match *t.kind() {
++                ty::Adt(def, _) => {
++                    let id = def.did();
++                    !def.is_union()
++                        && !def.is_unsafe_cell()
++                        && !def.is_manually_drop()
++                        && (id.krate == tcx.lang_items().sized_trait().unwrap().krate
++                            || (is_module_item(tcx, id) && {
++                                let path = tcx.def_path_str(id);
++                                !path.starts_with("std::")
++                                    && !path.starts_with("core::")
++                                    && !path.starts_with("std_tuple_")
++                            }))
++                }
++                ty::Uint(_) | ty::Int(_) | ty::Bool | ty::Char => true,
++                ty::Tuple(elems) => elems.len() <= 4,
++                ty::Param(_) => allow_param(t),
++                _ => false,
++            })
++        })
++    }
++
++    fn is_module_item(tcx: TyCtxt<'_>, id: DefId) -> bool {
++        id.is_local()
++            && std::iter::successors(tcx.opt_parent(id), |&parent| tcx.opt_parent(parent))
++                .all(|parent| tcx.def_kind(parent) == DefKind::Mod)
++    }
++
++    fn is_local_unary_trait(tcx: TyCtxt<'_>, id: DefId) -> bool {
++        is_module_item(tcx, id) && tcx.generics_of(id).count() == 1
++    }
++
++    fn bounds_on<'tcx>(
++        tcx: TyCtxt<'tcx>,
++        item: DefId,
++        param: ty::Ty<'tcx>,
++    ) -> impl Iterator<Item = DefId> + 'tcx {
++        tcx.param_env(item)
++            .caller_bounds()
++            .filter_map(move |clause| {
++                let trait_ref = positive_trait_ref(clause)?;
++                (trait_ref.args.len() == 1 && trait_ref.self_ty() == param)
++                    .then_some(trait_ref.def_id)
++            })
++    }
++
++    /// Checks that a local unary trait is closed to downstream crates and has only faithful implementors.
++    pub(super) fn is_faithful_trait(tcx: TyCtxt<'_>, id: DefId) -> bool {
++        is_local_unary_trait(tcx, id)
++            && tcx
++                .effective_visibilities(())
++                .public_at_level(id.expect_local())
++                .is_none()
++            && !tcx.trait_is_auto(id)
++            && tcx.all_impls(id).all(|imp| {
++                let subject = tcx
++                    .impl_trait_ref(imp)
++                    .instantiate_identity()
++                    .skip_normalization()
++                    .self_ty();
++                !matches!(subject.kind(), ty::Param(_))
++                    && is_faithful_ty(tcx, subject, |t| {
++                        bounds_on(tcx, imp, t).any(|bound| bound == id)
++                    })
++            })
++    }
++
++    /// Collects definite negative local trait facts for faithful types appearing in `body`.
++    pub(super) fn negative_local_bounds<'tcx>(
++        tcx: TyCtxt<'tcx>,
++        body: &Body<'tcx>,
++    ) -> Vec<(ty::Ty<'tcx>, DefId)> {
++        let (infcx, env) = tcx.infer_ctxt().build_with_typing_env(body.typing_env(tcx));
++        let mut seen = HashSet::new();
++        let mut subjects = Vec::new();
++        let call_args = body
++            .basic_blocks
++            .iter()
++            .filter_map(|bb| match &bb.terminator().kind {
++                TerminatorKind::Call { func, .. } => func.const_fn_def().map(|(_, args)| args),
++                _ => None,
++            })
++            .flat_map(|args| args.types());
++        for subject in body
++            .local_decls
++            .iter()
++            .map(|decl| decl.ty)
++            .chain(call_args)
++            .flat_map(|ty| ty.walk())
++            .filter_map(|arg| arg.as_type())
++        {
++            if seen.insert(subject) && is_faithful_ty(tcx, subject, |_| false) {
++                subjects.push(subject);
++            }
++        }
++        let mut bounds = Vec::new();
++        for id in tcx.hir_free_items().map(|item| item.owner_id.to_def_id()) {
++            if tcx.def_kind(id) != DefKind::Trait || !is_faithful_trait(tcx, id) {
++                continue;
++            }
++            for &subject in &subjects {
++                let obligation = Obligation::new(
++                    tcx,
++                    ObligationCause::dummy(),
++                    env,
++                    ty::TraitRef::new(tcx, id, [subject]),
++                );
++                if matches!(
++                    infcx.evaluate_obligation(&obligation),
++                    Ok(EvaluationResult::EvaluatedToErr)
++                ) {
++                    bounds.push((subject, id));
++                }
++            }
++        }
++        bounds
++    }
++
++    type Domain = Vec<(Symbol, DefId)>;
++
++    /// Extracts the overriding specialization guard excluded by a safe default forwarder to `target`.
++    fn forwarding_domain<'tcx>(
++        tcx: TyCtxt<'tcx>,
++        target: DefId,
++        body: &Body<'tcx>,
++        call_args: ty::GenericArgsRef<'tcx>,
++    ) -> Option<Domain> {
++        let caller = body.source.def_id();
++        if tcx.def_kind(caller) != DefKind::AssocFn
++            || !tcx.defaultness(caller).is_default()
++            || !tcx.fn_sig(caller).skip_binder().safety().is_safe()
++            || !forwards_unchanged_to(tcx, body, target, call_args)
++        {
++            return None;
++        }
++        let parent = tcx.impl_of_assoc(caller)?;
++        let callee_impl = tcx.impl_of_assoc(target)?;
++        let reference = tcx
++            .impl_trait_ref(parent)
++            .instantiate_identity()
++            .skip_normalization();
++        let ty::Adt(_, receiver_args) = *reference.self_ty().kind() else {
++            return None;
++        };
++        // No remapping of type parameters or substitutions between the two methods.
++        if tcx
++            .type_of(callee_impl)
++            .instantiate_identity()
++            .skip_normalization()
++            != reference.self_ty()
++            || ty::GenericArgs::identity_for_item(tcx, parent) != receiver_args
++            || ty::GenericArgs::identity_for_item(tcx, callee_impl) != receiver_args
++            || call_args.first()?.as_type()? != reference.self_ty()
++            || call_args[1..]
++                != ty::GenericArgs::identity_for_item(tcx, caller)[receiver_args.len()..]
++        {
++            return None;
++        }
++        let parent_clauses = tcx.clauses_of(parent);
++        let graph = tcx.specialization_graph_of(reference.def_id).ok()?;
++        tcx.all_impls(reference.def_id)
++            .filter(|&child| child.is_local() && graph.parent(child) == parent)
++            .find_map(|child| {
++                let item = *tcx
++                    .impl_item_implementor_ids(child)
++                    .get(&trait_item_or_self(tcx, caller))?;
++                let clauses = tcx.clauses_of(child);
++                if tcx.defaultness(item).is_default()
++                    || tcx
++                        .impl_trait_ref(child)
++                        .instantiate_identity()
++                        .skip_normalization()
++                        != reference
++                    || ty::GenericArgs::identity_for_item(tcx, child) != receiver_args
++                    || clauses.parent.is_some()
++                    || parent_clauses.parent.is_some()
++                {
++                    return None;
++                }
++                let extra = clauses
++                    .clauses
++                    .iter()
++                    .filter(|(c, _)| !parent_clauses.clauses.iter().any(|(p, _)| p == c));
++                let bounds: Domain = extra
++                    .map(|(clause, _)| {
++                        let trait_ref = positive_trait_ref(*clause)?;
++                        let subject = trait_ref.self_ty();
++                        let ty::Param(param) = *subject.kind() else {
++                            return None;
++                        };
++                        if !is_faithful_trait(tcx, trait_ref.def_id)
++                            || !bounds_on(tcx, target, subject).any(|tr| is_faithful_trait(tcx, tr))
++                        {
++                            return None;
++                        }
++                        Some((param.name, trait_ref.def_id))
++                    })
++                    .collect::<Option<_>>()?;
++                (!bounds.is_empty()).then_some(bounds)
++            })
++    }
++
++    struct MirTraitFnUses<'a, 'tcx> {
++        tcx: TyCtxt<'tcx>,
++        body: &'a Body<'tcx>,
++        trait_fn: DefId,
++        has_escape: bool,
++        calls: Vec<(DefId, ty::GenericArgsRef<'tcx>)>,
++    }
++
++    impl<'tcx> Visitor<'tcx> for MirTraitFnUses<'_, 'tcx> {
++        fn visit_ty(&mut self, ty: ty::Ty<'tcx>, _: TyContext) {
++            self.has_escape |= ty.walk().filter_map(|arg| arg.as_type()).any(|t| {
++                matches!(
++                    *t.kind(),
++                    ty::FnDef(id, _) if trait_item_or_self(self.tcx, id) == self.trait_fn
++                )
++            });
++        }
++
++        fn visit_operand(&mut self, operand: &Operand<'tcx>, loc: Location) {
++            if let TerminatorKind::Call { func, .. } =
++                &self.body.basic_blocks[loc.block].terminator().kind
++            {
++                if let Some((id, args)) =
++                    func.const_fn_def().filter(|_| std::ptr::eq(func, operand))
++                {
++                    for ty in args.types() {
++                        self.visit_ty(ty, TyContext::Location(loc));
++                    }
++                    if trait_item_or_self(self.tcx, id) == self.trait_fn {
++                        self.calls.push((id, args));
++                    }
++                    return;
++                }
++            }
++            self.super_operand(operand, loc);
++        }
++    }
++
++    /// Scans HIR expressions because a discarded function item (e.g. `let _ = Trait::method`)
++    /// may disappear before MIR construction.
++    struct HirTraitFnUses<'a, 'tcx> {
++        tcx: TyCtxt<'tcx>,
++        trait_fn: DefId,
++        callers: &'a HashSet<DefId>,
++        has_escape: bool,
++    }
++
++    impl<'tcx> HirVisitor<'tcx> for HirTraitFnUses<'_, 'tcx> {
++        fn visit_expr(&mut self, expr: &'tcx hir::Expr<'tcx>) {
++            let owner = self.tcx.hir_enclosing_body_owner(expr.hir_id);
++            let typeck = self.tcx.typeck(self.tcx.typeck_root_def_id_local(owner));
++            let (id, is_direct_call) = match expr.kind {
++                hir::ExprKind::Path(ref path) => (
++                    typeck.qpath_res(path, expr.hir_id).opt_def_id(),
++                    matches!(
++                        self.tcx.parent_hir_node(expr.hir_id),
++                        hir::Node::Expr(parent)
++                            if matches!(parent.kind, hir::ExprKind::Call(f, _) if f.hir_id == expr.hir_id)
++                    ),
++                ),
++                hir::ExprKind::MethodCall(..) => (typeck.type_dependent_def_id(expr.hir_id), true),
++                _ => (None, false),
++            };
++            if id.is_some_and(|id| trait_item_or_self(self.tcx, id) == self.trait_fn) {
++                self.has_escape |= !is_direct_call || !self.callers.contains(&owner.to_def_id());
++            }
++            intravisit::walk_expr(self, expr);
++        }
++    }
++
++    /// Certifies that a private trait method is only called by verified local callers or a single
++    /// safe default forwarder, returning the overriding specialization guard excluded by it.
++    pub(super) fn certificate<'tcx>(
++        tcx: TyCtxt<'tcx>,
++        target: DefId,
++        bodies: &[(Body<'tcx>, Span)],
++        verified: &HashSet<DefId>,
++    ) -> Option<Domain> {
++        let trait_fn = tcx.opt_associated_item(target)?.trait_item_def_id()?;
++        let tr = tcx.trait_of_assoc(trait_fn)?;
++        if !tr.is_local()
++            || tcx.visibility(target).is_public()
++            || tcx.visibility(tr).is_public()
++            || tcx.defaultness(target).is_default()
++            || tcx.is_dyn_compatible(tr)
++            || tcx.codegen_fn_attrs(target).contains_extern_indicator()
++            || tcx
++                .effective_visibilities(())
++                .effective_vis(tr.expect_local())
++                .is_some()
++        {
++            return None;
++        }
++        let mut callers = HashSet::new();
++        let mut guard = None;
++        let mut scan = |body: &Body<'tcx>| -> Option<()> {
++            let mut uses = MirTraitFnUses {
++                tcx,
++                body,
++                trait_fn,
++                calls: Vec::new(),
++                has_escape: false,
++            };
++            uses.visit_body(body);
++            if uses.has_escape {
++                return None;
++            }
++            for (id, args) in uses.calls {
++                let caller = body.source.def_id();
++                if body.source.promoted.is_some() {
++                    return None;
++                }
++                callers.insert(caller);
++                if verified.contains(&caller) {
++                    resolve_local_impl(tcx, body.typing_env(tcx), id, args, trait_fn)?;
++                } else {
++                    if guard.is_some() {
++                        return None;
++                    }
++                    guard = Some(forwarding_domain(tcx, target, body, args)?);
++                }
++            }
++            Some(())
++        };
++        let saved: HashMap<_, _> = bodies.iter().map(|(b, _)| (b.source.def_id(), b)).collect();
++        for &key in tcx.mir_keys(()) {
++            let id = key.to_def_id();
++            if let Some(body) = saved.get(&id) {
++                scan(body)?;
++            } else if tcx.is_constructor(id) {
++                scan(tcx.optimized_mir(id))?;
++            } else {
++                let slot = tcx.mir_drops_elaborated_and_const_checked(key);
++                if slot.is_stolen() {
++                    scan(tcx.instance_mir(ty::InstanceKind::Item(id)))?;
++                } else {
++                    scan(&slot.borrow())?;
++                }
++            }
++            for body in tcx.promoted_mir(key) {
++                scan(body)?;
++            }
++        }
++        let mut source = HirTraitFnUses {
++            tcx,
++            trait_fn,
++            callers: &callers,
++            has_escape: false,
++        };
++        for owner in tcx.hir_body_owners() {
++            source.visit_body(tcx.hir_body_owned_by(owner));
++        }
++        if source.has_escape {
++            None
++        } else {
++            guard
++        }
++    }
++}
++
+ mod vf_mir_builder {
+     mod capnp_utils;
+     use crate::preprocessor::GhostRange;
+@@ -523,6 +1027,7 @@ use rustc_span::RemapPathScopeComponents;
+     use rustc_middle::mir::interpret::AllocRange;
+     use rustc_middle::mir::UnwindAction;
+     use rustc_middle::ty;
++    use rustc_middle::ty::TypeVisitableExt;
+     use rustc_middle::ty::GenericParamDef;
+     use rustc_middle::ty::GenericParamDefKind;
+     use rustc_middle::{mir, ty::TyCtxt};
+@@ -930,6 +1435,7 @@ use rustc_span::RemapPathScopeComponents;
+             // Encode traits (consumes annotations)
+             self.encode_traits(&mut req_adt_defs, vf_mir_cpn.reborrow());
+ 
++            let mut checked = std::collections::HashSet::new();
+             vf_mir_cpn.fill_bodies(&self.bodies, |mut body_cpn, (body, span)| {
+                 Self::encode_span_data(
+                     self.tcx,
+@@ -955,10 +1461,51 @@ use rustc_span::RemapPathScopeComponents;
+                     annot.span().unwrap().data().hi
+                 }).collect::<Vec<_>>();
+                 let mut enc_ctx = EncCtx::new(self.tcx, EncKind::Body(body), annots, mut_annots);
+-                Self::encode_body(&mut enc_ctx, body_cpn);
++                Self::encode_body(&mut enc_ctx, body_cpn.reborrow());
++                if !body_cpn
++                    .reborrow_as_reader()
++                    .get_contract()
++                    .unwrap()
++                    .get_annotations()
++                    .unwrap()
++                    .is_empty()
++                {
++                    checked.insert(body.source.def_id());
++                    let bounds = super::closed_methods::negative_local_bounds(self.tcx, body);
++                    body_cpn.fill_negative_local_trait_bounds(
++                        &bounds,
++                        |mut out, (subject, trait_id)| {
++                            Self::encode_ty(
++                                self.tcx,
++                                &mut enc_ctx,
++                                *subject,
++                                out.reborrow().init_subject(),
++                            );
++                            out.set_trait_path(&self.tcx.def_path_str(*trait_id));
++                        },
++                    );
++                }
+                 req_adt_defs.extend(enc_ctx.get_req_adts());
+             });
+ 
++            let mut encoded = vf_mir_cpn.reborrow().get_bodies().unwrap();
++            for (index, (body, _)) in self.bodies.iter().enumerate() {
++                let id = body.source.def_id();
++                if checked.contains(&id) {
++                    if let Some(bounds) =
++                        super::closed_methods::certificate(self.tcx, id, &self.bodies, &checked)
++                    {
++                        encoded.reborrow().get(index).fill_closed_private_domain(
++                            &bounds,
++                            |mut out, (param, trait_id)| {
++                                out.set_parameter(param.as_str());
++                                out.set_trait_path(&self.tcx.def_path_str(*trait_id));
++                            },
++                        );
++                    }
++                }
++            }
++
+             // Encode directives
+             vf_mir_cpn.fill_directives(&self.directives, |directive_cpn, directive| {
+                 Self::encode_annotation(self.tcx, directive, directive_cpn);
+@@ -1212,10 +1759,36 @@ use rustc_span::RemapPathScopeComponents;
+                         }
+                     }));
+                     let mut proj_term_cpn = proj_cpn.reborrow().init_projection_term();
+-                    proj_term_cpn.set_def_id(&enc_ctx.tcx.def_path_str(projection_clause.projection_term.expect_projection_def_id()));
+-                    proj_term_cpn.fill_args(projection_clause.projection_term.args, |arg_cpn, arg| {
++                    let def_id = projection_clause.projection_term.expect_projection_def_id();
++                    proj_term_cpn.set_def_id(&enc_ctx.tcx.def_path_str(def_id));
++                    Self::encode_def_path_hash(
++                        enc_ctx.tcx.def_path_hash(def_id),
++                        proj_term_cpn.reborrow().init_def_path_hash().init_something(),
++                    );
++                    let args = projection_clause.projection_term.args;
++                    proj_term_cpn.fill_args(args, |arg_cpn, arg| {
+                         Self::encode_gen_arg(enc_ctx.tcx, enc_ctx, arg, arg_cpn);
+                     });
++                    if let EncKind::Body(body) = enc_ctx.mode {
++                        if args.has_type_flags(ty::TypeFlags::HAS_TY_PROJECTION)
++                            && !args.has_type_flags(ty::TypeFlags::HAS_REGIONS)
++                        {
++                            let tcx = enc_ctx.tcx;
++                            if let Ok(normalized) = tcx.try_normalize_erasing_regions(
++                                body.typing_env(tcx),
++                                ty::Unnormalized::new(args),
++                            ) {
++                                if normalized != args
++                                    && !normalized.has_type_flags(ty::TypeFlags::HAS_REGIONS)
++                                {
++                                    proj_term_cpn.fill_normalized_args(
++                                        normalized,
++                                        |out, arg| Self::encode_gen_arg(tcx, enc_ctx, arg, out),
++                                    );
++                                }
++                            }
++                        }
++                    }
+                     let term_cpn = proj_cpn.reborrow().init_term();
+                     match projection_clause.term.kind() {
+                         ty::TermKind::Ty(ty) =>
+@@ -1299,6 +1872,26 @@ use rustc_span::RemapPathScopeComponents;
+ 
+             let def_path = tcx.def_path_str(def_id);
+             body_cpn.set_def_path(&def_path);
++            body_cpn.set_local_index(def_id.index.as_u32());
++            // Only a module-level trait of this crate can supply a fact for its local path.
++            let local_bounds: Vec<_> = tcx
++                .param_env(def_id)
++                .caller_bounds()
++                .filter_map(|clause| {
++                    let trait_ref = super::closed_methods::positive_trait_ref(clause)?;
++                    if !super::closed_methods::is_faithful_trait(tcx, trait_ref.def_id) {
++                        return None;
++                    }
++                    let ty::Param(parameter) = trait_ref.self_ty().kind() else {
++                        return None;
++                    };
++                    Some((parameter.name, tcx.def_path_str(trait_ref.def_id)))
++                })
++                .collect();
++            body_cpn.fill_local_trait_bounds(&local_bounds, |mut out, (parameter, path)| {
++                out.set_parameter(parameter.as_str());
++                out.set_trait_path(path);
++            });
+ 
+             let parent_module = tcx.parent_module_from_def_id(def_id.expect_local());
+             if parent_module != rustc_span::def_id::CRATE_MOD_ID {
+@@ -1888,8 +2481,33 @@ use rustc_span::RemapPathScopeComponents;
+                         ty::AliasTyKind::Opaque { def_id } => (crate::vf_mir_capnp::AliasTyKind::Opaque, def_id),
+                         ty::AliasTyKind::Free { def_id } => (crate::vf_mir_capnp::AliasTyKind::Free, def_id),
+                     };
++                    if let ty::AliasTyKind::Projection { def_id } = alias_ty.kind {
++                        let own_args = ty::GenericArgs::identity_for_item(tcx, def_id);
++                        let assoc_ty = ty::Ty::new_projection_from_args(
++                            tcx,
++                            ty::IsRigid::No,
++                            def_id,
++                            own_args,
++                        );
++                        let bounds = tcx
++                            .item_bounds(def_id)
++                            .instantiate_identity()
++                            .skip_norm_wip();
++                        let has_sized_bound = bounds
++                            .iter()
++                            .filter_map(super::closed_methods::positive_trait_ref)
++                            .any(|trait_ref| {
++                                Some(trait_ref.def_id) == tcx.lang_items().sized_trait()
++                                    && trait_ref.self_ty() == assoc_ty
++                            });
++                        alias_ty_cpn.set_has_sized_bound(has_sized_bound);
++                    }
+                     alias_ty_cpn.set_kind(kind_cpn);
+                     alias_ty_cpn.set_def_id(&tcx.def_path_str(alias_def_id));
++                    Self::encode_def_path_hash(
++                        tcx.def_path_hash(alias_def_id),
++                        alias_ty_cpn.reborrow().init_def_path_hash().init_something(),
++                    );
+                     alias_ty_cpn.fill_args(alias_ty.args, |arg_cpn, arg| {
+                         Self::encode_gen_arg(tcx, enc_ctx, arg, arg_cpn);
+                     });
+@@ -2011,6 +2629,14 @@ use rustc_span::RemapPathScopeComponents;
+             Self::encode_ty_args(enc_ctx, substs, substs_cpn);
+         }
+ 
++        fn encode_def_path_hash(
++            hash: rustc_span::def_id::DefPathHash,
++            mut out: crate::vf_mir_capnp::def_path_hash::Builder<'_>,
++        ) {
++            out.set_stable_crate_id(hash.stable_crate_id().as_u64());
++            out.set_local_hash(hash.local_hash().as_u64());
++        }
++
+         fn encode_region(tcx: TyCtxt<'tcx>, region: ty::Region<'tcx>, mut region_cpn: region_cpn::Builder<'_>) {
+             debug!("Encoding region {:?}", region);
+             match region.kind() {
+@@ -2600,6 +3226,22 @@ use rustc_span::RemapPathScopeComponents;
+             fn_span: &rustc_span::Span,
+             mut fn_call_data_cpn: fn_call_data_cpn::Builder<'_>,
+         ) {
++            let resolved = func.const_fn_def().and_then(|(callee, args)| {
++                tcx.trait_of_assoc(callee)?;
++                super::closed_methods::resolve_local_impl(
++                    tcx,
++                    enc_ctx.body().typing_env(tcx),
++                    callee,
++                    args,
++                    callee,
++                )
++            });
++            if let Some((target, args)) = resolved {
++                let mut local = fn_call_data_cpn.reborrow().init_resolved_local().init_something();
++                local.set_body_index(target.index.as_u32());
++                let args_cpn = local.init_args(args.len());
++                Self::encode_ty_args(enc_ctx, args, args_cpn);
++            }
+             let func_cpn = fn_call_data_cpn.reborrow().init_func();
+             let func_span_opt = Self::encode_operand(tcx, enc_ctx, func, func_cpn);
+ 
+diff --git a/src/rust_frontend/vf_mir_translator/rust_parser.ml b/src/rust_frontend/vf_mir_translator/rust_parser.ml
+index e27eee3..35e42bc 100644
+--- a/src/rust_frontend/vf_mir_translator/rust_parser.ml
++++ b/src/rust_frontend/vf_mir_translator/rust_parser.ml
+@@ -137,9 +137,9 @@ let rec parse_type = function%parser
+ | [ (l, Kwd "<"); parse_type as t; (_, Kwd "as"); parse_type as trait; (_, Kwd ">"); (l, Kwd "::"); (_, Ident x) ] ->
+   begin match trait with
+     IdentTypeExpr (ltrait, None, trait_name) ->
+-    ProjectionTypeExpr (l, t, trait_name, [], x)
++    ProjectionTypeExpr (l, t, trait_name, [], projected_item x false)
+   | ConstructedTypeExpr (ltrait, trait_name, trait_targs) ->
+-    ProjectionTypeExpr (l, t, trait_name, trait_targs, x)
++    ProjectionTypeExpr (l, t, trait_name, trait_targs, projected_item x false)
+   | _ -> raise (ParseException (type_expr_loc trait, "Trait name expected"))
+   end
+ and parse_type_with_opt_name = function%parser
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+index 4e237a6..c1756b4 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -389,7 +389,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       let ds = VfMirAnnotParser.parse_rsspec_file prelude_path in
+       let pos = (prelude_path, 1, 1) in
+       let loc = Ast.Lexed (pos, pos) in
+-      [ Ast.PackageDecl (loc, "", [], ds) ]
++      let open Ast in
++      let byte = ManifestTypeExpr (loc, Int (Unsigned, FixedWidthRank 0)) in
++      let path = ConstructedTypeExpr (loc, "list", [byte]) in
++      let evidence = Func (loc, Fixpoint, ["T", {sized=false}], Some (ManifestTypeExpr (loc, Bool)),
++          "rustc_has_local_trait", [path, "path"], false, (None, None), None, false, None, false, []) in
++      [ PackageDecl (loc, "", [], evidence :: ds) ]
+     in
+     let header =
+       ( Ast.dummy_loc,
+@@ -399,6 +404,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     in
+     [ header ]
+ 
++  let std_lib_path = Filename.concat (Filename.dirname Sys.executable_name) "rust/std/lib.rsspec"
++
+   let parse_header (crateName : string) (header_path : string) =
+     let header_name = Filename.basename header_path in
+     let decls =
+@@ -415,7 +422,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     let header =
+       ( Ast.dummy_loc,
+         (Lexer.AngleBracketInclude, header_name, header_path),
+-        [ prelude_path ],
++        (if header_path = std_lib_path then [prelude_path] else [prelude_path; std_lib_path]),
+         decls )
+     in
+     [ header ]
+@@ -1069,7 +1076,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+           { size; own; shr; full_bor_content; points_to; pointee_fbc = None };
+     }
+ 
+-  and translate_alias_ty ({kind; def_id; args={kind=Type self_ty}::args}: D.ty_kind_alias_ty) loc =
++  and translate_alias_ty ({kind; def_id; has_sized_bound; args={kind=Type self_ty}::args}: D.ty_kind_alias_ty) loc =
+     let open Ast in
+     let* self_ty = translate_ty self_ty loc in
+     let* gen_args = ListAux.try_map (fun arg -> translate_generic_arg arg loc) args in
+@@ -1090,7 +1097,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     let trait_name = String.sub def_id 0 (def_id_separator - 1) in
+     let trait_name = canonicalize_item_name trait_name in
+     let alias_name = String.sub def_id (def_id_separator + 1) (String.length def_id - def_id_separator - 1) in
+-    let vf_ty = ProjectionTypeExpr (loc, self_ty.vf_ty, trait_name, vf_targs, alias_name) in
++    let vf_ty = ProjectionTypeExpr (loc, self_ty.vf_ty, trait_name, vf_targs, projected_item alias_name has_sized_bound) in
+     let size = SizeofExpr (loc, TypeExpr vf_ty) in
+     let own tid vs =
+       Error "Expressing ownership of alias types is not yet supported"
+@@ -1929,7 +1936,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+   type body_tr_defs_ctx = {
+     adt_defs : Mir.adt_def_tr list;
+     directives : Mir.annot list;
+-    fn_specializer : string -> D.generic_arg list -> string * D.generic_arg list;
++    fn_specializer : string -> D.generic_arg list -> D.generic_arg list -> D.resolved_local_body option -> string * D.generic_arg list;
+   }
+ 
+   type var_id_trs_entry = { id : string; internal_name : string }
+@@ -2322,7 +2329,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+ 
+     let translate_fn_call_rexpr (callee_cpn : OperandRd.t)
+         (args_cpn : OperandRd.t list) (call_loc : Ast.loc) (fn_loc : Ast.loc)
+-        (ghost_generic_arg_list_opt_cpn : OptionRd.t) =
++        (ghost_generic_arg_list_opt_cpn : OptionRd.t) resolved_local =
+       let has_closure_substs =
+         match D.decode_operand callee_cpn with
+           Constant {const = Val {ty = {kind = FnDef { id = { name }; substs }}}} ->
+@@ -2389,14 +2396,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+           let fn_name = fn_def_ty_cpn.id.name in
+           let substs_cpn = fn_def_ty_cpn.substs in
+           let fn_name = translate_fn_name fn_name substs_cpn in
+-          let substs_cpn =
+-            substs_cpn
+-            @ List.init fn_def_ty_cpn.late_bound_generic_param_count
+-                (fun i : D.generic_arg ->
+-                  { kind = Lifetime { id = "'erased" } })
+-          in
++          let late_args = List.init fn_def_ty_cpn.late_bound_generic_param_count
++              (fun _ : D.generic_arg -> { kind = Lifetime { id = "'erased" } }) in
+           let fn_name, substs_cpn =
+-            Args.body_tr_defs_ctx.fn_specializer fn_name substs_cpn
++            Args.body_tr_defs_ctx.fn_specializer fn_name substs_cpn late_args resolved_local
+           in
+           let* substs =
+             ListAux.try_map
+@@ -2684,8 +2687,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+         ghost_generic_arg_list_get fn_call_data_cpn
+       in
+       let* fn_call_tmp_rval_ctx, fn_call_rexpr =
+-        translate_fn_call_rexpr func_cpn args_cpn loc fn_loc
+-          ghost_generic_arg_list_opt_cpn
++        let resolved = match OptionRd.get (resolved_local_get fn_call_data_cpn) with
++          | Nothing -> None
++          | Something ptr -> Some (D.decode_resolved_local_body (VfMirRd.of_pointer ptr))
++        in
++        translate_fn_call_rexpr func_cpn args_cpn loc fn_loc ghost_generic_arg_list_opt_cpn resolved
+       in
+       let unwind_stmts, unwind_targets =
+         if TranslatorArgs.ignore_unwind_paths then ([], [])
+@@ -4857,7 +4863,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     let* assoc_type_def_id, tparam :: trait_args =
+       let projection_term_cpn = proj_clause_cpn.projection_term in
+       let* trait_args =
+-        projection_term_cpn.args
++        (match projection_term_cpn.normalized_args with [] -> projection_term_cpn.args | args -> args)
+         |> ListAux.try_map (fun genarg_cpn ->
+                let* arg = translate_generic_arg genarg_cpn loc in
+                match arg with
+@@ -4888,7 +4894,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+               "#register_type_projection_equality",
+               [
+                 ProjectionTypeExpr
+-                  (loc, tparam, trait_name, trait_args, assoc_type_name);
++                  (loc, tparam, trait_name, trait_args, Ast.projected_item assoc_type_name false);
+                 rhs;
+               ],
+               [],
+@@ -5004,6 +5010,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+           |> List.map D.decode_clause
+           |> List.map decode_clause
+         in
++        let trait_bound_stmts = local_trait_bounds_get_list body_cpn |> List.filter_map (fun bound ->
++            let x = VfMirRd.LocalTraitBound.parameter_get bound in
++            let path = VfMirRd.LocalTraitBound.trait_path_get bound in
++            if not (List.mem x vf_tparams && Verifast0.tparam_is_uppercase x) then None else
++            Some (Ast.ExprStmt (CallExpr (fn_sig_loc, "#register_rustc_trait_bound",
++                [IdentTypeExpr (fn_sig_loc, None, x)], [], [LitPat (StringLit (fn_sig_loc, path))], Static)))) in
++        let* negative_bounds = negative_local_trait_bounds_get_list body_cpn |> ListAux.try_map (fun bound ->
++            let* ty = translate_ty (VfMirRd.ConcreteTraitBound.subject_get bound) fn_sig_loc in
++            let path = VfMirRd.ConcreteTraitBound.trait_path_get bound in
++            Ok (Ast.ExprStmt (CallExpr (fn_sig_loc, "#register_rustc_trait_neg_bound",
++                [ty.Mir.vf_ty], [], [LitPat (StringLit (fn_sig_loc, path))], Static)))) in
++        let trait_bound_stmts = trait_bound_stmts @ negative_bounds in
+         let sized_tparams = compute_sized_tparams clauses in
+         let vf_tparams_with_bounds = vf_tparams |> List.map (fun x -> (x, {Ast.sized = List.mem x sized_tparams})) in
+         let projection_clauses =
+@@ -5144,6 +5162,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                   param_decls
+                   (ret_place_loc, ret_ty_info)
+             in
++            (* A closed forwarder still has to establish the explicit contract from
++               ordinary safe ownership plus its rustc-checked specialization domain. *)
++            let pre_post_template =
++              match contract_opt, closed_private_domain_get_list body_cpn with
++              | Some _, (_ :: _ as bounds) ->
++                  let open Ast in
++                  let l = fn_sig_loc in
++                  let bound b = CallExpr (l, "rustc_has_local_trait",
++                    [IdentTypeExpr (l, None, VfMirRd.LocalTraitBound.parameter_get b)], [],
++                    [LitPat (StringLit (l, VfMirRd.LocalTraitBound.trait_path_get b))], Static) in
++                  let matches = List.fold_left (fun g b -> Ast.Operation (l, And, [g; bound b])) (True l) bounds in
++                  let pre, post = pre_post_template in
++                  (Sep (l, Ast.Operation (l, Not, [matches]), pre), post)
++              | _ -> pre_post_template
++            in
+             let contract_template =
+               (false, (None, None), Some pre_post_template, false)
+             in
+@@ -5221,7 +5254,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+             Ok
+               (mk_fn_decl contract
+                  (Some
+-                    ( projection_clause_stmts @ vf_local_decls @ vf_bblocks,
++                    ( projection_clause_stmts @ vf_local_decls @ trait_bound_stmts @ vf_bblocks,
+                       closing_cbrace_loc )))
+         in
+         let body_sig_opt =
+@@ -7629,7 +7662,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     | Param x, _ -> (
+         match List.assoc_opt x env.type_env with
+         | None -> Some { env with type_env = (x, ty2) :: env.type_env }
+-        | Some ty1' -> match_types env ty1' ty2)
++        | Some ty1' -> if ty1' = ty2 then Some env else None)
+     | Bool, Bool -> Some env
+     | Never, Never -> Some env
+     | Int intTy1, Int intTy2 -> if intTy1 = intTy2 then Some env else None
+@@ -7649,67 +7682,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+         match_type_lists env' rest1 rest2
+     | _ -> None
+ 
+-  let compute_trait_impl_fn_specialisations trait_impls =
+-    trait_impls
+-    |> Util.flatmap
+-         (fun { of_trait; gen_args; self_ty; generics; clauses; items } ->
+-           items
+-           |> List.map
+-                (fun
+-                  ({ name = item_name; def_id = item_def_id } :
+-                    D.trait_impl_item)
+-                ->
+-                  let trait_fn_name =
+-                    Printf.sprintf "%s::%s" of_trait item_name
+-                  in
+-                  let specializer substs =
+-                    let trait_substs, fn_substs =
+-                      Util.take_drop (List.length gen_args) substs
+-                    in
+-                    match
+-                      match_gen_arg_lists empty_match_env gen_args trait_substs
+-                    with
+-                    | None -> None
+-                    | Some env ->
+-                        let substs' : Vf_mir_decoder.generic_arg list =
+-                          generics
+-                          |> List.map
+-                               (fun
+-                                 ({ name; kind } :
+-                                   Vf_mir_decoder.generic_param_def)
+-                                 :
+-                                 Vf_mir_decoder.generic_arg
+-                               ->
+-                                 match kind with
+-                                 | Lifetime ->
+-                                     {
+-                                       kind =
+-                                         Lifetime
+-                                           {
+-                                             id =
+-                                               List.assoc name env.lifetime_env;
+-                                           };
+-                                     }
+-                                 | Type ->
+-                                     {
+-                                       kind =
+-                                         Type (List.assoc name env.type_env);
+-                                     }
+-                                 | Const ->
+-                                     {
+-                                       kind =
+-                                         Const (List.assoc name env.const_env);
+-                                     })
+-                        in
+-                        clauses
+-                        |> List.iter (fun clause ->
+-                               Printf.printf
+-                                 "WARNING: fn_specializer: rerouting call of %s to %s: ignoring clause %s\n"
+-                                 trait_fn_name item_def_id (string_of_clause @@ decode_clause clause));
+-                        Some (item_def_id, substs' @ fn_substs)
+-                  in
+-                  (canonicalize_item_name trait_fn_name, specializer)))
+-
+   let compute_trait_impl_prototypes (adt_defs : Mir.adt_def_tr list)
+       traits_and_body_decls trait_impls =
+     trait_impls
+@@ -7932,15 +7904,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                      `crateName=path/to/spec_file.rsspec`"
+                     extern_spec)
+       in
+-      let header_names =
+-        [
+-          ( "std",
+-            Filename.concat
+-              (Filename.dirname Sys.executable_name)
+-              "rust/std/lib.rsspec" );
+-        ]
+-        @ extern_header_names
+-      in
++      let header_names = ("std", std_lib_path) :: extern_header_names in
+       let headers =
+         parse_prelude ()
+         @ Util.flatmap
+@@ -8025,23 +7989,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       let* trait_impls =
+         translate_trait_impls (VfMirRd.VfMir.trait_impls_get_list vf_mir_cpn)
+       in
+-      let fn_specialisations =
+-        compute_trait_impl_fn_specialisations trait_impls @
+-        fn_specializations
+-      in
+-      let fn_specialisations_table = Hashtbl.create 10 in
+-      Hashtbl.add_seq fn_specialisations_table (List.to_seq fn_specialisations);
+-      let fn_specializer trait_fn substs =
+-        let trait_fn = canonicalize_item_name trait_fn in
+-        let rec iter = function
+-          [] -> (trait_fn, substs)
+-        | f::fs ->
+-          match f substs with
+-            None -> iter fs
+-          | Some result -> result
+-        in
+-        iter (Hashtbl.find_all fn_specialisations_table trait_fn)
+-      in
+       let adt_defs_cpn = VfMirRd.VfMir.adt_defs_get vf_mir_cpn in
+       let* adt_defs_cpn = CapnpAux.ind_list_get_list adt_defs_cpn in
+       let* adt_defs =
+@@ -8106,6 +8053,27 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+             bodies_cpn
+         else bodies_cpn
+       in
++      let verified_bodies = Hashtbl.create (List.length bodies_cpn) in
++      List.iter (fun body ->
++          let path = TrName.translate_def_path (BodyRd.def_path_get body) in
++          let package, name = TrName.split_def_path (BodyRd.module_def_path_get body) path in
++          let qualified = if package = "" then name else package ^ "::" ^ name in
++          Hashtbl.add verified_bodies (BodyRd.local_index_get body) (qualified, BodyRd.closed_private_domain_get_list body <> [])) bodies_cpn;
++
++      let spec_table = Hashtbl.create 10 in
++      Hashtbl.add_seq spec_table (List.to_seq fn_specializations);
++      let fn_specializer trait_fn args late_args (resolved : D.resolved_local_body option) =
++        let trait_fn = canonicalize_item_name trait_fn in
++        let full_args = args @ late_args in
++        let local = Option.bind resolved (fun body ->
++            Option.map (fun (name, closed) -> (name, body.D.args @ late_args), closed)
++              (Hashtbl.find_opt verified_bodies body.D.body_index)) in
++        match local with
++        | Some (target, true) -> target
++        | _ -> match List.find_map (fun f -> f full_args) (Hashtbl.find_all spec_table trait_fn) with
++               | Some target -> target
++               | None -> (match local with Some (target, _) -> target | None -> (trait_fn, full_args))
++      in
+       let body_tr_defs_ctx =
+         { adt_defs; directives = vf_mir_translator_directives; fn_specializer }
+       in
+diff --git a/src/verifast.ml b/src/verifast.ml
+index 2b64679..8c4850a 100644
+--- a/src/verifast.ml
++++ b/src/verifast.ml
+@@ -557,7 +557,12 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       let w = check_expr_t (pn,ilist) tparams tenv e Bool in
+       assume (ev w) $. fun () ->
+       cont h env
+-    | ExprStmt (CallExpr (l, "#register_type_projection_equality", [ProjectionTypeExpr (_, IdentTypeExpr (_, _, x), traitName, traitArgs, assocTypeName); tp], [], [], Static)) when dialect = Some Rust ->
++    | ExprStmt (CallExpr (l, ("#register_rustc_trait_bound" | "#register_rustc_trait_neg_bound" as bound), [tp], [], [LitPat (StringLit (_, path))], Static)) when dialect = Some Rust ->
++      let fact = CallExpr (l, "rustc_has_local_trait", [tp], [], [LitPat (StringLit (l, path))], Static) in
++      let w = check_expr_t_core functypemap funcmap classmap interfmap ("", []) tparams tenv (Some true) fact Bool in
++      ctxt#assert_term (if bound = "#register_rustc_trait_bound" then ev w else ctxt#mk_not (ev w));
++      cont h env
++    | ExprStmt (CallExpr (l, "#register_type_projection_equality", [ProjectionTypeExpr (_, IdentTypeExpr (_, _, x), traitName, traitArgs, { item_name = assocTypeName; _ }); tp], [], [], Static)) when dialect = Some Rust ->
+       let tp = check_pure_type (pn,ilist) tparams Real tp in
+       let traitArgs = List.map (check_pure_type (pn,ilist) tparams Real) traitArgs in
+       ctxt#assert_term (ctxt#mk_eq (typeid_of_type_projection traitName (List.map (typeid_of_core l env) traitArgs) assocTypeName (List.assoc (x ^ "_typeid") env)) (typeid_of_core l env tp));
+diff --git a/src/verifast1.ml b/src/verifast1.ml
+index e0bff63..250f884 100644
+--- a/src/verifast1.ml
++++ b/src/verifast1.ml
+@@ -2015,7 +2015,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       let traitArgs = List.map (instantiate_type tpenv) traitArgs in
+       begin match t with
+         BoundedGhostTypeParam (x, {eqs}) ->
+-        begin match try_assoc (traitName, traitArgs, assocTypeName) eqs with
++        begin match try_assoc (traitName, traitArgs, assocTypeName.item_name) eqs with
+           Some t -> t
+         | None -> ProjectionType (t, traitName, traitArgs, assocTypeName)
+         end
+@@ -2490,8 +2490,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       | GhostTypeParam x -> Right x
+       | BoundedGhostTypeParam (x, _) -> Right x
+       | InferredType _ -> failwith "sizedness_of_type: called on unresolved inferred type"
+-      | ProjectionType (t, traitName, traitArgs, assocTypeName) ->
+-        failwith "sizedness_of_type: TODO: projection types"
++      | ProjectionType (_, _, _, { has_sized_bound = true; _ }) -> Left true
++      | ProjectionType _ -> failwith "sizedness_of_type: missing Sized bound for projection"
+     and get_struct_sizedness sn =
+       match try_assoc sn struct_sizedness_map1 with
+         Some (l, state_ref) -> finish_struct_sizedness_checking l sn state_ref
+@@ -3224,6 +3224,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+     | Some (typeid_term, resolve_func) ->
+       resolve_func tp
+ 
++  let same_type_or_projection t1 t2 =
++    match t1, t2 with
++    | ProjectionType (self1, trait1, args1, item1), ProjectionType (self2, trait2, args2, item2) ->
++      self1 = self2 && trait1 = trait2 && args1 = args2 && item1.item_name = item2.item_name
++    | _ -> t1 = t2
++
+   let rec compatible_pointees t t0 =
+     match (normalize_pointee_type t, normalize_pointee_type t0) with
+       (_, Void) -> true
+@@ -3270,7 +3276,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       (* We ignore lifetimes *)
+       if x1 <> "" && x1.[0] = '\'' || x2 <> "" && x2.[0] = '\'' then true else x1 = x2
+     | (Slice t1, Slice t2) -> unify_relaxed t1 t2
+-    | (t1, t2) -> t1 = t2
++    | (t1, t2) -> same_type_or_projection t1 t2
+   
+   (* If [unify_strict t1 t2] returns [true], then t1 and t2 must have the same typeid.
+    * unify_strict is used to match heap chunk type arguments if uppercase_type_params_carry_typeid. *)
+@@ -3301,7 +3307,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+     | (PtrType _, InlineFuncType _) -> true
+     | ((GhostTypeParam x1|BoundedGhostTypeParam (x1, _)), (GhostTypeParam x2|BoundedGhostTypeParam (x2, _))) -> x1 = x2
+     | (Slice t1, Slice t2) -> unify_strict t1 t2
+-    | (t1, t2) -> t1 = t2
++    | (t1, t2) -> same_type_or_projection t1 t2
+ 
+   let unify t1 t2 = if uppercase_type_params_carry_typeid then unify_strict t1 t2 else unify_relaxed t1 t2
+ 
+@@ -4442,7 +4448,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+     | GhostTypeParam x -> None
+     | BoundedGhostTypeParam (x, {sized}) -> if sized then Some true else None
+     | InferredType _ -> None
+-    | ProjectionType (t, traitName, traitArgs, assocTypeName) -> None
++    | ProjectionType (_, _, _, item) -> if item.has_sized_bound then Some true else None
+     | _ -> failwith ("sizedness_of_type: unexpected type " ^ string_of_type t)
+ 
+   let rec check_expr_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv (inAnnotation: bool option) e: (expr (* typechecked expression *) * type_ (* expression type *) * big_int option (* constant integer expression => value*)) =
+@@ -6450,7 +6456,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       Not_found -> static_error l (Printf.sprintf "%sUnbound variable '%s'" (msg ()) x) None
+     end
+   | ProjectionType (t0, traitName, traitArgs, assocTypeName) ->
+-    typeid_of_type_projection traitName (List.map (typeid_of_core_core l msg env) traitArgs) assocTypeName (typeid_of_core_core l msg env t0)
++    typeid_of_type_projection traitName (List.map (typeid_of_core_core l msg env) traitArgs) assocTypeName.item_name (typeid_of_core_core l msg env t0)
+   | InferredType (obj, _) ->
+     begin match Hashtbl.find_opt inferred_type_typeids obj with
+       None ->
+diff --git a/src/verify_expr.ml b/src/verify_expr.ml
+index b26182a..93f6b36 100644
+--- a/src/verify_expr.ml
++++ b/src/verify_expr.ml
+@@ -329,7 +329,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+     begin match body with
+       Some (ss, closeBraceLoc) ->
+       let rec iter = function
+-        ExprStmt (CallExpr (_, "#register_type_projection_equality", [ProjectionTypeExpr (_, IdentTypeExpr (_, None, x), traitName, traitArgs, assocTypeName); rhs], _, _, _))::ss ->
++        ExprStmt (CallExpr (_, "#register_type_projection_equality", [ProjectionTypeExpr (_, IdentTypeExpr (_, None, x), traitName, traitArgs, { item_name = assocTypeName; _ }); rhs], _, _, _))::ss ->
+         let traitArgs = List.map (check_pure_type (pn,ilist) tparams1 Ghost) traitArgs in
+         let rhs = check_pure_type (pn,ilist) tparams1 Ghost rhs in
+         register_tparam_eq x ((traitName, traitArgs, assocTypeName), rhs);
