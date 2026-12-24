@@ -1,4 +1,4 @@
-# Challenge 17: functions of `core::slice` (partial: 4 of 37)
+# Challenge 17: functions of `core::slice` (partial: 4 of 37 here, 6 of 37 with `../mod.rs-callers`)
 
 `verified/lib.rs` has copies of four functions of `library/core/src/slice/mod.rs` that the challenge lists, and of the two
 `cast_array` methods of `library/core/src/ptr/` that two of them call. VeriFast verifies each against its contract, with debug
@@ -16,8 +16,9 @@ assertions on and off, for any `T` and any `N` (no monomorphization), and for sl
 
 The functions are inherent methods of `[T]`, `*const T` and `*mut T`. The crate has `#![rustc_coherence_is_core]`, which lets it
 define inherent methods of those types, as core does. None of the four calls another function of the challenge, so no call in a body
-can reach a copy instead of core's function. (The callers, such as `split_at_checked` and `split_first_chunk`, are not here yet:
-rustc refuses a call that our copy and core's both match.) `cast_array` is called on the copies: core's is unstable, its feature is
+can reach a copy instead of core's function. (A caller cannot be in this crate: rustc refuses a call that our copy and core's both
+match. `split_at_checked` and `split_at_mut_checked` are proved in `../mod.rs-callers`, whose calls reach core's
+`split_at_unchecked` and `split_at_mut_unchecked` with the contracts proved here; see its README.) `cast_array` is called on the copies: core's is unstable, its feature is
 off, and `unstable_name_collisions` lets rustc pick ours.
 
 `original/lib.rs` is the library's text. `verify.sh` rebuilds its whole code (without comments) from a template: the crate attributes,
@@ -65,7 +66,8 @@ functions have the contract of their type, so they are checked for every caller.
   that VeriFast, not of this proof.
 - Which values the shared results hold: the contracts give lengths and addresses (and, for `split_at_mut_unchecked`, the values), as
   safety needs; the refinement checker ties the code to the library's.
-- The other 33 functions of the challenge.
+- The other 33 functions of the challenge. Two of them, `split_at_checked` and `split_at_mut_checked`, are proved in
+  `../mod.rs-callers`; the other 31 are not covered.
 
 ## The VeriFast
 
