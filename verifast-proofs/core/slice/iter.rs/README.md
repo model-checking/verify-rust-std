@@ -112,8 +112,10 @@ that the run uses (with the functions that use each), the parts of the patch, th
      for the library's body (195 statements); it isn't part of this PR either.
      The same file has the contract of `<[T]>::split_at_mut_checked`, used by `ChunksExactMut::next`. That one **is** proved here, from the one of
      `split_at_mut_unchecked`: `proved_split/lib.rs` is the library's function with ghost lines added, and `verify.sh` verifies it (104 statements,
-     debug assertions on and off, also on the paths after a panic) and checks that, ghost lines and white space aside, it is the text of
-     `library/core/src/slice/mod.rs`, and that its contract is that of `proved_split.rsspec`, line for line. What is trusted for it is that link
+     debug assertions on and off, also on the paths after a panic) and checks, on rustc's tokens (`rust-tokens.awk`, `rust-fn.awk`), that
+     its code, every token that is not a comment (ghost text is a comment, wherever it is on a line), is the function of
+     `library/core/src/slice/mod.rs` (found as an item, not by a text match) and a fixed set of crate lines and nothing else, and that its
+     contract is that of `proved_split.rsspec`, comment for comment, followed by nothing but a `safety_proof`. What is trusted for it is that link
      (the copy is the library's body and its contract is the one VeriFast uses), and the contract of `split_at_mut_unchecked`.
    - `iter_len.rsspec`: `len` of `&mut S` for an exact-size iterator `S`, which the library implements as `(**self).len()` and, for these
      types, by the default `len` over `size_hint`: it returns the number that the proof calls `exact_len`, and never panics, as `exact_len`

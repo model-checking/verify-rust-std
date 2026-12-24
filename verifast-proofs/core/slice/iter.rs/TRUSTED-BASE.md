@@ -29,8 +29,9 @@ In short:
 - **`proved_split.rsspec`: `<[T]>::split_at_mut_checked`.** From a mutable slice: `None` (and the borrow back) if `len < mid`, else the two mutable
   slices of lengths `mid` and `len - mid`; it never unwinds. *Why:* **proved in this folder** from the contract of `split_at_mut_unchecked` above.
   `proved_split/lib.rs` is the library's function (`library/core/src/slice/mod.rs`) with ghost lines; `verify.sh` verifies it, debug assertions on
-  and off, without `-ignore_unwind_paths`, and checks that without its ghost lines and white space it is the library's text, and that its contract
-  is that of `proved_split.rsspec`, line for line. *What is still trusted:* that link (the checked copy is what the library compiles, and VeriFast
+  and off, without `-ignore_unwind_paths`, and checks on rustc's tokens that its code (every token but comments, and ghost text is a comment) is
+  the library's function, found as an item, and fixed crate lines, nothing else, and that its contract is that of `proved_split.rsspec`,
+  comment for comment. *What is still trusted:* that link (the checked copy is what the library compiles, and VeriFast
   gives the call in `verified/` the contract of `proved_split.rsspec`), and the contract of `split_at_mut_unchecked`. *Used by:*
   `ChunksExactMut::next`, and through it `nth`.
 - **`iter_len.rsspec`: `len` of `&mut S`** for an exact-size iterator `S`. It returns the number that the proof calls `<S>.exact_len`, and it never

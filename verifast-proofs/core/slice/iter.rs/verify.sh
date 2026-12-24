@@ -46,29 +46,57 @@ awk 'NR >= 508 && NR <= 945 { if (NR == 509) sub(/@mut struct/, "struct"); print
 cmp "$TMP/arm1" "$TMP/arm2" || stop "The IterMut arm of iterator! in original/ is not a copy of the library's arm."
 echo "ok: original/ is the library's text with only the changes README.md lists, and the IterMut arm is the library's"
 
-# proved_split/lib.rs proves the contract of `<[T]>::split_at_mut_checked` in proved_split.rsspec for the library's body. Check that its
-# function is the library's: without its ghost lines (a line whose text starts with //@, and the lines from one that starts with /*@ to
-# one that ends with @*/) and without white space, it is the library's attributes, signature and body, without white space. And check
-# that its contract is the one in proved_split.rsspec, line for line (from the line after the signature to `//@ on_unwind_ens false;`).
-SIG='    pub const fn split_at_mut_checked(&mut self, mid: usize) -> Option<(&mut [T], &mut [T])>'
-awk -v s="$SIG {" '
-  index($0, "    #[stable(") == 1 { n = 0 } { a[++n] = $0 }
-  $0 == s { on = 1; for (i = 1; i <= n; i++) print a[i]; next }
-  on { print } on && $0 == "    }" { exit }' $LIB/mod.rs | tr -d '[:space:]' > "$TMP/samc-lib"
-awk -v s="$SIG" '
-  index($0, "    #[stable(feature = \"split_at_checked\"") == 1 { on = 1 }
-  !on { next }
-  blk { if ($0 ~ /@\*\/[[:space:]]*$/) blk = 0; next }
-  /^[[:space:]]*\/\*@/ { if ($0 !~ /@\*\/[[:space:]]*$/) blk = 1; next }
-  /^[[:space:]]*\/\/@/ { next }
-  { print } $0 == "    }" { exit }' proved_split/lib.rs | tr -d '[:space:]' > "$TMP/samc-copy"
+# proved_split/lib.rs proves the contract of `<[T]>::split_at_mut_checked` in proved_split.rsspec for the library's body. These checks
+# compare rustc's tokens, not lines of text: rust-tokens.awk splits a file into tokens as rustc does (comments nest; ghost text,
+# `//@ ...` and `/*@ ... @*/`, is a comment, wherever it is on a line), and rust-fn.awk finds `fn split_at_mut_checked` by its place
+# among the code tokens (once, directly inside `impl<T> [T]`), so a copy in a comment, in ghost text or in a string does not count.
+#  1. The code of proved_split/lib.rs, every token that is not a comment, is exactly the crate attributes below, `mod slice {
+#     impl<T> [T] {`, the library's function (its attributes, signature and body, from library/core/src/slice/mod.rs) and `} }`.
+#     So rustc compiles the library's function and nothing else, whatever ghost text and comments the file has.
+#  2. The contract of that function (the comments between its signature and its body) is the contract of split_at_mut_checked in
+#     proved_split.rsspec, comment for comment and character for character, followed by nothing but a `/*@ safety_proof ... @*/`
+#     (which VeriFast checks).
+#  3. Its first line is its only verifast_options line, and it is `// verifast_options{skip_specless_fns}`.
+toks() { LC_ALL=C awk -f rust-tokens.awk "$1" > "$2" || stop "rust-tokens.awk cannot split $1 into tokens."; }
+fnof() { LC_ALL=C awk -f rust-fn.awk -v name=split_at_mut_checked -v outer="$2" -v mode="$3" "$1" > "$4" || stop "$5"; }
+toks $LIB/mod.rs "$TMP/mod.tok"
+toks proved_split/lib.rs "$TMP/copy.tok"
+toks proved_split.rsspec "$TMP/spec.tok"
+fnof "$TMP/mod.tok" 'impl < T > [ T ]' code "$TMP/samc-lib" "split_at_mut_checked is not found once, as code inside impl<T> [T], in $LIB/mod.rs."
 [ -s "$TMP/samc-lib" ] || stop "split_at_mut_checked not found in $LIB/mod.rs."
-cmp -s "$TMP/samc-lib" "$TMP/samc-copy" || stop "proved_split/lib.rs: split_at_mut_checked is not the library's text (ghost lines and white space aside)."
-awk -v s="$SIG" '$0 == s { on = 1; next } on { print } on && $0 == "        //@ on_unwind_ens false;" { exit }' proved_split/lib.rs > "$TMP/samc-c1"
-awk 'index($0, "        fn split_at_mut_checked<") == 1 { on = 1; next } on { print } on && $0 == "        //@ on_unwind_ens false;" { exit }' \
-  proved_split.rsspec > "$TMP/samc-c2"
-[ -s "$TMP/samc-c1" ] && cmp -s "$TMP/samc-c1" "$TMP/samc-c2" || stop "The contract of split_at_mut_checked in proved_split/lib.rs is not that of proved_split.rsspec."
-echo "ok: proved_split/lib.rs has the library's split_at_mut_checked, with the contract of proved_split.rsspec"
+cat > "$TMP/head.rs" <<'EOF'
+#![no_std]
+#![allow(internal_features)]
+#![allow(dead_code)]
+#![allow(unexpected_cfgs)]
+#![feature(staged_api)]
+#![feature(rustc_attrs)]
+#![rustc_coherence_is_core]
+#![stable(feature = "rust1", since = "1.0.0")]
+mod slice {
+    impl<T> [T] {
+EOF
+printf '    }\n}\n' > "$TMP/tail.rs"
+toks "$TMP/head.rs" "$TMP/head.tok"; toks "$TMP/tail.rs" "$TMP/tail.tok"
+{ LC_ALL=C awk -f rust-fn.awk -v mode=all "$TMP/head.tok"; cat "$TMP/samc-lib"; LC_ALL=C awk -f rust-fn.awk -v mode=all "$TMP/tail.tok"; } > "$TMP/samc-want"
+LC_ALL=C awk -f rust-fn.awk -v mode=all "$TMP/copy.tok" > "$TMP/samc-copy"
+# Where the first token that differs is (line of proved_split/lib.rs), for the message.
+WHERE=$(LC_ALL=C awk -F '\t' 'NR == FNR { w[FNR] = $1 "\t" $2; nw = FNR; next }
+  $1 == "K" { next } { m++; if (w[m] != $1 "\t" $2) { print "line " $3 ": `" $2 "`"; printed = 1; exit } }
+  END { if (!printed) print "the end of the file" }' "$TMP/samc-want" "$TMP/copy.tok")
+cmp -s "$TMP/samc-want" "$TMP/samc-copy" \
+  || stop "proved_split/lib.rs: its code (comments and ghost text aside) is not the library's split_at_mut_checked and the fixed lines around it; first difference at $WHERE."
+fnof "$TMP/copy.tok" 'mod slice|impl < T > [ T ]' contract "$TMP/samc-c1" "proved_split/lib.rs: no single split_at_mut_checked inside mod slice / impl<T> [T]."
+fnof "$TMP/spec.tok" 'mod slice|impl < T > [ T ]' contract "$TMP/samc-c2" "proved_split.rsspec: no single split_at_mut_checked inside mod slice / impl<T> [T]."
+N2=$(wc -l < "$TMP/samc-c2" | tr -d ' ')
+[ "$N2" -gt 0 ] || stop "proved_split.rsspec: split_at_mut_checked has no contract."
+head -n "$N2" "$TMP/samc-c1" | cmp -s - "$TMP/samc-c2" \
+  || stop "The contract of split_at_mut_checked in proved_split/lib.rs is not that of proved_split.rsspec."
+tail -n +"$((N2 + 1))" "$TMP/samc-c1" | grep -vE '^/\*@(%0A| |%09)*safety_proof[ {]' \
+  && stop "proved_split/lib.rs: after the contract of proved_split.rsspec, split_at_mut_checked has more than a safety_proof."
+[ "$(head -n 1 proved_split/lib.rs)" = '// verifast_options{skip_specless_fns}' ] && [ "$(grep -c verifast_options proved_split/lib.rs)" = 1 ] \
+  || stop "proved_split/lib.rs: its verifast_options line is not the first line, \`// verifast_options{skip_specless_fns}\`, alone."
+echo "ok: proved_split/lib.rs has the library's split_at_mut_checked (rustc's tokens, comments aside), with the contract of proved_split.rsspec"
 
 SPECS="-extern_spec std=proved_ch17.rsspec -extern_spec std=proved_split.rsspec -extern_spec std=iter_len.rsspec -extern_spec std=double_ended.rsspec"
 
