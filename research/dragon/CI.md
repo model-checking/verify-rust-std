@@ -19,12 +19,14 @@ From the repository root on a configured Kani build host, use the project's
 
 ## Proof boundary
 
-Each [production call](../../library/core/src/num/imp/flt2dec/strategy/dragon.rs)
-still executes its own Big::add exactly once. The observed_sum macro matches
-the mutable reference returned by the call. In Kani builds it checks the
-actual stored length and the high part at the exponent-dependent cut.
-Outside Kani the match simply returns that reference. In this group no arithmetic, comparison,
-control-flow or buffer routine is stubbed.
+This supplementary study is independent of the [formatting safety
+proof](FORMATTING.md). At each of the three [addition sites](../../library/core/src/num/imp/flt2dec/strategy/dragon.rs),
+Kani builds with induction off compute a separate sum for `check_sum`.
+The comparison still computes its own sum. The operands are unchanged
+and `Big::add` is deterministic, so the two sums are equal. Within the
+decoder envelope, `check_sum` checks the stored length and the high part
+at the exponent-dependent cut. This group uses no arithmetic, comparison,
+control-flow or buffer stubs.
 
 | Check | Symbolic domain and property |
 |---|---|
@@ -50,14 +52,14 @@ The end-to-end checks exercise all three sites on finite input families.
 A proof over every float from decode to the final slice, a general multi-limb
 digit theorem, and the other Challenge 28 targets remain outside this result.
 
-## Targeted verify-std run at b6354c0
+## Earlier Linux verify-std run at b6354c0
 
 Kani 0.68.0 at a45968896249b9b7b2547fa73a1550a4822883a5, CBMC 6.11.0,
 Linux x86-64, two jobs. All 14 harnesses passed locally. Check totals
 include unreachable checks as reported by Kani. For example, last_bit
 reports 28 unreachable checks and reaches its return cover. These are
-verifier timings, excluding compilation. The full-width case is
-memory-intensive and a hosted macOS result has not been established.
+verifier timings, excluding compilation. The table records only that earlier Linux run.
+The full-width `last_bit` harness also passes in hosted CI on Linux and macOS.
 
 | Harness | Checks (zero failures) | Covers satisfied | Time |
 |---|---:|---:|---:|
