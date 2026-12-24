@@ -215,8 +215,11 @@ trait methods, contracts of library functions, and repairs. It has not been revi
 - `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads (the Rust toolchain, VeriFast's package of OCaml and Z3, and
   one code generator) are pinned by SHA-256 or by Git commit.
-- The patched `src` and `bin` are those of commit `5573a2e303b2b0c21a01d7722a569e0aeb500146` of
-  https://github.com/tonygair/verifast (branch `fix/array-ref-own-ptr-valid-2026-12-18`). Nothing is downloaded from there.
+- The patched `src` and `bin` are those of commit `e4aae85b351d939d6228acce8b8bfa828829f168` of
+  https://github.com/tonygair/verifast (branch `local-outlives-on-5573a2e3-2026-12-24`). Nothing is downloaded from there.
+  That commit is `5573a2e3` (branch `fix/array-ref-own-ptr-valid-2026-12-18`) plus a soundness repair of the storage of
+  locals: a local's memory ends at its StorageDead (the end of its block) and begins anew at its StorageLive, so no pointer
+  or reference to it can be used after its block.
 
 The idea of building a patched VeriFast inside a solution comes from model-checking/verify-rust-std#828. Once a release
 has these changes, the proof can be called from `check-verifast-proofs.sh`, and the patch, the build script and the
