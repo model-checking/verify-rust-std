@@ -3,7 +3,7 @@
 `verified/lib.rs` is library/core/src/num/imp/int_log10.rs, made into a crate, with copies of 12 methods of core that call it, with
 contracts and proofs. VeriFast verifies 30 functions against their contracts, with debug assertions on and off (541 statements): all 18
 functions of int_log10.rs, `NonZero::<T>::ilog10` for the six unsigned T, and `checked_ilog10` of the six signed types. The refinement
-checker checks that `verified/` refines `original/`. A negative suite (`../int_log10.rs-negative`) has 85 mutants, false or off-by-one
+checker checks that `verified/` refines `original/`. A negative suite (`../int_log10.rs-negative`) has 91 mutants, false or off-by-one
 contracts and bugs planted in the code, at least two for each function; VeriFast has to refuse each of them while it verifies the
 function that the mutant changes.
 
@@ -15,7 +15,9 @@ function that the mutant changes.
 Each method is the method of a local trait (`NonZeroIlog10`, `SignedCheckedIlog10`) implemented for the type, with core's body
 (core's methods are inherent methods of core's types, which another crate cannot define). `verify.sh` takes the body from
 library/core/src/num/nonzero.rs and int_macros.rs, with `$Int` and `$ActualT` replaced (the `ActualT` of each signed type as
-library/core/src/num/mod.rs gives it; for `isize`, that of 64-bit targets, `i64`). The bodies' calls `imp::int_log10::...` are the
+library/core/src/num/mod.rs gives it; for `isize`, that of 64-bit targets, `i64`). For 16- and 32-bit targets, `isize::checked_ilog10`
+is argued, not verified: there its `ActualT` is `i16` or `i32`, of the same width as `isize`, so `self as $ActualT` keeps the value, and
+the `i16` and `i32` wrappers are verified here. The bodies' calls `imp::int_log10::...` are the
 copies of the module, as in core.
 
 | Function | Contract |
