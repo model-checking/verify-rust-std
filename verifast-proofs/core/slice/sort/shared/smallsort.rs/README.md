@@ -7,17 +7,19 @@ This directory contains an unmodified stock VeriFast `26.10` formal verification
 With the caveats documented in [Audited Trust Boundary & Disclosures](#audited-trust-boundary--disclosures)
 and [Known VeriFast Caveats](#known-verifast-caveats) below, all proofs cover:
 - **Generic non-zero-sized element types `T`** (`size_of::<T>() > 0`) non-vacuously across every
-  required target, internal helper, and compiler-generated `safety_proof`.
+  required target, internal helper, and handwritten `safety_proof`.
 - **Zero-sized types `T`** (`size_of::<T>() == 0`) non-vacuously across all function `req`/`ens`
   contracts (including both `StableSmallSortTypeImpl::small_sort` impls and
   `small_sort_general_with_scratch` via `MuScratch<T>`), **except** where stock VeriFast `26.10`
   issue [verifast#1045](https://github.com/verifast/verifast/issues/1045) makes symbolic states
-  involving `[MaybeUninit<T>]` vacuous for ZSTs (specifically the generated `safety_proof` blocks of
-  the three `&mut [MaybeUninit<T>]`-taking functions and the body of `small_sort_general` after
-  constructing its `scratch: &mut [MaybeUninit<T>]` slice).
+  involving `MaybeUninit<T>` vacuous for ZSTs (specifically the handwritten `safety_proof` blocks of
+  the three `&mut [MaybeUninit<T>]`-taking functions, and the body of `small_sort_general` starting
+  at `verified/slice/sort/shared/smallsort.rs:972` when creating `[MaybeUninit<T>; 48]` just before
+  building its scratch slice, together with the two trait `small_sort` impls that dispatch to it).
 - **Unbounded slice lengths** (subject to the explicit overflow preconditions
-  `v.len() <= usize::MAX - 16` for ZSTs and `size_of::<T>() <= usize::MAX / 48` on the `pub(crate)`
-  helpers that compute `len + 16` or `size_of::<T>() * 48`, documented below).
+  `v.len() <= usize::MAX - 16` for ZSTs and `size_of::<T>() <= usize::MAX / 48` on the
+  `pub(crate)` / private helpers and wrappers that compute `len + 16` or `size_of::<T>() * 48`,
+  documented below).
 
 The specifications establish both:
 
@@ -48,10 +50,10 @@ for `>= 1` verified statement in `verify.sh`):
 |---|---|---|---|---|
 | `<T: FreezeMarker as StableSmallSortTypeImpl>::small_sort` + `small_sort_threshold` | Pass 1 | Yes | `sorted_by` + `is_perm` | Yes (ZST caveat: `verifast#1045`) |
 | `<T as StableSmallSortTypeImpl>::small_sort` (`default`) + `small_sort_threshold` | Pass 2 | Yes | `sorted_by` + `is_perm` | Yes (0 assumes; ZST caveat: `verifast#1045`) |
-| `<T: FreezeMarker as UnstableSmallSortTypeImpl>::small_sort` + `small_sort_threshold` | Pass 1 | Yes | `sorted_by` + `is_perm` | Yes |
+| `<T: FreezeMarker as UnstableSmallSortTypeImpl>::small_sort` + `small_sort_threshold` | Pass 1 | Yes | `sorted_by` + `is_perm` | Yes (ZST caveat via `small_sort_general` when `!CopyMarker`: `verifast#1045`) |
 | `<T as UnstableSmallSortTypeImpl>::small_sort` (`default`) + `small_sort_threshold` | Pass 2 | Yes | `sorted_by` + `is_perm` | Yes (0 assumes) |
 | `<T: FreezeMarker + CopyMarker as UnstableSmallSortFreezeTypeImpl>::small_sort` + `small_sort_threshold` | Pass 1 | Yes | `sorted_by` + `is_perm` | Yes |
-| `<T: FreezeMarker as UnstableSmallSortFreezeTypeImpl>::small_sort` (`default`) + `small_sort_threshold` | Pass 2 | Yes | `sorted_by` + `is_perm` | Yes |
+| `<T: FreezeMarker as UnstableSmallSortFreezeTypeImpl>::small_sort` (`default`) + `small_sort_threshold` | Pass 2 | Yes | `sorted_by` + `is_perm` | Yes (ZST caveat via `small_sort_general`: `verifast#1045`) |
 | `swap_if_less` | Pass 1 & 2 | Yes | `NetStep` (implies `is_perm` via `net_step_perm_pred`) | `unsafe fn` |
 | `insertion_sort_shift_left` | Pass 1 & 2 | Yes | `sorted_by` + `is_perm` | Yes (0 assumes in own `safety_proof`; calls `insert_tail`) |
 | `sort4_stable` | Pass 1 & 2 | Yes | `sorted_by` + `is_perm` | `unsafe fn` |
@@ -61,7 +63,7 @@ for `>= 1` verified statement in `verify.sh`):
 | `insert_tail`, `bidirectional_merge` | Pass 1 & 2 | Yes | `sorted_by` + `is_perm` | `unsafe fn` |
 | `merge_up`, `merge_down` | Pass 1 & 2 | Yes | Single-step `MergeUpRes` / `MergeDownRes` + `IsLessFreezeRes` (requires/preserves `own::<T>`) | `unsafe fn` |
 | `small_sort_fallback`, `small_sort_network` | Pass 1 & 2 | Yes | `sorted_by` + `is_perm` | Yes (0 assumes) |
-| `small_sort_general` | Pass 1 & 2 | Yes | `sorted_by` + `is_perm` | Yes (ZST body caveat after `scratch`: `verifast#1045`) |
+| `small_sort_general` | Pass 1 & 2 | Yes | `sorted_by` + `is_perm` | Yes (ZST body caveat at `MaybeUninit` creation, line 972: `verifast#1045`) |
 | `small_sort_general_with_scratch` | Pass 1 & 2 | Yes | `sorted_by` + `is_perm` | Yes (ZST `safety_proof` caveat: `verifast#1045`) |
 | `CopyOnDrop::drop` | Pass 1 & 2 | Yes | Restores `src` -> `dst` in `CopyOnDrop_state` (`st: 0 -> 1`, 0 assumes) | Trait (`Drop::drop`) |
 | `panic_on_ord_violation` | Pass 1 & 2 | Yes | `ens false` (diverging `!`) | Diverging `!` |
@@ -96,9 +98,10 @@ our proof files. Every trusted boundary item is disclosed below:
 
 1. **VeriFast CLI flags:** `-skip_specless_fns -ignore_unwind_paths -allow_assume` (matching existing
    `verifast-proofs/alloc/{raw_vec/mod.rs,collections/linked_list.rs}/verify.sh`).
-   - `-ignore_unwind_paths`: panic/unwind paths are not verified for leak-freedom or drop-guard
-     restoration during unwinding. `CopyOnDrop::drop` itself is 100% verified with zero `assume`
-     statements.
+   - `-ignore_unwind_paths`: panic/unwind paths are not verified at all (neither memory safety when
+     a comparator panics nor leak-freedom / drop-guard restoration during unwinding); VeriFast
+     documents this flag as sound only when compiling with `-C panic=abort`. `CopyOnDrop::drop`
+     itself is 100% verified with zero `assume` statements.
 2. **Scoped `assume(...)` statements (zero `assume(false)`):**
    - Inline `assume(st == 1)` at the single post-drop site in `insert_tail`: bridges implicit
      scope-exit `core::ptr::drop_in_place` on `gap_guard`, because stock VeriFast `26.10`'s
@@ -159,8 +162,8 @@ our proof files. Every trusted boundary item is disclosed below:
      `lt_opt = some(lt)` are therefore conditional on this trusted comparator-purity hypothesis
      (which also assumes `f` performs no interior mutation of its `&T` arguments and does not
      unwind). `call_is_less_freeze` (whose direct callers are `merge_up` and `merge_down`, invoked
-     from `bidirectional_merge`) directly requires and preserves `[_]IsFreeze::<T>()` as well as
-     element ownership `own::<T>` on both compared elements.
+     from `bidirectional_merge`) directly requires `[_]IsFreeze::<T>()` (dummy fraction) and
+     requires/preserves element ownership `own::<T>` on both compared elements.
    - `extend_both_halves__VeriFast_wrapper`: 1-line unverified (`assume_correct`) wrapper around
      `for offset in [0, len_div_2]` (since stock VeriFast `26.10` omits `core::array::IntoIter`).
      It trusts **zero** pointer or length offset arithmetic: all offset and length calculations
@@ -171,7 +174,7 @@ our proof files. Every trusted boundary item is disclosed below:
    - `unstable_freeze_small_sort{,_threshold}__VeriFast_wrapper`: bridges trait dispatch
      `<T as UnstableSmallSortFreezeTypeImpl>::small_sort*` inside
      `impl<T: FreezeMarker> UnstableSmallSortTypeImpl`, since stock VeriFast `26.10` cannot attach
-     specifications directly to trait method declarations in `.rs` files. Both concrete
+     specifications directly to safe trait method declarations in `.rs` files. Both concrete
      implementations of `UnstableSmallSortFreezeTypeImpl` (Pass 1 specialized and Pass 2 `default`)
      are machine-verified against that exact same specification.
 4. **Genuine upstream ZST caveat in `small_sort_network`:**
@@ -196,13 +199,16 @@ tool-level caveats of unmodified stock VeriFast `26.10`:
      contracts of both `StableSmallSortTypeImpl::small_sort` impls and
      `small_sort_general_with_scratch` avoid mentioning `MaybeUninit<T>` when `size_of::<T>() == 0`
      and are genuinely non-vacuous for ZSTs.
-   - However, until `verifast#1045` is fixed upstream, (a) the compiler-generated `safety_proof`
+   - However, until `verifast#1045` is fixed upstream, (a) the handwritten `safety_proof`
      obligations of the three `&mut [MaybeUninit<T>]`-taking functions
      (`StableSmallSortTypeImpl::small_sort` in Pass 1 & Pass 2, and
-     `small_sort_general_with_scratch`), and (b) the body of `small_sort_general` after
-     constructing `scratch: &mut [MaybeUninit<T>]` via `slice::from_raw_parts_mut`, remain vacuous
-     for `size_of::<T>() == 0`. All proofs are completely non-vacuous for every non-zero-sized `T`,
-     and upstream `core::slice::sort` never enters `smallsort` for ZSTs.
+     `small_sort_general_with_scratch`), and (b) the body of `small_sort_general` starting at
+     `verified/slice/sort/shared/smallsort.rs:972` (when instantiating `[MaybeUninit<T>; 48]` just
+     before constructing `scratch: &mut [MaybeUninit<T>]` via `slice::from_raw_parts_mut`, which is
+     also reached by `<T: FreezeMarker as UnstableSmallSortFreezeTypeImpl>::small_sort` `default`
+     and non-`CopyMarker` `<T: FreezeMarker as UnstableSmallSortTypeImpl>::small_sort`), remain
+     vacuous for `size_of::<T>() == 0`. All proofs are completely non-vacuous for every
+     non-zero-sized `T`, and upstream `core::slice::sort` never enters `smallsort` for ZSTs.
 2. **Target architecture and `rustc` configuration:**
    Because VeriFast uses the `rustc` frontend for a specific target and configuration options (such
    as `debug_assertions`), verification results hold for the targeted architecture reported by

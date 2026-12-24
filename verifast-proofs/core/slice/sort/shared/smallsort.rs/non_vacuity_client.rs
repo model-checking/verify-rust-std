@@ -226,8 +226,7 @@ ens thread_token(t) &*&
     v.len() <= usize::MAX - 16 &*&
     (strip_pointer_metadata(v as pointer) as *i32)[..v.len()] |-> vs0 &*&
     foreach(vs0, own::<i32>(t)) &*&
-    (strip_pointer_metadata(scratch as pointer) as *std::mem::MaybeUninit<i32>)[..scratch.len()] |-> ms0 &*&
-    foreach(ms0, own::<std::mem::MaybeUninit<i32>>(t)) &*&
+    MuScratch::<i32>(t, strip_pointer_metadata(scratch as pointer) as *i32, scratch.len()) &*&
     *is_less |-> f0 &*& IsLess::<i32, F>(t, f0, some(i32_lt));
 @*/
 {
@@ -241,6 +240,7 @@ ens thread_token(t) &*&
         assert v.len() * std::mem::size_of::<i32>() <= isize::MAX;
         assert std::mem::size_of::<i32>() == 4;
         assert v.len() <= usize::MAX - 16;
+        close MuScratch::<i32>(t, strip_pointer_metadata(scratch as pointer) as *i32, scratch.len());
         close StrictWeakOrder::<i32>(i32_lt);
         close IsLess::<i32, F>(t, f0, some(i32_lt));
     } @*/

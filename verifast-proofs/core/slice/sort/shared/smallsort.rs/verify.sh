@@ -35,6 +35,7 @@ find_item_line() {
   awk -v imp="$impl_prefix" -v fn="$fn_prefix" '
     BEGIN { in_blk = (imp == ""); found = 0 }
     !in_blk && index($0, imp) == 1 { in_blk = 1; next }
+    in_blk && imp != "" && $0 == "}" { in_blk = 0; next }
     in_blk && index($0, fn) == 1 { print NR; found = 1; exit }
     END { if (!found) exit 1 }
   ' "$file"
