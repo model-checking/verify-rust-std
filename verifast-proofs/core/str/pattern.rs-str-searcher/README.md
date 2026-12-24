@@ -126,8 +126,9 @@ nothing else differs from `library/`.
   - In the `slice` module, which the challenge lets us assume: `get`, `get_unchecked`, `len`, `is_empty`, range indexing, `==`
     on `[u8]`, and `memchr`/`memrchr` (only that a returned index is in range and holds the byte).
   - Beyond the challenge's own list: `next` and `next_back` of `Chars`; `chars`, `as_bytes`, `len`, `is_empty` and range
-    indexing of `str`; `cmp::min` and `cmp::max`; `usize::wrapping_sub`; and iteration over `Range<usize>` and
-    `Rev<Range<usize>>` (`into_iter`, `next`, `rev`).
+    indexing of `str`; `cmp::min` and `cmp::max`; `usize::wrapping_sub`; iteration over `Range<usize>` and
+    `Rev<Range<usize>>` (`into_iter`, `next`, `rev`); and `hint::assert_unchecked`, which the proof of
+    `str::floor_char_boundary` calls (its contract only asks the caller to prove the condition).
   - `str::ceil_char_boundary`, `str::floor_char_boundary` and `char::len_utf8` are no longer taken on trust: each is proved in
     `client/library_bodies.rs` from core's body, against the same wording of the contract (that of VeriFast's
     `bin/rust/std/lib.rsspec`). `verify.sh` checks that each body there is core's (`library/core/src`), and each contract the
