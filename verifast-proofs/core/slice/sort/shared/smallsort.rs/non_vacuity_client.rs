@@ -26,17 +26,23 @@ fix i32_lt(a: i32, b: i32) -> bool { a < b }
 lem i32_lt_irrefl(x: i32)
     req true;
     ens i32_lt(x, x) == false;
-{}
+{
+    assert i32_lt(x, x) == false;
+}
 
 lem i32_lt_trans(x: i32, y: i32, z: i32)
     req i32_lt(x, y) == true &*& i32_lt(y, z) == true;
     ens i32_lt(x, z) == true;
-{}
+{
+    assert i32_lt(x, z) == true;
+}
 
 lem i32_lt_neg_trans(x: i32, y: i32, z: i32)
     req i32_lt(x, y) == false &*& i32_lt(y, z) == false;
     ens i32_lt(x, z) == false;
-{}
+{
+    assert i32_lt(x, z) == false;
+}
 
 @*/
 

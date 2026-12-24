@@ -85,9 +85,9 @@ Rust's `#![feature(specialization)]` defines overlapping `default` and specializ
 three `SmallSort*TypeImpl` traits. Because stock VeriFast `26.10` forbids duplicate method
 prototypes across overlapping trait impls in a single pass, `verify.sh` checks:
 - **Library lockstep check:** `diff -u verified/lib.rs verified_default/lib.rs` fails if the two library copies diverge.
-- **Pass 1 (`verified/lib.rs`):** all helper functions, sorting networks, dispatchers, and the three specialized impls (without `-allow_dead_code`).
-- **Pass 2 (`verified_default/lib.rs`):** all helper functions and the three `default` impls (without `-allow_dead_code`).
-- **Per-target non-zero statement enforcement:** individually focuses every required Challenge 8 target across Pass 1 and Pass 2 (all 6 trait `small_sort` and `small_sort_threshold` impls plus `swap_if_less`, `insertion_sort_shift_left`, `sort4_stable`, and `has_efficient_in_place_swap`), requiring `>= 1` verified statement each so deleting any target's specification cannot pass silently.
+- **Pass 1 (`verified/lib.rs`):** all helper functions, sorting networks, dispatchers, and the three specialized impls (without `-allow_dead_code`; one inline `//~allow_dead_code` marks an unreachable `panic_on_ord_violation()` branch in `bidirectional_merge`).
+- **Pass 2 (`verified_default/lib.rs`):** all helper functions and the three `default` impls (without `-allow_dead_code`; same single inline `//~allow_dead_code`).
+- **Trust-boundary & per-target enforcement:** `verify.sh` checks exact `assume_correct` (`24`/`24`, wrapper/shim-only) and `assume(...)` (`13`/`9`, zero `assume(false)`) allowlists AND individually focuses all 16 required Challenge 8 target/threshold items across Pass 1 and Pass 2 plus all 10 client checks (`>= 1` verified statement each), so deleting a target spec or marking a required target `assume_correct` fails CI.
 - **Three `refinement-checker` passes:** `original/lib.rs` -> `with-directives/lib.rs` (`--ignore-directives`), `with-directives/lib.rs` -> `verified/lib.rs`, and `with-directives/lib.rs` -> `verified_default/lib.rs`.
 - **Client contract checks (`non_vacuity_client.rs`):** constructs and closes `StrictWeakOrder::<i32>(i32_lt)` from scratch with zero `assume` statements inside every ordering-dependent `i32` client function (`client_prove_i32_lt_is_strict_weak_order`, `client_insertion_sort_shift_left_i32`, `client_sort4_stable_i32`, and `client_trait_preconditions_non_vacuous`; `client_has_efficient_in_place_swap` tests the size heuristic and uses no ordering), invokes `has_efficient_in_place_swap`, `insertion_sort_shift_left`, and `sort4_stable` under `lt_opt = none` and (parameterized only by the abstract `IsPureComparator` hypothesis) under `lt_opt = some(i32_lt)`, and verifies the concrete `i32` arithmetic bounds for the trait preconditions (`verify.sh` resolves items dynamically anchored at column 1 and asserts every non-empty check verifies `>= 1` statement).
 
@@ -99,9 +99,13 @@ our proof files. Every trusted boundary item is disclosed below:
 1. **VeriFast CLI flags:** `-skip_specless_fns -ignore_unwind_paths -allow_assume` (matching existing
    `verifast-proofs/alloc/{raw_vec/mod.rs,collections/linked_list.rs}/verify.sh`).
    - `-ignore_unwind_paths`: panic/unwind paths are not verified at all (neither memory safety when
-     a comparator panics nor leak-freedom / drop-guard restoration during unwinding); VeriFast
-     documents this flag as sound only when compiling with `-C panic=abort`. `CopyOnDrop::drop`
-     itself is 100% verified with zero `assume` statements.
+     a comparator panics nor leak-freedom / drop-guard restoration during unwinding; note that
+     several `SAFETY` comments in upstream `smallsort.rs` describe panic-unwind behavior, and an
+     inconsistent comparator can trigger `panic_on_ord_violation`, so panic-path safety is outside
+     what `-ignore_unwind_paths` establishes, matching accepted VeriFast proofs for Challenges 5
+     and 19). VeriFast documents this flag as sound only when compiling with `-C panic=abort`.
+     `CopyOnDrop::drop` itself is 100% verified with zero `assume` statements, and its postcondition
+     explicitly proves `[_]ghost_cell::<i32>(cell1, 1)` (requiring the copy to restore `dst`).
 2. **Scoped `assume(...)` statements (zero `assume(false)`):**
    - Inline `assume(st == 1)` at the single post-drop site in `insert_tail`: bridges implicit
      scope-exit `core::ptr::drop_in_place` on `gap_guard`, because stock VeriFast `26.10`'s
@@ -155,8 +159,9 @@ our proof files. Every trusted boundary item is disclosed below:
    - Comparator call shims (`call_is_less`, `call_is_less_freeze`, `call_is_less_with_guard`) and
      abstract `IsPureComparator::<T, F>(f, lt)` predicate: model `FnMut(&T, &T) -> bool` invocation
      under both `lt_opt = none` (arbitrary safe comparator, allowing interior mutation via
-     `call_is_less` / `call_is_less_with_guard`) and `lt_opt = some(lt)` (pure strict weak
-     ordering). Because stock VeriFast `26.10` provides no specification mechanism for what an
+     `call_is_less` / `call_is_less_with_guard`; needed even for `none` because stock VeriFast
+     `26.10` does not reduce the generic `FnMut::Output` associated type to `bool` at direct
+     `call_mut` sites) and `lt_opt = some(lt)` (pure strict weak ordering). Because stock VeriFast `26.10` provides no specification mechanism for what an
      arbitrary Rust `FnMut::call_mut` closure computes, `IsPureComparator` is an abstract predicate
      that callers cannot construct inside VeriFast; functional sorting guarantees under
      `lt_opt = some(lt)` are therefore conditional on this trusted comparator-purity hypothesis
@@ -177,6 +182,10 @@ our proof files. Every trusted boundary item is disclosed below:
      specifications directly to safe trait method declarations in `.rs` files. Both concrete
      implementations of `UnstableSmallSortFreezeTypeImpl` (Pass 1 specialized and Pass 2 `default`)
      are machine-verified against that exact same specification.
+   - **`~mut` directives (`with-directives/slice/sort/shared/smallsort.rs:408, :550`):** Two
+     VeriFast `~mut` mutability directives are used in `with-directives/` (disclosed per open
+     upstream VeriFast issue [verifast#837](https://github.com/verifast/verifast/issues/837), as
+     VeriFast does not currently check the soundness of `~mut` directives automatically).
 4. **Genuine upstream ZST caveat in `small_sort_network`:**
    For zero-sized types (`size_of::<T>() == 0`) with `18 <= len <= 32`, `v_base.add(len_div_2) == v_base`,
    so `if region.as_ptr() != v_base { break; }` does not terminate in `small_sort_network`
