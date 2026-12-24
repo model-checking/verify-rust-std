@@ -686,3 +686,6 @@ where
 
 #[cfg(kani)]
 mod part_proofs;
+
+#[cfg(kani)]
+mod initialized;

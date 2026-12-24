@@ -135,3 +135,59 @@ macro_rules! layouts {
 layouts!(half, f16);
 layouts!(single, f32);
 layouts!(double, f64);
+
+// For callback returns longer than the allocated harness buffer, reduce
+// only the write pattern. The numeric payload of Zero need not be equal.
+fn decimal_shape(n: usize, e: i16, f: usize) -> (u8, bool) {
+    if e <= 0 {
+        let gap = -(e as i32) as usize;
+        (0, f > n && f - n > gap)
+    } else if (e as usize) < n {
+        (1, f > n - e as usize)
+    } else {
+        (2, f > 0)
+    }
+}
+
+#[kani::proof]
+fn decimal_lengths() {
+    let n: usize = kani::any();
+    kani::assume(n > 0);
+    let shape = decimal_shape(n, kani::any(), kani::any());
+    let (digits, exp, padding, count) = match shape.0 {
+        0 => (1, 0, 2, 3),
+        1 => (2, 1, 2, 3),
+        _ => (1, 1, 1, 2),
+    };
+    let frac = if shape.1 { padding } else { 0 };
+    assert!(decimal_shape(digits, exp, frac) == shape);
+    let mut parts = [EMPTY; 4];
+    let out = digits_to_dec_str(&b"11"[..digits], exp, frac, &mut parts);
+    assert!(out.len() == if shape.1 { 4 } else { count });
+    inspect(out, 4);
+    kani::cover(n > MAX && shape.0 == 1, "long split decimal");
+}
+
+#[kani::proof]
+fn exponential_lengths() {
+    let n: usize = kani::any();
+    kani::assume(n > 0);
+    let f: usize = kani::any();
+    let digits = if n > 1 { 2 } else { 1 };
+    let frac = if f > n - 1 {
+        digits
+    } else if f > 0 {
+        1
+    } else {
+        0
+    };
+    assert!((n - 1 > 0) == (digits - 1 > 0));
+    assert!((f > 0) == (frac > 0));
+    assert!((f > n - 1) == (frac > digits - 1));
+    let mut parts = [EMPTY; 6];
+    let out = digits_to_exp_str(&b"11"[..digits], kani::any(), frac, kani::any(), &mut parts);
+    let count = 3 + usize::from(n > 1 || f > 0) + usize::from(n > 1) + usize::from(f > n - 1);
+    assert!(out.len() == count);
+    inspect(out, 6);
+    kani::cover(n > MAX && f >= n, "long padded exponential");
+}

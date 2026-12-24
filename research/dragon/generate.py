@@ -14,6 +14,17 @@ for w in (64, 32):
     def module(src):
         return src.read_text().replace("use crate::kani;", "")
     full = s
+    # Only the default, non-inductive entry points participate in the
+    # standalone witness. The step models use core's own paths and types.
+    code = module(dragon/"prefix.rs").replace("crate::hint::", "std::hint::")
+    helpers = code[code.index("pub(super) fn induction"):code.index("fn mul(")]
+    init = module(base/"flt2dec/initialized.rs").replace("crate::hint::", "std::hint::")
+    full = full.replace("pub mod flt2dec {", "pub mod flt2dec {\nmod initialized {\n"+init+"\n}")
+    helpers = "pub(super) use super::super::initialized::require;\n" + helpers
+    decl = "#[cfg(kani)]\nmod prefix;"
+    assert decl in full
+    full = full.replace(decl, "mod prefix {\n"+helpers+"\n}")
+    s = s.replace(decl, "")
     for mod in ("capacity", "verification", "path"):
         decl = f"#[cfg(kani)]\nmod {mod};"
         assert decl in full

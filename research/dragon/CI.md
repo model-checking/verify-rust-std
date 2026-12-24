@@ -11,7 +11,9 @@ From the repository root on a configured Kani build host, use the project's
 [pinned commit](../../tool_config/kani-version.toml) and run
 
     scripts/run-kani.sh --kani-args \
-      --harness 'num::imp::flt2dec::strategy::dragon::' \
+      --harness 'num::imp::flt2dec::strategy::dragon::capacity::' \
+      --harness 'num::imp::flt2dec::strategy::dragon::path::' \
+      --harness 'num::imp::flt2dec::strategy::dragon::verification::' \
       --harness 'num::imp::bignum::dragon_add::' \
       --jobs 2 --output-format terse
 
@@ -21,7 +23,7 @@ Each [production call](../../library/core/src/num/imp/flt2dec/strategy/dragon.rs
 still executes its own Big::add exactly once. The observed_sum macro matches
 the mutable reference returned by the call. In Kani builds it checks the
 actual stored length and the high part at the exponent-dependent cut.
-Outside Kani the match simply returns that reference. No arithmetic, comparison,
+Outside Kani the match simply returns that reference. In this group no arithmetic, comparison,
 control-flow or buffer routine is stubbed.
 
 | Check | Symbolic domain and property |
@@ -48,7 +50,7 @@ The end-to-end checks exercise all three sites on finite input families.
 A proof over every float from decode to the final slice, a general multi-limb
 digit theorem, and the other Challenge 28 targets remain outside this result.
 
-## Targeted verify-std run
+## Targeted verify-std run at b6354c0
 
 Kani 0.68.0 at a45968896249b9b7b2547fa73a1550a4822883a5, CBMC 6.11.0,
 Linux x86-64, two jobs. All 14 harnesses passed locally. Check totals

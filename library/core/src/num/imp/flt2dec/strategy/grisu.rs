@@ -11,6 +11,23 @@ use crate::mem::MaybeUninit;
 use crate::num::imp::diy_float::Fp;
 use crate::num::imp::flt2dec;
 
+#[cfg(kani)]
+use crate::kani;
+#[cfg(kani)]
+mod prefix;
+
+// The proof tracks completed stores, independent of the digit value.
+// Expand to the original store outside verification.
+macro_rules! put_digit {
+    ($buf:ident, $pos:ident, $digit:expr, $end:ident) => {{
+        $buf[$pos] = MaybeUninit::new($digit);
+        #[cfg(kani)]
+        {
+            $end = flt2dec::initialized::after($end, $pos, 1);
+        }
+    }};
+}
+
 // see the comments in `format_shortest_opt` for the rationale.
 #[doc(hidden)]
 pub const ALPHA: i16 = -60;
@@ -239,6 +256,8 @@ pub fn format_shortest_opt<'a>(
     // this is an upper bound of `kappa` below.
     let (max_kappa, max_ten_kappa) = max_pow10_no_more_than(plus1int);
 
+    #[cfg(kani)]
+    let mut written = 0usize;
     let mut i = 0;
     let exp = max_kappa as i16 - minusk + 1;
 
@@ -257,6 +276,14 @@ pub fn format_shortest_opt<'a>(
     // render integral parts, while checking for the accuracy at each step.
     let mut ten_kappa = max_ten_kappa; // 10^kappa
     let mut remainder = plus1int; // digits yet to be rendered
+    // Name the value used on the exit edge for Kani's loop frame.
+    let mut plus1rem;
+    #[cfg(kani)]
+    {
+        plus1rem = 0;
+    }
+    #[safety::loop_invariant(written == i && i <= buf.len())]
+    #[cfg_attr(kani, kani::loop_modifies(&written, &i, &remainder, &plus1rem, &ten_kappa, &mut buf[..]))]
     loop {
         // we always have at least one digit to render, as `plus1 >= 10^kappa`
         // invariants:
@@ -268,13 +295,15 @@ pub fn format_shortest_opt<'a>(
         let q = remainder / ten_kappa;
         let r = remainder % ten_kappa;
         debug_assert!(q < 10);
-        buf[i] = MaybeUninit::new(b'0' + q as u8);
+        put_digit!(buf, i, b'0' + q as u8, written);
         i += 1;
 
-        let plus1rem = ((r as u64) << e) + plus1frac; // == (plus1 % 10^kappa) * 2^e
+        plus1rem = ((r as u64) << e) + plus1frac; // == (plus1 % 10^kappa) * 2^e
         if plus1rem < delta1 {
             // `plus1 % 10^kappa < delta1 = plus1 - minus1`; we've found the correct `kappa`.
             let ten_kappa = (ten_kappa as u64) << e; // scale 10^kappa back to the shared exponent
+            #[cfg(kani)]
+            prefix::require(written, i);
             return round_and_weed(
                 // SAFETY: we initialized that memory above.
                 unsafe { buf[..i].assume_init_mut() },
@@ -304,6 +333,14 @@ pub fn format_shortest_opt<'a>(
     let mut remainder = plus1frac;
     let mut threshold = delta1frac;
     let mut ulp = 1;
+    // Name the value used on the exit edge for Kani's loop frame.
+    let mut r;
+    #[cfg(kani)]
+    {
+        r = 0;
+    }
+    #[safety::loop_invariant(written == i && i <= buf.len())]
+    #[cfg_attr(kani, kani::loop_modifies(&written, &i, &remainder, &r, &threshold, &ulp, &mut buf[..]))]
     loop {
         // the next digit should be significant as we've tested that before breaking out
         // invariants, where `m = max_kappa + 1` (# of digits in the integral part):
@@ -317,13 +354,15 @@ pub fn format_shortest_opt<'a>(
         // divide `remainder` by `10^kappa`.
         // both are scaled by `2^e / 10^kappa`, so the latter is implicit here.
         let q = remainder >> e;
-        let r = remainder & ((1 << e) - 1);
+        r = remainder & ((1 << e) - 1);
         debug_assert!(q < 10);
-        buf[i] = MaybeUninit::new(b'0' + q as u8);
+        put_digit!(buf, i, b'0' + q as u8, written);
         i += 1;
 
         if r < threshold {
             let ten_kappa = 1 << e; // implicit divisor
+            #[cfg(kani)]
+            prefix::require(written, i);
             return round_and_weed(
                 // SAFETY: we initialized that memory above.
                 unsafe { buf[..i].assume_init_mut() },
@@ -419,6 +458,8 @@ pub fn format_shortest_opt<'a>(
             //
             // consequently, we should stop when `TC1 || TC2 || (TC3a && TC3b)`. the following is
             // equal to its inverse, `!TC1 && !TC2 && (!TC3a || !TC3b)`.
+            #[safety::loop_invariant(plus1w >= remainder)]
+            #[cfg_attr(kani, kani::loop_modifies(&plus1w, &raw const *last))]
             while plus1w < plus1v_up
                 && threshold - plus1w >= ten_kappa
                 && (plus1w + ten_kappa < plus1v_up
@@ -522,6 +563,8 @@ pub fn format_exact_opt<'a>(
     // this is an upper bound of `kappa` below.
     let (max_kappa, max_ten_kappa) = max_pow10_no_more_than(vint);
 
+    #[cfg(kani)]
+    let mut written = 0usize;
     let mut i = 0;
     let exp = max_kappa as i16 - minusk + 1;
 
@@ -554,6 +597,14 @@ pub fn format_exact_opt<'a>(
     let mut kappa = max_kappa as i16;
     let mut ten_kappa = max_ten_kappa; // 10^kappa
     let mut remainder = vint; // digits yet to be rendered
+    // Name the value used on the exit edge for Kani's loop frame.
+    let mut r;
+    #[cfg(kani)]
+    {
+        r = 0;
+    }
+    #[safety::loop_invariant(written == i && i <= buf.len())]
+    #[cfg_attr(kani, kani::loop_modifies(&written, &i, &remainder, &r, &ten_kappa, &kappa, &mut buf[..]))]
     loop {
         // we always have at least one digit to render
         // invariants:
@@ -563,15 +614,17 @@ pub fn format_exact_opt<'a>(
 
         // divide `remainder` by `10^kappa`. both are scaled by `2^-e`.
         let q = remainder / ten_kappa;
-        let r = remainder % ten_kappa;
+        r = remainder % ten_kappa;
         debug_assert!(q < 10);
-        buf[i] = MaybeUninit::new(b'0' + q as u8);
+        put_digit!(buf, i, b'0' + q as u8, written);
         i += 1;
 
         // is the buffer full? run the rounding pass with the remainder.
         if i == len {
             let vrem = ((r as u64) << e) + vfrac; // == (v % 10^kappa) * 2^e
             // SAFETY: we have initialized `len` many bytes.
+            #[cfg(kani)]
+            prefix::require(written, len);
             return unsafe {
                 possibly_round(buf, len, exp, limit, vrem, (ten_kappa as u64) << e, err << e)
             };
@@ -605,6 +658,14 @@ pub fn format_exact_opt<'a>(
     // the first two comparisons from `possibly_round`, for the reference.
     let mut remainder = vfrac;
     let maxerr = 1 << (e - 1);
+    // Name the value used on the exit edge for Kani's loop frame.
+    let mut r;
+    #[cfg(kani)]
+    {
+        r = 0;
+    }
+    #[safety::loop_invariant(written == i && i <= buf.len())]
+    #[cfg_attr(kani, kani::loop_modifies(&written, &i, &remainder, &r, &err, &mut buf[..]))]
     while err < maxerr {
         // invariants, where `m = max_kappa + 1` (# of digits in the integral part):
         // - `remainder < 2^e`
@@ -617,14 +678,16 @@ pub fn format_exact_opt<'a>(
         // divide `remainder` by `10^kappa`.
         // both are scaled by `2^e / 10^kappa`, so the latter is implicit here.
         let q = remainder >> e;
-        let r = remainder & ((1 << e) - 1);
+        r = remainder & ((1 << e) - 1);
         debug_assert!(q < 10);
-        buf[i] = MaybeUninit::new(b'0' + q as u8);
+        put_digit!(buf, i, b'0' + q as u8, written);
         i += 1;
 
         // is the buffer full? run the rounding pass with the remainder.
         if i == len {
             // SAFETY: we have initialized `len` many bytes.
+            #[cfg(kani)]
+            prefix::require(written, len);
             return unsafe { possibly_round(buf, len, exp, limit, r, 1 << e, err) };
         }
 
@@ -656,6 +719,8 @@ pub fn format_exact_opt<'a>(
         ten_kappa: u64,
         ulp: u64,
     ) -> Option<(&[u8], i16)> {
+        #[cfg(kani)]
+        let mut written = len;
         debug_assert!(remainder < ten_kappa);
 
         //           10^kappa
@@ -715,6 +780,8 @@ pub fn format_exact_opt<'a>(
         // `10^kappa` did not overflow after all, the second check is fine.
         if ten_kappa - remainder > remainder && ten_kappa - 2 * remainder >= 2 * ulp {
             // SAFETY: our caller initialized that memory.
+            #[cfg(kani)]
+            prefix::require(written, len);
             return Some((unsafe { buf[..len].assume_init_ref() }, exp));
         }
 
@@ -736,6 +803,8 @@ pub fn format_exact_opt<'a>(
         // as `10^kappa` is never zero). also note that `remainder - ulp <= 10^kappa`,
         // so the second check does not overflow.
         if remainder > ulp && ten_kappa - (remainder - ulp) <= remainder - ulp {
+            #[cfg(kani)]
+            prefix::require(written, len);
             if let Some(c) =
                 // SAFETY: our caller must have initialized that memory.
                 round_up(unsafe { buf[..len].assume_init_mut() })
@@ -745,11 +814,13 @@ pub fn format_exact_opt<'a>(
                 // the additional digit can only be added when `exp == limit` (edge case).
                 exp += 1;
                 if exp > limit && len < buf.len() {
-                    buf[len] = MaybeUninit::new(c);
+                    put_digit!(buf, len, c, written);
                     len += 1;
                 }
             }
             // SAFETY: we and our caller initialized that memory.
+            #[cfg(kani)]
+            prefix::require(written, len);
             return Some((unsafe { buf[..len].assume_init_ref() }, exp));
         }
 
