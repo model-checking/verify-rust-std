@@ -2,24 +2,23 @@
 # verify.sh replaces the first OLD on line LINE of verified/boxed.rs by NEW (it stops if OLD is not there), and VeriFast has to refuse
 # the result while it verifies FUNCTION. (VeriFast verifies the functions in the order of the file: from_raw, from_non_null,
 # from_raw_in, from_non_null_in. A mutant of from_raw_in's contract that its callers would notice first is not used.)
-# P: a postcondition that also says 1 == 2. E: a wrong postcondition. R: a precondition without non-null. L: a postcondition that
-# drops the value (VeriFast's leak check). V: a precondition with only half of the value. B: a precondition without the block.
+# P: a postcondition that also says 1 == 2. E: a wrong postcondition. R: a precondition without non-null. V: a precondition with only
+# half of the value. B: a precondition without the block. G: the box is said to own a block at another address.
 P-new_unchecked|boxed::BoxRaw::<T>::new_unchecked|274|//@ ens |//@ ens 1 == 2 &*& |The postcondition of BoxRaw::new_unchecked also says 1 == 2: a proof that still passed would prove nothing.
 R-new_unchecked|boxed::BoxRaw::<T>::new_unchecked|273|ptr as *u8 as usize != 0|true|BoxRaw::new_unchecked no longer asks for a non-null pointer, and calls NonNull::new_unchecked with one that may be null, which is undefined behavior.
-P-from_raw|boxed::Box::<T>::from_raw|1491|ens result.0|ens 1 == 2 &*& result.0|The postcondition of Box::from_raw also says 1 == 2.
-E-from_raw|boxed::Box::<T>::from_raw|1491|== raw &*&|!= raw &*&|The postcondition of Box::from_raw says the box does not point to raw.
-R-from_raw|boxed::Box::<T>::from_raw|1487|raw as *u8 as usize != 0 &*&|true &*&|Box::from_raw no longer asks for a non-null pointer, and passes one that may be null to from_raw_in.
-L-from_raw|boxed::Box::<T>::from_raw|1491|points_to_at_lft(k, raw, value) &*&|true &*&|The postcondition of Box::from_raw no longer gives back the value that the box now owns.
-V-from_raw|boxed::Box::<T>::from_raw|1487|points_to_at_lft(?k, raw, ?value)|[1/2]points_to_at_lft(?k, raw, ?value)|Box::from_raw asks for only half of the value, and cannot give from_raw_in the whole of it.
-B-from_raw|boxed::Box::<T>::from_raw|1488|std::alloc::alloc_block_in(?alloc_id, raw as *u8, std::alloc::Layout::for_value(raw))|true|Box::from_raw no longer asks for the block of a value that is not zero-sized, which from_raw_in needs.
-P-from_non_null|boxed::Box::<T>::from_non_null|1563|ens result.0|ens 1 == 2 &*& result.0|The postcondition of Box::from_non_null also says 1 == 2.
-E-from_non_null|boxed::Box::<T>::from_non_null|1563|== ptr.as_ptr() &*&|!= ptr.as_ptr() &*&|The postcondition of Box::from_non_null says the box does not point to ptr.
-L-from_non_null|boxed::Box::<T>::from_non_null|1563|points_to_at_lft(k, ptr.as_ptr(), value) &*&|true &*&|The postcondition of Box::from_non_null no longer gives back the value that the box now owns.
-V-from_non_null|boxed::Box::<T>::from_non_null|1559|points_to_at_lft(?k, ptr.as_ptr(), ?value)|[1/2]points_to_at_lft(?k, ptr.as_ptr(), ?value)|Box::from_non_null asks for only half of the value, and cannot give from_raw the whole of it.
-P-from_raw_in|boxed::Box::<T, A>::from_raw_in|1771|ens result.0|ens 1 == 2 &*& result.0|The postcondition of Box::from_raw_in also says 1 == 2.
-R-from_raw_in|boxed::Box::<T, A>::from_raw_in|1767|raw as *u8 as usize != 0 &*&|true &*&|Box::from_raw_in no longer asks for a non-null pointer, and makes a NonNull of one that may be null, which is undefined behavior.
-P-from_non_null_in|boxed::Box::<T, A>::from_non_null_in|1842|ens result.0|ens 1 == 2 &*& result.0|The postcondition of Box::from_non_null_in also says 1 == 2.
-E-from_non_null_in|boxed::Box::<T, A>::from_non_null_in|1842|== raw.as_ptr() &*&|!= raw.as_ptr() &*&|The postcondition of Box::from_non_null_in says the box does not point to raw.
-L-from_non_null_in|boxed::Box::<T, A>::from_non_null_in|1842|points_to_at_lft(k, raw.as_ptr(), value) &*&|true &*&|The postcondition of Box::from_non_null_in no longer gives back the value that the box now owns.
-V-from_non_null_in|boxed::Box::<T, A>::from_non_null_in|1838|points_to_at_lft(?k, raw.as_ptr(), ?value)|[1/2]points_to_at_lft(?k, raw.as_ptr(), ?value)|Box::from_non_null_in asks for only half of the value, and cannot give from_raw_in the whole of it.
-B-from_non_null_in|boxed::Box::<T, A>::from_non_null_in|1839|std::alloc::alloc_block_in(?alloc_id, raw.as_ptr() as *u8, std::alloc::Layout::for_value(raw.as_ptr()))|true|Box::from_non_null_in no longer asks for the block of a value that is not zero-sized, which from_raw_in needs.
+P-from_raw|boxed::Box::<T>::from_raw|1502|//@ ens [q]|//@ ens 1 == 2 &*& [q]|The postcondition of Box::from_raw also says 1 == 2.
+E-from_raw|boxed::Box::<T>::from_raw|1502|== raw &*&|!= raw &*&|The postcondition of Box::from_raw says the box does not point to raw.
+R-from_raw|boxed::Box::<T>::from_raw|1499|raw as *u8 as usize != 0 &*& raw|true &*& raw|Box::from_raw no longer asks for a non-null pointer, and passes one that may be null to from_raw_in.
+V-from_raw|boxed::Box::<T>::from_raw|1498|points_to_at_lft(?k, raw, ?value)|[1/2]points_to_at_lft(?k, raw, ?value)|Box::from_raw asks for only half of the value, and cannot give the box the whole of it.
+B-from_raw|boxed::Box::<T>::from_raw|1500|std::alloc::alloc_block_in(?alloc_id, raw as *u8, std::alloc::Layout::for_value(raw))|true|Box::from_raw no longer asks for the block of a value that is not zero-sized, which the box owns.
+P-from_non_null|boxed::Box::<T>::from_non_null|1572|//@ ens [q]|//@ ens 1 == 2 &*& [q]|The postcondition of Box::from_non_null also says 1 == 2.
+E-from_non_null|boxed::Box::<T>::from_non_null|1572|== ptr.as_ptr() &*&|!= ptr.as_ptr() &*&|The postcondition of Box::from_non_null says the box does not point to ptr.
+V-from_non_null|boxed::Box::<T>::from_non_null|1568|points_to_at_lft(?k, ptr.as_ptr(), ?value)|[1/2]points_to_at_lft(?k, ptr.as_ptr(), ?value)|Box::from_non_null asks for only half of the value.
+B-from_non_null|boxed::Box::<T>::from_non_null|1570|std::alloc::alloc_block_in(?alloc_id, ptr.as_ptr() as *u8, std::alloc::Layout::for_value(ptr.as_ptr()))|true|Box::from_non_null no longer asks for the block of a value that is not zero-sized.
+P-from_raw_in|boxed::Box::<T, A>::from_raw_in|1778|//@ ens [q]|//@ ens 1 == 2 &*& [q]|The postcondition of Box::from_raw_in also says 1 == 2.
+R-from_raw_in|boxed::Box::<T, A>::from_raw_in|1775|raw as *u8 as usize != 0 &*& raw|true &*& raw|Box::from_raw_in no longer asks for a non-null pointer, and makes a NonNull of one that may be null, which is undefined behavior.
+G-from_raw_in|boxed::Box::<T, A>::from_raw_in|1781|Box_owns::<T>(raw, raw as *u8, k, value)|Box_owns::<T>(raw, 0 as *u8, k, value)|The box of Box::from_raw_in is made to own a block at address 0 instead of at raw.
+P-from_non_null_in|boxed::Box::<T, A>::from_non_null_in|1848|//@ ens [q]|//@ ens 1 == 2 &*& [q]|The postcondition of Box::from_non_null_in also says 1 == 2.
+E-from_non_null_in|boxed::Box::<T, A>::from_non_null_in|1848|== raw.as_ptr() &*&|!= raw.as_ptr() &*&|The postcondition of Box::from_non_null_in says the box does not point to raw.
+V-from_non_null_in|boxed::Box::<T, A>::from_non_null_in|1844|points_to_at_lft(?k, raw.as_ptr(), ?value)|[1/2]points_to_at_lft(?k, raw.as_ptr(), ?value)|Box::from_non_null_in asks for only half of the value.
+B-from_non_null_in|boxed::Box::<T, A>::from_non_null_in|1846|std::alloc::alloc_block_in(?alloc_id, raw.as_ptr() as *u8, std::alloc::Layout::for_value(raw.as_ptr()))|true|Box::from_non_null_in no longer asks for the block of a value that is not zero-sized.

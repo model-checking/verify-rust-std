@@ -171,8 +171,9 @@ if diff "$TMP/original" "$TMP/plant" > /dev/null; then stop "Self-test: a change
 echo "ok: the code of verified/boxed.rs is that of original/boxed.rs (self-test: a changed body is noticed)"
 
 # The whole ghost text of verified/boxed.rs (each line with //@, and each /*@ ... @*/ comment) is exactly contracts.txt: the contracts
-# of BoxRaw::new_unchecked, from_raw, from_non_null, from_raw_in and from_non_null_in, in that order. So a contract cannot be made
-# weaker, or another one added, without this file showing it.
+# of BoxRaw::new_unchecked, from_raw, from_non_null, from_raw_in and from_non_null_in, in that order, the predicate Box_owns, and the
+# one ghost statement (from_raw_in closes Box_owns). So a contract cannot be made weaker, or another one added, without this file
+# showing it. (Some parts of a precondition, such as the alignment, are not used by the body; only this check holds them.)
 ghost_text() { awk '/\/\*@/ { g = 1 } g || /\/\/@/ { print } /@\*\// { g = 0 }' "$1"; }
 ghost_text verified/boxed.rs > "$TMP/ghost"
 diff contracts.txt "$TMP/ghost" || stop "The ghost text of verified/boxed.rs is not contracts.txt."
@@ -247,11 +248,11 @@ HELPERS="boxed::BoxRaw::<T>::new_unchecked"
 # `alloc` if a call in them panics; no call in them can panic). A proof whose precondition could not hold would make all of a
 # function's code unreachable, so this list is checked exactly, by a run without -allow_dead_code; the run that counts then
 # allows it.
-EXPECTED_DEAD='boxed.rs(1765,5-1778,6): dead code
-boxed.rs(1778,5-6): dead code
-boxed.rs(1836,5-1849,6): dead code
-boxed.rs(1849,5-6): dead code
-boxed.rs(1849,5-6): dead code'
+EXPECTED_DEAD='boxed.rs(1772,5-1784,6): dead code
+boxed.rs(1784,5-6): dead code
+boxed.rs(1842,5-1853,6): dead code
+boxed.rs(1853,5-6): dead code
+boxed.rs(1853,5-6): dead code'
 
 OUT=$TMP/out
 for DEBUG in on off; do
@@ -263,7 +264,7 @@ for DEBUG in on off; do
   # All functions with a contract, with the paths after a panic.
   (cd verified && verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -allow_dead_code lib.rs) > "$OUT" 2>&1 || { grep -A 8 ': error' "$OUT" | head -n 30; stop "VeriFast refuses the proof (debug assertions $DEBUG)."; }
   echo "VeriFast (debug assertions $DEBUG): $(grep '^0 errors found' "$OUT")"
-  case $DEBUG in on) STATEMENTS=222 ;; off) STATEMENTS=222 ;; esac
+  case $DEBUG in on) STATEMENTS=223 ;; off) STATEMENTS=223 ;; esac
   grep -q "^0 errors found ($STATEMENTS statements verified)" "$OUT" || stop "Not 0 errors and $STATEMENTS statements (debug assertions $DEBUG)."
   # -skip_specless_fns skips a function without a contract. So the functions with a body in the crate (not in VeriFast's own
   # .rsspec files) that VeriFast verifies have to be exactly the claimed ones, the helpers, and the lemmas that VeriFast makes

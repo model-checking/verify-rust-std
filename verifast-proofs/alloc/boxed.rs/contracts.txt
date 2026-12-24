@@ -1,39 +1,42 @@
     //@ req ptr as *u8 as usize != 0;
     //@ ens result.pointer.as_ptr() == ptr;
     //@ on_unwind_ens false;
+/*@
+
+// What a box made from the pointer p owns: the value at p, valid while the lifetime k is alive, and, unless it is zero-sized, the
+// allocator's block that holds it, which starts at a (the address of p, given as `p as *u8` by the caller of the predicate: for an
+// unsized T the cast drops the metadata only where T is known to be unsized).
+pred Box_owns<T>(p: *T, a: *u8, k: lifetime_t, value: T) =
+    points_to_at_lft(k, p, value) &*&
+    if std::mem::size_of_val(p) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id, a, std::alloc::Layout::for_value(p)) };
+
+@*/
     /*@
-    req raw as *u8 as usize != 0 &*& points_to_at_lft(?k, raw, ?value) &*&
+    req points_to_at_lft(?k, raw, ?value) &*& [?q]lifetime_token(k) &*&
+        raw as *u8 as usize != 0 &*& raw as *u8 as usize % std::mem::align_of_val(raw) == 0 &*&
         if std::mem::size_of_val(raw) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id, raw as *u8, std::alloc::Layout::for_value(raw)) };
     @*/
-    /*@
-    ens result.0.pointer.as_ptr() == raw &*& points_to_at_lft(k, raw, value) &*&
-        if std::mem::size_of_val(raw) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id1, raw as *u8, std::alloc::Layout::for_value(raw)) };
-    @*/
+    //@ ens [q]lifetime_token(k) &*& result.0.pointer.as_ptr() == raw &*& Box_owns::<T>(raw, raw as *u8, k, value);
     //@ on_unwind_ens false;
     /*@
-    req points_to_at_lft(?k, ptr.as_ptr(), ?value) &*&
+    req points_to_at_lft(?k, ptr.as_ptr(), ?value) &*& [?q]lifetime_token(k) &*&
+        ptr.as_ptr() as *u8 as usize % std::mem::align_of_val(ptr.as_ptr()) == 0 &*&
         if std::mem::size_of_val(ptr.as_ptr()) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id, ptr.as_ptr() as *u8, std::alloc::Layout::for_value(ptr.as_ptr())) };
     @*/
-    /*@
-    ens result.0.pointer.as_ptr() == ptr.as_ptr() &*& points_to_at_lft(k, ptr.as_ptr(), value) &*&
-        if std::mem::size_of_val(ptr.as_ptr()) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id1, ptr.as_ptr() as *u8, std::alloc::Layout::for_value(ptr.as_ptr())) };
-    @*/
+    //@ ens [q]lifetime_token(k) &*& result.0.pointer.as_ptr() == ptr.as_ptr() &*& Box_owns::<T>(ptr.as_ptr(), ptr.as_ptr() as *u8, k, value);
     //@ on_unwind_ens false;
     /*@
-    req raw as *u8 as usize != 0 &*& points_to_at_lft(?k, raw, ?value) &*&
+    req points_to_at_lft(?k, raw, ?value) &*& [?q]lifetime_token(k) &*&
+        raw as *u8 as usize != 0 &*& raw as *u8 as usize % std::mem::align_of_val(raw) == 0 &*&
         if std::mem::size_of_val(raw) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id, raw as *u8, std::alloc::Layout::for_value(raw)) };
     @*/
-    /*@
-    ens result.0.pointer.as_ptr() == raw &*& result.1 == alloc &*& points_to_at_lft(k, raw, value) &*&
-        if std::mem::size_of_val(raw) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id1, raw as *u8, std::alloc::Layout::for_value(raw)) };
-    @*/
+    //@ ens [q]lifetime_token(k) &*& result.0.pointer.as_ptr() == raw &*& result.1 == alloc &*& Box_owns::<T>(raw, raw as *u8, k, value);
     //@ on_unwind_ens false;
+        //@ close Box_owns::<T>(raw, raw as *u8, k, value);
     /*@
-    req points_to_at_lft(?k, raw.as_ptr(), ?value) &*&
+    req points_to_at_lft(?k, raw.as_ptr(), ?value) &*& [?q]lifetime_token(k) &*&
+        raw.as_ptr() as *u8 as usize % std::mem::align_of_val(raw.as_ptr()) == 0 &*&
         if std::mem::size_of_val(raw.as_ptr()) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id, raw.as_ptr() as *u8, std::alloc::Layout::for_value(raw.as_ptr())) };
     @*/
-    /*@
-    ens result.0.pointer.as_ptr() == raw.as_ptr() &*& result.1 == alloc &*& points_to_at_lft(k, raw.as_ptr(), value) &*&
-        if std::mem::size_of_val(raw.as_ptr()) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id1, raw.as_ptr() as *u8, std::alloc::Layout::for_value(raw.as_ptr())) };
-    @*/
+    //@ ens [q]lifetime_token(k) &*& result.0.pointer.as_ptr() == raw.as_ptr() &*& result.1 == alloc &*& Box_owns::<T>(raw.as_ptr(), raw.as_ptr() as *u8, k, value);
     //@ on_unwind_ens false;

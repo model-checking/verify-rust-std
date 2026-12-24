@@ -41,23 +41,29 @@ For each function: if the caller meets the precondition, the function has no und
 panics, and the postcondition holds. The contracts are in `contracts.txt`, which `verify.sh` checks is exactly the ghost text of
 `verified/boxed.rs`.
 
-- Precondition: `raw` is not null (for the `NonNull` versions VeriFast knows it); the caller owns a valid value at `raw`
-  (`points_to_at_lft`, for some lifetime `k`; this also gives that `raw` is aligned); and unless the value is zero-sized, `raw` is the
-  start of a block of an allocator, of the layout `Layout::for_value(raw)`. A `Box` that is dangling, misaligned or points to an
-  invalid value is itself an invalid value, so these are part of what the functions need, not only of what a box needs later.
-- Postcondition: the box points to `raw` (and, for the `_in` versions, holds `alloc`), and the value and the block are handed on to
-  the caller with it: they are what the box now owns.
+- Precondition: `raw` is not null (for the `NonNull` versions VeriFast knows it) and aligned for its value (`align_of_val`); the
+  caller has the value at `raw` (`points_to_at_lft(k, raw, value)`) for a lifetime `k` that is alive (a fraction of its
+  `lifetime_token`); and unless the value is zero-sized, `raw` is the start of a block of an allocator, of the layout
+  `Layout::for_value(raw)`. A `Box` that is dangling, misaligned or points to an invalid value is itself an invalid value, so these
+  are part of what the functions need, not only of what a box needs later.
+- Postcondition: the box points to `raw` (and, for the `_in` versions, holds `alloc`), the lifetime token is given back, and the
+  value and the block go to the box: the caller gets them only as `Box_owns(raw, raw as *u8, k, value)` (defined in
+  `verified/boxed.rs`; `from_raw_in` closes it). So a second box cannot be made from the same pointer.
 
-The contracts do not name the allocator of the block (which allocator it is would take an `Allocator` chunk for `alloc`, and for
-`Global` this crate has no lemma that makes one, so a caller of `from_raw` could not give it). A caller with a zero-sized value that
-it only has a dangling pointer to cannot meet the precondition (it has no points-to for it): for zero-sized types the contracts are
-narrower than the documentation. The library's calls of these functions (in boxed.rs, boxed/convert.rs, str.rs, byte_str.rs,
-raw_vec, io/error.rs and Arc) were read, not proved: they pass pointers from a box or from an allocation of their own.
+What the bodies use is only that `raw` is not null, and, for `from_raw` and the `NonNull` versions, that they can give `from_raw_in`
+what it asks; the rest is the documented condition, which `contracts.txt` pins (the mutants show that the value and the block have to
+be given, as the box owns them, but not that the alignment or the lifetime token are needed: no code needs them).
+
+The contracts do not name the allocator of the block (that would take an `Allocator` chunk for `alloc`, and for `Global` this crate
+has no lemma that makes one, so a caller of `from_raw` could not give it). For a zero-sized value the caller still needs a points-to
+chunk at `raw` (one for an aligned dangling pointer to an empty array can be made; for other zero-sized types it depends on the
+type). The library's calls of these functions (in boxed.rs, boxed/convert.rs, str.rs, byte_str.rs, raw_vec, io/error.rs and Arc)
+were read, not proved: they pass pointers from a box or from an allocation of their own.
 
 The only undefined behavior in the bodies themselves is `NonNull::new_unchecked` of a null pointer. The negative suite in
-`../boxed.rs-negative` (19 mutants, each refused while VeriFast verifies the function it changes) shows that the non-null condition is
-needed (`R-...`), that each postcondition is checked (`P-...`, `E-...`), that the value is not lost (`L-...`), and that the whole
-value and the block have to be given (`V-...`, `B-...`).
+`../boxed.rs-negative` (18 mutants, each refused while VeriFast verifies the function it changes) shows that the non-null condition is
+needed (`R-...`), that each postcondition is checked (`P-...`, `E-...`, `G-...`), and that the whole value and the block have to be
+given (`V-...`, `B-...`).
 
 ## Scope: what is not covered
 
@@ -69,8 +75,8 @@ value and the block have to be given (`V-...`, `B-...`).
 - **The safe functions.** VeriFast checks a safe function against the meaning of its types, which for `Box` takes a definition of
   what a valid box owns (`<Box<T, A>>.own`), and with it two facts that this VeriFast cannot prove for an unsized `T`: that `Box` is
   covariant, and that it is `Send` when `T` and `A` are.
-- **What a box owns.** These contracts do not say that the new box owns the value and the block (see above). That takes a
-  definition of what a valid `Box` owns, which is what the safe functions need too.
+- **What a box owns, for the rest of the library.** `Box_owns` ties the value and the block to the box's pointer only. VeriFast's
+  meaning of a valid `Box<T, A>` (its `own` predicate, which the safe functions need) is not defined here; see above.
 
 ## Assumptions
 
