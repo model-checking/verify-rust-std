@@ -72,6 +72,9 @@ safe code can hold has bytes that satisfy the invariant.
 | run-time `strlen` and `from_ptr` | unsafe | `strlen_runtime__VeriFast_copy` (strlen's `else` block) and `from_ptr_runtime__VeriFast_copy` (from_ptr's body calling it) are proved, on a TRUSTED contract for C's `strlen` (below) |
 | `bytes`, `to_str`, `Index<RangeFrom>`, `CloneToUninit` | | not done |
 
+Seven of the challenge's 14 functions are verified against their types: `as_ptr`, `count_bytes`, `is_empty`, `to_bytes_with_nul`,
+`from_bytes_with_nul_unchecked`, `from_ptr` and `strlen` (the last two with the limits given in the table and below).
+
 No bound on the length anywhere. Every function is verified with the paths after a panic (none of them may panic).
 
 `from_ptr`, as verified here, joins `strlen`'s compile-time loop to the run-time branch of `from_bytes_with_nul_unchecked`.
@@ -184,8 +187,8 @@ error, stay. It adds no trusted text. It was tested in that VeriFast's `tests/ru
 - `Default for &CStr`: `c""` is a value of core's CStr, so the body makes one of this crate's. Not in scope.
 - `strlen`: the body is the loop of its `if const` branch. The stand-in `const_eval_select!` runs only the `else` block, and
   that block (a call of C's `strlen`) cannot be compiled in a const fn without the real intrinsic.
-- `as_ptr`, `count_bytes`, `is_empty`, `to_bytes_with_nul`: the elided lifetime of `&self` is named `'a` (the same type; a contract has to name it),
-  and the result is put in a local `r` that is then returned, so that ghost code can close the share after the last step.
+- `as_ptr`, `count_bytes`, `is_empty`, `to_bytes_with_nul`: the elided lifetime of `&self` is named `'a` (the same type; a contract has to name it).
+  In `as_ptr`, `count_bytes` and `is_empty` the result is also put in a local `r` that is then returned, so that ghost code can close the share after the last step.
 - The opening `{` of some functions is on its own line, after the contract.
 - Unsafe functions with the library's code: `to_bytes_with_nul__VeriFast_copy` and `to_bytes__VeriFast_copy` (to_bytes's
   copy calls the copy of to_bytes_with_nul), `from_bytes_with_nul_unchecked_compiletime__VeriFast_copy` (the `if const`
@@ -221,3 +224,5 @@ invariant and half of them with any values" (back, the two halves are fractions 
 The new slice is set up byte by byte from those shares (`init_slice_ref_shared`, with `init_ref_share_m::<u8>`). The lemmas
 `frac_borrow_split`, `frac_borrow_sep` and `frac_borrow_implies_scaled` are VeriFast's, in its lifetime logic, where they are
 marked as not in RustBelt.
+
+A caller that holds a plain `&'a CStr` parameter cannot call `to_bytes_with_nul` in VeriFast yet: the implicit reborrow at the call needs `ref_initialized` for the CStr, which the type does not give.
