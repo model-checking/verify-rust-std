@@ -1,0 +1,12 @@
+Mutant: P-from_bytes_until_nul
+Breaks: The postcondition says the CStr has ALL the bytes (cs == bs), not those up to the first nul.
+Function: ffi::c_str::CStr::from_bytes_until_nul__VeriFast_copy
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1564,3 +1564,3 @@
+             [?g]cstr_bytes(c, ?cs) &*& 0 < g &*& ref_initialized(c) &*& ptr_len(c) == length(cs) &*&
+-            1 <= length(cs) &*& length(cs) <= length(bs) &*& cs == take(length(cs), bs) &*&
++            1 <= length(cs) &*& length(cs) <= length(bs) &*& cs == bs &*&
+             nth(length(cs) - 1, bs) == 0 &*& no_nul(take(length(cs) - 1, bs)) == true &*&

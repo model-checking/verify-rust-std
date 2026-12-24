@@ -1,0 +1,12 @@
+Mutant: P-to_bytes_with_nul-typed
+Breaks: The postcondition of the safe to_bytes_with_nul says the slice has no nul (its last byte is one).
+Function: ffi::c_str::CStr::to_bytes_with_nul
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -935,3 +935,3 @@
+     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]CStr_share('a, t, self);
+-    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [_](<[u8]>.share)('a, t, result) &*& result.len() == ptr_len(self) &*& 1 <= ptr_len(self);
++    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [_](<[u8]>.share)('a, t, result) &*& result.len() == ptr_len(self) &*& 1 <= ptr_len(self) &*& result.len() == ptr_len(self) - 1;
+     //@ on_unwind_ens false;

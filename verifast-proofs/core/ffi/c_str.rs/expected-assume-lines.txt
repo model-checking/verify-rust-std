@@ -1,0 +1,8 @@
+verified/ffi/c_str.rs: 1:         // the nul terminator, which is guaranteed to exist, we can assume that
+verified/ffi/c_str.rs: 1:         // it and assume that adding 1 will create a new, non-null, valid
+verified/ffi/c_str.rs: 1: // strlen's extern block and the call, and which is assume_correct (its body is not verified; needs -allow_assume). verify.sh
+verified/ffi/c_str.rs: 1: // pins this fn's whole text and is_cstr's by SHA-256, and checks that the lines with an assume are exactly those of
+verified/ffi/c_str.rs: 1: // expected-assume-lines.txt. The contract: read access to exactly the bytes up to and including the first nul (is_cstr: the
+verified/ffi/c_str.rs: 1: //@ assume_correct
+verified/ffi/c_str.rs: 1:         kani::assume(slice.len() > 0 && slice[slice.len() - 1] == 0);
+verified/ffi/c_str.rs: 1:         kani::assume(start < len);

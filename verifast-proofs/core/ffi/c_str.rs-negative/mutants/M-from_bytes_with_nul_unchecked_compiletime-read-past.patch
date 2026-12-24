@@ -1,0 +1,12 @@
+Mutant: M-from_bytes_with_nul_unchecked_compiletime-read-past
+Breaks: The if const branch reads two bytes further, past the end of the bytes (a panic, and the contract says it never panics).
+Function: ffi::c_str::CStr::from_bytes_with_nul_unchecked_compiletime__VeriFast_copy
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1478,3 +1478,3 @@
+                     //@ no_nul_nth(take(length(bs) - 1, bs), i);
+-                    let byte = bytes[i];
++                    let byte = bytes[i + 2];
+                     assert!(byte != 0, "input contained interior nul");

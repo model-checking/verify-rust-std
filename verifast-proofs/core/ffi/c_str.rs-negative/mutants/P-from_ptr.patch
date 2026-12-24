@@ -1,0 +1,12 @@
+Mutant: P-from_ptr
+Breaks: The postcondition also says 1 == 2.
+Function: ffi::c_str::CStr::from_ptr
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -430,3 +430,3 @@
+     /*@
+-    ens thread_token(t) &*& [?g]cstr_bytes(result, bs) &*& ref_initialized(result) &*& ptr_len(result) == n &*& 0 < g &*&
++    ens 1 == 2 &*& thread_token(t) &*& [?g]cstr_bytes(result, bs) &*& ref_initialized(result) &*& ptr_len(result) == n &*& 0 < g &*&
+         // What is left of the new slice of the bytes that the result was made from (the slice is never ended).

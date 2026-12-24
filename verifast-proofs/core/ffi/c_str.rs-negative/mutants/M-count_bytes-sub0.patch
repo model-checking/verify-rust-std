@@ -1,0 +1,12 @@
+Mutant: M-count_bytes-sub0
+Breaks: count_bytes counts the nul too (an off-by-one that is not undefined behaviour); its postcondition refuses it.
+Function: ffi::c_str::CStr::count_bytes
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -808,3 +808,3 @@
+         // SAFETY: This length includes the nul-terminator, so it's at least one.
+-        let r = unsafe { self.inner.len().unchecked_sub(1) };
++        let r = unsafe { self.inner.len().unchecked_sub(0) };
+         //@ cstr_close_share(self, fp);

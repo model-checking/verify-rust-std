@@ -1,0 +1,12 @@
+Mutant: M-count_bytes-sub2
+Breaks: count_bytes subtracts 2: unchecked_sub overflows for the empty string, which has only its nul.
+Function: ffi::c_str::CStr::count_bytes
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -798,3 +798,3 @@
+         // SAFETY: This length includes the nul-terminator, so it's at least one.
+-        let r = unsafe { self.inner.len().unchecked_sub(1) };
++        let r = unsafe { self.inner.len().unchecked_sub(2) };
+         //@ cstr_close_share(self, fp);

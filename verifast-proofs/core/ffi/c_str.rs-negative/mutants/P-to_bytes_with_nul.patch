@@ -1,0 +1,12 @@
+Mutant: P-to_bytes_with_nul
+Breaks: The postcondition also says 1 == 2.
+Function: ffi::c_str::CStr::to_bytes_with_nul__VeriFast_copy
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1438,3 +1438,3 @@
+     ens [_]cstr_bytes(self, bs) &*& result.len() == length(bs) &*& [_](result as *u8)[..length(bs)] |-> bs &*&
+-        slice_ptr_valid::<u8>(result as *u8, length(bs)) == true &*& is_cstr(bs) == true;
++        slice_ptr_valid::<u8>(result as *u8, length(bs)) == true &*& is_cstr(bs) == true &*& 1 == 2;
+     @*/

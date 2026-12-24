@@ -1,0 +1,12 @@
+Mutant: M-from_ptr-len-plus-2
+Breaks: from_ptr makes the slice one byte longer than the string with its nul: one byte past what the caller gave.
+Function: ffi::c_str::CStr::from_ptr
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -466,3 +466,3 @@
+                 ptr.cast(),
+-                len.as_inner() + 1,
++                len.as_inner() + 2,
+             ))

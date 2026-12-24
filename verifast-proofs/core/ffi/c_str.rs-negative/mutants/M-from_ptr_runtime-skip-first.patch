@@ -1,0 +1,12 @@
+Mutant: M-from_ptr_runtime-skip-first
+Breaks: from_ptr (run-time copy) asks strlen for the string one byte on: C's strlen would read bytes the caller did not give for it.
+Function: ffi::c_str::CStr::from_ptr_runtime__VeriFast_copy
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1659,3 +1659,3 @@
+         // string with a NUL terminator less than `isize::MAX` from `ptr`.
+-        let len = unsafe { strlen_runtime__VeriFast_copy(ptr) };
++        let len = unsafe { strlen_runtime__VeriFast_copy(ptr.wrapping_add(1)) };
+         //@ close num::niche_types::UsizeNoHighBitMinusOne_own(t, len);

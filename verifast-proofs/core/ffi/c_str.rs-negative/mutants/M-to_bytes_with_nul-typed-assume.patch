@@ -1,0 +1,14 @@
+Mutant: M-to_bytes_with_nul-typed-assume
+Breaks: The safe to_bytes_with_nul tells the compiler that there are 2 bytes or more, which is false for the empty string (undefined behaviour).
+Function: ffi::c_str::CStr::to_bytes_with_nul
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -977,5 +977,5 @@
+
+         // SAFETY: A valid `CStr` always contains at least its trailing nul byte.
+-        unsafe { crate::hint::assert_unchecked(!bytes.is_empty()) };
++        unsafe { crate::hint::assert_unchecked(bytes.len() > 1) };
+
+         //@ open std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), _);

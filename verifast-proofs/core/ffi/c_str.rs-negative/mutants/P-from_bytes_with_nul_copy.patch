@@ -1,0 +1,12 @@
+Mutant: P-from_bytes_with_nul_copy
+Breaks: The postcondition says an interior nul's position is the last byte's.
+Function: ffi::c_str::CStr::from_bytes_with_nul__VeriFast_copy
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1616,3 +1616,3 @@
+                 FromBytesWithNulError::InteriorNul(position) =>
+-                    0 <= position &*& position + 1 < length(bs) &*& nth(position, bs) == 0 &*& no_nul(take(position, bs)) == true,
++                    0 <= position &*& position + 1 == length(bs) &*& nth(position, bs) == 0 &*& no_nul(take(position, bs)) == true,
+                 FromBytesWithNulError::NotNulTerminated => no_nul(bs) == true

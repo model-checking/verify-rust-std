@@ -1,0 +1,12 @@
+Mutant: M-from_bytes_with_nul_unchecked-index-past
+Breaks: The debug check indexes one past the end of the bytes, which panics, and the contract says it never panics.
+Function: ffi::c_str::CStr::from_bytes_with_nul_unchecked
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -677,3 +677,3 @@
+                 // Chance at catching some UB at runtime with debug builds.
+-                debug_assert!(!bytes.is_empty() && bytes[bytes.len() - 1] == 0);
++                debug_assert!(!bytes.is_empty() && bytes[bytes.len()] == 0);
+

@@ -1,0 +1,12 @@
+Mutant: P-to_bytes
+Breaks: The postcondition also says 1 == 2.
+Function: ffi::c_str::CStr::to_bytes__VeriFast_copy
+Refused-by: verifast
+
+--- a/ffi/c_str.rs
++++ b/ffi/c_str.rs
+@@ -1467,3 +1467,3 @@
+     ens [q]lifetime_token('a) &*& result.len() == length(bs) - 1 &*& [_](result as *u8)[..length(bs) - 1] |-> take(length(bs) - 1, bs) &*&
+-        no_nul(take(length(bs) - 1, bs)) == true;
++        no_nul(take(length(bs) - 1, bs)) == true &*& 1 == 2;
+     @*/
