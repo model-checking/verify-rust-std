@@ -12,3 +12,5 @@ cd alloc
     cd ..
   cd ..
 cd ..
+
+bash core/slice/iter.rs-negative/verify.sh
