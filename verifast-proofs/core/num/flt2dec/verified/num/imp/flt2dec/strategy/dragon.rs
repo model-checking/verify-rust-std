@@ -1075,7 +1075,7 @@ safety_proof {
     let mut up;
     let mut i = 0;
     loop {
-        //@ inv thread_token(t) &*& mant |-> ?_ &*& minus |-> ?_ &*& plus |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_ &*& rounding |-> ?_ &*& init_prefix::<u8>(t, p, buf.len(), i) &*& (*&sum_1).size |-?-> _ &*& (&(*&sum_1).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&sum_1);
+        //@ inv thread_token(t) &*& mant |-> ?_ &*& minus |-> ?_ &*& plus |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_ &*& rounding |-> ?_ &*& init_prefix::<u8>(t, p, buf.len(), i);
         // invariants, where `d[0..n-1]` are digits generated so far:
         // - `v = mant / scale * 10^(k-n-1) + d[0..n-1] * 10^(k-n)`
         // - `v - low = minus / scale * 10^(k-n-1)`
