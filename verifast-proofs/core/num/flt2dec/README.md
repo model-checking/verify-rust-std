@@ -185,7 +185,9 @@ digits.iter_mut().rev()`), so that the `on_unwind` block of the index is for tha
 **Negative tests.** `../flt2dec-negative/` holds 52 planted faults, each a patch to `verified/`: 24 false postconditions (one for each of
 the 12 functions and for 12 verified helpers) and 18 changed bodies, checked with the options of the first run; and 10 for the second run
 (field `Run: panic`, checked without `-ignore_unwind_paths`): a false `on_unwind_ens` and a planted fault on the paths after a panic for
-each of `full_div_rem`, `div_rem_small`, `div_2pow10`, Dragon's `format_exact` and Grisu's `format_exact`. Its `verify.sh` checks that each
+each of `full_div_rem`, `div_rem_small`, `div_2pow10`, Dragon's `format_exact` and Grisu's `format_exact`. Of those five planted
+faults, one is in the code (`full_div_rem` divides by `rhs - 1`); the other four change only the proof steps on a panic path, so their
+refusal shows that the path is reached and its steps are checked, not that a code fault is caught. Its `verify.sh` checks that each
 one is refused: by VeriFast, or, for the four that change only what the code computes, by the refinement checker. All 52 are refused on
 this VeriFast.
 
