@@ -7,7 +7,7 @@ functions that the challenge requires, and none of its safe functions yet.
 |---|---|
 | `Rc::from_raw`, `Rc::from_raw_in` | If stepping back from `ptr` by the offset of the field `value` stays in the address space and does not reach address 0 (`can_step_back`), the result holds the pointer to the `RcInner` whose `value` is at `ptr` (`inner_of_value`), and `from_raw_in` keeps `alloc`. |
 | `Weak::from_raw`, `Weak::from_raw_in` | The same, but for the dangling value `usize::MAX`, which is kept as it is, without stepping back. |
-| `Rc::get_mut_unchecked` | The caller gives the whole of the field `value` of the block (all of the permission to it, so no one else can use it while the result lives); the result is the address of that field, and the caller gets the field back there. |
+| `Rc::get_mut_unchecked` | The caller gives the memory of the field `value` of the block, so the block is not dangling; the result is the address of that field, and the caller gets the memory back there. |
 
 The private functions that these call have contracts and are verified too: `from_inner_in`, `from_ptr_in`, `is_dangling`,
 `data_offset` and `data_offset_alignment`. The lemma `inner_of_value_is_inverse` shows that `inner_of_value` is right for a
@@ -20,13 +20,15 @@ Every contract also says that the function does not panic, and the paths after a
 
 - **Nothing about ownership or the counts.** The contracts are about addresses: they show that the pointer arithmetic in the
   bodies is allowed and gives the right block. They do not say that the caller gives up a strong or weak reference.
-  `get_mut_unchecked` asks for the memory of the value, which rules out a dangling block and any other access to the value
-  through VeriFast's permissions, but it does not speak of the other `Rc` and `Weak` of the block as such. Saying that
-  needs an interpretation of `Rc` and `Weak` (what owning and sharing one means), which this proof does not have yet.
-  VeriFast's default for a struct without public fields, such as `Rc`, is an ownership that never holds, so a contract
-  cannot use `<Rc<T, A>>.own` without one. So the other seven unsafe functions are not done: the two `assume_init` call
-  the safe `into_inner_with_allocator`, whose contract is then about such an ownership, and the four strong-count
-  functions call `clone` or `drop` of `Rc`.
+  `get_mut_unchecked` asks for the memory of the value at the time of the call, which rules out a dangling block. It does
+  not say what its safety section asks for the life of the result: the memory is given back at once and is not tied to
+  the `&mut T`, so two such references, or a write through a raw pointer while one lives, are not refused. Nor does it say
+  that the inner type is exactly the same. Saying those needs an interpretation of `Rc` and `Weak` (what owning and sharing
+  one means), which this proof does not have yet. VeriFast's default for a struct without public fields, such as `Rc`, is
+  an ownership that never holds, so a contract that asks for `<Rc<T, A>>.own` without defining it could never be met. So
+  the other seven unsafe functions are not done: the two `assume_init` call the safe `into_inner_with_allocator`, whose
+  contract would have to ask for that ownership, the four strong-count functions call `clone` or `drop` of `Rc`, and
+  `downcast_unchecked` is about `dyn Any`, which this VeriFast does not support.
 - **`get_mut_unchecked` is shown for a `T` whose last field has a fixed offset** (a sized `T`, or a slice). VeriFast takes the
   offset of a last field of type `T: ?Sized` to be one number for each type; for a trait object it depends on the value. The
   challenge allows proofs for generic `T` to be limited to primitive types. The four `from_raw` functions do not use that

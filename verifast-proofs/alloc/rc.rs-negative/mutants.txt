@@ -7,7 +7,7 @@ P-rc-from_raw_in|rc::Rc::<T, A>::from_raw_in|1848|//@ ens |//@ ens 1 == 2 &*& |T
 M-rc-from_raw_in-off-by-one|rc::Rc::<T, A>::from_raw_in|1856|ptr.byte_sub(offset)|ptr.byte_sub(offset + 1)|Rc::from_raw_in steps back one byte too far: not the block whose value is at ptr.
 M-rc-from_raw_in-no-step|rc::Rc::<T, A>::from_raw_in|1856|ptr.byte_sub(offset)|ptr.byte_sub(0)|Rc::from_raw_in does not step back at all: it would read the counters inside the value.
 P-get_mut_unchecked|rc::Rc::<T, A>::get_mut_unchecked|2164|//@ ens |//@ ens 1 == 2 &*& |The postcondition of get_mut_unchecked also says 1 == 2.
-S-get_mut_unchecked-half|rc::Rc::<T, A>::get_mut_unchecked|2163|&*& (*nnp|&*& [1/2](*nnp|The precondition of get_mut_unchecked asks for only half of the value: the caller could keep the other half, so the &mut T would not be the only access.
+S-get_mut_unchecked-half|rc::Rc::<T, A>::get_mut_unchecked|2163|&*& (*nnp|&*& [1/2](*nnp|The precondition of get_mut_unchecked asks for only half of the value, but the postcondition still gives all of it back.
 P-get_mut_unchecked-other-place|rc::Rc::<T, A>::get_mut_unchecked|2164|result == &(*nnp.as_ptr()).value|result != &(*nnp.as_ptr()).value|The postcondition of get_mut_unchecked says the reference is not to the field value of the block.
 P-weak-from_raw|rc::Weak::<T>::from_raw|3518|ens if |ens 1 == 2 &*& if |The postcondition of Weak::from_raw also says 1 == 2.
 M-weak-from_raw-moved-ptr|rc::Weak::<T>::from_raw|3527|from_raw_in(ptr, Global)|from_raw_in(ptr.byte_sub(8), Global)|Weak::from_raw passes another pointer on.
