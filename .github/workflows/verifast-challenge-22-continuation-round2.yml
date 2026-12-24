@@ -1,0 +1,61 @@
+name: Challenge 22 round 2 generic repair
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'library/core/src/str/iter.rs'
+      - 'library/core/src/str/pattern.rs'
+      - 'verifast-proofs/core/str/iter.rs/**'
+      - '.github/workflows/verifast-challenge-22-continuation-round2.yml'
+  push:
+    paths:
+      - 'library/core/src/str/iter.rs'
+      - 'library/core/src/str/pattern.rs'
+      - 'verifast-proofs/core/str/iter.rs/**'
+      - '.github/workflows/verifast-challenge-22-continuation-round2.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: verifast-proofs/core/str/iter.rs/continuation_round2
+
+jobs:
+  generic-reference-repair:
+    name: R1 prerequisite and R2 reference-observation gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Bind both profiles to native sources
+        run: python3 verify_round2.py --source-only
+      - name: Audit primary claim and assumption boundary
+        run: python3 review/review_gate.py --output "$RUNNER_TEMP/ch22-review/REVIEW_GATE_RECEIPT.json"
+      - name: Exercise review-gate mutation controls
+        run: python3 review/review_controls.py --output "$RUNNER_TEMP/ch22-review/REVIEW_CONTROL_RESULTS.json"
+      - name: Build unchanged pinned repaired projection tools
+        run: python3 ../continuation/build_tools.py --output "$RUNNER_TEMP/ch22-tools"
+      - name: Run prerequisite R1 gates and fresh fixed32 kernel
+        run: python3 ../continuation/verify.py --tools "$RUNNER_TEMP/ch22-tools" --output "$RUNNER_TEMP/ch22-r1-results"
+      - name: Run repaired R2 generic gates
+        run: python3 verify_round2.py --tools "$RUNNER_TEMP/ch22-tools" --r1-results "$RUNNER_TEMP/ch22-r1-results" --output "$RUNNER_TEMP/ch22-r2-results"
+      - name: Preserve build and proof evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: challenge-22-round2-evidence
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/ch22-tools/*.json
+            ${{ runner.temp }}/ch22-tools/*.log
+            ${{ runner.temp }}/ch22-r1-results
+            ${{ runner.temp }}/ch22-r2-results
+            ${{ runner.temp }}/ch22-review

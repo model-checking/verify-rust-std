@@ -1,0 +1,18 @@
+[
+  {
+    "name": "false_after_native_remainder",
+    "file": "false_after_native_remainder.rs",
+    "relative": "verified/str/iter.rs",
+    "focus": "verified/str/iter.rs:3506",
+    "error": "Cannot prove false.",
+    "sha256": "e6edf5cdfc588e33827ab7072379def6991d38eab6ab5247cb61e4b02d04bd1b"
+  },
+  {
+    "name": "marker_without_live_state",
+    "file": "marker_without_live_state.rs",
+    "relative": "verified/str/iter.rs",
+    "focus": "verified/str/iter.rs:5814",
+    "error": "No matching heap chunks: ch22_pattern::pattern::Searcher_state",
+    "sha256": "1a73428a964c9f8dab83f2638cef1af27b08064a9aa1bab32b32071c131a304b"
+  }
+]
