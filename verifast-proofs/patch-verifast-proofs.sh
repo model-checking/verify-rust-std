@@ -19,6 +19,12 @@ popd
 pushd alloc/collections/linked_list.rs-negative
   patch_proof
 popd
+pushd alloc/collections/btree/node.rs
+  patch_proof
+popd
+pushd alloc/collections/btree/node.rs-negative
+  patch_proof
+popd
 pushd alloc/raw_vec/mod.rs
   patch_proof
 popd

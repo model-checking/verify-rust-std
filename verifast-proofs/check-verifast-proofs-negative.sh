@@ -10,5 +10,10 @@ cd alloc
     cd linked_list.rs-negative
       bash verify.sh
     cd ..
+    cd btree
+      cd node.rs-negative
+        bash verify.sh
+      cd ..
+    cd ..
   cd ..
 cd ..
