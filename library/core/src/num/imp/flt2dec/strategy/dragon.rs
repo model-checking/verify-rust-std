@@ -12,6 +12,11 @@ use crate::mem::MaybeUninit;
 use crate::num::imp::bignum::{Big, Digit};
 use crate::num::imp::flt2dec;
 
+#[cfg(kani)]
+mod prefix;
+#[cfg(kani)]
+mod verification;
+
 static POW10: [Digit; 10] =
     [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000];
 // precalculated arrays of `Digit`s for 5^(2^n).
@@ -214,6 +219,8 @@ pub fn format_shortest<'a>(
     let mut down;
     let mut up;
     let mut i = 0;
+    #[cfg(kani)]
+    let mut written = prefix::start(&mut i, buf.len());
     loop {
         // invariants, where `d[0..n-1]` are digits generated so far:
         // - `v = mant / scale * 10^(k-n-1) + d[0..n-1] * 10^(k-n)`
@@ -225,7 +232,14 @@ pub fn format_shortest<'a>(
         // generate one digit: `d[n] = floor(mant / scale) < 10`.
         let (d, _) = div_rem_upto_16(&mut mant, &scale, &scale2, &scale4, &scale8);
         debug_assert!(d < 10);
+        #[cfg(kani)]
+        prefix::reached(prefix::Event::Store { full: i == buf.len() });
         buf[i] = MaybeUninit::new(b'0' + d);
+        #[cfg(kani)]
+        // SAFETY: the preceding assignment initialized this slot.
+        unsafe {
+            flt2dec::initialized::check_store(buf, i, b'0' + d, &mut written);
+        }
         i += 1;
 
         // this is a simplified description of the modified Dragon algorithm.
@@ -271,6 +285,8 @@ pub fn format_shortest<'a>(
         mant.mul_small(10);
         minus.mul_small(10);
         plus.mul_small(10);
+        #[cfg(kani)]
+        prefix::back_edge(written, i, buf.len());
     }
 
     // rounding up happens when
@@ -280,14 +296,25 @@ pub fn format_shortest<'a>(
         // if rounding up changes the length, the exponent should also change.
         // it seems that this condition is very hard to satisfy (possibly impossible),
         // but we are just being safe and consistent here.
+        #[cfg(kani)]
+        prefix::require(written, i);
         // SAFETY: we initialized that memory above.
         if let Some(c) = round_up(unsafe { buf[..i].assume_init_mut() }) {
             buf[i] = MaybeUninit::new(c);
+            #[cfg(kani)]
+            // SAFETY: the preceding assignment initialized this slot.
+            unsafe {
+                flt2dec::initialized::check_store(buf, i, c, &mut written);
+            }
+            #[cfg(kani)]
+            prefix::reached(prefix::Event::Carry { empty: false });
             i += 1;
             k += 1;
         }
     }
 
+    #[cfg(kani)]
+    prefix::require(written, i);
     // SAFETY: we initialized that memory above.
     (unsafe { buf[..i].assume_init_ref() }, k)
 }
@@ -337,6 +364,8 @@ pub fn format_exact<'a>(
     // if we are working with the last-digit limitation, we need to shorten the buffer
     // before the actual rendering in order to avoid double rounding.
     // note that we have to enlarge the buffer again when rounding up happens!
+    #[cfg(kani)]
+    let mut written = 0usize;
     let mut len = if k < limit {
         // oops, we cannot even produce *one* digit.
         // this is possible when, say, we've got something like 9.5 and it's being rounded to 10.
@@ -360,12 +389,33 @@ pub fn format_exact<'a>(
         scale8.mul_pow2(3);
 
         for i in 0..len {
+            #[cfg(kani)]
+            let i = if prefix::induction() {
+                let mut index = i;
+                written = prefix::start(&mut index, len - 1);
+                index
+            } else {
+                i
+            };
             if mant.is_zero() {
                 // following digits are all zeroes, we stop here
                 // do *not* try to perform rounding! rather, fill remaining digits.
+                #[cfg(kani)]
+                let base = buf.as_ptr();
                 for c in &mut buf[i..len] {
                     *c = MaybeUninit::new(b'0');
+                    #[cfg(kani)]
+                    // SAFETY: the preceding assignment initialized this cell.
+                    unsafe {
+                        prefix::zero_cell(c, base, &mut written, len);
+                    }
                 }
+                #[cfg(kani)]
+                prefix::reached(prefix::Event::ZeroReturn {
+                    after_digits: i > 0 && written == len,
+                });
+                #[cfg(kani)]
+                prefix::require(written, len);
                 // SAFETY: we initialized that memory above.
                 return (unsafe { buf[..len].assume_init_ref() }, k);
             }
@@ -390,10 +440,24 @@ pub fn format_exact<'a>(
             debug_assert!(mant < scale);
             debug_assert!(d < 10);
             buf[i] = MaybeUninit::new(b'0' + d);
+            #[cfg(kani)]
+            // SAFETY: the preceding assignment initialized this slot.
+            unsafe {
+                flt2dec::initialized::check_store(buf, i, b'0' + d, &mut written);
+            }
             mant.mul_small(10);
+            #[cfg(kani)]
+            if i + 1 < len {
+                prefix::back_edge(written, i + 1, len);
+            } else if prefix::induction() {
+                // The shadow index reached the end before the real range did.
+                break;
+            }
         }
     }
 
+    #[cfg(kani)]
+    prefix::require(written, len);
     // rounding up if we stop in the middle of digits
     // if the following digits are exactly 5000..., check the prior digit and try to
     // round to even (i.e., avoid rounding up when the prior digit is even).
@@ -403,8 +467,12 @@ pub fn format_exact<'a>(
             // SAFETY: `buf[len-1]` is initialized.
             && len > 0 && unsafe { buf[len - 1].assume_init() } & 1 == 1)
     {
+        #[cfg(kani)]
+        prefix::reached(prefix::Event::Round(order));
         // if rounding up changes the length, the exponent should also change.
         // but we've been requested a fixed number of digits, so do not alter the buffer...
+        #[cfg(kani)]
+        prefix::require(written, len);
         // SAFETY: we initialized that memory above.
         if let Some(c) = round_up(unsafe { buf[..len].assume_init_mut() }) {
             // ...unless we've been requested the fixed precision instead.
@@ -413,11 +481,20 @@ pub fn format_exact<'a>(
             k += 1;
             if k > limit && len < buf.len() {
                 buf[len] = MaybeUninit::new(c);
+                #[cfg(kani)]
+                // SAFETY: the preceding assignment initialized this slot.
+                unsafe {
+                    flt2dec::initialized::check_store(buf, len, c, &mut written);
+                }
+                #[cfg(kani)]
+                prefix::reached(prefix::Event::Carry { empty: len == 0 });
                 len += 1;
             }
         }
     }
 
+    #[cfg(kani)]
+    prefix::require(written, len);
     // SAFETY: we initialized that memory above.
     (unsafe { buf[..len].assume_init_ref() }, k)
 }

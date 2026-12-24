@@ -7,9 +7,13 @@
 
 use flt2dec::{Decoded, MAX_SIG_DIGITS, round_up};
 
+#[cfg(kani)]
+use crate::kani;
 use crate::mem::MaybeUninit;
 use crate::num::imp::diy_float::Fp;
 use crate::num::imp::flt2dec;
+#[cfg(kani)]
+mod prefix;
 
 // see the comments in `format_shortest_opt` for the rationale.
 #[doc(hidden)]
@@ -239,6 +243,8 @@ pub fn format_shortest_opt<'a>(
     // this is an upper bound of `kappa` below.
     let (max_kappa, max_ten_kappa) = max_pow10_no_more_than(plus1int);
 
+    #[cfg(kani)]
+    let mut written = 0usize;
     let mut i = 0;
     let exp = max_kappa as i16 - minusk + 1;
 
@@ -257,6 +263,14 @@ pub fn format_shortest_opt<'a>(
     // render integral parts, while checking for the accuracy at each step.
     let mut ten_kappa = max_ten_kappa; // 10^kappa
     let mut remainder = plus1int; // digits yet to be rendered
+    // Kani's loop frame must name this value, which is read on the exit edge.
+    let mut plus1rem;
+    #[cfg(kani)]
+    {
+        plus1rem = 0;
+    }
+    #[safety::loop_invariant(written == i && i <= buf.len())]
+    #[cfg_attr(kani, kani::loop_modifies(&written, &i, &remainder, &plus1rem, &ten_kappa, &mut buf[..]))]
     loop {
         // we always have at least one digit to render, as `plus1 >= 10^kappa`
         // invariants:
@@ -269,13 +283,22 @@ pub fn format_shortest_opt<'a>(
         let r = remainder % ten_kappa;
         debug_assert!(q < 10);
         buf[i] = MaybeUninit::new(b'0' + q as u8);
+        #[cfg(kani)]
+        // SAFETY: the assignment above initialized this slot.
+        unsafe {
+            flt2dec::initialized::check_store(buf, i, b'0' + q as u8, &mut written);
+        }
         i += 1;
 
-        let plus1rem = ((r as u64) << e) + plus1frac; // == (plus1 % 10^kappa) * 2^e
+        plus1rem = ((r as u64) << e) + plus1frac; // == (plus1 % 10^kappa) * 2^e
         if plus1rem < delta1 {
             // `plus1 % 10^kappa < delta1 = plus1 - minus1`; we've found the correct `kappa`.
             let ten_kappa = (ten_kappa as u64) << e; // scale 10^kappa back to the shared exponent
+            #[cfg(kani)]
+            prefix::require(written, i);
             return round_and_weed(
+                #[cfg(kani)]
+                written,
                 // SAFETY: we initialized that memory above.
                 unsafe { buf[..i].assume_init_mut() },
                 exp,
@@ -304,6 +327,14 @@ pub fn format_shortest_opt<'a>(
     let mut remainder = plus1frac;
     let mut threshold = delta1frac;
     let mut ulp = 1;
+    // Kani's loop frame must name this value, which is read on the exit edge.
+    let mut r;
+    #[cfg(kani)]
+    {
+        r = 0;
+    }
+    #[safety::loop_invariant(written == i && i <= buf.len())]
+    #[cfg_attr(kani, kani::loop_modifies(&written, &i, &remainder, &r, &threshold, &ulp, &mut buf[..]))]
     loop {
         // the next digit should be significant as we've tested that before breaking out
         // invariants, where `m = max_kappa + 1` (# of digits in the integral part):
@@ -317,14 +348,23 @@ pub fn format_shortest_opt<'a>(
         // divide `remainder` by `10^kappa`.
         // both are scaled by `2^e / 10^kappa`, so the latter is implicit here.
         let q = remainder >> e;
-        let r = remainder & ((1 << e) - 1);
+        r = remainder & ((1 << e) - 1);
         debug_assert!(q < 10);
         buf[i] = MaybeUninit::new(b'0' + q as u8);
+        #[cfg(kani)]
+        // SAFETY: the assignment above initialized this slot.
+        unsafe {
+            flt2dec::initialized::check_store(buf, i, b'0' + q as u8, &mut written);
+        }
         i += 1;
 
         if r < threshold {
             let ten_kappa = 1 << e; // implicit divisor
+            #[cfg(kani)]
+            prefix::require(written, i);
             return round_and_weed(
+                #[cfg(kani)]
+                written,
                 // SAFETY: we initialized that memory above.
                 unsafe { buf[..i].assume_init_mut() },
                 exp,
@@ -357,6 +397,7 @@ pub fn format_shortest_opt<'a>(
     // - `ten_kappa = 10^kappa * k`
     // - `ulp = 2^-e * k`
     fn round_and_weed(
+        #[cfg(kani)] count: usize,
         buf: &mut [u8],
         exp: i16,
         remainder: u64,
@@ -365,6 +406,8 @@ pub fn format_shortest_opt<'a>(
         ten_kappa: u64,
         ulp: u64,
     ) -> Option<(&[u8], i16)> {
+        #[cfg(kani)]
+        prefix::require(count, buf.len());
         assert!(!buf.is_empty());
 
         // produce two approximations to `v` (actually `plus1 - v`) within 1.5 ulps.
@@ -419,6 +462,8 @@ pub fn format_shortest_opt<'a>(
             //
             // consequently, we should stop when `TC1 || TC2 || (TC3a && TC3b)`. the following is
             // equal to its inverse, `!TC1 && !TC2 && (!TC3a || !TC3b)`.
+            #[safety::loop_invariant(plus1w >= remainder)]
+            #[cfg_attr(kani, kani::loop_modifies(&plus1w, &raw const *last))]
             while plus1w < plus1v_up
                 && threshold - plus1w >= ten_kappa
                 && (plus1w + ten_kappa < plus1v_up
@@ -522,6 +567,8 @@ pub fn format_exact_opt<'a>(
     // this is an upper bound of `kappa` below.
     let (max_kappa, max_ten_kappa) = max_pow10_no_more_than(vint);
 
+    #[cfg(kani)]
+    let mut written = 0usize;
     let mut i = 0;
     let exp = max_kappa as i16 - minusk + 1;
 
@@ -540,7 +587,17 @@ pub fn format_exact_opt<'a>(
         //
         // SAFETY: `len=0`, so the obligation of having initialized this memory is trivial.
         return unsafe {
-            possibly_round(buf, 0, exp, limit, v.f / 10, (max_ten_kappa as u64) << e, err << e)
+            possibly_round(
+                #[cfg(kani)]
+                written,
+                buf,
+                0,
+                exp,
+                limit,
+                v.f / 10,
+                (max_ten_kappa as u64) << e,
+                err << e,
+            )
         };
     } else if ((exp as i32 - limit as i32) as usize) < buf.len() {
         (exp - limit) as usize
@@ -554,6 +611,14 @@ pub fn format_exact_opt<'a>(
     let mut kappa = max_kappa as i16;
     let mut ten_kappa = max_ten_kappa; // 10^kappa
     let mut remainder = vint; // digits yet to be rendered
+    // Kani's loop frame must name this value, which is read on the exit edge.
+    let mut r;
+    #[cfg(kani)]
+    {
+        r = 0;
+    }
+    #[safety::loop_invariant(written == i && i <= buf.len())]
+    #[cfg_attr(kani, kani::loop_modifies(&written, &i, &remainder, &r, &ten_kappa, &kappa, &mut buf[..]))]
     loop {
         // we always have at least one digit to render
         // invariants:
@@ -563,17 +628,34 @@ pub fn format_exact_opt<'a>(
 
         // divide `remainder` by `10^kappa`. both are scaled by `2^-e`.
         let q = remainder / ten_kappa;
-        let r = remainder % ten_kappa;
+        r = remainder % ten_kappa;
         debug_assert!(q < 10);
         buf[i] = MaybeUninit::new(b'0' + q as u8);
+        #[cfg(kani)]
+        // SAFETY: the assignment above initialized this slot.
+        unsafe {
+            flt2dec::initialized::check_store(buf, i, b'0' + q as u8, &mut written);
+        }
         i += 1;
 
         // is the buffer full? run the rounding pass with the remainder.
         if i == len {
             let vrem = ((r as u64) << e) + vfrac; // == (v % 10^kappa) * 2^e
+            #[cfg(kani)]
+            prefix::require(written, len);
             // SAFETY: we have initialized `len` many bytes.
             return unsafe {
-                possibly_round(buf, len, exp, limit, vrem, (ten_kappa as u64) << e, err << e)
+                possibly_round(
+                    #[cfg(kani)]
+                    written,
+                    buf,
+                    len,
+                    exp,
+                    limit,
+                    vrem,
+                    (ten_kappa as u64) << e,
+                    err << e,
+                )
             };
         }
 
@@ -605,6 +687,14 @@ pub fn format_exact_opt<'a>(
     // the first two comparisons from `possibly_round`, for the reference.
     let mut remainder = vfrac;
     let maxerr = 1 << (e - 1);
+    // Kani's loop frame must name this value, which is read on the exit edge.
+    let mut r;
+    #[cfg(kani)]
+    {
+        r = 0;
+    }
+    #[safety::loop_invariant(written == i && i <= buf.len())]
+    #[cfg_attr(kani, kani::loop_modifies(&written, &i, &remainder, &r, &err, &mut buf[..]))]
     while err < maxerr {
         // invariants, where `m = max_kappa + 1` (# of digits in the integral part):
         // - `remainder < 2^e`
@@ -617,15 +707,34 @@ pub fn format_exact_opt<'a>(
         // divide `remainder` by `10^kappa`.
         // both are scaled by `2^e / 10^kappa`, so the latter is implicit here.
         let q = remainder >> e;
-        let r = remainder & ((1 << e) - 1);
+        r = remainder & ((1 << e) - 1);
         debug_assert!(q < 10);
         buf[i] = MaybeUninit::new(b'0' + q as u8);
+        #[cfg(kani)]
+        // SAFETY: the assignment above initialized this slot.
+        unsafe {
+            flt2dec::initialized::check_store(buf, i, b'0' + q as u8, &mut written);
+        }
         i += 1;
 
         // is the buffer full? run the rounding pass with the remainder.
         if i == len {
+            #[cfg(kani)]
+            prefix::require(written, len);
             // SAFETY: we have initialized `len` many bytes.
-            return unsafe { possibly_round(buf, len, exp, limit, r, 1 << e, err) };
+            return unsafe {
+                possibly_round(
+                    #[cfg(kani)]
+                    written,
+                    buf,
+                    len,
+                    exp,
+                    limit,
+                    r,
+                    1 << e,
+                    err,
+                )
+            };
         }
 
         // restore invariants
@@ -648,6 +757,7 @@ pub fn format_exact_opt<'a>(
     //
     // SAFETY: the first `len` bytes of `buf` must be initialized.
     unsafe fn possibly_round(
+        #[cfg(kani)] mut written: usize,
         buf: &mut [MaybeUninit<u8>],
         mut len: usize,
         mut exp: i16,
@@ -656,6 +766,8 @@ pub fn format_exact_opt<'a>(
         ten_kappa: u64,
         ulp: u64,
     ) -> Option<(&[u8], i16)> {
+        #[cfg(kani)]
+        prefix::require(written, len);
         debug_assert!(remainder < ten_kappa);
 
         //           10^kappa
@@ -714,6 +826,8 @@ pub fn format_exact_opt<'a>(
         // we've already verified that `ulp < 10^kappa / 2`, so as long as
         // `10^kappa` did not overflow after all, the second check is fine.
         if ten_kappa - remainder > remainder && ten_kappa - 2 * remainder >= 2 * ulp {
+            #[cfg(kani)]
+            prefix::require(written, len);
             // SAFETY: our caller initialized that memory.
             return Some((unsafe { buf[..len].assume_init_ref() }, exp));
         }
@@ -736,6 +850,8 @@ pub fn format_exact_opt<'a>(
         // as `10^kappa` is never zero). also note that `remainder - ulp <= 10^kappa`,
         // so the second check does not overflow.
         if remainder > ulp && ten_kappa - (remainder - ulp) <= remainder - ulp {
+            #[cfg(kani)]
+            prefix::require(written, len);
             if let Some(c) =
                 // SAFETY: our caller must have initialized that memory.
                 round_up(unsafe { buf[..len].assume_init_mut() })
@@ -746,9 +862,18 @@ pub fn format_exact_opt<'a>(
                 exp += 1;
                 if exp > limit && len < buf.len() {
                     buf[len] = MaybeUninit::new(c);
+                    #[cfg(kani)]
+                    // SAFETY: the assignment above initialized this slot.
+                    unsafe {
+                        flt2dec::initialized::check_store(buf, len, c, &mut written);
+                    }
+                    #[cfg(kani)]
+                    prefix::carry_store(len);
                     len += 1;
                 }
             }
+            #[cfg(kani)]
+            prefix::require(written, len);
             // SAFETY: we and our caller initialized that memory.
             return Some((unsafe { buf[..len].assume_init_ref() }, exp));
         }
@@ -776,3 +901,6 @@ pub fn format_exact<'a>(
         None => fallback(d, buf, limit),
     }
 }
+
+#[cfg(kani)]
+mod reborrow;
