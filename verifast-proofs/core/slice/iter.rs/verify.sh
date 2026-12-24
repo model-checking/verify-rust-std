@@ -57,7 +57,15 @@ echo "ok: original/ is the library's text with only the changes README.md lists,
 #     proved_split.rsspec, comment for comment and character for character, followed by nothing but a `/*@ safety_proof ... @*/`
 #     (which VeriFast checks).
 #  3. Its first line is its only verifast_options line, and it is `// verifast_options{skip_specless_fns}`.
-toks() { LC_ALL=C awk -f rust-tokens.awk "$1" > "$2" || stop "rust-tokens.awk cannot split $1 into tokens."; }
+#  4. No file read here has a NUL or another control byte than tab, line feed and carriage return (an awk may drop the rest of a
+#     line after a NUL, which rustc does not), and the tokenizer has read every byte of each file (`wc -c`).
+toks() {
+  local b
+  b=$(LC_ALL=C wc -c < "$1" | tr -d ' ')
+  [ "$(LC_ALL=C tr -d '\000-\010\013\014\016-\037\177' < "$1" | LC_ALL=C wc -c | tr -d ' ')" = "$b" ] \
+    || stop "$1 has a NUL or another control byte than tab, line feed and carriage return."
+  LC_ALL=C awk -v bytes="$b" -f rust-tokens.awk "$1" > "$2" || stop "rust-tokens.awk cannot split $1 into tokens."
+}
 fnof() { LC_ALL=C awk -f rust-fn.awk -v name=split_at_mut_checked -v outer="$2" -v mode="$3" "$1" > "$4" || stop "$5"; }
 toks $LIB/mod.rs "$TMP/mod.tok"
 toks proved_split/lib.rs "$TMP/copy.tok"
@@ -94,6 +102,10 @@ head -n "$N2" "$TMP/samc-c1" | cmp -s - "$TMP/samc-c2" \
   || stop "The contract of split_at_mut_checked in proved_split/lib.rs is not that of proved_split.rsspec."
 tail -n +"$((N2 + 1))" "$TMP/samc-c1" | grep -vE '^/\*@(%0A| |%09)*safety_proof[ {]' \
   && stop "proved_split/lib.rs: after the contract of proved_split.rsspec, split_at_mut_checked has more than a safety_proof."
+# VeriFast's ghost lexer does not nest /* */, so `/*@ safety_proof { ... } /* /* */ assume_correct // */ @*/` is one comment here but
+# an assumed body for VeriFast. No assume_correct anywhere in the contract or the safety_proof.
+grep -qF assume_correct "$TMP/samc-c1" "$TMP/samc-c2" \
+  && stop "proved_split/lib.rs or proved_split.rsspec: assume_correct in the contract of split_at_mut_checked or its safety_proof."
 [ "$(head -n 1 proved_split/lib.rs)" = '// verifast_options{skip_specless_fns}' ] && [ "$(grep -c verifast_options proved_split/lib.rs)" = 1 ] \
   || stop "proved_split/lib.rs: its verifast_options line is not the first line, \`// verifast_options{skip_specless_fns}\`, alone."
 echo "ok: proved_split/lib.rs has the library's split_at_mut_checked (rustc's tokens, comments aside), with the contract of proved_split.rsspec"

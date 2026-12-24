@@ -1,4 +1,6 @@
-# Splits a Rust source file into rustc's tokens, one per output line: KIND <tab> TEXT <tab> LINE. Run with LC_ALL=C (bytes).
+# Splits a Rust source file into rustc's tokens, one per output line: KIND <tab> TEXT <tab> LINE. Run with LC_ALL=C (bytes) and
+# -v bytes=<the file's size>; it stops with exit 2 unless it read exactly that many bytes (so the file must end with a line feed).
+# verify.sh refuses a file with a NUL or another control byte than tab, line feed and carriage return before it gets here.
 #
 # KIND: I identifier or keyword (a raw identifier keeps its r#), N number, S string, character or byte literal (with its prefix
 # and suffix), L lifetime or label, D delimiter ( ) [ ] { }, Pj / Pa another punctuation character that is / is not followed at
@@ -38,7 +40,10 @@ function suffix(p) { while (isid(ch(p))) p++; return p }
 function lines(from, to,   t) { t = substr(src, from, to - from); return gsub(/\n/, "", t) }
 END {
   if (failed) exit 2
-  n = length(src); i = 1; line = 1
+  # -v bytes=N: the file's size (wc -c). An awk that drops bytes (macOS awk stops a record at a NUL) must not go unnoticed.
+  n = length(src); line0 = 0
+  if (bytes == "" || n != bytes + 0) bad("read " n " bytes, the file has " bytes)
+  i = 1; line = 1
   while (i <= n) {
     c = ch(i); line0 = line
     if (c ~ /^[ \t\n\r\f\v]$/) { if (c == "\n") line++; i++; continue }
