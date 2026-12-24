@@ -1280,21 +1280,41 @@ lem slice_borrow_to_mut_part<'a, T>(t: thread_id_t, s: *[T])
     close mut_part::<'a, T>(t, s as *T, s.len());
 }
 
-// What is left of an iterator's elements. If that is nothing, the pointer can be anything: the iterators then set it to `&mut []`, and VeriFast
-// knows nothing about the address of such a constant.
-pred mut_rest<'a, T>(t: thread_id_t, p: *T, n: usize) = if n == 0 { true } else { mut_part::<'a, T>(t, p, n) };
+// What is left of an iterator's elements. If that is nothing, only that the pointer is a valid one for an empty slice (the iterators then set
+// it to `&mut []`, which is non-null, aligned and within its limits), so that `&mut *self.v` can be made again.
+pred mut_rest<'a, T>(t: thread_id_t, p: *T, n: usize) =
+    if n == 0 { pointer_within_limits(p) == true &*& slice_ptr_valid::<T>(p, 0) == true } else { mut_part::<'a, T>(t, p, n) };
 
 lem mut_rest_close<'a, T>(p: *T)
     req mut_part::<'a, T>(?t, p, ?n);
     ens mut_rest::<'a, T>(t, p, n) &*& 0 <= n;
 {
     if n == 0 {
-        leak mut_part::<'a, T>(t, p, n);
+        open mut_part::<'a, T>(t, p, n);
+        leak iter_elems::<'a, T>(true, t, p, n);
     } else {
         open mut_part::<'a, T>(t, p, n);
         close mut_part::<'a, T>(t, p, n);
     }
     close mut_rest::<'a, T>(t, p, n);
+}
+
+// The reverse: what is left is a part, also when it is empty (then the borrow of its no elements is made here).
+lem mut_rest_to_part<'a, T>(p: *T)
+    nonghost_callers_only
+    req mut_rest::<'a, T>(?t, p, ?n);
+    ens mut_part::<'a, T>(t, p, n);
+{
+    open mut_rest::<'a, T>(t, p, n);
+    if n == 0 {
+        close array::<T>(p, 0, nil);
+        close foreach(nil, own::<T>(t));
+        close slice_elems_fbc::<T>(t, p, 0)();
+        borrow('a, slice_elems_fbc::<T>(t, p, 0));
+        leak borrow_end_token('a, slice_elems_fbc::<T>(t, p, 0));
+        close iter_elems::<'a, T>(true, t, p, 0);
+        close mut_part::<'a, T>(t, p, 0);
+    }
 }
 
 // Take the first i elements.
@@ -3928,12 +3948,50 @@ impl<'a, T> Iterator for ChunksExactMut<'a, T> {
     type Item = &'a mut [T];
 
     #[inline]
-    fn next(&mut self) -> Option<&'a mut [T]> {
+    fn next(&mut self) -> Option<&'a mut [T]>
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& <ChunksExactMut<'a, T>>.own(t, c);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <ChunksExactMut<'a, T>>.own(t, c1) &*& <std::option::Option<&'a mut [T]>>.own(t, result);
+    //@ on_unwind_ens false;
+    {
+        //@ open ChunksExactMut_own::<'a, T>(t, c);
+        //@ let l = c.v.len();
+        //@ mut_rest_to_part::<'a, T>(c.v as *T);
+        //@ lend_part_begin::<'a, T>(t, c.v as *T, l);
         // SAFETY: we have `&mut self`, so are allowed to temporarily materialize a mut slice
-        unsafe { &mut *self.v }.split_at_mut_checked(self.chunk_size).map(|(chunk, rest)| {
-            self.v = rest;
-            chunk
-        })
+        // VERIFIED: the closure of `map` written out, as the refinement checker inlines it: the capture `&mut self.v`, the tuple, and the
+        // reborrow of the result.
+        let s = unsafe { &mut *self.v };
+        //@ lend_new_slice_end::<'a, T>(t, c.v as *T, l, s as *[T]);
+        let o = s.split_at_mut_checked(self.chunk_size);
+        //@ points_to_limits(&(*self).v);
+        let r = {
+            let v = &mut self.v;
+            match o {
+                None => {
+                    // l < chunk_size and l is whole chunks, so l == 0: nothing is left, as before.
+                    //@ div_rem_nonneg_unique(l, c.chunk_size, 0, l);
+                    //@ leak full_borrow(_, _);
+                    //@ close mut_rest::<'a, T>(t, c.v as *T, 0);
+                    //@ close std::option::Option_own::<&'a mut [T]>(t, std::option::Option::None);
+                    None
+                }
+                Some(x) => {
+                    let (chunk, rest) = x;
+                    //@ slice_borrow_to_mut_part::<'a, T>(t, rest);
+                    //@ mut_rest_close::<'a, T>(rest as *T);
+                    *v = rest;
+                    //@ chunks_exact_next_back_keeps_whole_chunks(l, c.chunk_size);
+                    let ch = &mut *chunk;
+                    //@ close_ref_mut_own::<'a, [T]>(t, ch);
+                    //@ close std::option::Option_own::<&'a mut [T]>(t, std::option::Option::Some(ch));
+                    let r = Some(ch);
+                    r
+                }
+            }
+        };
+        //@ assert *self |-> ?c1;
+        //@ close ChunksExactMut_own::<'a, T>(t, c1);
+        r
     }
 
     #[inline]
@@ -3948,15 +4006,35 @@ impl<'a, T> Iterator for ChunksExactMut<'a, T> {
     }
 
     #[inline]
-    fn nth(&mut self, n: usize) -> Option<&'a mut [T]> {
+    fn nth(&mut self, n: usize) -> Option<&'a mut [T]>
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?c &*& <ChunksExactMut<'a, T>>.own(t, c);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?c1 &*& <ChunksExactMut<'a, T>>.own(t, c1) &*& <std::option::Option<&'a mut [T]>>.own(t, result);
+    //@ on_unwind_ens false;
+    {
+        //@ open ChunksExactMut_own::<'a, T>(t, c);
         if let Some(start) = n.checked_mul(self.chunk_size)
             && start < self.v.len()
         {
+            //@ produce_limits(start);
+            //@ let l = c.v.len();
+            //@ mut_rest_take::<'a, T>(c.v as *T, start);
+            //@ leak mut_part::<'a, T>(t, c.v as *T, start);
             // SAFETY: `start < self.v.len()`
             self.v = unsafe { self.v.split_at_mut(start).1 };
-            self.next()
+            //@ chunks_exact_nth_rest_is_whole_chunks(l, c.chunk_size, n);
+            //@ assert *self |-> ?c0;
+            //@ close ChunksExactMut_own::<'a, T>(t, c0);
+            let r = self.next();
+            //@ end_ref_mut_::<ChunksExactMut<'a, T>>();
+            r
         } else {
+            //@ leak mut_rest::<'a, T>(t, c.v as *T, c.v.len());
             self.v = &mut [];
+            //@ div_rem_nonneg_unique(0, c.chunk_size, 0, 0);
+            //@ assert *self |-> ?c1;
+            //@ close mut_rest::<'a, T>(t, c1.v as *T, c1.v.len());
+            //@ close ChunksExactMut_own::<'a, T>(t, c1);
+            //@ close std::option::Option_own::<&'a mut [T]>(t, std::option::Option::None);
             None
         }
     }
@@ -6055,6 +6133,15 @@ lem chunks_exact_nth_back_rest_is_whole_chunks(v: i32, c: i32, b: i32)
     } else {
         div_rem_nonneg_unique(0, c, 0, 0);
     }
+}
+
+// `nth(n)`: taking n whole chunks off the front of whole chunks leaves whole chunks.
+lem chunks_exact_nth_rest_is_whole_chunks(v: i32, c: i32, n: i32)
+    req 0 <= v &*& 0 < c &*& 0 <= n &*& n * c <= v &*& v % c == 0;
+    ens (v - n * c) % c == 0;
+{
+    div_rem_nonneg(v, c);
+    div_rem_nonneg_unique(v - n * c, c, v / c - n, 0);
 }
 
 @*/

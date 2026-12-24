@@ -79,3 +79,18 @@ rchunksexact_gu_start @@ slice/iter.rs @@ 1 @@ let start = end - self.chunk_size
 
 # RChunksExactMut::next: the test `n < s` is the wrong way round, so a slice shorter than a chunk reaches `len - chunk_size`.
 rchunksexactmut_next_swapped @@ slice/iter.rs @@ 3 @@ if n < s { @@ if s < n { @@ <slice::iter::RChunksExactMut<'a, T> as core::iter::Iterator>::next @@ Cannot prove condition. (Cannot prove !(ptr_len(get_slice::iter::RChunksExactMut_v(c)) = 0).)
+
+# ChunksExactMut::next: the iterator keeps the chunk it hands out (`self.v` is not moved past it), so the next call hands out the same
+# elements again: two `&mut` to them.
+chunksexactmut_next_keeps_chunk @@ slice/iter.rs @@ 1 @@ *v = rest; @@ let _ = rest; @@ <slice::iter::ChunksExactMut<'a, T> as core::iter::Iterator>::next @@ No matching heap chunks: slice::iter::mut_rest<'a, T>(t,
+
+# ChunksExactMut::next: it hands out the rest, which the iterator keeps, instead of the chunk: two `&mut` to the same elements.
+chunksexactmut_next_hands_out_rest @@ slice/iter.rs @@ 1 @@ let ch = &mut *chunk; @@ let ch = unsafe { &mut **v }; @@ <slice::iter::ChunksExactMut<'a, T> as core::iter::Iterator>::next @@ No matching heap chunks: array<T>(strip_pointer_metadata(get_std_tuple_2__1(
+
+# ChunksExactMut::nth: the split point is one element early and unchecked; for `nth(0)` it wraps to usize::MAX, past the end of the
+# slice (`split_at_mut_unchecked` with `mid > len`).
+chunksexactmut_nth_split_past_end @@ slice/iter.rs @@ 1 @@ self.v.split_at_mut(start).1 @@ self.v.split_at_mut_unchecked(start.wrapping_sub(1)).1 @@ <slice::iter::ChunksExactMut<'a, T> as core::iter::Iterator>::nth @@ Cannot prove condition. (Cannot prove $_
+
+# ChunksExactMut::nth: past the end, the iterator is left with a chunk's worth of elements at its old pointer instead of none, so the next
+# call hands out elements that it does not own, or that are outside the slice.
+chunksexactmut_nth_end_not_empty @@ slice/iter.rs @@ 3 @@ self.v = &mut []; @@ self.v = crate::ptr::slice_from_raw_parts_mut(self.v as *mut T, self.chunk_size); @@ <slice::iter::ChunksExactMut<'a, T> as core::iter::Iterator>::nth @@ No matching heap chunks: slice::iter::mut_part<'a, T>(t,

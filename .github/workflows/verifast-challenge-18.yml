@@ -11,6 +11,7 @@ on:
     paths:
       - 'library/core/src/slice/iter.rs'
       - 'library/core/src/slice/iter/macros.rs'
+      - 'library/core/src/slice/mod.rs'
       - 'verifast-proofs/core/slice/iter.rs/**'
       - 'verifast-proofs/core/slice/iter.rs-negative/**'
       - '.github/workflows/verifast-challenge-18.yml'
@@ -18,6 +19,7 @@ on:
     paths:
       - 'library/core/src/slice/iter.rs'
       - 'library/core/src/slice/iter/macros.rs'
+      - 'library/core/src/slice/mod.rs'
       - 'verifast-proofs/core/slice/iter.rs/**'
       - 'verifast-proofs/core/slice/iter.rs-negative/**'
       - '.github/workflows/verifast-challenge-18.yml'

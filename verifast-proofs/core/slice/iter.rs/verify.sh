@@ -46,6 +46,30 @@ awk 'NR >= 508 && NR <= 945 { if (NR == 509) sub(/@mut struct/, "struct"); print
 cmp "$TMP/arm1" "$TMP/arm2" || stop "The IterMut arm of iterator! in original/ is not a copy of the library's arm."
 echo "ok: original/ is the library's text with only the changes README.md lists, and the IterMut arm is the library's"
 
+# proved_split/lib.rs proves the contract of `<[T]>::split_at_mut_checked` in proved_split.rsspec for the library's body. Check that its
+# function is the library's: without its ghost lines (a line whose text starts with //@, and the lines from one that starts with /*@ to
+# one that ends with @*/) and without white space, it is the library's attributes, signature and body, without white space. And check
+# that its contract is the one in proved_split.rsspec, line for line (from the line after the signature to `//@ on_unwind_ens false;`).
+SIG='    pub const fn split_at_mut_checked(&mut self, mid: usize) -> Option<(&mut [T], &mut [T])>'
+awk -v s="$SIG {" '
+  index($0, "    #[stable(") == 1 { n = 0 } { a[++n] = $0 }
+  $0 == s { on = 1; for (i = 1; i <= n; i++) print a[i]; next }
+  on { print } on && $0 == "    }" { exit }' $LIB/mod.rs | tr -d '[:space:]' > "$TMP/samc-lib"
+awk -v s="$SIG" '
+  index($0, "    #[stable(feature = \"split_at_checked\"") == 1 { on = 1 }
+  !on { next }
+  blk { if ($0 ~ /@\*\/[[:space:]]*$/) blk = 0; next }
+  /^[[:space:]]*\/\*@/ { if ($0 !~ /@\*\/[[:space:]]*$/) blk = 1; next }
+  /^[[:space:]]*\/\/@/ { next }
+  { print } $0 == "    }" { exit }' proved_split/lib.rs | tr -d '[:space:]' > "$TMP/samc-copy"
+[ -s "$TMP/samc-lib" ] || stop "split_at_mut_checked not found in $LIB/mod.rs."
+cmp -s "$TMP/samc-lib" "$TMP/samc-copy" || stop "proved_split/lib.rs: split_at_mut_checked is not the library's text (ghost lines and white space aside)."
+awk -v s="$SIG" '$0 == s { on = 1; next } on { print } on && $0 == "        //@ on_unwind_ens false;" { exit }' proved_split/lib.rs > "$TMP/samc-c1"
+awk 'index($0, "        fn split_at_mut_checked<") == 1 { on = 1; next } on { print } on && $0 == "        //@ on_unwind_ens false;" { exit }' \
+  proved_split.rsspec > "$TMP/samc-c2"
+[ -s "$TMP/samc-c1" ] && cmp -s "$TMP/samc-c1" "$TMP/samc-c2" || stop "The contract of split_at_mut_checked in proved_split/lib.rs is not that of proved_split.rsspec."
+echo "ok: proved_split/lib.rs has the library's split_at_mut_checked, with the contract of proved_split.rsspec"
+
 SPECS="-extern_spec std=proved_ch17.rsspec -extern_spec std=proved_split.rsspec -extern_spec std=iter_len.rsspec -extern_spec std=double_ended.rsspec"
 
 for DEBUG in on off; do
@@ -56,21 +80,21 @@ for DEBUG in on off; do
     || { tail -n 20 "$OUT"; stop "VeriFast refuses the proof (debug assertions $DEBUG)."; }
   grep '^0 errors found' "$OUT" || stop "VeriFast did not report 0 errors (debug assertions $DEBUG)."
 
-  # -skip_specless_fns skips a function without a contract. So each of the 70 functions has to be among the functions that
+  # -skip_specless_fns skips a function without a contract. So each of the 72 functions has to be among the functions that
   # VeriFast says it verifies.
   N=0
   while IFS= read -r FN; do
     grep -qF "Verifying function 'slice::iter::$FN'" "$OUT" || stop "Not verified (debug assertions $DEBUG): $FN"
     N=$((N + 1))
   done < functions.txt
-  [ "$N" = 70 ] || stop "functions.txt has $N names instead of 70."
-  echo "ok: the 70 functions are verified (debug assertions $DEBUG)"
+  [ "$N" = 72 ] || stop "functions.txt has $N names instead of 72."
+  echo "ok: the 72 functions are verified (debug assertions $DEBUG)"
 
   # Paths after a panic. The run above has -ignore_unwind_paths: VeriFast cannot yet check the whole crate without it (see README.md,
   # "Paths after a panic"). The functions of unwind-functions.txt are checked without it, one at a time (-focus at the place where the
   # run above says it verifies the function): every path on which a call or an arithmetic check panics, against the function's
   # on_unwind_ens (none is `on_unwind_ens` false unless VeriFast proves it). The helpers of unwind-helpers.txt (unsafe functions of
-  # `Iter` and `IterMut` that are not among the 70, whose `on_unwind_ens false` the others rely on) are checked in the same way.
+  # `Iter` and `IterMut` that are not among the 72, whose `on_unwind_ens false` the others rely on) are checked in the same way.
   N=0; H=0
   while IFS= read -r FN; do
     if grep -qxF "$FN" unwind-helpers.txt; then
@@ -86,16 +110,23 @@ for DEBUG in on off; do
     grep -qF "Verifying function 'slice::iter::$FN'" "$TMP/uw" || stop "-focus $LOC did not verify $FN (debug assertions $DEBUG)."
     grep -q '^0 errors found' "$TMP/uw" || stop "VeriFast did not report 0 errors for the paths after a panic of $FN (debug assertions $DEBUG)."
   done < <(cat unwind-functions.txt unwind-helpers.txt)
-  [ "$N" = 68 ] || stop "unwind-functions.txt has $N names instead of 68."
+  [ "$N" = 70 ] || stop "unwind-functions.txt has $N names instead of 70."
   [ "$H" = 6 ] || stop "unwind-helpers.txt has $H names instead of 6."
-  echo "ok: the 68 functions of unwind-functions.txt, and the 6 helpers of unwind-helpers.txt, are verified on the paths after a panic too (debug assertions $DEBUG)"
+  echo "ok: the 70 functions of unwind-functions.txt, and the 6 helpers of unwind-helpers.txt, are verified on the paths after a panic too (debug assertions $DEBUG)"
 
   refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$TMP/rc" 2>&1 \
     || { tail -n 20 "$TMP/rc"; stop "verified/ does not refine original/ (debug assertions $DEBUG)."; }
   grep '^No refinement errors found' "$TMP/rc" || stop "The refinement checker did not report success (debug assertions $DEBUG)."
+
+  # The proof of split_at_mut_checked's contract (see above), on the paths after a panic too, given split_at_mut_unchecked's contract.
+  verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -track_ref_mut -extern_spec std=proved_split.rsspec proved_split/lib.rs > "$TMP/samc" 2>&1 \
+    || { tail -n 20 "$TMP/samc"; stop "VeriFast refuses proved_split/lib.rs (debug assertions $DEBUG)."; }
+  grep '^0 errors found' "$TMP/samc" || stop "VeriFast did not report 0 errors for proved_split/lib.rs (debug assertions $DEBUG)."
+  grep -qF "Verifying function 'slice::<impl [T]>::split_at_mut_checked'" "$TMP/samc" || stop "split_at_mut_checked was not verified (debug assertions $DEBUG)."
+  echo "ok: proved_split/lib.rs verifies split_at_mut_checked against its contract (debug assertions $DEBUG)"
 done
 
 # kani::assume is in the library's own Kani harnesses (#[cfg(kani)], not compiled here).
-if grep -rnE '(^|[^_[:alnum:]])assume\(|assume_correct' verified | grep -v 'kani::assume('; then stop "An assume statement or an assumed function."; fi
+if grep -rnE '(^|[^_[:alnum:]])assume\(|assume_correct' verified proved_split | grep -v 'kani::assume('; then stop "An assume statement or an assumed function."; fi
 echo "ok: no assume statement and no assumed function body (other than the library's Kani harnesses)"
 echo "ALL CHECKS PASSED"

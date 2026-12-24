@@ -66,3 +66,5 @@ RChunksExactMut::<'a, T>::new
 IterMut::<'a, T>::new
 <slice::iter::Iter<'a, T> as core::iter::Iterator>::position
 <slice::iter::IterMut<'a, T> as core::iter::Iterator>::position
+<slice::iter::ChunksExactMut<'a, T> as core::iter::Iterator>::next
+<slice::iter::ChunksExactMut<'a, T> as core::iter::Iterator>::nth

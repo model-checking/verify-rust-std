@@ -9,10 +9,10 @@ In short:
 
 | What | How much |
 |---|---|
-| Contracts in this folder for functions of `core` (section 1) | 6 functions, in 4 files |
+| Contracts in this folder for functions of `core` (section 1) | 7 functions, in 4 files; one of them (`split_at_mut_checked`) proved in this folder from another |
 | Doubts marked in VeriFast's own files, on rules that this proof uses (section 2) | 4 |
-| Lemmas and contracts of VeriFast's library that the proof uses (section 5) | 114: 44 that the patch adds or changes, 70 as in release 26.10 |
-| The patch to VeriFast (section 6) | 12224 lines added, 1001 removed; 724 of the added lines are trusted specifications |
+| Lemmas and contracts of VeriFast's library that the proof uses (section 5) | 116: 45 that the patch adds or changes, 71 as in release 26.10 |
+| The patch to VeriFast (section 6) | 12309 lines added, 1002 removed; 734 of the added lines are trusted specifications |
 
 ## 1. Contracts in this folder
 
@@ -26,6 +26,13 @@ In short:
 - **`proved_split.rsspec`: `<[T]>::split_at_mut_unchecked`.** From a mutable slice with `mid <= len` it returns two mutable slices of lengths `mid` and
   `len - mid`. *Why:* the std documentation, and a separate proof for the library's body that isn't part of this PR and that we haven't run on this
   build. *Used by:* `ChunksExactMut::new`, `RChunksExactMut::new`.
+- **`proved_split.rsspec`: `<[T]>::split_at_mut_checked`.** From a mutable slice: `None` (and the borrow back) if `len < mid`, else the two mutable
+  slices of lengths `mid` and `len - mid`; it never unwinds. *Why:* **proved in this folder** from the contract of `split_at_mut_unchecked` above.
+  `proved_split/lib.rs` is the library's function (`library/core/src/slice/mod.rs`) with ghost lines; `verify.sh` verifies it, debug assertions on
+  and off, without `-ignore_unwind_paths`, and checks that without its ghost lines and white space it is the library's text, and that its contract
+  is that of `proved_split.rsspec`, line for line. *What is still trusted:* that link (the checked copy is what the library compiles, and VeriFast
+  gives the call in `verified/` the contract of `proved_split.rsspec`), and the contract of `split_at_mut_unchecked`. *Used by:*
+  `ChunksExactMut::next`, and through it `nth`.
 - **`iter_len.rsspec`: `len` of `&mut S`** for an exact-size iterator `S`. It returns the number that the proof calls `<S>.exact_len`, and it never
   panics (`on_unwind_ens false`). *Why:* the library's body is `(**self).len()` (`core/src/iter/traits/exact_size.rs:154-156`), and the default `len`
   is `size_hint` and an `assert_eq!(upper, Some(lower))` (lines 116-124); none of the four chunk types overrides `len` (`core/src/slice/iter.rs:1849`,
@@ -62,7 +69,7 @@ comments (`TODO`, "not checked", "only sound where" and the like). These are the
    from a shared slice, and it returns the same slice. The file asks nothing of the caller and doesn't say what is missing. *Used by* 17 verified
    functions: `ArrayWindows::next`, `nth`, `next_back`, `nth_back`; `__iterator_get_unchecked` of `Windows`, `Chunks`, `ChunksExact`, `RChunks` and
    `RChunksExact`; `Chunks::next_back`; `RChunks::next`, `next_back`; `new` of `Iter`, `ChunksExact` and `RChunksExact`; `Iter::make_slice`; and
-   `Iter::as_slice`, which is verified but isn't one of the 70.
+   `Iter::as_slice`, which is verified but isn't one of the 72.
 2. **`open_frac_borrow_for_init_ref_lemma` and `close_frac_borrow_for_init_ref_lemma`** (`rust_belt/lifetime_logic.rsspec`, lines 492 and 500), marked "Not in
    RustBelt; TODO: check soundness!". RustBelt is the published model of Rust's types that most of that file's rules come from; these two
    aren't from it, and we know of no proof of them. *Used by* the proof's lemmas `init_ref_Iter` and `init_ref_IterMut`, that is, wherever a shared reference is made to an `Iter`
@@ -89,14 +96,14 @@ A rule without a mark isn't a rule that somebody has checked: except for the lem
 
 `verify.sh` runs VeriFast on `verified/lib.rs` twice, with debug assertions and overflow checks on and off.
 
-- **`-skip_specless_fns`.** Only functions with a contract are verified. `verify.sh` checks that each of the 70 names in `functions.txt` was. The other 14 functions of
-  the challenge, and helpers without a contract, are not checked for undefined behavior; the README lists the 14 with the reasons.
+- **`-skip_specless_fns`.** Only functions with a contract are verified. `verify.sh` checks that each of the 72 names in `functions.txt` was. The other 12 functions of
+  the challenge, and helpers without a contract, are not checked for undefined behavior; the README lists the 12 with the reasons.
 - **`-ignore_unwind_paths`.** What happens after a panic isn't checked, and a failed overflow or `debug_assert!` check counts as an abort. `verify.sh`
-  then checks the 68 functions of `unwind-functions.txt` (and the 6 helpers of `unwind-helpers.txt`) without it, one at a time with `-focus` (and
-  `-allow_dead_code`, as everything else counts as dead code then); for those 68 this option gives up nothing. Their proofs rely on the `on_unwind_ens`
+  then checks the 70 functions of `unwind-functions.txt` (and the 6 helpers of `unwind-helpers.txt`) without it, one at a time with `-focus` (and
+  `-allow_dead_code`, as everything else counts as dead code then); for those 70 this option gives up nothing. Their proofs rely on the `on_unwind_ens`
   of the library contracts they call (section 5), among them the five of "Contracts that say when a call panics" there, and on that of `len` in
   `iter_len.rsspec` (section 1). The 33 of `Iter` and `IterMut` among them need the `T::IS_ZST` fix in the patch (README, "Paths after a panic").
-  For the other 2 of the 70 (`fold` of `Iter` and `IterMut`), this option gives up the paths after a panic.
+  For the other 2 of the 72 (`fold` of `Iter` and `IterMut`), this option gives up the paths after a panic.
 - **`-track_ref_mut`.** VeriFast follows a `&mut` made from another `&mut` or from a raw pointer. The README ("Assumptions" 3) says what it doesn't cover.
 - There is no `-allow_assume` or `-trust_fn`, no `-allow_dead_code` outside the focused runs, and no `assume` or assumed body in `verified/`, other than the library's own Kani harnesses, which
   aren't compiled.
@@ -110,7 +117,7 @@ the result is the library's file, byte for byte. The refinement checker then com
   of `NonNull::as_ref` and `as_mut`, and has a copy of `make_slice` marked "VERIFIED COPY".
 - **`lib.rs`,** the crate root, the same file for both. It supplies what the two files need from the rest of `core`. Two parts are stand-ins:
   `core::array::iter_next_chunk`, which is private to `core`, loops forever and has no contract, so that no verified function can call it; and the repository's
-  additions to `core::ub_checks`, used only by Kani contracts, return `true`. None of the 70 functions uses either.
+  additions to `core::ub_checks`, used only by Kani contracts, return `true`. None of the 72 functions uses either.
 
 ## 5. VeriFast's library: what this proof uses
 
@@ -118,7 +125,7 @@ VeriFast takes these lemmas and contracts as true. We made the list from VeriFas
 as it is used. So it is a list of uses in a run. The numbers are lines in the files under `bin/rust/` that `build-verifast.sh` builds.
 "std docs" means that the contract says what the documentation of the Rust function says. "Lemma *x*" under "Used by" is one of the proof's own lemmas.
 
-### Added or changed by the patch (44)
+### Added or changed by the patch (45)
 
 All are added, except the five marked "changed", of which release 26.10 has another form.
 
@@ -176,14 +183,15 @@ by `chunk_size`, which `own` says is not 0 (section 1): they are proved never to
 | `ptr_place_to_NonNull` (758), `NonNull_place_to_ptr` (762) | A place with a non-null `*T` holds a `NonNull<T>`, and the other way round: `NonNull` is `repr(transparent)` | The same |
 | `precreate_slice_ref` (`aliasing`, 156) | Sets up the pointer of a new shared slice: the rule for a single value, for slices | Lemma `new_slice_begin` |
 | `create_slice_ref_for_len` (`aliasing`, 177) | A shared slice that is made only to read its length is the same slice; the caller has the elements | `new` of `IterMut`, `ChunksExactMut`, `RChunksExactMut` |
-| `create_slice_ref_mut` (`aliasing`, 220) | `&mut *x` of a raw slice: as `from_raw_parts_mut` | The mutable chunk iterators: 14 functions |
+| `create_slice_ref_mut` (`aliasing`, 220) | `&mut *x` of a raw slice: as `from_raw_parts_mut` | The mutable chunk iterators: 16 functions |
+| `promoted_empty_array_ref` (`aliasing`, 92; new) | `&mut []` (rustc's promoted empty array; only the translator calls it) is non-null, aligned for `T` and within the limits of its provenance, and gives no permission: Rust's validity rule for references, and a pointer to the start of a zero-sized allocation is in bounds | Every `self.v = &mut []` of the mutable chunk iterators (via `mut_rest`, which now keeps that the pointer is valid for an empty slice); `ChunksExactMut::next` relies on it after `nth` |
 | `close_tuple_1_own` (`prelude`, 51), `close_tuple_2_own` (47) | A tuple is owned if its parts are: the definition of ownership of tuples | `Iter`, `IterMut`: `fold`, `size_hint`, `for_each`, `position`, `rposition` |
 | `points_to_limits` (`prelude_core`, 260; changed) | Memory that one has lies inside its allocation, and one has at most all of it: VeriFast's memory model | `ChunksExactMut::nth_back` |
 | `close_ref_mut_own` (`rust_belt/general`, 193; changed), `open_ref_mut_own` (198) | Owning a `&'a mut T` is having a full borrow of the `T` for `'a`: RustBelt's definition | `IterMut`: 7 functions; lemmas `lend_part_end`, `open_item_gives_old_post`, `item_lend_begin` |
 | `is_Send_slice_ref` (`general`, 324) | If `&[T]` is `Send` then `T` is `Sync`: the only such impl is `unsafe impl<T: Sync> Send for &T` | The `Send` lemmas of `ArrayWindows`, `Chunks`, `ChunksExact`, `RChunks`, `RChunksExact` |
 | `upcast_usize` (`general`, 389), `share_subtype` (400), `subtype_layout` (405), `points_to_upcast` (412), `points_to_downcast` (416) | A type and its subtype differ only in lifetimes, so they have the same layout and values, and what is shared at one is shared at the other: RustBelt's type inclusion | The variance lemmas of `Iter`, `IterMut`, `ChunksExactMut`, `RChunksExactMut`, arrays and slices |
 
-### As in release 26.10 (70)
+### As in release 26.10 (71)
 
 - **`std/lib.rsspec`:** `verifast::unevaluated_constant` (15), `hint::assert_unchecked` (24), `FnMut::call_mut` (46), `usize::checked_add` (185), `usize::saturating_sub`
   (219), `NonZero_usize_limits` (309), `T::IS_ZST` (461), `mem::replace` (485), `ptr::drop_in_place` (665), `NonNull_upcast` (719),
@@ -197,7 +205,7 @@ by `chunk_size`, which `own` says is not 0 (section 1): they are proved never to
 - **`rust_belt/aliasing.rsspec`:** `reborrow_ref_implicit` (6).
 - **`rust_belt/general.rsspec`:** `close_ref_own` (202), `open_full_borrow_content` (206), `close_full_borrow_content` (210), `with_type_interp` (222), `share_mono` (229),
   `init_ref_share` (242), `Send::send` (315), `Sync::sync` (368).
-- **`rust_belt/lifetime_logic.rsspec`,** the rules for lifetimes and borrows: `lifetime_inclusion_glb` (49), `full_borrow_mono` (133), `open_full_borrow` (140), `close_full_borrow`
+- **`rust_belt/lifetime_logic.rsspec`,** the rules for lifetimes and borrows: `lifetime_inclusion_glb` (49), `borrow` (122; lemma `mut_rest_to_part`, for an empty part), `full_borrow_mono` (133), `open_full_borrow` (140), `close_full_borrow`
   (145), `open_full_borrow_strong_` (169), `close_full_borrow_strong_` (178), `full_borrow_unnest` (186), `full_borrow_implies` (215), `full_borrow_split` (222),
   `frac_borrow_mono` (273), `open_frac_borrow` (280), `close_frac_borrow` (285), `frac_borrow_implies` (295), `frac_borrow_lft_incl` (311),
   `open_full_borrow_strong_m_` (412), `close_full_borrow_strong_m_` (416), `full_borrow_into_frac_m` (458), `open_frac_borrow_for_init_ref_lemma` (492) and
@@ -218,17 +226,17 @@ VeriFast checks on every run. So have the lemmas in `verified/`.
 
 The proof relies on VeriFast (release 26.10), its SMT solver, and `verifast-26.10.patch`. `build-verifast.sh` stops unless the patched source has the expected Git tree
 hash, so it's certain which text is used. VeriFast's maintainers haven't reviewed the patch. Nothing in this PR checks that it is right; the negative tests
-(`../iter.rs-negative/`) show that 28 wrong variants of the code are refused on this build.
+(`../iter.rs-negative/`) show that 32 wrong variants of the code are refused on this build.
 
 | Part of the patch | Lines added | What a reviewer relies on |
 |---|---|---|
-| `bin/rust` (specifications) | 724 | The contracts and lemmas of section 5 |
+| `bin/rust` (specifications) | 734 | The contracts and lemmas of section 5 |
 | `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 5433 | The program that VeriFast reads is the one that rustc compiles |
-| `src/rust_frontend/vf_mir_translator` | 2393 | The translation into VeriFast's language keeps the meaning of the Rust code |
+| `src/rust_frontend/vf_mir_translator` | 2450 | The translation into VeriFast's language keeps the meaning of the Rust code |
 | `src/refinement_checker` | 1380 | "No refinement errors" means that `verified/` does what `original/` does |
-| the rest of `src` | 2294 | The verifier uses the specifications as they are written |
+| the rest of `src` | 2312 | The verifier uses the specifications as they are written |
 
-All 70 functions depend on each part of `src`.
+All 72 functions depend on each part of `src`.
 
 ## 7. Known gaps in VeriFast
 
@@ -239,7 +247,7 @@ proof doesn't use. That is our reading of the repairs and of the log, not someth
 ## 8. What we could not determine
 
 - Which automatic lemmas, apart from the four in section 5, the proof relies on.
-- Which of the 70 functions depend on an item only through one of the proof's own lemmas.
+- Which of the 72 functions depend on an item only through one of the proof's own lemmas.
 - Whether the rules in section 2, items 1 and 2, can be derived from RustBelt's model.
 - Whether the contracts in `proved_ch17.rsspec` are word for word those of Challenge 17's proof, and whether `exact_len` and `len_limits` in `verified/` match
   the value that `size_hint` returns for the chunk types. The files that would show this aren't part of this PR. (That `size_hint` doesn't panic when
