@@ -1,0 +1,96 @@
+# Wrong variants of verified/ that VeriFast must refuse. Each one breaks the RUNTIME code of one function (never only a contract or
+# ghost command) in a way that is undefined behavior for some call that the function's contract allows (a pointer or an access
+# outside the slice, a slice that is too long), or, in the few variants refused for an arithmetic underflow, that underflows an
+# index that the library's own test keeps in range (with overflow checks on that panics; the arithmetic would wrap without them).
+#
+# One variant per line, fields separated by " @@ ":
+#   name @@ file under verified/ @@ N @@ OLD @@ NEW @@ function @@ message
+# The variant is verified/ with the N-th occurrence of the text OLD in the file replaced by NEW (OLD has to occur at least N times).
+# `function` is the function VeriFast says it is verifying when it refuses (without the leading "slice::iter::"), and `message`
+# is the start of VeriFast's first error message; both are compared as fixed text. The variant passes only if VeriFast refuses it
+# with that message while verifying that function.
+# In slice/iter/macros.rs the arm of `iterator!` for Iter comes first (occurrences 1 and 2 of a text), then the arm for IterMut.
+
+# Iter::next: the empty check never fires, so an empty iterator returns the element after the last one.
+iter_next_no_empty_check @@ slice/iter/macros.rs @@ 1 @@ if ptr == crate::intrinsics::transmute::<$ptr, NonNull<T>>(end_or_len) { @@ if false && ptr == crate::intrinsics::transmute::<$ptr, NonNull<T>>(end_or_len) { @@ <slice::iter::Iter<'a, T> as core::iter::Iterator>::next @@ Cannot prove condition. (Cannot prove 1 <= n.)
+
+# Iter::nth: `n > len` instead of `n >= len`, so for n == len it moves past the end and hands out a reference there.
+iter_nth_off_by_one @@ slice/iter/macros.rs @@ 1 @@ if n >= len_ { @@ if n > len_ { @@ <slice::iter::Iter<'a, T> as core::iter::Iterator>::nth @@ Cannot prove condition. (Cannot prove 1 <= (n0 - n).)
+
+# Iter::advance_by: advances by n, not by min(len, n), so the start can move beyond the end.
+iter_advance_by_unbounded @@ slice/iter/macros.rs @@ 1 @@ let advance = cmp::min(len!(self), n); @@ let advance = n; @@ <slice::iter::Iter<'a, T> as core::iter::Iterator>::advance_by @@ Cannot prove condition. (Cannot prove n <= n0.)
+
+# Iter::position: promises the optimizer `i + 1 < n`, which is false for a match at the last element (assert_unchecked is UB when false).
+iter_position_assert @@ slice/iter/macros.rs @@ 1 @@ unsafe { assert_unchecked(i < n) }; @@ unsafe { assert_unchecked(i + 1 < n) }; @@ <slice::iter::Iter<'a, T> as core::iter::Iterator>::position @@ Cannot prove condition. (Cannot prove (i + 1) < get_pointer_address(get_slice::iter::Iter_end_or_len(self0)).)
+
+# Iter::make_slice: the slice starts one element late, so its end is one past the iterator's end.
+iter_make_slice_start @@ slice/iter/macros.rs @@ 1 @@ let r = unsafe { from_raw_parts(self.ptr.as_ptr(), len!(self)) }; @@ let r = unsafe { from_raw_parts(self.ptr.as_ptr().add(1), len!(self)) }; @@ Iter::<'a, T>::make_slice @@ Pointer may be out of bounds
+
+# Iter::new: the end pointer is one element past the end of the slice's allocation.
+iter_new_end @@ slice/iter.rs @@ 1 @@ without_provenance(len) } else { ptr.as_ptr().add(len) } @@ without_provenance(len) } else { ptr.as_ptr().add(len).add(1) } @@ Iter::<'a, T>::new @@ Pointer may be out of bounds
+
+# IterMut::nth_back: `n > len` instead of `n >= len`, the same off-by-one as Iter::nth, from the other end.
+itermut_nth_back_off_by_one @@ slice/iter/macros.rs @@ 4 @@ if n >= len_ { @@ if n > len_ { @@ <slice::iter::IterMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back @@ Cannot prove condition. (Cannot prove 0 <= ((n0 - n) - 1).)
+
+# IterMut::fold: no early return for an empty iterator, so the do-while loop reads the first element of an empty slice.
+itermut_fold_no_empty_check @@ slice/iter/macros.rs @@ 2 @@ if is_empty!(self) { @@ if false { @@ <slice::iter::IterMut<'a, T> as core::iter::Iterator>::fold @@ Cannot prove condition. (Cannot prove 0 < n.)
+
+# Windows::__iterator_get_unchecked: the window starts one element late.
+windows_gu_start @@ slice/iter.rs @@ 1 @@ from_raw_parts(p.add(idx), self.size.get()) @@ from_raw_parts(p.add(idx).add(1), self.size.get()) @@ <slice::iter::Windows<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ Pointer may be out of bounds (Cannot prove pointer_within_limits(ptr_add_(ptr_add_(
+
+# Windows::__iterator_get_unchecked: the window runs to the end of the slice, not `size` elements: too long for every idx > 0.
+windows_gu_len @@ slice/iter.rs @@ 1 @@ from_raw_parts(p.add(idx), self.size.get()) @@ from_raw_parts(p.add(idx), self.v.len()) @@ <slice::iter::Windows<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ No matching heap chunks: slice_ref_precreated_token<T>(
+
+# ArrayWindows::next_back: takes the last window without checking that there is one, so `len - 1` underflows for an empty slice.
+arraywindows_next_back_no_check @@ slice/iter.rs @@ 2 @@ if ret.is_some() { @@ if true { @@ <slice::iter::ArrayWindows<'a, T, N> as core::iter::DoubleEndedIterator>::next_back @@ Potential arithmetic underflow. (Cannot prove 0 <= (ptr_len(
+
+# Chunks::__iterator_get_unchecked: the last, shorter chunk gets chunk_size elements (the `min` with what is left is missing).
+chunks_gu_no_min @@ slice/iter.rs @@ 1 @@ let len = cmp::min(self.v.len().unchecked_sub(start), self.chunk_size); @@ let len = self.chunk_size; @@ <slice::iter::Chunks<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ Cannot prove condition. (Cannot prove ((idx * get_slice::iter::Chunks_chunk_size(c)) + get_slice::iter::Chunks_chunk_size(c)) <= ptr_len(get_slice::iter::Chunks_v(c)).)
+
+# Chunks::next_back: always splits off chunk_size elements, not `len % chunk_size` when that is not 0; underflows for a slice shorter than a chunk.
+chunks_next_back_chunksz @@ slice/iter.rs @@ 1 @@ let chunksz = if remainder != 0 { remainder } else { self.chunk_size }; @@ let chunksz = self.chunk_size; @@ <slice::iter::Chunks<'a, T> as core::iter::DoubleEndedIterator>::next_back @@ Potential arithmetic underflow. (Cannot prove 0 <= (ptr_len(
+
+# ChunksMut::next: splits off chunk_size elements even when fewer are left (the `min` is missing); split_at_mut then goes past the end.
+chunksmut_next_no_min @@ slice/iter.rs @@ 1 @@ let sz = cmp::min(self.v.len(), self.chunk_size); @@ let sz = self.chunk_size; @@ <slice::iter::ChunksMut<'a, T> as core::iter::Iterator>::next @@ Cannot prove condition. (Cannot prove get_slice::iter::ChunksMut_chunk_size(c) <= ptr_len(get_slice::iter::ChunksMut_v(c)).)
+
+# ChunksMut::nth_back: `n <= len` instead of `n < len`, so for n == len the chunk number `len - 1 - n` underflows.
+chunksmut_nth_back_bound @@ slice/iter.rs @@ 2 @@ if n < len { @@ if n <= len { @@ <slice::iter::ChunksMut<'a, T> as core::iter::DoubleEndedIterator>::nth_back @@ Potential arithmetic underflow. (Cannot prove 0 <= (len - 1).)
+
+# ChunksExact::new: splits at one element after the end of the exact part, so a slice whose length is a multiple of chunk_size is split past its end.
+chunksexact_new_split @@ slice/iter.rs @@ 1 @@ unsafe { slice.split_at_unchecked(fst_len) } @@ unsafe { slice.split_at_unchecked(fst_len + 1) } @@ ChunksExact::<'a, T>::new @@ Cannot prove condition. (Cannot prove ((ptr_len(
+
+# ChunksExactMut::__iterator_get_unchecked: the chunk runs to the end of the slice, so it is too long for every chunk but the last, and overlaps the next chunks.
+chunksexactmut_gu_len @@ slice/iter.rs @@ 1 @@ let r = unsafe { from_raw_parts_mut(p.add(start), self.chunk_size) }; @@ let r = unsafe { from_raw_parts_mut(p.add(start), self.v.len() - start) }; @@ <slice::iter::ChunksExactMut<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ No matching heap chunks: array<T>(ptr_add_(strip_pointer_metadata(get_slice::iter::ChunksExactMut_v(c)), (idx * get_slice::iter::ChunksExactMut_chunk_size(c)), T_typeid), (ptr_len(
+
+# RChunks::__iterator_get_unchecked: no saturating_sub for the start of the first, shorter chunk, which underflows.
+rchunks_gu_no_sat @@ slice/iter.rs @@ 1 @@ let start = end.saturating_sub(self.chunk_size); @@ let start = end - self.chunk_size; @@ <slice::iter::RChunks<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ Potential arithmetic underflow. (Cannot prove 0 <= ((ptr_len(
+
+# RChunks::next_back: always splits off chunk_size elements, not `len % chunk_size` when that is not 0; split_at_unchecked then goes past the end.
+rchunks_next_back_chunksz @@ slice/iter.rs @@ 2 @@ let chunksz = if remainder != 0 { remainder } else { self.chunk_size }; @@ let chunksz = self.chunk_size; @@ <slice::iter::RChunks<'a, T> as core::iter::DoubleEndedIterator>::next_back @@ Cannot prove condition. (Cannot prove get_slice::iter::RChunks_chunk_size(c) <= ptr_len(
+
+# RChunksMut::next: no saturating_sub for the split point, so a slice shorter than a chunk underflows.
+rchunksmut_next_no_sat @@ slice/iter.rs @@ 2 @@ let idx = n.saturating_sub(s); @@ let idx = n - s; @@ <slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::next @@ Potential arithmetic underflow. (Cannot prove 0 <= (ptr_len(get_slice::iter::RChunksMut_v(c)) - get_slice::iter::RChunksMut_chunk_size(c)).)
+
+# RChunksMut::__iterator_get_unchecked: the chunk runs to the end of the slice, so it is too long and overlaps the chunks after it.
+rchunksmut_gu_len @@ slice/iter.rs @@ 1 @@ let r = unsafe { from_raw_parts_mut(p.add(start), end - start) }; @@ let r = unsafe { from_raw_parts_mut(p.add(start), self.v.len() - start) }; @@ <slice::iter::RChunksMut<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ No matching heap chunks: array<T>(ptr_add_(strip_pointer_metadata(get_slice::iter::RChunksMut_v(c)), start, T_typeid), (ptr_len(
+
+# RChunksExact::__iterator_get_unchecked: the chunk starts where it ends, so `chunk_size` elements from there lie past the end of the slice.
+rchunksexact_gu_start @@ slice/iter.rs @@ 1 @@ let start = end - self.chunk_size; @@ let start = end; @@ <slice::iter::RChunksExact<'a, T> as core::iter::Iterator>::__iterator_get_unchecked @@ Cannot prove condition. (Cannot prove ((ptr_len(
+
+# RChunksExactMut::next: the test `n < s` is the wrong way round, so a slice shorter than a chunk reaches `len - chunk_size`.
+rchunksexactmut_next_swapped @@ slice/iter.rs @@ 3 @@ if n < s { @@ if s < n { @@ <slice::iter::RChunksExactMut<'a, T> as core::iter::Iterator>::next @@ Cannot prove condition. (Cannot prove !(ptr_len(get_slice::iter::RChunksExactMut_v(c)) = 0).)
+
+# ChunksExactMut::next: the iterator keeps the chunk it hands out (`self.v` is not moved past it), so the next call hands out the same
+# elements again: two `&mut` to them.
+chunksexactmut_next_keeps_chunk @@ slice/iter.rs @@ 1 @@ *v = rest; @@ let _ = rest; @@ <slice::iter::ChunksExactMut<'a, T> as core::iter::Iterator>::next @@ No matching heap chunks: slice::iter::mut_rest<'a, T>(t,
+
+# ChunksExactMut::next: it hands out the rest, which the iterator keeps, instead of the chunk: two `&mut` to the same elements.
+chunksexactmut_next_hands_out_rest @@ slice/iter.rs @@ 1 @@ let ch = &mut *chunk; @@ let ch = unsafe { &mut **v }; @@ <slice::iter::ChunksExactMut<'a, T> as core::iter::Iterator>::next @@ No matching heap chunks: array<T>(strip_pointer_metadata(get_std_tuple_2__1(
+
+# ChunksExactMut::nth: the split point is one element early and unchecked; for `nth(0)` it wraps to usize::MAX, past the end of the
+# slice (`split_at_mut_unchecked` with `mid > len`).
+chunksexactmut_nth_split_past_end @@ slice/iter.rs @@ 1 @@ self.v.split_at_mut(start).1 @@ self.v.split_at_mut_unchecked(start.wrapping_sub(1)).1 @@ <slice::iter::ChunksExactMut<'a, T> as core::iter::Iterator>::nth @@ Cannot prove condition. (Cannot prove $_
+
+# ChunksExactMut::nth: past the end, the iterator is left with a chunk's worth of elements at its old pointer instead of none, so the next
+# call hands out elements that it does not own, or that are outside the slice.
+chunksexactmut_nth_end_not_empty @@ slice/iter.rs @@ 3 @@ self.v = &mut []; @@ self.v = crate::ptr::slice_from_raw_parts_mut(self.v as *mut T, self.chunk_size); @@ <slice::iter::ChunksExactMut<'a, T> as core::iter::Iterator>::nth @@ No matching heap chunks: slice::iter::mut_part<'a, T>(t,

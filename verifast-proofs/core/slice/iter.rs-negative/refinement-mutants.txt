@@ -1,0 +1,25 @@
+# Variants of verified/ whose RUNTIME code differs from original/ in a way that VeriFast does not notice, so that only the refinement
+# checker stands between them and an accepted proof. Each of them must pass VeriFast (0 errors) and be refused by the refinement
+# checker. The changes make a function return something else than the library does (a wrong element, a wrong count, a skipped
+# element); none is undefined behavior, and the contracts of the proof (which only promise safety) do not exclude them.
+# (The refinement checker compares every function of the two files, also those without a contract, which VeriFast skips.)
+#
+# One variant per line, fields separated by " @@ ":
+#   name @@ file under verified/ @@ N @@ OLD @@ NEW @@ message
+# The variant is verified/ with the N-th occurrence of OLD in the file replaced by NEW. `message` is an extended regular expression
+# that has to match a line of the refinement checker's output.
+
+# ArrayWindows::next takes the last window of the slice, not the first (both are `Option<&[T; N]>`).
+refine_arraywindows_next_last_chunk @@ slice/iter.rs @@ 1 @@ let ret = self.v.first_chunk(); @@ let ret = self.v.last_chunk(); @@ The constants FnDef std::slice::<impl \[T\]>::first_chunk .* and FnDef std::slice::<impl \[T\]>::last_chunk
+
+# Iter::last calls next, not next_back, so it returns the first element, not the last.
+refine_iter_last_calls_next @@ slice/iter/macros.rs @@ 1 @@ let r = self.next_back(); @@ let r = self.next(); @@ The constants FnDef std::iter::DoubleEndedIterator::next_back .*Iter.* and FnDef std::iter::Iterator::next .*Iter
+
+# Windows::next (no contract here, so VeriFast skips it) drops two elements instead of one after returning a window.
+refine_windows_next_skips_two @@ slice/iter.rs @@ 1 @@ self.v = &self.v[1..]; @@ self.v = &self.v[2..]; @@ The values of the 2'th operand of original/slice/iter.rs:[0-9]+:[0-9]+-[0-9]+ and verified/slice/iter.rs:[0-9]+:[0-9]+-[0-9]+ are not equal: .*USizeValue 8 1.* versus .*USizeValue 8 2
+
+# Chunks::size_hint (called by len, but not checked in this proof) rounds down instead of up.
+refine_chunks_size_hint_floor @@ slice/iter.rs @@ 1 @@ let n = self.v.len().div_ceil(self.chunk_size); @@ let n = self.v.len().div_euclid(self.chunk_size); @@ The constants FnDef std::num::<impl usize>::div_ceil .* and FnDef std::num::<impl usize>::div_euclid
+
+# ChunksMut::last (no contract here, so VeriFast skips it) starts the last chunk at the wrong place: `len / chunk_size` for `(len - 1) / chunk_size`.
+refine_chunksmut_last_start @@ slice/iter.rs @@ 2 @@ let start = (self.v.len() - 1) / self.chunk_size * self.chunk_size; @@ let start = self.v.len() / self.chunk_size * self.chunk_size; @@ In function <slice::iter::ChunksMut<'_, T> as core::iter::Iterator>::last, at command .* are not equal

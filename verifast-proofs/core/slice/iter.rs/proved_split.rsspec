@@ -1,0 +1,32 @@
+// The contract of a core function that a separate proof, which isn't part of this folder, proves for upstream's body.
+// Passed with `-extern_spec std=proved_split.rsspec`. In this folder it is an ASSUMPTION: nothing here checks it.
+mod slice {
+
+    impl<T> [T] {
+
+        unsafe fn split_at_mut_unchecked<'a>(self: &'a mut [T], mid: usize) -> (&'a mut [T], &'a mut [T]);
+        //@ req thread_token(?t) &*& full_borrow(?k, <[T]>.full_borrow_content(t, self)) &*& [?q]lifetime_token(k) &*& mid <= self.len();
+        /*@
+        ens thread_token(t) &*& [q]lifetime_token(k) &*& full_borrow(k, <[T]>.full_borrow_content(t, result.0)) &*& full_borrow(k, <[T]>.full_borrow_content(t, result.1)) &*&
+            result.0.len() == mid &*& result.1.len() == self.len() - mid;
+        @*/
+        //@ on_unwind_ens false;
+
+        // Proved in this folder: proved_split/lib.rs is the library's body of this function (verify.sh checks the text), verified
+        // against this contract, line for line the same, given the contract of split_at_mut_unchecked above.
+        fn split_at_mut_checked<'a>(self: &'a mut [T], mid: usize) -> std::option::Option<(&'a mut [T], &'a mut [T])>;
+        //@ req thread_token(?t) &*& full_borrow(?k, <[T]>.full_borrow_content(t, self)) &*& [?q]lifetime_token(k);
+        /*@
+        ens thread_token(t) &*& [q]lifetime_token(k) &*&
+            match result {
+                Option::None => self.len() < mid &*& full_borrow(k, <[T]>.full_borrow_content(t, self)),
+                Option::Some(r) =>
+                    mid <= self.len() &*& full_borrow(k, <[T]>.full_borrow_content(t, r.0)) &*& full_borrow(k, <[T]>.full_borrow_content(t, r.1)) &*&
+                    r.0.len() == mid &*& r.1.len() == self.len() - mid
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
+}
