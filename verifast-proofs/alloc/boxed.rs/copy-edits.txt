@@ -1,0 +1,60 @@
+=== alloc.rs
+54c54
+< #[stable(feature = "allocator_api", since = "CURRENT_RUSTC_VERSION")]
+---
+> #[stable(feature = "allocator_api", since = "1.100.0")]
+542c542
+< #[stable(feature = "allocator_api", since = "CURRENT_RUSTC_VERSION")]
+---
+> #[stable(feature = "allocator_api", since = "1.100.0")]
+=== rc.rs
+1059c1059
+<     #[stable(feature = "smart_pointer_map", since = "CURRENT_RUSTC_VERSION")]
+---
+>     #[stable(feature = "smart_pointer_map", since = "1.100.0")]
+4744c4744
+< #[stable(feature = "allocator_api", since = "CURRENT_RUSTC_VERSION")]
+---
+> #[stable(feature = "allocator_api", since = "1.100.0")]
+=== sync.rs
+1223c1223
+<     #[stable(feature = "smart_pointer_map", since = "CURRENT_RUSTC_VERSION")]
+---
+>     #[stable(feature = "smart_pointer_map", since = "1.100.0")]
+5161c5161
+< #[stable(feature = "allocator_api", since = "CURRENT_RUSTC_VERSION")]
+---
+> #[stable(feature = "allocator_api", since = "1.100.0")]
+=== vec/mod.rs
+441c441
+<     #[stable(feature = "allocator_api", since = "CURRENT_RUSTC_VERSION")] A: Allocator = Global,
+---
+>     #[stable(feature = "allocator_api", since = "1.100.0")] A: Allocator = Global,
+972c972
+<     #[stable(feature = "allocator_api", since = "CURRENT_RUSTC_VERSION")]
+---
+>     #[stable(feature = "allocator_api", since = "1.100.0")]
+1064c1064
+<     #[stable(feature = "allocator_api", since = "CURRENT_RUSTC_VERSION")]
+---
+>     #[stable(feature = "allocator_api", since = "1.100.0")]
+1184c1184
+<     #[stable(feature = "allocator_api", since = "CURRENT_RUSTC_VERSION")]
+---
+>     #[stable(feature = "allocator_api", since = "1.100.0")]
+1296c1296
+<     #[stable(feature = "allocator_api", since = "CURRENT_RUSTC_VERSION")]
+---
+>     #[stable(feature = "allocator_api", since = "1.100.0")]
+1349c1349
+<     #[stable(feature = "allocator_api", since = "CURRENT_RUSTC_VERSION")]
+---
+>     #[stable(feature = "allocator_api", since = "1.100.0")]
+1398c1398
+<     #[stable(feature = "allocator_api", since = "CURRENT_RUSTC_VERSION")]
+---
+>     #[stable(feature = "allocator_api", since = "1.100.0")]
+2117c2117
+<     #[stable(feature = "allocator_api", since = "CURRENT_RUSTC_VERSION")]
+---
+>     #[stable(feature = "allocator_api", since = "1.100.0")]

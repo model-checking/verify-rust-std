@@ -1,0 +1,42 @@
+# Mutants of ../boxed.rs/verified/boxed.rs. One per line: NAME|FUNCTION|LINE|OLD|NEW|WHAT IT BREAKS
+# verify.sh replaces the first OLD on line LINE of verified/boxed.rs by NEW (it stops if OLD is not there), and VeriFast has to refuse
+# the result while it verifies FUNCTION, or, for the safe into_raw_with_allocator, while it checks the function's contract against
+# the meaning of its types (VeriFast's "Function prototype implementation check", which runs its safety_proof). (VeriFast verifies
+# the functions in the order of the file: from_raw, from_non_null, from_raw_in, from_non_null_in, into_raw_with_allocator. A mutant
+# of from_raw_in's contract that its callers would notice first is not used.)
+# P: a postcondition that also says 1 == 2. E: a wrong postcondition. R: a precondition without non-null. V: a precondition with only
+# half of the value (of what the box owns, for into_raw_with_allocator). B: a precondition without the block. G: the box is said to
+# own a block at another address. A: the allocator is said to be given back twice. Z: the block is said to be given back even for a
+# zero-sized value.
+# W: a trusted lemma made stronger, and false. FUNCTION is then `verify.sh`: VeriFast itself accepts such a lemma (it checks a written
+# lemma only against the obligation it generates, by implication), so the mutant is applied to contracts.txt too, and it is
+# ../boxed.rs/verify.sh that has to refuse it, as the lemma is not its TRUSTED_LEMMAS.
+# W-own: the definition <Box<T, A>>.own, which gives the trusted lemmas their meaning, made weaker; it is pinned in TRUSTED_LEMMAS
+# too, and refused in the same way. (VeriFast alone refuses this one as well, in into_raw_with_allocator.)
+P-new_unchecked|boxed::BoxRaw::<T>::new_unchecked|274|//@ ens |//@ ens 1 == 2 &*& |The postcondition of BoxRaw::new_unchecked also says 1 == 2: a proof that still passed would prove nothing.
+R-new_unchecked|boxed::BoxRaw::<T>::new_unchecked|273|ptr as *u8 as usize != 0|true|BoxRaw::new_unchecked no longer asks for a non-null pointer, and calls NonNull::new_unchecked with one that may be null, which is undefined behavior.
+W-own|verify.sh|347| &*& <T>.own(t, value)||<Box<T, A>>.own no longer says that the value in the box is valid, so the two trusted lemmas, whose text is unchanged, would be about another meaning of Box.
+W-Box_own_mono-A|verify.sh|354| &*& is_subtype_of::<A0, A1>() == true;|;|Box_own_mono no longer asks that A0 is a subtype of A1, so it would turn a valid Box<T0, A0> into a valid Box<T1, A1> for an unrelated allocator type.
+W-Box_own_mono-T|verify.sh|354| &*& is_subtype_of::<T0, T1>() == true||Box_own_mono no longer asks that T0 is a subtype of T1, so it would turn a valid Box<T0, A0> into a valid Box of any other T1.
+W-Box_send|verify.sh|361|is_Send(typeid(Box<T, A>)) == true &*& ||Box_send no longer asks that Box<T, A> is Send, so a box of a value that is not Send (an Rc) could move to another thread.
+P-from_raw|boxed::Box::<T>::from_raw|1524|//@ ens [q]|//@ ens 1 == 2 &*& [q]|The postcondition of Box::from_raw also says 1 == 2.
+E-from_raw|boxed::Box::<T>::from_raw|1524|== raw &*&|!= raw &*&|The postcondition of Box::from_raw says the box does not point to raw.
+R-from_raw|boxed::Box::<T>::from_raw|1521|raw as *u8 as usize != 0 &*& raw|true &*& raw|Box::from_raw no longer asks for a non-null pointer, and passes one that may be null to from_raw_in.
+V-from_raw|boxed::Box::<T>::from_raw|1520|points_to_at_lft(?k, raw, ?value)|[1/2]points_to_at_lft(?k, raw, ?value)|Box::from_raw asks for only half of the value, and cannot give the box the whole of it.
+B-from_raw|boxed::Box::<T>::from_raw|1522|std::alloc::alloc_block_in(?alloc_id, raw as *u8, std::alloc::Layout::for_value(raw))|true|Box::from_raw no longer asks for the block of a value that is not zero-sized, which the box owns.
+P-from_non_null|boxed::Box::<T>::from_non_null|1594|//@ ens [q]|//@ ens 1 == 2 &*& [q]|The postcondition of Box::from_non_null also says 1 == 2.
+E-from_non_null|boxed::Box::<T>::from_non_null|1594|== ptr.as_ptr() &*&|!= ptr.as_ptr() &*&|The postcondition of Box::from_non_null says the box does not point to ptr.
+V-from_non_null|boxed::Box::<T>::from_non_null|1590|points_to_at_lft(?k, ptr.as_ptr(), ?value)|[1/2]points_to_at_lft(?k, ptr.as_ptr(), ?value)|Box::from_non_null asks for only half of the value.
+B-from_non_null|boxed::Box::<T>::from_non_null|1592|std::alloc::alloc_block_in(?alloc_id, ptr.as_ptr() as *u8, std::alloc::Layout::for_value(ptr.as_ptr()))|true|Box::from_non_null no longer asks for the block of a value that is not zero-sized.
+P-from_raw_in|boxed::Box::<T, A>::from_raw_in|1800|//@ ens [q]|//@ ens 1 == 2 &*& [q]|The postcondition of Box::from_raw_in also says 1 == 2.
+R-from_raw_in|boxed::Box::<T, A>::from_raw_in|1797|raw as *u8 as usize != 0 &*& raw|true &*& raw|Box::from_raw_in no longer asks for a non-null pointer, and makes a NonNull of one that may be null, which is undefined behavior.
+G-from_raw_in|boxed::Box::<T, A>::from_raw_in|1803|Box_owns::<T>(raw, raw as *u8, k, value)|Box_owns::<T>(raw, 0 as *u8, k, value)|The box of Box::from_raw_in is made to own a block at address 0 instead of at raw.
+P-from_non_null_in|boxed::Box::<T, A>::from_non_null_in|1870|//@ ens [q]|//@ ens 1 == 2 &*& [q]|The postcondition of Box::from_non_null_in also says 1 == 2.
+E-from_non_null_in|boxed::Box::<T, A>::from_non_null_in|1870|== raw.as_ptr() &*&|!= raw.as_ptr() &*&|The postcondition of Box::from_non_null_in says the box does not point to raw.
+V-from_non_null_in|boxed::Box::<T, A>::from_non_null_in|1866|points_to_at_lft(?k, raw.as_ptr(), ?value)|[1/2]points_to_at_lft(?k, raw.as_ptr(), ?value)|Box::from_non_null_in asks for only half of the value.
+B-from_non_null_in|boxed::Box::<T, A>::from_non_null_in|1868|std::alloc::alloc_block_in(?alloc_id, raw.as_ptr() as *u8, std::alloc::Layout::for_value(raw.as_ptr()))|true|Box::from_non_null_in no longer asks for the block of a value that is not zero-sized.
+P-into_raw_with_allocator|boxed::Box::<T, A>::into_raw_with_allocator|1932|ens result.0|ens 1 == 2 &*& result.0|The postcondition of Box::into_raw_with_allocator also says 1 == 2.
+E-into_raw_with_allocator|boxed::Box::<T, A>::into_raw_with_allocator|1932|result.0 == b.0.pointer.as_ptr()|result.0 != b.0.pointer.as_ptr()|The postcondition of Box::into_raw_with_allocator says the pointer is not the box's.
+A-into_raw_with_allocator|boxed::Box::<T, A>::into_raw_with_allocator|1933|std::alloc::Allocator::<A>(t, result.1, ?alloc_id) &*&|std::alloc::Allocator::<A>(t, result.1, ?alloc_id) &*& std::alloc::Allocator::<A>(t, result.1, alloc_id) &*&|The postcondition of Box::into_raw_with_allocator gives the allocator twice, so a caller could use one allocator as two.
+Z-into_raw_with_allocator|boxed::Box::<T, A>::into_raw_with_allocator|1936|if std::mem::size_of_val(result.0) == 0 { true } else {|if false { true } else {|The postcondition of Box::into_raw_with_allocator gives a block even for a zero-sized value, which a box of one does not own.
+V-into_raw_with_allocator|boxed::Box::<T, A>::into_raw_with_allocator|1930|//@ req <Box<T, A>>.own(?t, b);|//@ req [1/2]Box_own::<T, A>(?t, b);|Box::into_raw_with_allocator asks for only half of what the box owns, and cannot give the caller the whole allocator, value and block.
