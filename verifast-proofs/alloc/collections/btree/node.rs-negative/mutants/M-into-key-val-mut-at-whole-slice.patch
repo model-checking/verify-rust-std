@@ -1,0 +1,17 @@
+Mutant: M-into-key-val-mut-at-whole-slice
+Breaks: the call of get_unchecked_mut uses its own contract (the directive is gone), which asks for all the values; a caller such as iter_mut that holds earlier values' &mut does not have them.
+Focus: btree/node.rs:2655
+Refused-by: verifast
+Expect: No matching heap chunks: [_]array<std::mem::MaybeUninit<V>>(
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -2690,7 +2690,7 @@
+         };
+         // ignore-tidy-undocumented-unsafe
+         let val = unsafe {
+-            let val_ptr = vals.get_unchecked_mut(idx); //~contract_get_unchecked_mut__one
++            let val_ptr = vals.get_unchecked_mut(idx);
+             // VF: and this one value
+             let val = (&mut *val_ptr).assume_init_mut();
+             //@ assert ref_mut_end_token::<MaybeUninit<V>>(?ve, &(*leaf).vals as *MaybeUninit<V> + idx);

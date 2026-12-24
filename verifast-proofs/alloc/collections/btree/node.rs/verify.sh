@@ -29,7 +29,7 @@ for DEBUG in on off; do
     || { tail -n 20 "$OUT"; stop "VeriFast refuses the proof (debug assertions $DEBUG)."; }
   grep '^0 errors found' "$OUT" || stop "VeriFast did not report 0 errors (debug assertions $DEBUG)."
 
-  # -skip_specless_fns skips a function without a contract. So each of the 29 functions has to be among the functions that
+  # -skip_specless_fns skips a function without a contract. So each of the 30 functions has to be among the functions that
   # VeriFast says it verifies (`push` twice: for leaves and for inner nodes).
   N=0
   while IFS= read -r FN; do
@@ -65,10 +65,11 @@ steal_right
 bulk_steal_left
 bulk_steal_right
 pop_internal_level
+into_kv_valmut
 EOF
-  [ "$N" = 29 ] || stop "The list of functions has $N names instead of 29."
+  [ "$N" = 30 ] || stop "The list of functions has $N names instead of 30."
   [ "$(grep -cE "Verifying function 'btree::node::(.*::)?push'\$" "$OUT")" = 2 ] || stop "push is not verified for both leaves and inner nodes."
-  echo "ok: the 29 functions are verified (debug assertions $DEBUG)"
+  echo "ok: the 30 functions are verified (debug assertions $DEBUG)"
 
   refinement-checker --rustc-args "$RUSTC_ARGS" --ignore-directives original/lib.rs with-directives/lib.rs > "$TMP/rc1" 2>&1 \
     || { tail -n 20 "$TMP/rc1"; stop "with-directives/ does not refine original/ (debug assertions $DEBUG)."; }

@@ -2653,16 +2653,16 @@ impl<'a, K, V, Type> NodeRef<marker::ValMut<'a>, K, V, Type> {
     /// # Safety
     /// - The node has more than `idx` initialized elements.
     unsafe fn into_key_val_mut_at(mut self, idx: usize) -> (&'a K, &'a mut V)
-
-
-
-
-
-
-
-
-
-
+    /*@
+    req 0 <= idx &*& idx < 11 &*& kv_places::<K, V>(self.node.as_ptr()) == true &*&
+        [?f](*(&(*self.node.as_ptr()).keys as *MaybeUninit<K> + idx) |-> ?mk) &*& mk.inner() == some(?key_) &*&
+        *(&(*self.node.as_ptr()).vals as *MaybeUninit<V> + idx) |-> ?mv &*& mv.inner() == some(?val_);
+    @*/
+    /*@
+    ens [f/2](*(&(*self.node.as_ptr()).keys as *MaybeUninit<K> + idx) |-> mk) &*& key_lent::<K>(&(*self.node.as_ptr()).keys as *MaybeUninit<K> + idx, ?kr, f/2, mk) &*&
+        result.0 == kr as *K &*& ref_initialized::<K>(result.0) &*& ref_mut_end_token::<MaybeUninit<V>>(?ve, &(*self.node.as_ptr()).vals as *MaybeUninit<V> + idx) &*&
+        ref_mut_end_token::<V>(result.1, ?v1) &*& ref_mut_end_token::<V>(v1, ve as *V) &*& *result.1 |-> val_;
+    @*/
     {
         // We only create a reference to the one element we are interested in,
         // to avoid aliasing with outstanding references to other elements,
@@ -2671,8 +2671,8 @@ impl<'a, K, V, Type> NodeRef<marker::ValMut<'a>, K, V, Type> {
         //@ init_ref_readonly(self_ref, 1/2);
         let leaf = Self::as_leaf_ptr(&mut self);
         //@ end_ref_readonly(self_ref);
-        //@ LeafNode_limits(leaf);
-        //@ open_points_to(leaf);
+        //@ let kp = &(*leaf).keys as *MaybeUninit<K> + idx;
+        //@ let kr = precreate_ref(kp);
         // ignore-tidy-undocumented-unsafe
         let keys = unsafe { &raw const (*leaf).keys };
         // ignore-tidy-undocumented-unsafe
@@ -2682,23 +2682,23 @@ impl<'a, K, V, Type> NodeRef<marker::ValMut<'a>, K, V, Type> {
         let vals: *mut [_] = vals;
         // ignore-tidy-undocumented-unsafe
         let key = unsafe {
-            let key_ptr = keys.get_unchecked(idx); // VF: split here and below
-            //@ array_focus(&(*leaf).keys as *MaybeUninit<K>, idx);
-            //@ let kr = precreate_ref(key_ptr);
+            let key_ptr = keys.get_unchecked(idx); //~contract_get_unchecked__one
+            // VF: the contract chosen above asks only for this one key (rule D)
+            //@ assert key_ptr == kp;
             //@ init_ref_readonly(kr, 1/2);
             (&*key_ptr).assume_init_ref()
         };
         // ignore-tidy-undocumented-unsafe
         let val = unsafe {
-            let val_ptr = vals.get_unchecked_mut(idx);
-            //@ array_focus(&(*leaf).vals as *MaybeUninit<V>, idx);
+            let val_ptr = vals.get_unchecked_mut(idx); //~contract_get_unchecked_mut__one
+            // VF: and this one value
             let val = (&mut *val_ptr).assume_init_mut();
             //@ assert ref_mut_end_token::<MaybeUninit<V>>(?ve, &(*leaf).vals as *MaybeUninit<V> + idx);
             //@ std::mem::open_MaybeUninit(ve);
-            //@ close elem_lent::<V>(&(*leaf).vals as *MaybeUninit<V>, idx, Array_elems(n.vals), ve);
+            //@ assert true;
             val
         };
-        //@ close key_ref::<K, V>(leaf, _, idx, n);
+        //@ close key_lent::<K>(kp, kr, 1/2 * f, mk);
         ((key), val) // VF: the parentheses are as in `into_kv`
     }
 }
@@ -4454,16 +4454,16 @@ impl<'a, K: 'a, V: 'a, NodeType> Handle<NodeRef<marker::Mut<'a>, K, V, NodeType>
 
 impl<'a, K, V, NodeType> Handle<NodeRef<marker::ValMut<'a>, K, V, NodeType>, marker::KV> {
     pub(super) /*VF*/unsafe fn into_kv_valmut(self) -> (&'a K, &'a mut V)
-
-
-
-
-
-
-
-
-
-
+    /*@
+    req 0 <= self.idx &*& self.idx < 11 &*& kv_places::<K, V>(self.node.node.as_ptr()) == true &*&
+        [?f](*(&(*self.node.node.as_ptr()).keys as *MaybeUninit<K> + self.idx) |-> ?mk) &*& mk.inner() == some(?key_) &*&
+        *(&(*self.node.node.as_ptr()).vals as *MaybeUninit<V> + self.idx) |-> ?mv &*& mv.inner() == some(?val_);
+    @*/
+    /*@
+    ens [f/2](*(&(*self.node.node.as_ptr()).keys as *MaybeUninit<K> + self.idx) |-> mk) &*& key_lent::<K>(&(*self.node.node.as_ptr()).keys as *MaybeUninit<K> + self.idx, ?kr, f/2, mk) &*&
+        result.0 == kr as *K &*& ref_initialized::<K>(result.0) &*& ref_mut_end_token::<MaybeUninit<V>>(?ve, &(*self.node.node.as_ptr()).vals as *MaybeUninit<V> + self.idx) &*&
+        ref_mut_end_token::<V>(result.1, ?v1) &*& ref_mut_end_token::<V>(v1, ve as *V) &*& *result.1 |-> val_;
+    @*/
     {
         // ignore-tidy-undocumented-unsafe
         unsafe { self.node.into_key_val_mut_at(self.idx) }
@@ -6248,6 +6248,28 @@ pred root_to_pop<K, V>(alloc_id: alloc_id_t, p: *LeafNode<K, V>, height: usize, 
         nth(0, Array_elems(n.edges)).inner() == some(child) &*&
         *child.as_ptr() |-> c
     };
+
+// What `into_key_val_mut_at` needs of the node itself: plain facts about the addresses of its key and value arrays (they lie within
+// the allocation, and are valid pointers to 11 elements). No permission for anything in the node.
+fix kv_places<K, V>(p: *LeafNode<K, V>) -> bool {
+    pointer_within_limits(&(*p).keys) && pointer_within_limits(&(*p).vals) &&
+    slice_ptr_valid::<MaybeUninit<K>>(&(*p).keys as *MaybeUninit<K>, 11) &&
+    slice_ptr_valid::<MaybeUninit<V>>(&(*p).vals as *MaybeUninit<V>, 11)
+}
+
+// What is left of the key's permission while the shared reference `kr` to it, made by `into_key_val_mut_at`, is in use.
+pred key_lent<K>(kp: *MaybeUninit<K>, kr: *MaybeUninit<K>, f: real, mk: MaybeUninit<K>) =
+    ref_readonly_end_token(kr, kp, f) &*& [f](*kr |-> mk) &*& std::mem::ref_MaybeUninit_token::<K>(kr, 1);
+
+// Ends that reference: the key's permission is whole again.
+lem end_key_lent<K>(kp: *MaybeUninit<K>)
+    req key_lent::<K>(kp, ?kr, ?f, ?mk) &*& ref_initialized::<K>(kr as *K);
+    ens [f](*kp |-> mk);
+{
+    open key_lent(kp, kr, f, mk);
+    std::mem::close_ref_initialized_MaybeUninit(kr);
+    end_ref_readonly(kr);
+}
 
 @*/
 
