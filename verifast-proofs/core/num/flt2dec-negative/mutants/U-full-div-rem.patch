@@ -7,7 +7,7 @@ Refused-by: verifast
 
 --- a/num/imp/bignum.rs
 +++ b/num/imp/bignum.rs
-@@ -91,7 +91,7 @@
+@@ -118,7 +118,7 @@
                  //@ req thread_token(?t);
                  //@ ens thread_token(t) &*& <(Self, Self)>.own(t, result);
                  // It panics only on a division by zero (with debug assertions off).

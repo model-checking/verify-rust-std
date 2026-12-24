@@ -1,0 +1,15 @@
+Mutant: M-int-eq-swap
+Breaks: int_eq compares y with x: not the same call as the original's.
+Refused-by: refinement-checker
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -301,7 +301,7 @@
+                 leak <I>.own(t, _) &*& <I>.own(t, _);
+             }
+             @*/
+-            r = <I as PartialEq>::eq/*@::<I, I, 'a, 'b>@*/(&x, &y);
++            r = <I as PartialEq>::eq/*@::<I, I, 'b, 'a>@*/(&y, &x);
+         }
+     }
+     //@ close [fx]ref_initialized_::<I>(px)();

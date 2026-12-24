@@ -10,7 +10,7 @@ of them is refused:
 - A mutant marked `Refused-by: refinement-checker` has to be refused by the refinement checker. These change what the code computes but
   keep it safe, so VeriFast accepts them. Only the comparison with `original-directives/` catches them.
 
-The options are those of the first run of `../flt2dec/verify.sh` (debug assertions off, `-ignore_unwind_paths`, the same 8 trusted
+The options are those of the first run of `../flt2dec/verify.sh` (debug assertions off, `-ignore_unwind_paths`, the same 3 trusted
 functions), and step 2 of its refinement check. A mutant with the field `Run: panic` is checked with the options of the second run
 instead (the same, without `-ignore_unwind_paths`: the paths after a panic are checked). VeriFast takes about half an hour on the whole crate, so each
 VeriFast mutant is checked with `-focus` on the function it changes, given in the patch's `Focus` field. Every mutation replaces one
@@ -64,3 +64,10 @@ with planted faults (each refused by the second run); they have no mutants here 
 - `M-dragon-digit-off`: Dragon format_shortest writes each digit one too high: safe, but not the original. Refused by the refinement checker.
 
 Each patch was made from `../flt2dec/verified/` by changing one line and running `diff -u`; its header says what it breaks.
+
+**The helpers verified on 24 Dec** (49 more; each header says what it breaks and which tool refuses it): for `digits`, `mul_digits`,
+`mul_inner`, `full_mul_add`, `mul_pow10` and its wrapper, `P-digits`, `P-mul-digits`, `P-mul-inner`, `P-full-mul-add`, `P-dragon-mul-pow10`,
+`P-dragon-mul-pow10-wrapper`, `U-digits`, `U-mul-digits`, `U-mul-inner`, `U-dragon-mul-pow10`, `U-dragon-mul-pow10-wrapper` (`Run: panic`) and
+`V-full-mul-add`; for `decode` and what it calls, 19 `P-` mutants and 18 `M-` mutants (the `M-` ones keep the code safe and are refused by
+the refinement checker). On 24 Dec every patch's hunk line and `Focus` line were set again to these files: each patch's old text occurs
+exactly at its stated line, and each `Focus` line is its function's `fn` (or `lem`) line.

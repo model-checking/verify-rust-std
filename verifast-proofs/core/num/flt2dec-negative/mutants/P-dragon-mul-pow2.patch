@@ -6,7 +6,7 @@ Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -445,7 +445,7 @@
+@@ -469,7 +469,7 @@
 
  fn mul_pow2__VeriFast_wrapper(x: &mut Big, bits: usize)
  //@ req thread_token(?t) &*& t == currentThread &*& *x |-> ?v0 &*& Big64x20_own(t, v0);

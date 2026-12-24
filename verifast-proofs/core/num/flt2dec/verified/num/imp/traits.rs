@@ -13,6 +13,9 @@ use crate::{f64, fmt, ops};
 /// Lossy `as` casting between two types.
 pub trait CastInto<T: Copy>: Copy {
     fn cast(self) -> T;
+    //@ req thread_token(?t) &*& t == currentThread &*& <Self>.own(t, self);
+    //@ ens thread_token(t) &*& <T>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
 }
 
 /// Collection of traits that allow us to be generic over integer size.
@@ -36,7 +39,12 @@ macro_rules! int {
     ($($ty:ty),+) => {
         $(
             impl CastInto<i16> for $ty {
-                fn cast(self) -> i16 {
+                fn cast(self) -> i16
+                //@ req thread_token(?t) &*& t == currentThread &*& <Self>.own(t, self);
+                //@ ens thread_token(t) &*& <i16>.own(t, result);
+                //@ on_unwind_ens thread_token(t);
+                {
+                    //@ close i16_own(t, self as i16);
                     self as i16
                 }
             }
@@ -178,19 +186,136 @@ pub trait FloatExt: Float {
     /// with the explicit bit set but otherwise unshifted
     ///
     /// `s` is only ever +/-1.
-    fn integer_decode(self) -> (u64, i16, i8) {
+    fn integer_decode(self) -> (u64, i16, i8)
+    //@ req thread_token(?t) &*& t == currentThread &*& <Self>.own(t, self);
+    //@ ens thread_token(t) &*& <(u64, i16, i8)>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
+    {
         let bits = self.to_bits();
-        let sign: i8 = if bits >> (Self::BITS - 1) == Self::Int::ZERO { 1 } else { -1 };
-        let mut exponent: i16 = ((bits & Self::EXP_MASK) >> Self::SIG_BITS).cast();
+        // `bits` is used three times. It is of a Copy type (`Self::Int: Int`, and `Int: Copy`), so its ownership can be duplicated.
+        //@ own_Copy_dup::< <Self as Float>::Int>(t, bits);
+        let sign: i8 = if int_eq__VeriFast_wrapper(shr__VeriFast_wrapper(bits, Self::BITS - 1), Self::Int::ZERO) { 1 } else { -1 };
+        //@ own_Copy_dup::< <Self as Float>::Int>(t, bits);
+        let mut exponent: i16 = shr__VeriFast_wrapper(and__VeriFast_wrapper(bits, Self::EXP_MASK), Self::SIG_BITS).cast();
+        // `|` with `<<` is one wrapper, which drops its first operand if the `<<` panics.
         let mantissa = if exponent == 0 {
-            (bits & Self::SIG_MASK) << 1
+            shl__VeriFast_wrapper(and__VeriFast_wrapper(bits, Self::SIG_MASK), 1)
         } else {
-            (bits & Self::SIG_MASK) | (Self::Int::ONE << Self::SIG_BITS)
+            or_shl__VeriFast_wrapper(and__VeriFast_wrapper(bits, Self::SIG_MASK), Self::Int::ONE, Self::SIG_BITS)
         };
         // Exponent bias + mantissa shift
         exponent -= (Self::EXP_BIAS + Self::SIG_BITS) as i16;
-        (mantissa.into(), exponent, sign)
+        let result = (mantissa.into(), exponent, sign);
+        //@ close i16_own(t, result.1);
+        //@ close i8_own(t, result.2);
+        //@ close_tuple_3_own::<u64, i16, i8>(t, result);
+        result
     }
+}
+
+// Operations of `FloatExt::integer_decode`'s default body, one each. They have no unsafe code. The refinement checker inlines them
+// (`__VeriFast_wrapper`), so what is checked is the original sequence of operations. Each names an operand that is a temporary in
+// the original, so that the proof can close its own (the `u32` of a shift) or share it for `==`.
+fn shr__VeriFast_wrapper<I: ops::Shr<u32, Output = I>>(x: I, n: u32) -> I
+//@ req thread_token(?t) &*& t == currentThread &*& <I>.own(t, x);
+//@ ens thread_token(t) &*& <I>.own(t, result);
+//@ on_unwind_ens thread_token(t);
+{
+    //@ close u32_own(t, n);
+    x >> n
+}
+
+fn shl__VeriFast_wrapper<I: ops::Shl<u32, Output = I>>(x: I, n: u32) -> I
+//@ req thread_token(?t) &*& t == currentThread &*& <I>.own(t, x);
+//@ ens thread_token(t) &*& <I>.own(t, result);
+//@ on_unwind_ens thread_token(t);
+{
+    //@ close u32_own(t, n);
+    x << n
+}
+
+fn and__VeriFast_wrapper<I: ops::BitAnd<Output = I>>(x: I, y: I) -> I
+//@ req thread_token(?t) &*& t == currentThread &*& <I>.own(t, x) &*& <I>.own(t, y);
+//@ ens thread_token(t) &*& <I>.own(t, result);
+//@ on_unwind_ens thread_token(t);
+{
+    x & y
+}
+
+// `x | (one << n)`. If the `<<` panics, x is dropped (I need not be Copy), which takes its ownership.
+fn or_shl__VeriFast_wrapper<I: ops::BitOr<Output = I> + ops::Shl<u32, Output = I>>(x: I, one: I, n: u32) -> I
+//@ req thread_token(?t) &*& t == currentThread &*& <I>.own(t, x) &*& <I>.own(t, one);
+//@ ens thread_token(t) &*& <I>.own(t, result);
+//@ on_unwind_ens thread_token(t);
+{
+    //@ close u32_own(t, n);
+    x | (one << n)
+}
+
+// `mut`: VeriFast keeps x and y in memory, so that their borrows can be tracked (an immutable local of a Copy type is not in memory
+// before `&x`). The body never mutates them, so the refinement checker treats them as not `mut` (ignore_unneeded_mut_of_params).
+// `Copy`: x and y are not dropped.
+fn int_eq__VeriFast_wrapper<I: PartialEq + Copy>(mut x: I, mut y: I) -> bool
+//@ req thread_token(?t) &*& t == currentThread &*& <I>.own(t, x) &*& <I>.own(t, y);
+//@ ens thread_token(t);
+//@ on_unwind_ens thread_token(t);
+{
+    // `&x` and `&y` are new shared references (create_ref), each shared for a lifetime of its own.
+    //@ let k1 = begin_lifetime();
+    //@ let k2 = begin_lifetime();
+    //@ produce_type_interp::<I>();
+    //@ close_full_borrow_content::<I>(t, &x);
+    //@ borrow(k1, <I>.full_borrow_content(t, &x));
+    //@ share_full_borrow::<I>(k1, t, &x);
+    //@ close_full_borrow_content::<I>(t, &y);
+    //@ borrow(k2, <I>.full_borrow_content(t, &y));
+    //@ share_full_borrow::<I>(k2, t, &y);
+    //@ let px = precreate_ref(&x);
+    //@ init_ref_share::<I>(k1, t, px);
+    //@ let py = precreate_ref(&y);
+    //@ init_ref_share::<I>(k2, t, py);
+    //@ leak type_interp::<I>();
+    //@ let fx = open_frac_borrow(k1, ref_initialized_(px), 1/2);
+    //@ open [fx]ref_initialized_::<I>(px)();
+    //@ let fy = open_frac_borrow(k2, ref_initialized_(py), 1/2);
+    //@ open [fy]ref_initialized_::<I>(py)();
+    let r;
+    {
+        //@ let_lft 'a = k1;
+        {
+            //@ let_lft 'b = k2;
+            // After a panic in `eq`, the loans end and x and y are back; their ownership is given up. Below: `x == y`, written as the call it
+            // stands for, so that the lifetimes can be named (refinement checker: the same MIR).
+            /*@
+            on_unwind {
+                close [fx]ref_initialized_::<I>(px)();
+                close_frac_borrow(fx, ref_initialized_(px));
+                close [fy]ref_initialized_::<I>(py)();
+                close_frac_borrow(fy, ref_initialized_(py));
+                end_lifetime(k1);
+                end_lifetime(k2);
+                borrow_end(k1, <I>.full_borrow_content(t, &x));
+                open_full_borrow_content::<I>(t, &x);
+                borrow_end(k2, <I>.full_borrow_content(t, &y));
+                open_full_borrow_content::<I>(t, &y);
+                leak <I>.own(t, _) &*& <I>.own(t, _);
+            }
+            @*/
+            r = <I as PartialEq>::eq/*@::<I, I, 'a, 'b>@*/(&x, &y);
+        }
+    }
+    //@ close [fx]ref_initialized_::<I>(px)();
+    //@ close_frac_borrow(fx, ref_initialized_(px));
+    //@ close [fy]ref_initialized_::<I>(py)();
+    //@ close_frac_borrow(fy, ref_initialized_(py));
+    //@ end_lifetime(k1);
+    //@ end_lifetime(k2);
+    //@ borrow_end(k1, <I>.full_borrow_content(t, &x));
+    //@ open_full_borrow_content::<I>(t, &x);
+    //@ borrow_end(k2, <I>.full_borrow_content(t, &y));
+    //@ open_full_borrow_content::<I>(t, &y);
+    //@ leak <I>.own(t, _) &*& <I>.own(t, _);
+    r
 }
 
 /// Solve for `b` in `10^b = 2^a`

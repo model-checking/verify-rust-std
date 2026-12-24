@@ -1,13 +1,13 @@
 Mutant: P-f32-classify
 Breaks: f32's classify claims Zero (run with the paths after a panic).
 Function: num::imp::traits::<f32 as num::imp::traits::Float>::classify
-Focus: num/imp/traits.rs:270
+Focus: num/imp/traits.rs:395
 Run: panic
 Refused-by: verifast
 
 --- a/num/imp/traits.rs
 +++ b/num/imp/traits.rs
-@@ -269,7 +269,7 @@
+@@ -394,7 +394,7 @@
  
      fn classify(self) -> FpCategory
      //@ req thread_token(?t) &*& t == currentThread &*& <f32>.own(t, self);

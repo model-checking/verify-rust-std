@@ -13,5 +13,5 @@ Refused-by: verifast
 -//@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qd]lifetime_token(kd) &*& [_]array_share::<u8>('a, t, result.0 as *u8, result.0.len()) &*& slice_ptr_valid::<u8>(result.0 as *u8, result.0.len()) == true;
 +//@ ens 1 == 2 &*& thread_token(t) &*& [qa]lifetime_token('a) &*& [qd]lifetime_token(kd) &*& [_]array_share::<u8>('a, t, result.0 as *u8, result.0.len()) &*& slice_ptr_valid::<u8>(result.0 as *u8, result.0.len()) == true;
  // After a panic in the fallback (site class 13): the tokens. After a panic in format_exact_opt: buf's borrow is open,
- // the laundered slice x (its own panic state, see there) has not ended; the safety proof would end both. The safety proof
- // is the first-run form; the second run needs the `match` form (CH28_pgrisu notes, "Second-run safety proofs").
+ // the laundered slice x (its own panic state, see there) has not ended; the safety proof ends both.
+ /*@

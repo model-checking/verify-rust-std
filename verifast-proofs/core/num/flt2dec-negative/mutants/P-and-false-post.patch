@@ -1,0 +1,17 @@
+Mutant: P-and-false-post
+Breaks: and's postcondition is made false (1 == 2): the proof must not prove it.
+Function: num::imp::traits::and__VeriFast_wrapper
+Focus: num/imp/traits.rs:237
+Refused-by: verifast
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -236,7 +236,7 @@
+ 
+ fn and__VeriFast_wrapper<I: ops::BitAnd<Output = I>>(x: I, y: I) -> I
+ //@ req thread_token(?t) &*& t == currentThread &*& <I>.own(t, x) &*& <I>.own(t, y);
+-//@ ens thread_token(t) &*& <I>.own(t, result);
++//@ ens thread_token(t) &*& <I>.own(t, result) &*& 1 == 2;
+ //@ on_unwind_ens thread_token(t);
+ {
+     x & y

@@ -3,7 +3,7 @@
 `original/num/imp/` holds the library's files from `library/core/src/num/imp/`, unchanged. `verified/num/imp/` is the version that VeriFast
 verifies. The refinement checker shows that the verified version refines the original. `lib.rs` supplies what the files need from the rest of `core`.
 
-**This is a partial solution.** All 12 functions of the challenge are verified, with their real bodies. But 8 helper functions that they call
+**This is a partial solution.** All 12 functions of the challenge are verified, with their real bodies. But 3 helper functions that they call
 are not verified: VeriFast takes them on trust (`-trust_fn`), as described under "What is assumed". The challenge doesn't say that helpers may be
 assumed, so we don't claim the challenge as solved.
 
@@ -25,22 +25,25 @@ the type. A failed `assert!` is a panic, not undefined behavior. In particular:
 - every access to the buffers is in bounds.
 
 The functions are generic over the float type `T`. The proof covers any `T` whose trait methods satisfy their signatures; `decode`, the only
-function that uses them, is one of the trusted helpers.
+function that uses them, is verified, with the default body of `FloatExt::integer_decode` (generic over `Self::Int`) and the impls of the
+trait fns they call for f16, f32, f64 and u16, u32, u64.
 
 ## What is assumed
-1. **4 helper functions are not verified** (`trusted_fns.txt`, passed to VeriFast as `-trust_fn`). VeriFast checks every call to them against
+1. **3 helper functions are not verified** (`trusted_fns.txt`, passed to VeriFast as `-trust_fn`). VeriFast checks every call to them against
    the contract it generates from their signature, which says only what their Rust types say. So the proofs of the 12 rely on these helpers
-   being safe, and on nothing else about them (not on their results). None of the 4 has `unsafe` code in its source, so their safety rests on
-   Rust's type safety and on the safe library functions they call. VeriFast prints the 4 names in every run.
+   being safe, and on nothing else about them (not on their results). None of the 3 has `unsafe` code in its source, so their safety rests on
+   Rust's type safety and on the safe library functions they call. VeriFast prints the 3 names in every run.
 
    | Where | Helpers |
    |---|---|
    | `diy_float` | `Fp::normalize_to` |
-   | `flt2dec` | `decoder::decode`, `round_up` |
+   | `flt2dec` | `round_up` |
    | `strategy::dragon` | the one-line wrapper of `is_zero` |
 
-   Why they aren't verified: they need contracts of library functions that VeriFast doesn't have yet (`rposition`, `fill`, `all`,
-   `assert_failed`, and float operations). Those contracts would be trusted too. Other big-number functions are verified: `from_small`,
+   Why they aren't verified: they need contracts of library functions that VeriFast doesn't have yet (`rposition`, `fill`, `all`, and
+   `assert_failed` with a formatted message). Those contracts would be trusted too. `decoder::decode` is verified, with the default body of
+   `FloatExt::integer_decode`, the `CastInto<i16>` casts of `u16`, `u32` and `u64`, the f16, f32 and f64 impls of `to_bits`, `classify` and
+   `min_pos_norm_value`, and five one-line wrappers of integer operations in `traits.rs`, which the refinement checker inlines. Other big-number functions are verified: `from_small`,
    `from_u64`, `mul_small`, `mul_pow2`, `add` and `sub` (using `zip` and `carrying_add`, assumption 2), `partial_cmp` (for `>=`), `mul_digits`
    with its inner `mul_inner` and `digits` (using `enumerate` and `carrying_mul_add`, assumption 2), `full_mul_add`, `clone`, `div_rem_upto_16`,
    `div_rem_small`, `full_div_rem`,
@@ -105,7 +108,7 @@ function that uses them, is one of the trusted helpers.
   them on, `debug_assert!` makes references that the proof has no ghost code for, and 4 of the 12 don't verify (`format_shortest_opt`,
   `format_exact_opt`, `to_exact_fixed_str` and Dragon's `format_exact`). The helper `mul_pow2` doesn't either: its assertion passes a closure to
   `all`.
-- The 4 helpers (above).
+- The 3 helpers (above).
 - What happens while unwinding after a panic (`-ignore_unwind_paths`), except in the functions of the table under "Run"; termination; and the
   absence of panics.
 - The results beyond safety, such as that the digits are correct.
@@ -141,14 +144,14 @@ Rust toolchain that this VeriFast uses, which `build-verifast.sh` installs.
 
 `verify.sh` stops with an error unless all of this holds:
 - the nine files of `original/num/imp/` are the library's;
-- VeriFast reports 0 errors, that 8 functions are NOT VERIFIED (`-trust_fn`), and that it verified each of the 12, none of which is trusted;
+- VeriFast reports 0 errors, that 3 functions are NOT VERIFIED (`-trust_fn`), and that it verified each of the 12, none of which is trusted;
 - in a second run, each function named in `panic_fns.txt` is verified also on the paths after a panic (see below);
 - the refinement checker finds no errors, with debug assertions on and off, in two steps (`original/` to `original-directives/` to `verified/`);
 - the proof has no `assume` statement and no assumed function body.
 
 The options for VeriFast: `-skip_specless_fns` (functions without a contract aren't verified), `-ignore_unwind_paths` (paths after a panic aren't
 checked), `-wrapping_arithmetic` (assumption 3), `-track_raw_ref_mut` (assumption 4), `-allow_dead_code` (the disabled `debug_assert!`s), and
-`-trust_fn` for each of the 4 helpers (assumption 1). The proof is for aarch64 with `-C target-feature=-neon`.
+`-trust_fn` for each of the 3 helpers (assumption 1). The proof is for aarch64 with `-C target-feature=-neon`.
 
 **Second run: the paths after a panic.** The first run is unchanged. A second one checks, one function at a time (`-focus`), each function named
 in `panic_fns.txt` (its full name, as VeriFast prints it) with the same options except `-ignore_unwind_paths`: so every path after a panic in
@@ -192,13 +195,13 @@ digits' predicate before it shows that). The code is otherwise unchanged; the re
 `div_rem_small` (`bignum.rs`) takes the range of its digits in a binding first (`let digits = &mut self.base[..sz]; for a in
 digits.iter_mut().rev()`), so that the `on_unwind` block of the index is for that one call. The refinement checker accepts it.
 
-**Negative tests.** `../flt2dec-negative/` holds 52 planted faults, each a patch to `verified/`: 24 false postconditions (one for each of
+**Negative tests.** `../flt2dec-negative/` holds 101 planted faults, each a patch to `verified/`. Of these, 49 are for the helpers verified on 24 Dec (`mul_pow10` with `mul_digits`, `mul_inner`, `digits`, `full_mul_add`; `decode` with what it calls; `../flt2dec-negative/README.md` lists them). The others: 24 false postconditions (one for each of
 the 12 functions and for 12 verified helpers) and 18 changed bodies, checked with the options of the first run; and 10 for the second run
 (field `Run: panic`, checked without `-ignore_unwind_paths`): a false `on_unwind_ens` and a planted fault on the paths after a panic for
 each of `full_div_rem`, `div_rem_small`, `div_2pow10`, Dragon's `format_exact` and Grisu's `format_exact`. Of those five planted
 faults, one is in the code (`full_div_rem` divides by `rhs - 1`); the other four change only the proof steps on a panic path, so their
 refusal shows that the path is reached and its steps are checked, not that a code fault is caught. Its `verify.sh` checks that each
-one is refused: by VeriFast, or, for the four that change only what the code computes, by the refinement checker. All 52 are refused on
+one is refused: by VeriFast, or, for the four that change only what the code computes, by the refinement checker. All 101 are to be refused on
 this VeriFast.
 
 ## The changed VeriFast
@@ -270,9 +273,13 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   `slice_alive_unlend` in `bignum.rs`).
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `cfc70522b68a5155a90811ee84c145078d2c7eb1` of
-  https://github.com/tonygair/verifast (branch `merged-oldx-2026-12-18`), which has the history and the tests. Nothing is downloaded from there.
-  That commit is `3df56d8f` (branch `merged-2026-12-18`) plus a soundness repair of requires/ensures loops: a loop's `old_x` values no longer
+- **Where it comes from.** The patched `src` and `bin` are those of commit `46e49e1b7601db20a272f5e37e2b38696ed847ad` of
+  https://github.com/tonygair/verifast (branch `ch28-release-2026-12-24`), which has the history and the tests. Nothing is downloaded from there.
+  That commit is `cfc70522b68a5155a90811ee84c145078d2c7eb1` (branch `merged-oldx-2026-12-18`) plus the 24 Dec changes approved for Ch28:
+  the contracts for `>=`, `zip` and `carrying_add` (H2-H4) with the reader change, `enumerate` and `carrying_mul_add` (H5, H6), and f16, f32
+  and f64 values with their specs (F1, D1, D2, C1, K1, RC1); the overflow checks of the build (cfg-overflow); and a repair: an enum with a
+  float field no longer crashes VeriFast. `cfc70522` is `3df56d8f` (branch `merged-2026-12-18`) plus a soundness repair of requires/ensures
+  loops: a loop's `old_x` values no longer
   reach past the loop (normal exit, back edge, panic), and the loop body may not assign them. The proof passes unchanged on it.
   `3df56d8f` holds every change above, on top
   of `204888d5`, together with the soundness repairs and library contracts made since for other proofs (among them the stricter slice and

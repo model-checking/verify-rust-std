@@ -1,13 +1,13 @@
 Mutant: P-f32-to-bits
 Breaks: f32's to_bits claims a result of 0 (run with the paths after a panic).
 Function: num::imp::traits::<f32 as num::imp::traits::Float>::to_bits
-Focus: num/imp/traits.rs:262
+Focus: num/imp/traits.rs:387
 Run: panic
 Refused-by: verifast
 
 --- a/num/imp/traits.rs
 +++ b/num/imp/traits.rs
-@@ -261,7 +261,7 @@
+@@ -386,7 +386,7 @@
  
      fn to_bits(self) -> Self::Int
      //@ req thread_token(?t) &*& t == currentThread &*& <f32>.own(t, self);

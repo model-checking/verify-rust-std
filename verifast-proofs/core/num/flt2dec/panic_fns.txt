@@ -74,3 +74,12 @@ num::imp::traits::<f64 as num::imp::traits::Float>::classify
 num::imp::flt2dec::decoder::<f16 as num::imp::flt2dec::decoder::DecodableFloat>::min_pos_norm_value
 num::imp::flt2dec::decoder::<f32 as num::imp::flt2dec::decoder::DecodableFloat>::min_pos_norm_value
 num::imp::flt2dec::decoder::<f64 as num::imp::flt2dec::decoder::DecodableFloat>::min_pos_norm_value
+num::imp::flt2dec::decoder::decode
+num::imp::traits::<u16 as num::imp::traits::CastInto<i16>>::cast
+num::imp::traits::<u32 as num::imp::traits::CastInto<i16>>::cast
+num::imp::traits::<u64 as num::imp::traits::CastInto<i16>>::cast
+num::imp::traits::shr__VeriFast_wrapper
+num::imp::traits::shl__VeriFast_wrapper
+num::imp::traits::and__VeriFast_wrapper
+num::imp::traits::or_shl__VeriFast_wrapper
+num::imp::traits::int_eq__VeriFast_wrapper

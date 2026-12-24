@@ -12,4 +12,4 @@ Refused-by: refinement-checker
 +            parts[1] = MaybeUninit::new/*@::<Part<'a>>@*/(Part::Copy(b","));
              //@ assert <&'static [u8; 1]>.own(t, ?l1);
              //@ extend_const::<'a, 1>(p, 1, l1);
-             //@ init_prefix_next::<Part<'a>>(p, 2);
+             //@ { init_prefix_next::<Part<'a>>(p, 2); show_whole_slice(buf as *u8, buf.len()); }

@@ -6,7 +6,7 @@ Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -663,7 +663,7 @@
+@@ -786,7 +786,7 @@
  }
  fn order_lt__VeriFast_wrapper<'b>(x: &'b Ordering, y: &'b Ordering) -> bool
  //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]std::cmp::Ordering_share('b, t, x) &*& [_]std::cmp::Ordering_share('b, t, y);

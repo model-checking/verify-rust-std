@@ -7,7 +7,7 @@ Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -1222,7 +1222,7 @@
+@@ -1342,7 +1342,7 @@
  // lent there, closes the buffer's borrow again and frees the big numbers' memory in the form VeriFast frees a local. A panic inside
  // a block with a contract leaves it with what its on_unwind_ens (G1) says: the thread token, the token of 'a, and the big numbers
  // in that form.

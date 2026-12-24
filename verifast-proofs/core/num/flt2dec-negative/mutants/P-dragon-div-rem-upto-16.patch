@@ -6,7 +6,7 @@ Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -146,7 +146,7 @@
+@@ -170,7 +170,7 @@
  req thread_token(?t) &*& t == currentThread &*& *x |-> ?_ &*& common_lifetime(?k, ?q) &*&
      [_]Big64x20_share(k, t, scale) &*& [_]Big64x20_share(k, t, scale2) &*& [_]Big64x20_share(k, t, scale4) &*& [_]Big64x20_share(k, t, scale8);
  @*/

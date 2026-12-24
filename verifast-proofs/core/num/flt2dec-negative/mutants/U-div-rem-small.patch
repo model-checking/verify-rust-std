@@ -7,7 +7,7 @@ Refused-by: verifast
 
 --- a/num/imp/bignum.rs
 +++ b/num/imp/bignum.rs
-@@ -606,7 +606,7 @@
+@@ -1353,7 +1353,7 @@
              //@ ens thread_token(t) &*& full_borrow(k, <Self>.full_borrow_content(t, result.0)) &*& [qk]lifetime_token(k) &*& result.0 == self;
              // After a panic (`assert!(other > 0)` or `&mut self.base[..sz]`), an on_unwind block closes the borrow of *self again
              // and gives it up: the lifetime token is back. `full_div_rem` panics only when `other == 0`, which the assert! rules out.

@@ -27,7 +27,7 @@ echo "ok: the nine files of original/num/imp/ are those of library/core/src/num/
 # signature (README.md, "What is assumed").
 TRUST=()
 while IFS= read -r FN; do [ -n "$FN" ] && TRUST+=(-trust_fn "$FN"); done < trusted_fns.txt
-[ "${#TRUST[@]}" = 8 ] || stop "trusted_fns.txt should name 4 functions."
+[ "${#TRUST[@]}" = 6 ] || stop "trusted_fns.txt should name 3 functions."
 
 ARGS="--edition 2024 -C target-feature=-neon -C overflow-checks=off${VFTARGET:+ --target $VFTARGET}"
 
@@ -37,7 +37,7 @@ verifast -verbose 1 -rustc_args "$ARGS -C debug-assertions=off" -skip_specless_f
   -wrapping_arithmetic -track_raw_ref_mut -allow_dead_code "${TRUST[@]}" verified/lib.rs > "$OUT" 2>&1 \
   || { tail -n 20 "$OUT"; stop "VeriFast refuses the proof."; }
 grep '^0 errors found' "$OUT" || stop "VeriFast did not report 0 errors."
-grep -qE '(^|[^0-9])4 functions NOT VERIFIED \(-trust_fn\)' "$OUT" || stop "VeriFast did not report the 4 trusted functions."
+grep -qE '(^|[^0-9])3 functions NOT VERIFIED \(-trust_fn\)' "$OUT" || stop "VeriFast did not report the 3 trusted functions."
 # `*x >= *y` on the big numbers is the default `PartialOrd::ge`, whose contract (lib.rsspec) holds because it calls only the
 # type's own `partial_cmp`. So that `partial_cmp` must be verified, not skipped for want of a contract.
 if grep -E 'skipped \(no explicit spec' "$OUT" | grep -qF 'PartialOrd>::partial_cmp'; then stop "A partial_cmp of the big numbers is skipped."; fi
@@ -60,6 +60,18 @@ for TY in f16 f32 f64; do
             "flt2dec::decoder::<$TY as num::imp::flt2dec::decoder::DecodableFloat>::min_pos_norm_value"; do
     grep -qF "Verifying function 'num::imp::$FN'" "$OUT" || stop "Not verified: $FN"
   done
+done
+# decode is verified (not trusted, not skipped), and so is what it calls: the default body of FloatExt::integer_decode, the three
+# impls of CastInto::cast, and the wrappers of integer_decode's operations (inlined by the refinement checker).
+if grep -E 'skipped \(no explicit spec' "$OUT" | grep -qE 'decoder::decode|FloatExt::integer_decode|CastInto<i16>>::cast|traits::(shr|shl|and|or_shl|int_eq)__VeriFast_wrapper'; then
+  stop "decode, integer_decode, a cast impl or a wrapper of integer_decode is skipped."
+fi
+for FN in flt2dec::decoder::decode traits::FloatExt::integer_decode "traits::<u16 as num::imp::traits::CastInto<i16>>::cast" \
+          "traits::<u32 as num::imp::traits::CastInto<i16>>::cast" "traits::<u64 as num::imp::traits::CastInto<i16>>::cast" \
+          traits::shr__VeriFast_wrapper traits::shl__VeriFast_wrapper traits::and__VeriFast_wrapper traits::or_shl__VeriFast_wrapper \
+          traits::int_eq__VeriFast_wrapper; do
+  grep -qF "Verifying function 'num::imp::$FN'" "$OUT" || stop "Not verified: $FN"
+  if grep -qxF "num::imp::$FN" trusted_fns.txt; then stop "Trusted: $FN"; fi
 done
 
 # -skip_specless_fns skips a function without a contract. So each of the 12 functions of the challenge has to be among
@@ -91,7 +103,7 @@ echo "ok: all 12 functions of the challenge are verified"
 # don't pass this run yet. -wrapping_arithmetic is allowed without -ignore_unwind_paths only because the last
 # `-C overflow-checks` setting in $ARGS is `-C overflow-checks=off`: in such a build + - * << >> and negation wrap and never panic, so the MIR that VeriFast checks has
 # every unwind edge of the build (README.md, assumption 3). VeriFast says so in its success message, which is checked below.
-# The same 4 helpers are trusted. If panic_fns.txt is empty, this run is skipped.
+# The same 3 helpers are trusted. If panic_fns.txt is empty, this run is skipped.
 panic_run() { # FILE LINE NAME
   verifast -verbose 1 -rustc_args "$ARGS -C debug-assertions=off" -skip_specless_fns -wrapping_arithmetic -track_raw_ref_mut \
     -allow_dead_code "${TRUST[@]}" -focus "$1:$2" verified/lib.rs > "$TMP/one" 2>&1 \
@@ -99,7 +111,7 @@ panic_run() { # FILE LINE NAME
   grep -q '^0 errors found' "$TMP/one" || stop "VeriFast did not report 0 errors for $3 with the paths after a panic."
   grep -qF 'with the paths after a panic checked: overflow of + - * << >> and negation is allowed, not excluded; ONLY for builds without overflow checks' "$TMP/one" \
     || stop "VeriFast did not report the run with the paths after a panic checked, for builds without overflow checks ($3)."
-  grep -qE '(^|[^0-9])4 functions NOT VERIFIED \(-trust_fn\)' "$TMP/one" || stop "VeriFast did not report the 4 trusted functions ($3)."
+  grep -qE '(^|[^0-9])3 functions NOT VERIFIED \(-trust_fn\)' "$TMP/one" || stop "VeriFast did not report the 3 trusted functions ($3)."
   grep -qF "Verifying function '$3'" "$TMP/one" || stop "Not verified with the paths after a panic: $3"
 }
 P=0

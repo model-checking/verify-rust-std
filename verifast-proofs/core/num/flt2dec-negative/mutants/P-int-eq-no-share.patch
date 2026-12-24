@@ -1,0 +1,17 @@
+Mutant: P-int-eq-no-share
+Breaks: int_eq's proof does not make the share of x: the call of PartialEq::eq must be refused.
+Function: num::imp::traits::int_eq__VeriFast_wrapper
+Focus: num/imp/traits.rs:258
+Refused-by: verifast
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -266,7 +266,7 @@
+     //@ produce_type_interp::<I>();
+     //@ close_full_borrow_content::<I>(t, &x);
+     //@ borrow(k1, <I>.full_borrow_content(t, &x));
+-    //@ share_full_borrow::<I>(k1, t, &x);
++    //@ assert true;
+     //@ close_full_borrow_content::<I>(t, &y);
+     //@ borrow(k2, <I>.full_borrow_content(t, &y));
+     //@ share_full_borrow::<I>(k2, t, &y);

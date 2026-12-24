@@ -6,7 +6,7 @@ Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -988,7 +988,7 @@
+@@ -1111,7 +1111,7 @@
          // (Split: `MaybeUninit::new`, which cannot panic, would share the line with the index check.)
          //@ on_unwind { big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
          buf[i] =

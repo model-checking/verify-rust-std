@@ -7,7 +7,7 @@ Refused-by: verifast
 
 --- a/num/imp/bignum.rs
 +++ b/num/imp/bignum.rs
-@@ -624,7 +624,7 @@
+@@ -1371,7 +1371,7 @@
              {
                  use crate::num::imp::bignum::FullOps;
 

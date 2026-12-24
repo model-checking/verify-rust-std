@@ -7,7 +7,7 @@ Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -111,7 +111,7 @@
+@@ -132,7 +132,7 @@
          /*@
          req thread_token(t) &*& full_borrow(k, Big64x20_full_borrow_content(t, x)) &*& [q]lifetime_token(k);
          ens thread_token(t) &*& full_borrow(k, Big64x20_full_borrow_content(t, x)) &*& [q]lifetime_token(k);

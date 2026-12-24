@@ -81,21 +81,42 @@ impl DecodableFloat for f64 {
 
 /// Returns a sign (true when negative) and `FullDecoded` value
 /// from given floating point number.
-pub fn decode<T: DecodableFloat>(v: T) -> (/*negative?*/ bool, FullDecoded) {
+pub fn decode<T: DecodableFloat>(v: T) -> (/*negative?*/ bool, FullDecoded)
+//@ req thread_token(?t) &*& t == currentThread &*& <T>.own(t, v);
+//@ ens thread_token(t) &*& <(bool, FullDecoded)>.own(t, result);
+//@ on_unwind_ens thread_token(t);
+{
+    // `v` is used twice. T is Copy (`DecodableFloat: FloatExt + Copy`), so its ownership can be duplicated.
+    //@ own_Copy_dup::<T>(t, v);
+    // After a panic in integer_decode, the ownership of `v` for classify is left.
+    //@ on_unwind { leak <T>.own(t, v); }
     let (mant, exp, sign) = v.integer_decode();
+    //@ leak <(u64, i16, i8)>.own(t, _);
     let even = (mant & 1) == 0;
     let decoded = match v.classify() {
-        FpCategory::Nan => FullDecoded::Nan,
-        FpCategory::Infinite => FullDecoded::Infinite,
-        FpCategory::Zero => FullDecoded::Zero,
+        FpCategory::Nan => {
+            //@ leak <std::num::FpCategory>.own(t, _);
+            FullDecoded::Nan
+        }
+        FpCategory::Infinite => {
+            //@ leak <std::num::FpCategory>.own(t, _);
+            FullDecoded::Infinite
+        }
+        FpCategory::Zero => {
+            //@ leak <std::num::FpCategory>.own(t, _);
+            FullDecoded::Zero
+        }
         FpCategory::Subnormal => {
+            //@ leak <std::num::FpCategory>.own(t, _);
             // neighbors: (mant - 2, exp) -- (mant, exp) -- (mant + 2, exp)
             // Float::integer_decode always preserves the exponent,
             // so the mantissa is scaled for subnormals.
             FullDecoded::Finite(Decoded { mant, minus: 1, plus: 1, exp, inclusive: even })
         }
         FpCategory::Normal => {
+            //@ leak <std::num::FpCategory>.own(t, _);
             let minnorm = <T as DecodableFloat>::min_pos_norm_value().integer_decode();
+            //@ leak <(u64, i16, i8)>.own(t, _);
             if mant == minnorm.0 {
                 // neighbors: (maxmant, exp - 1) -- (minnormmant, exp) -- (minnormmant + 1, exp)
                 // where maxmant = minnormmant * 2 - 1
@@ -118,5 +139,24 @@ pub fn decode<T: DecodableFloat>(v: T) -> (/*negative?*/ bool, FullDecoded) {
             }
         }
     };
-    (sign < 0, decoded)
+    let result = (sign < 0, decoded);
+    /*@
+    match decoded {
+        FullDecoded::Finite(d) => {
+            close u64_own(t, d.mant);
+            close u64_own(t, d.minus);
+            close u64_own(t, d.plus);
+            close i16_own(t, d.exp);
+            close bool_own(t, d.inclusive);
+            close <Decoded>.own(t, d);
+        }
+        FullDecoded::Nan => {}
+        FullDecoded::Infinite => {}
+        FullDecoded::Zero => {}
+    }
+    @*/
+    //@ close <FullDecoded>.own(t, decoded);
+    //@ close bool_own(t, result.0);
+    //@ close_tuple_2_own::<bool, FullDecoded>(t, result);
+    result
 }

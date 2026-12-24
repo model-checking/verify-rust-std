@@ -4,7 +4,7 @@ Refused-by: refinement-checker
 
 --- a/num/imp/traits.rs
 +++ b/num/imp/traits.rs
-@@ -305,7 +305,7 @@
+@@ -430,7 +430,7 @@
      //@ ens thread_token(t) &*& < <f64 as Float>::Int>.own(t, result);
      //@ on_unwind_ens thread_token(t);
      {

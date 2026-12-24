@@ -1,0 +1,17 @@
+Mutant: P-cast-false-post
+Breaks: cast's postcondition is made false (1 == 2): the proof must not prove it.
+Function: num::imp::traits::<u16 as num::imp::traits::CastInto<i16>>::cast
+Focus: num/imp/traits.rs:42
+Refused-by: verifast
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -41,7 +41,7 @@
+             impl CastInto<i16> for $ty {
+                 fn cast(self) -> i16
+                 //@ req thread_token(?t) &*& t == currentThread &*& <Self>.own(t, self);
+-                //@ ens thread_token(t) &*& <i16>.own(t, result);
++                //@ ens thread_token(t) &*& <i16>.own(t, result) &*& 1 == 2;
+                 //@ on_unwind_ens thread_token(t);
+                 {
+                     //@ close i16_own(t, self as i16);
