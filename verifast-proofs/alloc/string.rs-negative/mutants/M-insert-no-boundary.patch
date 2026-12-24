@@ -1,0 +1,15 @@
+Mutant: M-insert-no-boundary
+Breaks: insert does not check that idx is a char boundary, so the char may be put inside another one (invalid UTF-8).
+Function: string::String::insert
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2862,7 +2862,6 @@
+         //@ borrow(k, scaledp(1/2, ref_initialized_::<String>(self_ref)));
+         //@ full_borrow_into_frac(k, scaledp(1/2, ref_initialized_::<String>(self_ref)));
+         //@ frac_borrow_implies_scaled(k, 1/2, ref_initialized_::<String>(self_ref));
+-        assert!(self.is_char_boundary(idx));
+         //@ String_vec_ref_end(&(*self_ref).vec);
+         //@ end_lifetime(k);
+         //@ borrow_end(k, scaledp(1/2, ref_initialized_::<String>(self_ref)));

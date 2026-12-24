@@ -1,0 +1,16 @@
+Mutant: M-retain-guard-len
+Breaks: the guard sets the length to idx, keeping the stale bytes.
+Function: string::<string::String::retain::SetLenOnDrop<'a> as core::ops::Drop>::drop
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2682,7 +2682,7 @@
+                 }
+                 //@ let buf1 = std::vec::Vec_separate_buffer(v0);
+                 // SAFETY: Restore the string length to the number of bytes written so far.
+-                unsafe { self.s.vec.set_len(new_len) };
++                unsafe { self.s.vec.set_len(self.idx) };
+                 //@ assert (*g.s).vec |-> ?v1 &*& std::vec::Vec_minus_buffer::<u8, std::alloc::Global>(v1, ?cap, new_len, ?buf) &*& buf[..?len] |-> ?bs;
+                 //@ array_split(buf, new_len);
+                 //@ array_to_array_(buf + new_len);

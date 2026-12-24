@@ -1,0 +1,16 @@
+Mutant: M-retain-step-one
+Breaks: retain steps one byte at a time, into the middle of a char.
+Function: string::String::retain
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2801,7 +2801,7 @@
+             @*/
+ 
+             // Point idx to the next char
+-            guard.idx += ch_len;
++            guard.idx += 1;
+         }
+ 
+         //@ close String::retain::SetLenOnDrop_own::<'static>(t, guard);

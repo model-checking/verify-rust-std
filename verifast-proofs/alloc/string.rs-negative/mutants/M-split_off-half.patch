@@ -1,0 +1,16 @@
+Mutant: M-split_off-half
+Breaks: split_off splits at another index than the one that was checked.
+Function: string::String::split_off
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -3234,7 +3234,7 @@
+         //@ std::vec::end_ref_Vec(&(*self_ref).vec);
+         //@ std::vec::Vec_unseparate_buffer(self0.vec);
+         //@ utf8_split(bs, at);
+-        let other = self.vec.split_off(at);
++        let other = self.vec.split_off(at / 2);
+         //@ close_points_to(self);
+         //@ close <String>.own(t, *self);
+         // SAFETY: `other` contains only valid UTF-8 because `at` is on a `UTF-8` code point boundary.

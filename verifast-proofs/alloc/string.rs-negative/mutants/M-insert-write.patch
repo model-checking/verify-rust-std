@@ -1,0 +1,16 @@
+Mutant: M-insert-write
+Breaks: insert writes the char one byte too far, past what was moved and possibly past the capacity.
+Function: string::String::insert
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2918,7 +2918,7 @@
+         // or into the uninitialized spare capacity otherwise.
+         // SAFETY: `idx + ch_len` is in bounds in either case, and `idx` is a char boundary.
+         unsafe {
+-            core::char::encode_utf8_raw_unchecked(ch as u32, self.vec.as_mut_ptr().add(idx));
++            core::char::encode_utf8_raw_unchecked(ch as u32, self.vec.as_mut_ptr().add(idx + 1));
+         }
+ 
+         // Update the length to include the newly added bytes.

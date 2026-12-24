@@ -1,0 +1,16 @@
+Mutant: P-split_off
+Breaks: the postcondition also says 1 == 2
+Function: string::String::split_off
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -3208,7 +3208,7 @@
+     #[must_use = "use `.truncate()` if you don't need the other half"]
+     pub fn split_off(&mut self, at: usize) -> String
+     //@ req thread_token(?t) &*& *self |-> ?self0 &*& <String>.own(t, self0);
+-    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <String>.own(t, self1) &*& <String>.own(t, result);
++    //@ ens 1 == 2 &*& thread_token(t) &*& *self |-> ?self1 &*& <String>.own(t, self1) &*& <String>.own(t, result);
+     {
+         //@ open <String>.own(t, self0);
+         //@ open_points_to(self);

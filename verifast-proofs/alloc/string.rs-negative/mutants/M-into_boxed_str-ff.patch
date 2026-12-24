@@ -1,0 +1,20 @@
+Mutant: M-into_boxed_str-ff
+Breaks: into_boxed_str appends the byte 0xFF, which is never valid UTF-8.
+Function: string::String::into_boxed_str
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -3667,7 +3667,11 @@
+     //@ ens thread_token(t) &*& <std::boxed::Box<str, std::alloc::Global>>.own(t, result);
+     {
+         //@ open <String>.own(t, self);
+-        let slice = self.vec.into_boxed_slice();
++        let mut vec = self.vec;
++        //@ close drop_perm::<u8>(false, True, t, 0xFF);
++        vec.push(0xFF);
++        //@ open drop_perm::<u8>(false, True, t, 0xFF);
++        let slice = vec.into_boxed_slice();
+         // SAFETY: `slice` contains only valid UTF-8 because `String` is guaranteed to be valid UTF-8.
+         unsafe { from_boxed_utf8_unchecked(slice) }
+     }

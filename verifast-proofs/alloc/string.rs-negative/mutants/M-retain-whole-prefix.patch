@@ -1,0 +1,16 @@
+Mutant: M-retain-whole-prefix
+Breaks: the loop invariant claims that the whole prefix is valid UTF-8, stale bytes included.
+Function: string::String::retain
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2714,7 +2714,7 @@
+                 f |-> ?f1 &*& <F>.own(t, f1) &*&
+                 (*self).vec |-> self0.vec &*& std::vec::Vec_minus_buffer::<u8, std::alloc::Global>(self0.vec, cap, len, buf) &*&
+                 buf[..len] |-> ?bs &*& buf[len..cap] |-> _ &*& [_]String_retain_permit(buf) &*&
+-                del <= idx &*& idx <= len &*& is_valid_utf8(take(idx - del, bs)) == true &*& is_valid_utf8(drop(idx, bs)) == true;
++                del <= idx &*& idx <= len &*& is_valid_utf8(take(idx, bs)) == true &*& is_valid_utf8(drop(idx, bs)) == true;
+             ens thread_token(t) &*& guard.s |-> self &*& guard.idx |-> ?idx1 &*& guard.del_bytes |-> ?del1 &*&
+                 f |-> ?f2 &*& <F>.own(t, f2) &*&
+                 (*self).vec |-> self0.vec &*& std::vec::Vec_minus_buffer::<u8, std::alloc::Global>(self0.vec, cap, len, buf) &*&

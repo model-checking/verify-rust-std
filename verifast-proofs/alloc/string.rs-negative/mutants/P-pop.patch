@@ -1,0 +1,16 @@
+Mutant: P-pop
+Breaks: the postcondition also says 1 == 2
+Function: string::String::pop
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2340,7 +2340,7 @@
+     pub fn pop(&mut self) -> Option<char>
+     //@ req thread_token(?t) &*& *self |-> ?self0 &*& <String>.own(t, self0);
+     /*@
+-    ens thread_token(t) &*&
++    ens 1 == 2 &*& thread_token(t) &*&
+         match result {
+             // `?` returns here, where ghost code cannot run: the caller ends the reference to *self (see safety_proof).
+             Option::None =>

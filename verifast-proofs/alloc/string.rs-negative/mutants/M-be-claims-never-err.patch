@@ -1,0 +1,16 @@
+Mutant: M-be-claims-never-err
+Breaks: from_utf16be claims that it never returns an error.
+Function: string::String::from_utf16be
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -1464,7 +1464,7 @@
+     pub fn from_utf16be(v: &[u8]) -> Result<String, FromUtf16Error>
+     // The elided lifetime of `v` is `'__673` in VeriFast (an anonymous late-bound lifetime, named by rustc's item index).
+     //@ req thread_token(?t) &*& [?q]lifetime_token('__673) &*& [_](<[u8]>.share('__673, t, v));
+-    //@ ens thread_token(t) &*& [q]lifetime_token('__673) &*& match result { Result::Ok(s) => <String>.own(t, s), Result::Err(e) => true };
++    //@ ens thread_token(t) &*& [q]lifetime_token('__673) &*& match result { Result::Ok(s) => <String>.own(t, s), Result::Err(e) => false };
+     /*@
+     safety_proof {
+         let result = call();

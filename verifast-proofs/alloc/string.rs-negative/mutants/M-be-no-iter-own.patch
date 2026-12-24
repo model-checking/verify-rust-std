@@ -1,0 +1,15 @@
+Mutant: M-be-no-iter-own
+Breaks: from_utf16be does not show that the chunk iterator is owned.
+Function: string::String::from_utf16be
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -1515,7 +1515,6 @@
+                 //@ close std::slice::slice_alive::<[u8; 2]>(chunks as *[u8; 2], chunks.len(), std::slice::SliceShared('__673, t, q/2));
+                 Self::from_utf16_units(chunks.iter/*@::<[u8; 2], '__673>@*/() /*@ |it| {
+                     open std::slice::slice_alive::<[u8; 2]>(_, _, _);
+-                    std::slice::iter_own_from_share::<'__673, [u8; 2]>(it);
+                 } @*/ .copied().map(u16::from_be_bytes), chunks.len())
+             }
+         }

@@ -1,0 +1,15 @@
+Mutant: M-add-no-open-points-to
+Breaks: String + &str does not open the String's field, so the Vec is not there to push to.
+Function: string::<string::String as core::ops::Add<&str>>::add
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -4359,7 +4359,6 @@
+     @*/
+     {
+         self.push_str(other);
+-        //@ open_points_to(&self);
+         self
+     }
+ }

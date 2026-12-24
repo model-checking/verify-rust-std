@@ -1,0 +1,16 @@
+Mutant: M-pop-set_len
+Breaks: pop keeps one byte of the removed char (invalid UTF-8).
+Function: string::String::pop
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2413,7 +2413,7 @@
+         //@ array__join(buf + newlen);
+         // SAFETY: `newlen` is less than old length.
+         unsafe {
+-            self.vec.set_len(newlen);
++            self.vec.set_len(newlen + 1);
+         }
+         //@ std::vec::Vec_unseparate_buffer((*self).vec);
+         //@ close_points_to(self);

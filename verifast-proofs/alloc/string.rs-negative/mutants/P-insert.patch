@@ -1,0 +1,16 @@
+Mutant: P-insert
+Breaks: the postcondition also says 1 == 2
+Function: string::String::insert
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2840,7 +2840,7 @@
+     #[rustc_confusables("set")]
+     pub fn insert(&mut self, idx: usize, ch: char)
+     //@ req thread_token(?t) &*& *self |-> ?self0 &*& <String>.own(t, self0) &*& is_unicode_scalar_value(ch) == true;
+-    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <String>.own(t, self1);
++    //@ ens 1 == 2 &*& thread_token(t) &*& *self |-> ?self1 &*& <String>.own(t, self1);
+     /*@
+     safety_proof {
+         open char_own(_t, ch);

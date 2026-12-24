@@ -1,0 +1,15 @@
+Mutant: M-lelossy-no-remainder-share
+Breaks: from_utf16le_lossy uses the remainder of as_chunks without a share of it.
+Function: string::String::from_utf16le_lossy
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -1413,7 +1413,6 @@
+                         r.unwrap_or(char::REPLACEMENT_CHARACTER)
+                     })
+                     .collect();
+-                //@ array_share_drop_u8('__672, t, p, v.len(), 2 * chunks.len());
+                 //@ lend_bytes('__672, t, p + 2 * chunks.len(), remainder.len(), q/4);
+                 //@ assert [?fr](p + 2 * chunks.len())[..remainder.len()] |-> ?rvs;
+                 /*@

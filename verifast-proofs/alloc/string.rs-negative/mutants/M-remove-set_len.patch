@@ -1,0 +1,16 @@
+Mutant: M-remove-set_len
+Breaks: remove sets the length one byte too long.
+Function: string::String::remove
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2532,7 +2532,7 @@
+                 array__join(buf + idx + count);
+             }
+             @*/
+-            self.vec.set_len(len - (next - idx));
++            self.vec.set_len(len - (next - idx) + 1);
+         }
+         //@ if count == 0 { open array::<u8>(buf + idx, 0, rest); } else if idx == 0 { open array::<u8>(buf, 0, _); } else { array_join(buf); }
+         //@ std::vec::Vec_unseparate_buffer((*self).vec);

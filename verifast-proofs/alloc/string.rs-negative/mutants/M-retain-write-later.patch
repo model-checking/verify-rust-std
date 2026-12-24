@@ -1,0 +1,16 @@
+Mutant: M-retain-write-later
+Breaks: retain writes a kept char one byte too far.
+Function: string::String::retain
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2775,7 +2775,7 @@
+                 // is safe.
+                 ch.encode_utf8(unsafe {
+                     crate::slice::from_raw_parts_mut(
+-                        guard.s.as_mut_ptr().add(guard.idx - guard.del_bytes),
++                        guard.s.as_mut_ptr().add(guard.idx - guard.del_bytes + 1),
+                         ch.len_utf8(),
+                     )
+                 });

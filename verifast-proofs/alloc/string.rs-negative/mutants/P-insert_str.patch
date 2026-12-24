@@ -1,0 +1,16 @@
+Mutant: P-insert_str
+Breaks: the postcondition also says 1 == 2
+Function: string::String::insert_str
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2967,7 +2967,7 @@
+     req thread_token(?t) &*& *self |-> ?self0 &*& <String>.own(t, self0) &*&
+         [?fs](string as *u8)[..string.len()] |-> ?cs &*& is_valid_utf8(cs) == true;
+     @*/
+-    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <String>.own(t, self1) &*& [fs](string as *u8)[..string.len()] |-> cs;
++    //@ ens 1 == 2 &*& thread_token(t) &*& *self |-> ?self1 &*& <String>.own(t, self1) &*& [fs](string as *u8)[..string.len()] |-> cs;
+     /*@
+     safety_proof {
+         open str_share(?k, _t, string);

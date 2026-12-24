@@ -1,0 +1,16 @@
+Mutant: M-retain-forget-guard
+Breaks: retain forgets the guard, so the length is never set back.
+Function: string::String::retain
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2805,7 +2805,7 @@
+         }
+ 
+         //@ close String::retain::SetLenOnDrop_own::<'static>(t, guard);
+-        drop(guard);
++        core::mem::forget(guard);
+         //@ close_points_to(self);
+     }
+ 

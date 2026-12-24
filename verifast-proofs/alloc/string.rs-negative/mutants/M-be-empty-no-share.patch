@@ -1,0 +1,16 @@
+Mutant: M-be-empty-no-share
+Breaks: for an empty slice, from_utf16be leaks the share of the empty u16 middle.
+Function: string::String::from_utf16be
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -1502,8 +1502,6 @@
+                 close [f]array::<u8>(p, 0, nil);
+                 end_lend_bytes(p);
+                 close array_share::<u16>('__673, t, r.1 as *u16, 0);
+-                close slice_share::<u16>()('__673, t, r.1);
+-                leak slice_share::<u16>()('__673, t, r.1);
+             } else {
+                 join3_frac(p, r.0.len(), r.0.len() + 2 * r.1.len(), v.len(), vs0);
+                 end_lend_bytes(p);

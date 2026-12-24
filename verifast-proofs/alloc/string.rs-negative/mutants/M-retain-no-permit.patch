@@ -1,0 +1,15 @@
+Mutant: M-retain-no-permit
+Breaks: retain does not make the permit, so Deref on its buffer (not valid UTF-8 mid-loop) is refused.
+Function: string::String::retain
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -2704,7 +2704,6 @@
+         //@ std::vec::end_ref_Vec(&(*r0).vec);
+         //@ let buf = std::vec::Vec_separate_buffer(self0.vec);
+         //@ assert std::vec::Vec_minus_buffer::<u8, std::alloc::Global>(self0.vec, ?cap, len, buf) &*& buf[..len] |-> ?bs0;
+-        //@ String_retain_permit_create(buf);
+         //@ leak String_retain_permit(buf);
+         let mut guard = SetLenOnDrop { s: self, idx: 0, del_bytes: 0 };
+ 

@@ -1,0 +1,16 @@
+Mutant: M-drain-drop-start
+Breaks: Drain's drop removes another range than the one drained (inside a char).
+Function: string::<string::Drain<'_> as core::ops::Drop>::drop
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -5578,7 +5578,7 @@
+         //@ std::vec::init_ref_Vec(vr);
+         if self.start <= self.end && self.end <= self_vec.len() { //~allow_dead_code // The `else` is unreachable: Drain_held keeps start <= end <= len.
+             //@ std::vec::end_ref_Vec(vr);
+-            self_vec.drain(self.start..self.end);
++            self_vec.drain(self.start + 1..self.end);
+             //@ utf8_split(bs, s);
+             //@ utf8_split(bs, e);
+             //@ utf8_append(take(s, bs), drop(e, bs));

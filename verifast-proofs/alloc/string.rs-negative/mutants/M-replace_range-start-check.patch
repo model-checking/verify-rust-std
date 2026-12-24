@@ -1,0 +1,16 @@
+Mutant: M-replace_range-start-check
+Breaks: replace_range checks the end twice, not the start.
+Function: string::String::replace_range
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -3529,7 +3529,7 @@
+         //@ full_borrow_into_frac(k1, scaledp(1/2, ref_initialized_::<String>(r1)));
+         //@ frac_borrow_implies_scaled(k1, 1/2, ref_initialized_::<String>(r1));
+         assert!(
+-            self.is_char_boundary(checked_range.start),
++            self.is_char_boundary(checked_range.end),
+             "start of range should be a character boundary"
+         );
+         //@ String_vec_ref_end(&(*r1).vec);

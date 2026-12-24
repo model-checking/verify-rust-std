@@ -1,0 +1,16 @@
+Mutant: P-drain-drop
+Breaks: the postcondition also says 1 == 2
+Function: string::<string::Drain<'_> as core::ops::Drop>::drop
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -5558,7 +5558,7 @@
+ impl Drop for Drain<'_> {
+     fn drop(&mut self)
+     //@ req thread_token(?t) &*& [?qa]lifetime_token('_0) &*& Drain_full_borrow_content::<'_0>(t, self)();
+-    //@ ens thread_token(t) &*& [qa]lifetime_token('_0) &*& (*self).string |-> ?_ &*& (*self).start |-> ?_ &*& (*self).end |-> ?_ &*& (*self).iter |-> ?_ &*& struct_Drain_padding(self);
++    //@ ens 1 == 2 &*& thread_token(t) &*& [qa]lifetime_token('_0) &*& (*self).string |-> ?_ &*& (*self).start |-> ?_ &*& (*self).end |-> ?_ &*& (*self).iter |-> ?_ &*& struct_Drain_padding(self);
+     {
+         //@ open Drain_full_borrow_content::<'_0>(t, self)();
+         //@ open_points_to(self);

@@ -1,0 +1,16 @@
+Mutant: M-belossy-claims-false
+Breaks: from_utf16be_lossy claims a false postcondition.
+Function: string::String::from_utf16be_lossy
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -1550,7 +1550,7 @@
+     pub fn from_utf16be_lossy(v: &[u8]) -> String
+     // The elided lifetime of `v` is `'__674` in VeriFast (an anonymous late-bound lifetime, named by rustc's item index).
+     //@ req thread_token(?t) &*& [?q]lifetime_token('__674) &*& [_](<[u8]>.share('__674, t, v));
+-    //@ ens thread_token(t) &*& [q]lifetime_token('__674) &*& <String>.own(t, result);
++    //@ ens thread_token(t) &*& [q]lifetime_token('__674) &*& <String>.own(t, result) &*& false;
+     {
+         //@ std::slice::slice_share_length_nonneg::<u8>('__674, t, v);
+         //@ open [_]slice_share::<u8>()('__674, t, v);

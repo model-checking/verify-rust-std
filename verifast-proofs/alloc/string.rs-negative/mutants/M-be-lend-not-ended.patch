@@ -1,0 +1,15 @@
+Mutant: M-be-lend-not-ended
+Breaks: from_utf16be does not end the lending of the bytes.
+Function: string::String::from_utf16be
+Refused-by: verifast
+
+--- a/string.rs
++++ b/string.rs
+@@ -1506,7 +1506,6 @@
+                 leak slice_share::<u16>()('__673, t, r.1);
+             } else {
+                 join3_frac(p, r.0.len(), r.0.len() + 2 * r.1.len(), v.len(), vs0);
+-                end_lend_bytes(p);
+                 std::slice::share_u8_middle_as_u16('__673, t, v, r.1, r.0.len());
+             }
+         } @*/ }) {
