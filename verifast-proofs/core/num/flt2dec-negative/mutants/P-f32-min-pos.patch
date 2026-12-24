@@ -1,0 +1,18 @@
+Mutant: P-f32-min-pos
+Breaks: f32's min_pos_norm_value claims false (run with the paths after a panic).
+Function: num::imp::flt2dec::decoder::<f32 as num::imp::flt2dec::decoder::DecodableFloat>::min_pos_norm_value
+Focus: num/imp/flt2dec/decoder.rs:63
+Run: panic
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/decoder.rs
++++ b/num/imp/flt2dec/decoder.rs
+@@ -62,7 +62,7 @@
+ impl DecodableFloat for f32 {
+     fn min_pos_norm_value() -> Self
+     //@ req thread_token(?t) &*& t == currentThread;
+-    //@ ens thread_token(t) &*& <f32>.own(t, result);
++    //@ ens thread_token(t) &*& <f32>.own(t, result) &*& 1 == 2;
+     //@ on_unwind_ens thread_token(t);
+     {
+         f32::MIN_POSITIVE

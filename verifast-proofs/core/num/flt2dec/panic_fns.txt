@@ -65,3 +65,12 @@ num::imp::bignum::Big64x20::mul_digits::mul_inner
 num::imp::bignum::tests::Big8x3::mul_digits::mul_inner
 num::imp::flt2dec::strategy::dragon::mul_pow10
 num::imp::flt2dec::strategy::dragon::mul_pow10__VeriFast_wrapper
+num::imp::traits::<f16 as num::imp::traits::Float>::to_bits
+num::imp::traits::<f16 as num::imp::traits::Float>::classify
+num::imp::traits::<f32 as num::imp::traits::Float>::to_bits
+num::imp::traits::<f32 as num::imp::traits::Float>::classify
+num::imp::traits::<f64 as num::imp::traits::Float>::to_bits
+num::imp::traits::<f64 as num::imp::traits::Float>::classify
+num::imp::flt2dec::decoder::<f16 as num::imp::flt2dec::decoder::DecodableFloat>::min_pos_norm_value
+num::imp::flt2dec::decoder::<f32 as num::imp::flt2dec::decoder::DecodableFloat>::min_pos_norm_value
+num::imp::flt2dec::decoder::<f64 as num::imp::flt2dec::decoder::DecodableFloat>::min_pos_norm_value

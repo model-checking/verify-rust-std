@@ -50,6 +50,17 @@ done
 for FN in Big64x20::mul_digits Big64x20::mul_digits::mul_inner Big64x20::digits '<u64 as num::imp::bignum::FullOps>::full_mul_add'; do
   grep -qF "Verifying function 'num::imp::bignum::$FN'" "$OUT" || stop "Not verified: $FN"
 done
+# The float trait fns that decode calls have contracts (traits.rs, decoder.rs), and every impl of them is checked against these.
+# A specless impl would be skipped, so each impl for f16, f32 and f64 has to be verified, and none may be listed as skipped.
+if grep -E 'skipped \(no explicit spec' "$OUT" | grep -qE 'as num::imp::(traits::Float>::(to_bits|classify)|flt2dec::decoder::DecodableFloat>::min_pos_norm_value)'; then
+  stop "An impl of Float::to_bits, Float::classify or DecodableFloat::min_pos_norm_value is skipped."
+fi
+for TY in f16 f32 f64; do
+  for FN in "traits::<$TY as num::imp::traits::Float>::to_bits" "traits::<$TY as num::imp::traits::Float>::classify" \
+            "flt2dec::decoder::<$TY as num::imp::flt2dec::decoder::DecodableFloat>::min_pos_norm_value"; do
+    grep -qF "Verifying function 'num::imp::$FN'" "$OUT" || stop "Not verified: $FN"
+  done
+done
 
 # -skip_specless_fns skips a function without a contract. So each of the 12 functions of the challenge has to be among
 # the functions that VeriFast says it verifies.

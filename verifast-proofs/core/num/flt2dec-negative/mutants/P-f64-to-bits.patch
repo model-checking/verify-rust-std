@@ -1,0 +1,17 @@
+Mutant: P-f64-to-bits
+Breaks: f64's to_bits claims a nonzero result.
+Function: num::imp::traits::<f64 as num::imp::traits::Float>::to_bits
+Focus: num/imp/traits.rs:303
+Refused-by: verifast
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -302,7 +302,7 @@
+ 
+     fn to_bits(self) -> Self::Int
+     //@ req thread_token(?t) &*& t == currentThread &*& <f64>.own(t, self);
+-    //@ ens thread_token(t) &*& < <f64 as Float>::Int>.own(t, result);
++    //@ ens thread_token(t) &*& < <f64 as Float>::Int>.own(t, result) &*& result != 0;
+     //@ on_unwind_ens thread_token(t);
+     {
+         self.to_bits()

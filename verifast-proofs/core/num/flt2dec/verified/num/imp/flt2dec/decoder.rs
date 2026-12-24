@@ -43,23 +43,38 @@ pub enum FullDecoded {
 pub trait DecodableFloat: FloatExt + Copy {
     /// The minimum positive normalized value.
     fn min_pos_norm_value() -> Self;
+    //@ req thread_token(?t) &*& t == currentThread;
+    //@ ens thread_token(t) &*& <Self>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
 }
 
 #[cfg(target_has_reliable_f16)]
 impl DecodableFloat for f16 {
-    fn min_pos_norm_value() -> Self {
+    fn min_pos_norm_value() -> Self
+    //@ req thread_token(?t) &*& t == currentThread;
+    //@ ens thread_token(t) &*& <f16>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
+    {
         f16::MIN_POSITIVE
     }
 }
 
 impl DecodableFloat for f32 {
-    fn min_pos_norm_value() -> Self {
+    fn min_pos_norm_value() -> Self
+    //@ req thread_token(?t) &*& t == currentThread;
+    //@ ens thread_token(t) &*& <f32>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
+    {
         f32::MIN_POSITIVE
     }
 }
 
 impl DecodableFloat for f64 {
-    fn min_pos_norm_value() -> Self {
+    fn min_pos_norm_value() -> Self
+    //@ req thread_token(?t) &*& t == currentThread;
+    //@ ens thread_token(t) &*& <f64>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
+    {
         f64::MIN_POSITIVE
     }
 }

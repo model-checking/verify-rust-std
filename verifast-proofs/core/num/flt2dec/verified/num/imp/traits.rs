@@ -150,9 +150,15 @@ pub trait Float:
 
     /// Returns the category that this number falls into.
     fn classify(self) -> FpCategory;
+    //@ req thread_token(?t) &*& t == currentThread &*& <Self>.own(t, self);
+    //@ ens thread_token(t) &*& <std::num::FpCategory>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
 
     /// Transmute to the integer representation
     fn to_bits(self) -> Self::Int;
+    //@ req thread_token(?t) &*& t == currentThread &*& <Self>.own(t, self);
+    //@ ens thread_token(t) &*& < <Self as Float>::Int>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
 }
 
 /// Items that ideally would be on `Float`, but don't apply to all float types because they
@@ -211,11 +217,19 @@ impl Float for f16 {
     const MAX_EXPONENT_ROUND_TO_EVEN: i32 = 5;
     const SMALLEST_POWER_OF_TEN: i32 = -27;
 
-    fn to_bits(self) -> Self::Int {
+    fn to_bits(self) -> Self::Int
+    //@ req thread_token(?t) &*& t == currentThread &*& <f16>.own(t, self);
+    //@ ens thread_token(t) &*& < <f16 as Float>::Int>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
+    {
         self.to_bits()
     }
 
-    fn classify(self) -> FpCategory {
+    fn classify(self) -> FpCategory
+    //@ req thread_token(?t) &*& t == currentThread &*& <f16>.own(t, self);
+    //@ ens thread_token(t) &*& <std::num::FpCategory>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
+    {
         self.classify()
     }
 }
@@ -245,11 +259,19 @@ impl Float for f32 {
     const MAX_EXPONENT_ROUND_TO_EVEN: i32 = 10;
     const SMALLEST_POWER_OF_TEN: i32 = -65;
 
-    fn to_bits(self) -> Self::Int {
+    fn to_bits(self) -> Self::Int
+    //@ req thread_token(?t) &*& t == currentThread &*& <f32>.own(t, self);
+    //@ ens thread_token(t) &*& < <f32 as Float>::Int>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
+    {
         self.to_bits()
     }
 
-    fn classify(self) -> FpCategory {
+    fn classify(self) -> FpCategory
+    //@ req thread_token(?t) &*& t == currentThread &*& <f32>.own(t, self);
+    //@ ens thread_token(t) &*& <std::num::FpCategory>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
+    {
         self.classify()
     }
 }
@@ -278,11 +300,19 @@ impl Float for f64 {
     const MAX_EXPONENT_ROUND_TO_EVEN: i32 = 23;
     const SMALLEST_POWER_OF_TEN: i32 = -342;
 
-    fn to_bits(self) -> Self::Int {
+    fn to_bits(self) -> Self::Int
+    //@ req thread_token(?t) &*& t == currentThread &*& <f64>.own(t, self);
+    //@ ens thread_token(t) &*& < <f64 as Float>::Int>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
+    {
         self.to_bits()
     }
 
-    fn classify(self) -> FpCategory {
+    fn classify(self) -> FpCategory
+    //@ req thread_token(?t) &*& t == currentThread &*& <f64>.own(t, self);
+    //@ ens thread_token(t) &*& <std::num::FpCategory>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
+    {
         self.classify()
     }
 }

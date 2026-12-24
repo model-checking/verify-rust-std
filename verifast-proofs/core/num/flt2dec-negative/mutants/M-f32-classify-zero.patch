@@ -1,0 +1,15 @@
+Mutant: M-f32-classify-zero
+Breaks: f32's classify always says Zero: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -272,7 +272,7 @@
+     //@ ens thread_token(t) &*& <std::num::FpCategory>.own(t, result);
+     //@ on_unwind_ens thread_token(t);
+     {
+-        self.classify()
++        FpCategory::Zero
+     }
+ }
+ 

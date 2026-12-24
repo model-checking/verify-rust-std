@@ -1,0 +1,17 @@
+Mutant: P-f64-classify
+Breaks: f64's classify claims the value is not a NaN.
+Function: num::imp::traits::<f64 as num::imp::traits::Float>::classify
+Focus: num/imp/traits.rs:311
+Refused-by: verifast
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -310,7 +310,7 @@
+ 
+     fn classify(self) -> FpCategory
+     //@ req thread_token(?t) &*& t == currentThread &*& <f64>.own(t, self);
+-    //@ ens thread_token(t) &*& <std::num::FpCategory>.own(t, result);
++    //@ ens thread_token(t) &*& <std::num::FpCategory>.own(t, result) &*& result != std::num::FpCategory::Nan;
+     //@ on_unwind_ens thread_token(t);
+     {
+         self.classify()

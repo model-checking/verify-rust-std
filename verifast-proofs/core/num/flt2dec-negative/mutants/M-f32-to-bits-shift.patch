@@ -1,0 +1,15 @@
+Mutant: M-f32-to-bits-shift
+Breaks: f32's to_bits drops a bit: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -264,7 +264,7 @@
+     //@ ens thread_token(t) &*& < <f32 as Float>::Int>.own(t, result);
+     //@ on_unwind_ens thread_token(t);
+     {
+-        self.to_bits()
++        self.to_bits() >> 1
+     }
+ 
+     fn classify(self) -> FpCategory
