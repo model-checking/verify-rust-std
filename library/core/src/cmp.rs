@@ -1043,6 +1043,8 @@ impl<K: Ord, V> Ord for KeyAndValue<K, V> {
 #[stable(feature = "rust1", since = "1.0.0")]
 #[rustc_diagnostic_item = "Ord"]
 #[rustc_const_unstable(feature = "const_cmp", issue = "143800")]
+#[cfg_attr(flux, flux::assoc(fn min_res(a: Self, b: Self, res: Self) -> bool { true }))]
+#[cfg_attr(flux, flux::assoc(fn max_res(a: Self, b: Self, res: Self) -> bool { true }))]
 pub const trait Ord: [const] Eq + [const] PartialOrd<Self> + PointeeSized {
     /// This method returns an [`Ordering`] between `self` and `other`.
     ///
@@ -1095,6 +1097,7 @@ pub const trait Ord: [const] Eq + [const] PartialOrd<Self> + PointeeSized {
     #[inline]
     #[must_use]
     #[rustc_diagnostic_item = "cmp_ord_max"]
+    #[cfg_attr(flux, flux::spec(fn(Self[@a], Self[@b]) -> Self{v: <Self as Ord>::max_res(a, b, v)}))]
     fn max(self, other: Self) -> Self
     where
         Self: Sized + [const] Destruct,
@@ -1134,6 +1137,7 @@ pub const trait Ord: [const] Eq + [const] PartialOrd<Self> + PointeeSized {
     #[inline]
     #[must_use]
     #[rustc_diagnostic_item = "cmp_ord_min"]
+    #[cfg_attr(flux, flux::spec(fn(Self[@a], Self[@b]) -> Self{v: <Self as Ord>::min_res(a, b, v)}))]
     fn min(self, other: Self) -> Self
     where
         Self: Sized + [const] Destruct,
@@ -1650,6 +1654,7 @@ pub macro PartialOrd($item:item) {
 #[stable(feature = "rust1", since = "1.0.0")]
 #[rustc_diagnostic_item = "cmp_min"]
 #[rustc_const_unstable(feature = "const_cmp", issue = "143800")]
+#[cfg_attr(flux, flux::spec(fn(T[@a], T[@b]) -> T{v: <T as Ord>::min_res(a, b, v)}))]
 pub const fn min<T: [const] Ord + [const] Destruct>(v1: T, v2: T) -> T {
     v1.min(v2)
 }
@@ -1757,6 +1762,7 @@ where
 #[stable(feature = "rust1", since = "1.0.0")]
 #[rustc_diagnostic_item = "cmp_max"]
 #[rustc_const_unstable(feature = "const_cmp", issue = "143800")]
+#[cfg_attr(flux, flux::spec(fn(T[@a], T[@b]) -> T{v: <T as Ord>::max_res(a, b, v)}))]
 pub const fn max<T: [const] Ord + [const] Destruct>(v1: T, v2: T) -> T {
     v1.max(v2)
 }

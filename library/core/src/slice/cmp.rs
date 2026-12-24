@@ -16,6 +16,7 @@ where
     T: [const] PartialEq<U>,
 {
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@n], &[U][@m]) -> bool{res: (n == 0 && m == 0) => res}))]
     fn eq(&self, other: &[U]) -> bool {
         let len = self.len();
         if len == other.len() {
