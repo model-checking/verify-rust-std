@@ -5,11 +5,11 @@ Refused-by: verifast
 
 --- a/string.rs
 +++ b/string.rs
-@@ -1285,7 +1285,6 @@
-             return Err(FromUtf16Error { kind: FromUtf16ErrorKind::OddBytes });
+@@ -1288,7 +1288,6 @@
          };
+         //@ chunks_size_fact(p, v.len(), chunks.len());
          //@ end_lend_bytes(p);
 -        //@ std::slice::share_u8_as_chunks2('__671, t, v, chunks);
-         //@ lend_bytes('__671, t, p, v.len(), q/2);
-         // SAFETY: The aligned part of `v` can be transmuted into a valid u16 slice.
-         match (cfg!(target_endian = "little"), unsafe { v.align_to::<u16>() /*@ |r| {
+         //@ std::slice::elems_frac_borrowed_from_array_share_u8('__671, t, p, v.len());
+         //@ efb_take::<u8>('__671, p, v.len(), 2 * chunks.len());
+         //@ efb_pairs('__671, chunks as *[u8; 2], chunks.len());
