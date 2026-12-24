@@ -57,7 +57,7 @@ prototypes across overlapping trait impls in a single pass, `verify.sh` checks:
 - **Pass 1 (`verified/lib.rs`):** all helper functions, sorting networks, dispatchers, and the three specialized impls.
 - **Pass 2 (`verified_default/lib.rs`):** all helper functions and the three `default` impls.
 - **Three `refinement-checker` passes:** `original/lib.rs` -> `with-directives/lib.rs` (`--ignore-directives`), `with-directives/lib.rs` -> `verified/lib.rs`, and `with-directives/lib.rs` -> `verified_default/lib.rs`.
-- **Client contract checks (`non_vacuity_client.rs`):** constructs `StrictWeakOrder::<i32>(i32_lt)` from scratch with zero `assume` statements, invokes `has_efficient_in_place_swap`, `insertion_sort_shift_left`, and `sort4_stable` under `lt_opt = none` and (parameterized by the abstract `IsPureComparator` hypothesis) under `lt_opt = some(i32_lt)`, and verifies the concrete `i32` arithmetic bounds for the trait preconditions.
+- **Client contract checks (`non_vacuity_client.rs`):** constructs and closes `StrictWeakOrder::<i32>(i32_lt)` from scratch with zero `assume` statements inside every `i32` client function (no `StrictWeakOrder` precondition anywhere in `non_vacuity_client.rs`), invokes `has_efficient_in_place_swap`, `insertion_sort_shift_left`, and `sort4_stable` under `lt_opt = none` and (parameterized only by the abstract `IsPureComparator` hypothesis) under `lt_opt = some(i32_lt)`, and verifies the concrete `i32` arithmetic bounds for the trait preconditions (`verify.sh` resolves items dynamically by name and asserts every non-empty check verifies `>= 1` statement).
 
 ## Audited Trust Boundary & Disclosures
 

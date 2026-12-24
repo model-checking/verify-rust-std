@@ -1,11 +1,12 @@
 //! Client contract checks exercising Challenge 8 verification contracts with zero `assume`.
 //!
-//! 1. Proves `StrictWeakOrder::<i32>(i32_lt)` is constructible from scratch (irreflexivity,
-//!    transitivity, negative transitivity) with zero axioms.
+//! 1. Constructs and closes `StrictWeakOrder::<i32>(i32_lt)` from scratch inside every `i32`
+//!    client function (proving irreflexivity, transitivity, and negative transitivity with zero
+//!    axioms and zero `StrictWeakOrder` preconditions in any client).
 //! 2. Calls the directly callable public / pub(crate) targets (`has_efficient_in_place_swap`,
 //!    `insertion_sort_shift_left`, `sort4_stable`) under `lt_opt = none` (non-unwinding
 //!    UB-freedom for arbitrary safe `FnMut`) and under `lt_opt = some(i32_lt)` parameterized
-//!    by the abstract `IsPureComparator` hypothesis (deriving concrete `<=` and `is_perm`).
+//!    only by the abstract `IsPureComparator` hypothesis (deriving concrete `<=` and `is_perm`).
 //! 3. Verifies the concrete `i32` arithmetic bounds used by the trait-method preconditions
 //!    (`size_of::<i32>() == 4 <= usize::MAX / 48`, `v.len() <= usize::MAX - 16`) with zero
 //!    `assume` statements (note: the three trait `small_sort` methods themselves are not
@@ -41,30 +42,14 @@ pub fn client_prove_i32_lt_is_strict_weak_order(a: i32, b: i32, c: i32) -> bool
 //@ ens result == (!(a < b && b < c) || (a < c && !(c < a)));
 {
     if a < b && b < c {
+        /*@ produce_lem_ptr_chunk swo_irrefl_lem<i32>(i32_lt)(x) { i32_lt_irrefl(x); }; @*/
+        /*@ produce_lem_ptr_chunk swo_trans_lem<i32>(i32_lt)(x, y, z) { i32_lt_trans(x, y, z); }; @*/
+        /*@ produce_lem_ptr_chunk swo_neg_trans_lem<i32>(i32_lt)(x, y, z) { i32_lt_neg_trans(x, y, z); }; @*/
         /*@ {
-            produce_lem_ptr_chunk swo_irrefl_lem<i32>(i32_lt)(x) {
-                i32_lt_irrefl(x);
-            } {
-                produce_lem_ptr_chunk swo_trans_lem<i32>(i32_lt)(x, y, z) {
-                    i32_lt_trans(x, y, z);
-                } {
-                    produce_lem_ptr_chunk swo_neg_trans_lem<i32>(i32_lt)(x, y, z) {
-                        i32_lt_neg_trans(x, y, z);
-                    } {
-                        assert is_swo_irrefl_lem(?f1, i32_lt);
-                        assert is_swo_trans_lem(?f2, i32_lt);
-                        assert is_swo_neg_trans_lem(?f3, i32_lt);
-                        f2(a, b, c);
-                        if i32_lt(c, a) {
-                            f2(a, c, a);
-                            f1(a);
-                        }
-                        if !i32_lt(c, b) && !i32_lt(b, a) {
-                            f3(c, b, a);
-                        }
-                    }
-                }
-            }
+            close StrictWeakOrder::<i32>(i32_lt);
+            swo_trans::<i32>(i32_lt, a, b, c);
+            swo_asym::<i32>(i32_lt, a, c);
+            leak StrictWeakOrder::<i32>(i32_lt);
         } @*/
         a < c && !(c < a)
     } else {
@@ -91,8 +76,7 @@ req thread_token(?t) &*& t == currentThread &*&
     (strip_pointer_metadata(v as pointer) as *i32)[..v.len()] |-> ?vs0 &*&
     foreach(vs0, own::<i32>(t)) &*&
     *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
-    IsPureComparator::<i32, F>(f0, i32_lt) &*&
-    StrictWeakOrder::<i32>(i32_lt);
+    IsPureComparator::<i32, F>(f0, i32_lt);
 @*/
 /*@
 ens thread_token(t) &*&
@@ -100,12 +84,15 @@ ens thread_token(t) &*&
     foreach(vs1, own::<i32>(t)) &*&
     *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
     IsPureComparator::<i32, F>(f1, i32_lt) &*&
-    StrictWeakOrder::<i32>(i32_lt) &*&
     sorted_by(i32_lt, vs1) == true &*& is_perm(vs1, vs0) == true &*&
     nth(0, vs1) <= nth(1, vs1);
 @*/
 {
+    /*@ produce_lem_ptr_chunk swo_irrefl_lem<i32>(i32_lt)(x) { i32_lt_irrefl(x); }; @*/
+    /*@ produce_lem_ptr_chunk swo_trans_lem<i32>(i32_lt)(x, y, z) { i32_lt_trans(x, y, z); }; @*/
+    /*@ produce_lem_ptr_chunk swo_neg_trans_lem<i32>(i32_lt)(x, y, z) { i32_lt_neg_trans(x, y, z); }; @*/
     /*@ {
+        close StrictWeakOrder::<i32>(i32_lt);
         close IsLess::<i32, F>(t, f0, some(i32_lt));
         length_take(1, vs0);
         sorted_by_len_le_1(i32_lt, take(1, vs0));
@@ -115,6 +102,7 @@ ens thread_token(t) &*&
         assert (strip_pointer_metadata(v as pointer) as *i32)[..v.len()] |-> ?vs1;
         open IsLess::<i32, F>(t, _, some(i32_lt));
         sorted_by_nth(i32_lt, vs1, 0, 1);
+        leak StrictWeakOrder::<i32>(i32_lt);
     } @*/
 }
 
@@ -157,8 +145,7 @@ req thread_token(?t) &*& t == currentThread &*&
     src[..4] |-> ?vs0 &*& foreach(vs0, own::<i32>(t)) &*&
     dst[..4] |-?-> _ &*&
     *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
-    IsPureComparator::<i32, F>(f0, i32_lt) &*&
-    StrictWeakOrder::<i32>(i32_lt);
+    IsPureComparator::<i32, F>(f0, i32_lt);
 @*/
 /*@
 ens thread_token(t) &*&
@@ -166,12 +153,17 @@ ens thread_token(t) &*&
     dst[..4] |-> ?out &*& foreach(out, own::<i32>(t)) &*&
     *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
     IsPureComparator::<i32, F>(f1, i32_lt) &*&
-    StrictWeakOrder::<i32>(i32_lt) &*&
     is_perm(out, vs0) == true &*& sorted_by(i32_lt, out) == true &*&
     nth(0, out) <= nth(1, out) &*& nth(1, out) <= nth(2, out) &*& nth(2, out) <= nth(3, out);
 @*/
 {
-    //@ close IsLess::<i32, F>(t, f0, some(i32_lt));
+    /*@ produce_lem_ptr_chunk swo_irrefl_lem<i32>(i32_lt)(x) { i32_lt_irrefl(x); }; @*/
+    /*@ produce_lem_ptr_chunk swo_trans_lem<i32>(i32_lt)(x, y, z) { i32_lt_trans(x, y, z); }; @*/
+    /*@ produce_lem_ptr_chunk swo_neg_trans_lem<i32>(i32_lt)(x, y, z) { i32_lt_neg_trans(x, y, z); }; @*/
+    /*@ {
+        close StrictWeakOrder::<i32>(i32_lt);
+        close IsLess::<i32, F>(t, f0, some(i32_lt));
+    } @*/
     unsafe {
         sort4_stable(src, dst, is_less);
     }
@@ -181,6 +173,7 @@ ens thread_token(t) &*&
         sorted_by_nth(i32_lt, out, 0, 1);
         sorted_by_nth(i32_lt, out, 1, 2);
         sorted_by_nth(i32_lt, out, 2, 3);
+        leak StrictWeakOrder::<i32>(i32_lt);
     } @*/
 }
 
@@ -222,8 +215,7 @@ req thread_token(?t) &*& t == currentThread &*&
     (strip_pointer_metadata(scratch as pointer) as *std::mem::MaybeUninit<i32>)[..scratch.len()] |-> ?ms0 &*&
     foreach(ms0, own::<std::mem::MaybeUninit<i32>>(t)) &*&
     *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
-    IsPureComparator::<i32, F>(f0, i32_lt) &*&
-    StrictWeakOrder::<i32>(i32_lt);
+    IsPureComparator::<i32, F>(f0, i32_lt);
 @*/
 /*@
 ens thread_token(t) &*&
@@ -236,6 +228,9 @@ ens thread_token(t) &*&
     *is_less |-> f0 &*& IsLess::<i32, F>(t, f0, some(i32_lt));
 @*/
 {
+    /*@ produce_lem_ptr_chunk swo_irrefl_lem<i32>(i32_lt)(x) { i32_lt_irrefl(x); }; @*/
+    /*@ produce_lem_ptr_chunk swo_trans_lem<i32>(i32_lt)(x, y, z) { i32_lt_trans(x, y, z); }; @*/
+    /*@ produce_lem_ptr_chunk swo_neg_trans_lem<i32>(i32_lt)(x, y, z) { i32_lt_neg_trans(x, y, z); }; @*/
     /*@ {
         // For any non-ZST type such as `i32` (`size_of::<i32>() == 4`), `array_inv`
         // implies `v.len() * 4 <= isize::MAX`, so `v.len() <= usize::MAX - 16` and
@@ -243,6 +238,7 @@ ens thread_token(t) &*&
         assert v.len() * std::mem::size_of::<i32>() <= isize::MAX;
         assert std::mem::size_of::<i32>() == 4;
         assert v.len() <= usize::MAX - 16;
+        close StrictWeakOrder::<i32>(i32_lt);
         close IsLess::<i32, F>(t, f0, some(i32_lt));
     } @*/
 }
