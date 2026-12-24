@@ -5463,3 +5463,213 @@ mod verify {
         u128::MAX
     );
 }
+
+#[cfg(kani)]
+mod verify_fv_nonzero_i128_unchecked_mul {
+    use super::NonZero;
+    use crate::kani;
+
+    #[kani::proof]
+    fn check_nonzero_i128_unchecked_mul_wide_by_eight() {
+        let negative: bool = kani::any();
+        let raw: i128 = kani::any();
+        let lower = if negative { -(i128::MAX / 8) } else { i128::MIN / 8 };
+        kani::assume(raw != 0 && (lower..=i128::MAX / 8).contains(&raw));
+        let value = NonZero::new(raw).unwrap();
+        let positive_factor = NonZero::new(8i128).unwrap();
+        let negative_factor = NonZero::new(-8i128).unwrap();
+        let shifted = raw << 3;
+        if negative {
+            // SAFETY: The input bounds make multiplying by -8 representable.
+            assert_eq!(unsafe { value.unchecked_mul(negative_factor) }.get(), -shifted);
+            assert_eq!(unsafe { negative_factor.unchecked_mul(value) }.get(), -shifted);
+        } else {
+            // SAFETY: The input bounds make multiplying by 8 representable.
+            assert_eq!(unsafe { value.unchecked_mul(positive_factor) }.get(), shifted);
+            assert_eq!(unsafe { positive_factor.unchecked_mul(value) }.get(), shifted);
+        }
+    }
+}
+
+#[cfg(kani)]
+mod verify_fv_full_mul_i32 {
+    use super::NonZero;
+    use crate::kani;
+
+    #[kani::proof]
+    fn check_nonzero_i32_unchecked_mul_full_domain() {
+        let lhs: NonZero<i32> = kani::any();
+        let rhs: NonZero<i32> = kani::any();
+        let (product, overflowed) = lhs.get().overflowing_mul(rhs.get());
+        kani::assume(!overflowed);
+
+        // SAFETY: The full mathematical product is representable in i32.
+        let actual = unsafe { lhs.unchecked_mul(rhs) };
+        assert_eq!(actual.get(), product);
+        assert_ne!(actual.get(), 0);
+    }
+}
+
+#[cfg(kani)]
+mod verify_fv_full_mul_i64 {
+    use super::NonZero;
+    use crate::kani;
+
+    #[kani::proof]
+    fn check_nonzero_i64_unchecked_mul_full_domain() {
+        let lhs: NonZero<i64> = kani::any();
+        let rhs: NonZero<i64> = kani::any();
+        let (product, overflowed) = lhs.get().overflowing_mul(rhs.get());
+        kani::assume(!overflowed);
+
+        // SAFETY: The full mathematical product is representable in i64.
+        let actual = unsafe { lhs.unchecked_mul(rhs) };
+        assert_eq!(actual.get(), product);
+        assert_ne!(actual.get(), 0);
+    }
+}
+
+#[cfg(kani)]
+mod verify_fv_nonzero_i64_unchecked_mul {
+    use super::NonZero;
+    use crate::kani;
+
+    #[kani::proof]
+    fn check_nonzero_i64_unchecked_mul_wide_by_eight() {
+        let negative: bool = kani::any();
+        let raw: i64 = kani::any();
+        let lower = if negative { -(i64::MAX / 8) } else { i64::MIN / 8 };
+        kani::assume(raw != 0 && (lower..=i64::MAX / 8).contains(&raw));
+        let value = NonZero::new(raw).unwrap();
+        let positive_factor = NonZero::new(8i64).unwrap();
+        let negative_factor = NonZero::new(-8i64).unwrap();
+        let shifted = raw << 3;
+        if negative {
+            // SAFETY: The input bounds make multiplying by -8 representable.
+            assert_eq!(unsafe { value.unchecked_mul(negative_factor) }.get(), -shifted);
+            assert_eq!(unsafe { negative_factor.unchecked_mul(value) }.get(), -shifted);
+        } else {
+            // SAFETY: The input bounds make multiplying by 8 representable.
+            assert_eq!(unsafe { value.unchecked_mul(positive_factor) }.get(), shifted);
+            assert_eq!(unsafe { positive_factor.unchecked_mul(value) }.get(), shifted);
+        }
+    }
+}
+
+#[cfg(kani)]
+mod verify_fv_nonzero_isize_unchecked_mul {
+    use super::NonZero;
+    use crate::kani;
+
+    #[kani::proof]
+    fn check_nonzero_isize_unchecked_mul_wide_by_eight() {
+        let negative: bool = kani::any();
+        let raw: isize = kani::any();
+        let lower = if negative { -(isize::MAX / 8) } else { isize::MIN / 8 };
+        kani::assume(raw != 0 && (lower..=isize::MAX / 8).contains(&raw));
+        let value = NonZero::new(raw).unwrap();
+        let positive_factor = NonZero::new(8isize).unwrap();
+        let negative_factor = NonZero::new(-8isize).unwrap();
+        let shifted = raw << 3;
+        if negative {
+            // SAFETY: The input bounds make multiplying by -8 representable.
+            assert_eq!(unsafe { value.unchecked_mul(negative_factor) }.get(), -shifted);
+            assert_eq!(unsafe { negative_factor.unchecked_mul(value) }.get(), -shifted);
+        } else {
+            // SAFETY: The input bounds make multiplying by 8 representable.
+            assert_eq!(unsafe { value.unchecked_mul(positive_factor) }.get(), shifted);
+            assert_eq!(unsafe { positive_factor.unchecked_mul(value) }.get(), shifted);
+        }
+    }
+}
+
+#[cfg(kani)]
+mod verify_fv_nonzero_u128_unchecked_mul {
+    use super::NonZero;
+    use crate::kani;
+
+    #[kani::proof]
+    fn check_nonzero_u128_unchecked_mul_wide_by_eight() {
+        let raw: u128 = kani::any();
+        kani::assume(raw != 0 && raw <= u128::MAX >> 3);
+        let value = NonZero::new(raw).unwrap();
+        let factor = NonZero::new(8u128).unwrap();
+        // SAFETY: The input bounds make multiplying by 8 representable.
+        assert_eq!(unsafe { value.unchecked_mul(factor) }.get(), raw << 3);
+        assert_eq!(unsafe { factor.unchecked_mul(value) }.get(), raw << 3);
+    }
+}
+
+#[cfg(kani)]
+mod verify_fv_full_mul_u32 {
+    use super::NonZero;
+    use crate::kani;
+
+    #[kani::proof]
+    fn check_nonzero_u32_unchecked_mul_full_domain() {
+        let lhs: NonZero<u32> = kani::any();
+        let rhs: NonZero<u32> = kani::any();
+        let (product, overflowed) = lhs.get().overflowing_mul(rhs.get());
+        kani::assume(!overflowed);
+
+        // SAFETY: The full mathematical product is representable in u32.
+        let actual = unsafe { lhs.unchecked_mul(rhs) };
+        assert_eq!(actual.get(), product);
+        assert_ne!(actual.get(), 0);
+    }
+}
+
+#[cfg(kani)]
+mod verify_fv_full_mul_u64 {
+    use super::NonZero;
+    use crate::kani;
+
+    #[kani::proof]
+    fn check_nonzero_u64_unchecked_mul_full_domain() {
+        let lhs: NonZero<u64> = kani::any();
+        let rhs: NonZero<u64> = kani::any();
+        let (product, overflowed) = lhs.get().overflowing_mul(rhs.get());
+        kani::assume(!overflowed);
+
+        // SAFETY: The full mathematical product is representable in u64.
+        let actual = unsafe { lhs.unchecked_mul(rhs) };
+        assert_eq!(actual.get(), product);
+        assert_ne!(actual.get(), 0);
+    }
+}
+
+#[cfg(kani)]
+mod verify_fv_nonzero_u64_unchecked_mul {
+    use super::NonZero;
+    use crate::kani;
+
+    #[kani::proof]
+    fn check_nonzero_u64_unchecked_mul_wide_by_eight() {
+        let raw: u64 = kani::any();
+        kani::assume(raw != 0 && raw <= u64::MAX >> 3);
+        let value = NonZero::new(raw).unwrap();
+        let factor = NonZero::new(8u64).unwrap();
+        // SAFETY: The input bounds make multiplying by 8 representable.
+        assert_eq!(unsafe { value.unchecked_mul(factor) }.get(), raw << 3);
+        assert_eq!(unsafe { factor.unchecked_mul(value) }.get(), raw << 3);
+    }
+}
+
+#[cfg(kani)]
+mod verify_fv_full_mul_usize {
+    use super::NonZero;
+    use crate::kani;
+
+    #[kani::proof]
+    fn check_nonzero_usize_unchecked_mul_full_domain() {
+        let lhs: NonZero<usize> = kani::any();
+        let rhs: NonZero<usize> = kani::any();
+        let (product, overflowed) = lhs.get().overflowing_mul(rhs.get());
+        kani::assume(!overflowed);
+
+        // SAFETY: The full mathematical product is representable in usize.
+        let actual = unsafe { lhs.unchecked_mul(rhs) };
+        assert_eq!(actual.get(), product);
+        assert_ne!(actual.get(), 0);
+    }
+}
