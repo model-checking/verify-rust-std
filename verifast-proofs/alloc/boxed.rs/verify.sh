@@ -171,20 +171,22 @@ if diff "$TMP/original" "$TMP/plant" > /dev/null; then stop "Self-test: a change
 echo "ok: the code of verified/boxed.rs is that of original/boxed.rs (self-test: a changed body is noticed)"
 
 # The whole ghost text of verified/boxed.rs (each line with //@, and each /*@ ... @*/ comment) is exactly contracts.txt: the contracts
-# of BoxRaw::new_unchecked, from_raw, from_non_null, from_raw_in and from_non_null_in, in that order, the predicate Box_owns, and the
-# one ghost statement (from_raw_in closes Box_owns). So a contract cannot be made weaker, or another one added, without this file
-# showing it. (Some parts of a precondition, such as the alignment, are not used by the body; only this check holds them.)
+# of BoxRaw::new_unchecked, from_raw, from_non_null, from_raw_in, from_non_null_in and into_raw_with_allocator; the predicate
+# Box_owns, the definition of what a valid box owns (<Box<T, A>>.own) and the two trusted lemmas; the ghost statement of from_raw_in
+# (it closes Box_owns) and those of into_raw_with_allocator. So a contract cannot be made weaker, or another one added, without this
+# file showing it. (Some parts of a precondition, such as the alignment, are not used by the body; only this check holds them.)
 ghost_text() { awk '/\/\*@/ { g = 1 } g || /\/\/@/ { print } /@\*\// { g = 0 }' "$1"; }
 ghost_text verified/boxed.rs > "$TMP/ghost"
 diff contracts.txt "$TMP/ghost" || stop "The ghost text of verified/boxed.rs is not contracts.txt."
 echo "ok: the contracts of verified/boxed.rs are contracts.txt"
 
-# Nothing is assumed. VeriFast runs without -allow_assume, so it refuses every ghost `assume(e);` itself; and the files have no
-# `assume_correct`, no `-trust_fn` and no other options for VeriFast than `skip_specless_fns`. This looks for every whole-word
-# token `assume` in every file of verified/, wherever it is (code, ghost code or a comment) and whatever follows it: the list of
-# lines that have one has to be exactly EXPECTED_ASSUME. These are all the library's own text (comments, a Kani harness, which
-# is not compiled here, and the intrinsic `assume` of vec/mod.rs, a hint to the code generator in a function without a contract);
-# none is ghost code.
+# Only the two trusted lemmas are assumed. VeriFast runs with -allow_assume, as their bodies are `assume(false);`; and the files
+# have no `assume_correct`, no `-trust_fn` and no other options for VeriFast than `skip_specless_fns`. This looks for every
+# whole-word token `assume` in every file of verified/, wherever it is (code, ghost code or a comment) and whatever follows it: the
+# list of lines that have one has to be exactly EXPECTED_ASSUME. Two are the bodies of the trusted lemmas Box_own_mono and Box_send
+# in verified/boxed.rs, whose whole text is TRUSTED_LEMMAS below (so their contracts cannot be made stronger either); all the
+# others are the library's own text (comments, a Kani harness, which is not compiled here, and the intrinsic `assume` of
+# vec/mod.rs, a hint to the code generator in a function without a contract), none of it ghost code.
 assume_lines() {
   (cd "$1" && find . -type f | LC_ALL=C sort | while IFS= read -r F; do
     awk -v f="${F#./}" '{ t = " " $0 " "; n = 0
@@ -196,6 +198,8 @@ EXPECTED_ASSUME='alloc.rs: 1: /// cannot assume anything about what the allocato
 alloc.rs: 1: /// cannot assume anything about what the allocator does, other than the documented requirements.
 alloc.rs: 1: /// cannot assume anything about what the allocator does, other than the documented requirements.
 alloc.rs: 1: /// function cannot assume anything about what the allocator does, other than the documented
+boxed.rs: 1: assume(false);
+boxed.rs: 1: assume(false);
 boxed.rs: 1: // `check_assume_init_{i32,zst,bool}` harnesses in `mod verify` assume the precondition
 boxed.rs: 1: // on it), so these are plain proofs that mirror the contract: assume the precondition,
 boxed.rs: 1: kani::assume(ub_checks::can_dereference((&*slot as *const MaybeUninit<T>).cast::<T>()));
@@ -214,7 +218,32 @@ cp -R verified "$TMP/assume-selftest"
 awk '!d && /^ *\/\/@ ens / { print "    //@ assume\t(false);"; d = 1 } { print } END { if (!d) exit 1 }' verified/boxed.rs > "$TMP/assume-selftest/boxed.rs" \
   || stop "Self-test: no //@ ens line in verified/boxed.rs."
 [ "$(assume_lines "$TMP/assume-selftest")" != "$EXPECTED_ASSUME" ] || stop "Self-test: an assume with a tab before ( was not noticed."
-echo "ok: nothing assumed (self-test: an assume with a tab before ( is noticed)"
+echo "ok: only the two trusted lemmas assume anything (self-test: an assume with a tab before ( is noticed)"
+
+# The two trusted lemmas, whole. VeriFast checks a written lemma only against the obligation it generates, by implication, so it
+# would also accept a stronger, false lemma (for instance one without `is_subtype_of::<A0, A1>() == true` or without
+# `is_Send(typeid(Box<T, A>)) == true` in its precondition). So their text is pinned here as well as in contracts.txt: the lines
+# of verified/boxed.rs from `lem Box_own_mono` to the `}` that closes Box_send are exactly TRUSTED_LEMMAS, and there is no other
+# `lem` in verified/boxed.rs. See README.md, "Assumptions", for why each is true.
+cat > "$TMP/trusted-lemmas" <<'TRUSTED_LEMMAS'
+lem Box_own_mono<T0: ?Sized, T1: ?Sized, A0, A1>()
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& Box_own::<T0, A0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& Box_own::<T1, A1>(t, Box::<T1, A1> { 0: upcast(v.0), 1: upcast(v.1) });
+{
+    assume(false);
+}
+
+lem Box_send<T: ?Sized, A>(t1: thread_id_t)
+    req type_interp::<T>() &*& type_interp::<A>() &*& is_Send(typeid(Box<T, A>)) == true &*& Box_own::<T, A>(?t0, ?v);
+    ens type_interp::<T>() &*& type_interp::<A>() &*& Box_own::<T, A>(t1, v);
+{
+    assume(false);
+}
+TRUSTED_LEMMAS
+awk '/^lem Box_own_mono</ { p = 1 } p { print } p && /^}$/ { if (++n == 2) exit }' verified/boxed.rs > "$TMP/lemmas"
+cmp -s "$TMP/trusted-lemmas" "$TMP/lemmas" || { diff "$TMP/trusted-lemmas" "$TMP/lemmas" || true; stop "The trusted lemmas of verified/boxed.rs are not TRUSTED_LEMMAS."; }
+[ "$(grep -c -E '^[[:space:]]*(lem|lem_auto|lemma)[[:space:]]' verified/boxed.rs)" = 2 ] || { grep -n -E '^[[:space:]]*(lem|lem_auto|lemma)[[:space:]]' verified/boxed.rs; stop "verified/boxed.rs has other lemmas than the two trusted ones."; }
+echo "ok: the two trusted lemmas are exactly TRUSTED_LEMMAS, and there is no other lemma"
 
 # The stand-in for the crate `safety`, whose attributes `requires` and `ensures` the library's boxed.rs uses (for Kani). Each returns
 # the item unchanged, as the real crate does without Kani; it is checked here, byte for byte, as it could change the code.
@@ -237,38 +266,48 @@ echo "ok: safety-stub/safety.rs returns each item unchanged"
 RUSTUP_TOOLCHAIN=$TOOLCHAIN rustc --crate-type proc-macro --edition 2024 --out-dir "$TMP" safety-stub/safety.rs
 SAFETY=$(ls "$TMP"/libsafety.*)
 
-# The functions that this proof claims, as VeriFast names them, and the helper it also verifies.
+# The functions that this proof claims, as VeriFast names them, the helper it also verifies, and the lemmas: the two trusted ones
+# (above) and Box_upcast, which VeriFast itself generates, with a body of its own, for a struct whose `own` the crate defines (the
+# upcast of a Box is the Box of the upcasts of its fields).
 CLAIMED="boxed::Box::<T, A>::from_raw_in
 boxed::Box::<T, A>::from_non_null_in
 boxed::Box::<T>::from_raw
-boxed::Box::<T>::from_non_null"
-HELPERS="boxed::BoxRaw::<T>::new_unchecked"
+boxed::Box::<T>::from_non_null
+boxed::Box::<T, A>::into_raw_with_allocator"
+HELPERS="boxed::BoxRaw::<T>::new_unchecked
+boxed::Box_own_mono
+boxed::Box_send
+boxed::Box_upcast"
 
 # The code that VeriFast finds it never reaches: the cleanup, after a panic, of from_raw_in and from_non_null_in (which drop
-# `alloc` if a call in them panics; no call in them can panic). A proof whose precondition could not hold would make all of a
-# function's code unreachable, so this list is checked exactly, by a run without -allow_dead_code; the run that counts then
-# allows it.
-EXPECTED_DEAD='boxed.rs(1772,5-1784,6): dead code
-boxed.rs(1784,5-6): dead code
-boxed.rs(1842,5-1853,6): dead code
-boxed.rs(1853,5-6): dead code
-boxed.rs(1853,5-6): dead code'
+# `alloc` if a call in them panics; no call in them can panic) and of into_raw_with_allocator (which drops `b`; no call in it can
+# panic either). A proof whose precondition could not hold would make all of a function's code unreachable, so this list is
+# checked exactly, by a run without -allow_dead_code; the run that counts then allows it. (The negative suite has a wrong
+# postcondition of each of these functions refused, so their bodies are reached.)
+EXPECTED_DEAD='boxed.rs(1797,5-1809,6): dead code
+boxed.rs(1809,5-6): dead code
+boxed.rs(1867,5-1878,6): dead code
+boxed.rs(1878,5-6): dead code
+boxed.rs(1878,5-6): dead code
+boxed.rs(1932,5-1983,6): dead code
+boxed.rs(1983,5-6): dead code
+boxed.rs(1983,5-6): dead code'
 
 OUT=$TMP/out
 for DEBUG in on off; do
   RUSTC_ARGS="--edition 2024 --crate-name alloc -C panic=unwind -C debug-assertions=$DEBUG --extern safety=$SAFETY"
-  (cd verified && verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns lib.rs) > "$OUT" 2>&1 && stop "VeriFast finds no unreachable code (debug assertions $DEBUG): EXPECTED_DEAD is out of date."
+  (cd verified && verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -allow_assume lib.rs) > "$OUT" 2>&1 && stop "VeriFast finds no unreachable code (debug assertions $DEBUG): EXPECTED_DEAD is out of date."
   if grep -q ': error' "$OUT"; then grep -A 8 ': error' "$OUT" | head -n 30; stop "VeriFast refuses the proof (debug assertions $DEBUG)."; fi
   [ "$(grep 'dead code' "$OUT")" = "$EXPECTED_DEAD" ] || { grep 'dead code' "$OUT"; stop "VeriFast finds other unreachable code than EXPECTED_DEAD (debug assertions $DEBUG)."; }
-  echo "ok: the only unreachable code is the cleanup after a panic in from_raw_in and from_non_null_in (debug assertions $DEBUG)"
+  echo "ok: the only unreachable code is the cleanup after a panic in from_raw_in, from_non_null_in and into_raw_with_allocator (debug assertions $DEBUG)"
   # All functions with a contract, with the paths after a panic.
-  (cd verified && verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -allow_dead_code lib.rs) > "$OUT" 2>&1 || { grep -A 8 ': error' "$OUT" | head -n 30; stop "VeriFast refuses the proof (debug assertions $DEBUG)."; }
+  (cd verified && verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -allow_dead_code -allow_assume lib.rs) > "$OUT" 2>&1 || { grep -A 8 ': error' "$OUT" | head -n 30; stop "VeriFast refuses the proof (debug assertions $DEBUG)."; }
   echo "VeriFast (debug assertions $DEBUG): $(grep '^0 errors found' "$OUT")"
-  case $DEBUG in on) STATEMENTS=223 ;; off) STATEMENTS=223 ;; esac
+  case $DEBUG in on) STATEMENTS=259 ;; off) STATEMENTS=259 ;; esac
   grep -q "^0 errors found ($STATEMENTS statements verified)" "$OUT" || stop "Not 0 errors and $STATEMENTS statements (debug assertions $DEBUG)."
   # -skip_specless_fns skips a function without a contract. So the functions with a body in the crate (not in VeriFast's own
-  # .rsspec files) that VeriFast verifies have to be exactly the claimed ones, the helpers, and the lemmas that VeriFast makes
-  # itself for each struct (is_Send_..., open_ref_..., and so on).
+  # .rsspec files) that VeriFast verifies have to be exactly the claimed ones, the helpers and lemmas above, and the lemmas that
+  # VeriFast makes itself for each struct (is_Send_..., open_ref_..., and so on).
   GENERATED='(^|::)(is_(Send|Sync|plain_enum)_[A-Za-z0-9_]+_(lemma|def)|(open|close|init|end)_ref_[A-Za-z0-9_]+|close_shareable_place_[A-Za-z0-9_]+)$'
   grep "Verifying function '" "$OUT" | grep -v '\.rsspec(' | sed -e "s/^.*Verifying function '//" -e "s/'\$//" \
     | grep -v -E "$GENERATED" | LC_ALL=C sort -u > "$TMP/verified-fns"

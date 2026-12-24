@@ -342,6 +342,31 @@ pred Box_owns<T>(p: *T, a: *u8, k: lifetime_t, value: T) =
     points_to_at_lft(k, p, value) &*&
     if std::mem::size_of_val(p) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id, a, std::alloc::Layout::for_value(p)) };
 
+pred<T, A> <Box<T, A>>.own(t, b) =
+    std::alloc::Allocator::<A>(t, b.1, ?alloc_id) &*&
+    points_to_at_lft(alloc_id.lft, b.0.pointer.as_ptr(), ?value) &*& <T>.own(t, value) &*&
+    (b.0.pointer.as_ptr() as pointer).address % std::mem::align_of_val(b.0.pointer.as_ptr()) == 0 &*&
+    if std::mem::size_of_val(b.0.pointer.as_ptr()) == 0 { true } else {
+        std::alloc::alloc_block_in(alloc_id, strip_pointer_metadata(b.0.pointer.as_ptr() as pointer) as *u8, std::alloc::Layout::for_value(b.0.pointer.as_ptr()))
+    };
+
+// TRUSTED: the two lemmas below are not proved (their bodies are trusted). VeriFast asks for both as soon as <Box<T, A>>.own is
+// defined, and cannot prove them for an unsized T (see README.md, "Assumptions"). verify.sh pins their whole text, as VeriFast
+// would also accept a stronger, false version.
+lem Box_own_mono<T0: ?Sized, T1: ?Sized, A0, A1>()
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& Box_own::<T0, A0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& Box_own::<T1, A1>(t, Box::<T1, A1> { 0: upcast(v.0), 1: upcast(v.1) });
+{
+    assume(false);
+}
+
+lem Box_send<T: ?Sized, A>(t1: thread_id_t)
+    req type_interp::<T>() &*& type_interp::<A>() &*& is_Send(typeid(Box<T, A>)) == true &*& Box_own::<T, A>(?t0, ?v);
+    ens type_interp::<T>() &*& type_interp::<A>() &*& Box_own::<T, A>(t1, v);
+{
+    assume(false);
+}
+
 @*/
 
 /// Monomorphic function for allocating an uninit `Box`.
@@ -1904,16 +1929,56 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     #[stable(feature = "allocator_api", since = "1.100.0")]
     #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
     #[inline]
-    pub const fn into_raw_with_allocator(b: Self) -> (*mut T, A) {
+    pub const fn into_raw_with_allocator(b: Self) -> (*mut T, A)
+    //@ req <Box<T, A>>.own(?t, b);
+    /*@
+    ens result.0 == b.0.pointer.as_ptr() &*&
+        std::alloc::Allocator::<A>(t, result.1, ?alloc_id) &*&
+        points_to_at_lft(alloc_id.lft, result.0, ?value) &*& <T>.own(t, value) &*&
+        (result.0 as pointer).address % std::mem::align_of_val(result.0) == 0 &*&
+        if std::mem::size_of_val(result.0) == 0 { true } else {
+            std::alloc::alloc_block_in(alloc_id, strip_pointer_metadata(result.0 as pointer) as *u8, std::alloc::Layout::for_value(result.0))
+        };
+    @*/
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        let outcome = call();
+        match outcome {
+            returning(result) => {
+                close raw_ptr_own::<T>(_t, result.0);
+                std::alloc::Allocator_to_own::<A>(result.1);
+                close_tuple_2_own::<*mut T, A>(_t, result);
+                leak points_to_at_lft(_, _, _) &*& <T>.own(_, _);
+                if std::mem::size_of_val(result.0) != 0 { leak std::alloc::alloc_block_in(_, _, _); }
+            }
+            unwinding => {}
+        }
+    }
+    @*/
+    {
+        //@ open <Box<T, A>>.own(t, b);
+        //@ open_points_to(&b);
         let mut b = mem::ManuallyDrop::new(b);
+        //@ close_points_to(&b, 1/2);
         // We carefully get the raw pointer out in a way that Miri's aliasing model understands what
         // is happening: using the primitive "deref" of `Box`. In case `A` is *not* `Global`, we
         // want *no* aliasing requirements here!
         // In case `A` *is* `Global`, this does not quite have the right behavior; `into_raw`
         // works around that.
         let ptr = &raw mut **b;
+        //@ close_points_to(&b_1 as *Box<T, A>);
+        //@ let b_ref = precreate_ref(&b_1);
+        //@ init_ref_readonly(b_ref, 1/2);
+        //@ open_points_to(b_ref as *Box<T, A>);
+        //@ let a_ref = precreate_ref(&(*(b_ref as *Box<T, A>)).1);
+        //@ init_ref_readonly(a_ref, 1/2);
         // SAFETY: See above.
         let alloc = unsafe { ptr::read(&b.1) };
+        //@ end_ref_readonly(a_ref);
+        //@ close_points_to(b_ref as *Box<T, A>, 1/2);
+        //@ end_ref_readonly(b_ref);
+        //@ open_points_to(&b_1 as *Box<T, A>);
         (ptr, alloc)
     }
 
