@@ -1,0 +1,12 @@
+--- verified/into_iter.rs
++++ mutant11_dealloc_wrong_ptr/into_iter.rs
+@@ -2062,7 +2062,8 @@
+         @*/
+         // SAFETY: We're using this to deallocate a preexisting `RawVec`.
+         {
+-            let mut _rv = unsafe { RawVec::from_nonnull_in(self.buf, self.cap, alloc) };
++            // MUTANT 11: freeing `self.ptr` instead of `self.buf` passes an interior pointer after iteration.
++            let mut _rv = unsafe { RawVec::from_nonnull_in(self.ptr, self.cap, alloc) };
+             /*@ {
+             assert RawVec(t, ?rv_val, alloc_id, self0.buf.as_ptr(), ?cap_);
+             if std::mem::size_of::<T>() == 0 {

@@ -1,0 +1,12 @@
+--- verified/into_iter.rs
++++ mutant5_as_slice_from_buf/into_iter.rs
+@@ -1701,7 +1701,8 @@
+         //@ assert [_]exists::<IntoIter<T, A>>(?v);
+         //@ open_frac_borrow('a, IntoIter_shared_val::<T, A>(self, v), q/2);
+         //@ open [?f]IntoIter_shared_val::<T, A>(self, v)();
+-        let p: *const T = self.ptr.as_ptr();
++        // MUTANT 5: slicing from `self.buf` instead of `self.ptr` exposes consumed/uninitialized prefix elements.
++        let p: *const T = self.buf.as_ptr();
+         //@ close [f]IntoIter_shared_val::<T, A>(self, v)();
+         //@ close_frac_borrow(f, IntoIter_shared_val::<T, A>(self, v));
+         let cur_len = unsafe { exact_size_len_ref__VeriFast_wrapper(self) };

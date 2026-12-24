@@ -165,6 +165,9 @@ use self::spec_from_elem::SpecFromElem;
 #[cfg(not(no_global_oom_handling))]
 mod spec_from_elem;
 
+#[cfg(all(kani, not(no_global_oom_handling)))]
+mod verify_iter_spec;
+
 #[cfg(not(no_global_oom_handling))]
 use self::set_len_on_drop::SetLenOnDrop;
 

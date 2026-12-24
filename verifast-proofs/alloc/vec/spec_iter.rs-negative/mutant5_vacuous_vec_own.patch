@@ -1,0 +1,12 @@
+--- a/lib.rs
++++ b/lib.rs
+@@ -469,8 +469,7 @@
+ pred TrivialClone_slice_pre<T>(k: lifetime_t, t: thread_id_t, s: *[T]) =
+     is_TrivialClone(typeid(T)) == true &*& [_](<[T]>.share(k, t, s));
+ 
+-pred<T, A> <Vec<T, A>>.own(t, v) =
+-    Vec_parts::<T, A>(t, v, ?alloc_id, ?ptr, ?cap, ?elems);
++pred<T, A> <Vec<T, A>>.own(t, v) = false;
+ 
+ pred_ctor Vec_len_val<T, A>(l: *Vec<T, A>, len: usize)(;) =
+     (*l).len |-> len &*& struct_Vec_padding::<T, A>(l);
