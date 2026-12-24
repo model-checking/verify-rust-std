@@ -2429,3 +2429,79 @@ mod verify {
         assert_eq!(result, num1 as i128);
     }
 }
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify_ilog {
+    macro_rules! ilog_harnesses {
+        ($($t:ident),+) => {$(
+            mod $t {
+                use crate::kani;
+
+                #[kani::proof_for_contract($t::checked_ilog2)]
+                fn checked_ilog2() {
+                    let _ = kani::any::<$t>().checked_ilog2();
+                }
+
+                #[kani::proof_for_contract($t::checked_ilog10)]
+                fn checked_ilog10() {
+                    let _ = kani::any::<$t>().checked_ilog10();
+                }
+
+                #[kani::proof_for_contract($t::ilog2)]
+                fn ilog2() {
+                    let _ = kani::any::<$t>().ilog2();
+                }
+
+                #[kani::proof_for_contract($t::ilog10)]
+                fn ilog10() {
+                    let _ = kani::any::<$t>().ilog10();
+                }
+
+                // `kani::assert` is not a panic, so returning fails the harness.
+                #[kani::proof]
+                #[kani::should_panic]
+                fn ilog2_panics_on_nonpositive() {
+                    let value: $t = kani::any();
+                    kani::assume(value <= 0);
+                    let _ = value.ilog2();
+                    kani::assert(false, "ilog2 returned for a nonpositive input");
+                }
+
+                #[kani::proof]
+                #[kani::should_panic]
+                fn ilog10_panics_on_nonpositive() {
+                    let value: $t = kani::any();
+                    kani::assume(value <= 0);
+                    let _ = value.ilog10();
+                    kani::assert(false, "ilog10 returned for a nonpositive input");
+                }
+            }
+        )+};
+    }
+
+    ilog_harnesses!(u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize);
+
+    mod nonzero {
+        macro_rules! nonzero_ilog_harnesses {
+            ($($t:ident),+) => {$(
+                mod $t {
+                    use crate::kani;
+                    use crate::num::NonZero;
+
+                    #[kani::proof_for_contract(NonZero::<$t>::ilog2)]
+                    fn ilog2() {
+                        let _ = kani::any::<NonZero<$t>>().ilog2();
+                    }
+
+                    #[kani::proof_for_contract(NonZero::<$t>::ilog10)]
+                    fn ilog10() {
+                        let _ = kani::any::<NonZero<$t>>().ilog10();
+                    }
+                }
+            )+};
+        }
+
+        nonzero_ilog_harnesses!(u8, u16, u32, u64, u128, usize);
+    }
+}

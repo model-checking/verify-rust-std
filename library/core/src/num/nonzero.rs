@@ -2293,6 +2293,7 @@ macro_rules! nonzero_integer_signedness_dependent_methods {
         #[must_use = "this returns the result of the operation, \
                       without modifying the original"]
         #[inline]
+        #[ensures(|log: &u32| crate::num::imp::int_log10::is_floor_log(self.get() as u128, 2, *log))]
         pub const fn ilog2(self) -> u32 {
             Self::BITS - 1 - self.leading_zeros()
         }
@@ -2322,6 +2323,7 @@ macro_rules! nonzero_integer_signedness_dependent_methods {
         #[must_use = "this returns the result of the operation, \
                       without modifying the original"]
         #[inline]
+        #[ensures(|log: &u32| crate::num::imp::int_log10::is_floor_log(self.get() as u128, 10, *log))]
         pub const fn ilog10(self) -> u32 {
             imp::int_log10::$Int(self)
         }
