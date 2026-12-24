@@ -87,7 +87,7 @@ trait fns they call for f16, f32, f64 and u16, u32, u64.
    - **Skipped functions.** With `-skip_specless_fns`, VeriFast doesn't verify a function without a contract. `verify.sh` checks that each of the
      12 is verified. The trait calls of the 12 go only to std's own impls, to the closure parameter `F`, and to `Big64x20::clone`, which is
      verified (read in rustc's MIR).
-5. **Rules of VeriFast's library that are marked as unchecked.** All five are already in release 26.10. For each, the mark says that nobody has
+5. **Rules of VeriFast's library that are marked as unchecked.** All three are already in release 26.10. For each, the mark says that nobody has
    checked it, and we have not either. That is not a claim that it is wrong.
    - `frac_borrow_implies_scaled` in `bin/rust/rust_belt/lifetime_logic.rsspec`. The proof calls it by name in seven lemmas of `verified/lib.rs`:
      `share_part_u8`, `lend_u64`, `lend_i16`, `lend_bool`, `const_str_share`, `lend_Big` and `lend_Ordering`. The comment above the block it is in reads:
@@ -96,12 +96,10 @@ trait fns they call for f16, f32, f64 and u16, u32, u64.
    - `open_frac_borrow_for_init_ref_lemma` and `close_frac_borrow_for_init_ref_lemma`, in the same file, unchanged by the patch. They are called as a
      pair by name in `init_ref_Big8x3` and `init_ref_Big64x20` (`verified/num/imp/bignum.rs`). The comment above them reads: "Lemmas for proving
      init_ref_S proof obligations. Not in RustBelt; TODO: check soundness!". We rely on them being true as VeriFast states them.
-   - `reborrow_slice_ref` and `reborrow_str_ref` in `bin/rust/aliasing.rsspec`, unchanged by the patch. They do not appear in the proof by name: VeriFast
-     inserts a call wherever the code takes a new shared reference to a slice or a `str` from an existing shared reference. `reborrow_slice_ref` is
-     used by 9 functions and lemmas of the proof, among them `digits_to_dec_str`, `digits_to_exp_str` and `to_shortest_str`; `reborrow_str_ref` by 4,
-     among them `to_shortest_str`, `to_shortest_exp_str` and `to_exact_exp_str`. They say that the new reference equals the old one, and that this does not panic. They ask for
-     nothing (`req true; // TODO`), so VeriFast does not check here that the memory is still there. They give no permission to read it. So we rely on the
-     old reference being valid, which nothing here checks.
+   Release 26.10 marks two more: `reborrow_slice_ref` and `reborrow_str_ref` in `bin/rust/aliasing.rsspec` asked for nothing (`req true; // TODO`),
+   so a new shared reference to a slice or a `str` made from an existing one (`&*s`, also inside `s.len()`, `&s[..n]`, or passing or returning
+   `s`) was accepted even after the memory was freed. Our patch replaces them (reborrow-req, below): each such reborrow now has to show that
+   the memory is still there, and the TODO is gone. That rule is ours and is trusted (see "What is not proved").
 
 ## What is not proved
 - **Builds with debug assertions on.** The refinement check passes with them on and off, but VeriFast verifies only builds with them off. With
@@ -284,11 +282,24 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   `whole_slice`), so that they can no longer be called on freed memory. Both are stated on the slice's element pointer and length. The proof
   shows them with a few ghost lines (`show_whole_slice`, `lend_shared_alive`/`return_shared_alive` in `lib.rs`, `slice_alive_lend`/
   `slice_alive_unlend` in `bignum.rs`).
+- **A shared reborrow of a slice or a `str` needs evidence that the memory is there** (reborrow-req, trusted; approved by Tony 2026-12-24).
+  This replaces release 26.10's `req true; // TODO` (assumption 5). The evidence is any of these:
+  - a part of the memory that covers the slice's bytes, with the same provenance;
+  - `slice_alive`, `whole_slice` or `elems_or_empty`;
+  - the share with a part of its lifetime's token;
+  - for a type in which no UnsafeCell can be, `ref_initialized`.
+
+  The verifier picks the contract by what the proof holds. It also changes two library contracts:
+  - `slice_assume_init_ref` now states that its result is the same pointer;
+  - `Searcher::haystack` now gives the share of its result.
+
+  The proof needs no change for it.
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `0a472c5e3d8fe9f2f1d7d325354e060e24c6fabb` of
-  https://github.com/tonygair/verifast (branch `ch28-release-2026-12-24`), which has the history and the tests. Nothing is downloaded from there.
-  That commit is `cfc70522b68a5155a90811ee84c145078d2c7eb1` (branch `merged-oldx-2026-12-18`) plus the 24 Dec changes approved for Ch28:
+- **Where it comes from.** The patched `src` and `bin` are those of commit `27fa7ef07413f6e910263d27955a2e4da5abe7d4` of
+  https://github.com/tonygair/verifast (branch `ch28-reborrow-req-repin-2026-12-24`), which has the history and the tests. Nothing is downloaded from there.
+  That commit is `0a472c5e3d8fe9f2f1d7d325354e060e24c6fabb` (branch `ch28-release-2026-12-24`) plus reborrow-req (above), and `0a472c5e` is
+  `cfc70522b68a5155a90811ee84c145078d2c7eb1` (branch `merged-oldx-2026-12-18`) plus the 24 Dec changes approved for Ch28:
   the contracts for `>=`, `zip` and `carrying_add` (H2-H4) with the reader change, `enumerate` and `carrying_mul_add` (H5, H6), and f16, f32
   and f64 values with their specs (F1, D1, D2, C1, K1, RC1); the share of a plain enum (enum-share); the overflow checks of the build (cfg-overflow); and a repair: an enum with a
   float field no longer crashes VeriFast; and a soundness repair of the storage of locals (local-outlives): a local's memory ends at its StorageDead (the end of its block, also when a panic leaves a pass of a requires/ensures loop) and begins anew at its StorageLive, so no pointer or reference to it can be used after its block. Three loop annotations in `dragon.rs` lost the words that claimed the memory of a local of the loop's body. `cfc70522` is `3df56d8f` (branch `merged-2026-12-18`) plus a soundness repair of requires/ensures
