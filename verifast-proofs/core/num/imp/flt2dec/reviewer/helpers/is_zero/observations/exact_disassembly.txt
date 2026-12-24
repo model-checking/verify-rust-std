@@ -1,0 +1,36 @@
+
+core.o:	file format elf64-littleaarch64
+
+Disassembly of section .text._RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero:
+
+0000000000000000 <_RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero>:
+       0: a9bf7bfd     	stp	x29, x30, [sp, #-0x10]!
+       4: 910003fd     	mov	x29, sp
+       8: f9405001     	ldr	x1, [x0, #0xa0]
+       c: f100543f     	cmp	x1, #0x15
+      10: 54000242     	b.hs	0x58 <_RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero+0x58>
+      14: b40001a1     	cbz	x1, 0x48 <_RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero+0x48>
+      18: d37df028     	lsl	x8, x1, #3
+      1c: d1002109     	sub	x9, x8, #0x8
+      20: f840840b     	ldr	x11, [x0], #0x8
+      24: f100017f     	cmp	x11, #0x0
+      28: 1a9f17e8     	cset	w8, eq
+      2c: b500008b     	cbnz	x11, 0x3c <_RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero+0x3c>
+      30: aa0903ea     	mov	x10, x9
+      34: d1002129     	sub	x9, x9, #0x8
+      38: b5ffff4a     	cbnz	x10, 0x20 <_RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero+0x20>
+      3c: 2a0803e0     	mov	w0, w8
+      40: a8c17bfd     	ldp	x29, x30, [sp], #0x10
+      44: d65f03c0     	ret
+      48: 52800028     	mov	w8, #0x1                // =1
+      4c: 2a0803e0     	mov	w0, w8
+      50: a8c17bfd     	ldp	x29, x30, [sp], #0x10
+      54: d65f03c0     	ret
+      58: 90000003     	adrp	x3, 0x0 <_RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero>
+		0000000000000058:  R_AARCH64_ADR_PREL_PG_HI21	.data.rel.ro..Lanon.438bd33f81d1b1eba713bf597b6eda2f.92
+      5c: 91000063     	add	x3, x3, #0x0
+		000000000000005c:  R_AARCH64_ADD_ABS_LO12_NC	.data.rel.ro..Lanon.438bd33f81d1b1eba713bf597b6eda2f.92
+      60: aa1f03e0     	mov	x0, xzr
+      64: 52800282     	mov	w2, #0x14               // =20
+      68: 94000000     	bl	0x68 <_RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero+0x68>
+		0000000000000068:  R_AARCH64_CALL26	_RNvNtNtCs5ZhkG3cinP0_4core5slice5index16slice_index_fail

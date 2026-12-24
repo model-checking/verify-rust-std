@@ -1,0 +1,77 @@
+{
+  "boundary": "Checked contract client and normalized leaf; native compilation only; the import lift depends on scoped LLVM comparison, stock modeled write_bytes, array conversion, and the modeled Rust slice validity/provenance.",
+  "checked_runtime_files": 113,
+  "contract": [
+    "//@ req thread_token(?t) &*& slice_ptr_valid::<u8>(s as *u8, s.len()) == true &*& (s as *u8)[..s.len()] |-> ?input;",
+    "//@ ens thread_token(t) &*& (s as *u8)[..s.len()] |-> repeat(nat_of_int(s.len()), value);",
+    "//@ on_unwind_ens false;"
+  ],
+  "leaf_O2": {
+    "allowed_differences": "function symbol, verified symbol-derived GUID, node IDs",
+    "function_and_reached_nodes_equal": true,
+    "memset_pointer_byte_length_exact": true,
+    "reached_attribute_groups": 2,
+    "reached_metadata": 1
+  },
+  "native_O0": {
+    "original": {
+      "alignment": 1,
+      "fill_byte": 48,
+      "round_up_fill_calls": 2
+    },
+    "verified": {
+      "alignment": 1,
+      "fill_byte": 48,
+      "round_up_fill_calls": 2
+    }
+  },
+  "profile": [
+    "--edition",
+    "2024",
+    "-C",
+    "target-feature=-neon",
+    "--target",
+    "aarch64-unknown-linux-gnu",
+    "-C",
+    "panic=unwind",
+    "-C",
+    "debug-assertions=off",
+    "-C",
+    "overflow-checks=off"
+  ],
+  "reference_public_commit": "2f509e84cdfe180faf8e611ec154fe1a1f1a95fd",
+  "runs": {
+    "caller_clients": {
+      "exit": 0,
+      "verified_statements": 65
+    },
+    "leaf": {
+      "exit": 0,
+      "verified_statements": 58
+    },
+    "missing_exact_repeat": {
+      "changed_execution": false,
+      "exit": 1,
+      "expected_diagnostic": "fill_client\\.rs\\(24,\\d+-\\d+\\): error: Cannot prove ws == repeat"
+    },
+    "missing_no_unwind": {
+      "changed_execution": false,
+      "exit": 1,
+      "expected_diagnostic": "fill_client\\.rs\\(25,\\d+-\\d+\\): error: Cannot prove condition\\. \\(Cannot prove false\\.\\)"
+    }
+  },
+  "runtime_tool_sha256": {
+    "libz3.so": "1837668dc531d14b3a4fffc0b690b77929d29c41868f98a89686f5ff64da95ea",
+    "refinement-checker": "3b03fada6cabd8fc0e38ec8936821b76e1b1fbbf74e4c8bb2a8ee2f54adf7125",
+    "verifast": "9ae5d4cdf3d03eac0f483e0cfdaed46663a1ab8545a3011dbb60dfa4571fcd39",
+    "vf-rust-mir-exporter": "6775e33b6120edca4f2f88c9ce219ec3b9c028609fe88d4bd2fc7249fd594b52"
+  },
+  "rustc_commit": "f7575a9da8e4a4fca3b5668d5a2ea7476db44b3f",
+  "selection_sha256": "0b5bbe4dc7122a5d99fb1b073970b8dcb938dac7960e4bdfce3b68e99216c247",
+  "sources_sha256": {
+    "fill_client.rs": "738f2e3c67ce3b847bbce7b72c0e312af87b56f9d5623cd892d6cf18a2337d53",
+    "fill_leaf.rs": "ffa23e028a0faaa6cc589382e76f3f4f0af36064174291c80eef927a3503eaf7",
+    "fill_native.rs": "c552a0b52bb69aa906768e23ff28148a1a450efc481e5642595003eae2769933"
+  },
+  "status": "PASS_PUBLIC_FILL_LEAF_AND_SELECTED_NATIVE_BRIDGE"
+}

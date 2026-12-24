@@ -1,0 +1,3 @@
+print-type-size type: `core::num::imp::bignum::Big64x20`: 168 bytes, alignment: 8 bytes
+print-type-size     field `.base`: 160 bytes
+print-type-size     field `.size`: 8 bytes

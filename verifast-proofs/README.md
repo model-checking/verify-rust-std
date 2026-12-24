@@ -6,8 +6,13 @@ Specifically, it currently contains the following proofs:
 
 - Partial proof of [LinkedList](alloc/collections/linked_list.rs/)
 - Partial proof of [RawVec](alloc/raw_vec/mod.rs/)
+- Model-dependent proof of the twelve [flt2dec Challenge 28 target bodies](core/num/imp/flt2dec/README.md)
 
 See each proof's accompanying README for a tour of the proof and applicable caveats.
+
+The flt2dec candidate has an executed local repository adapter. A dedicated
+hosted workflow, public asset provisioning, and custom VeriFast/model review
+remain necessary; the existing shared workflow does not execute this candidate.
 
 ## Maintaining the proofs
 

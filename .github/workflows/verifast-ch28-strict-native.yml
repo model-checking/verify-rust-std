@@ -1,0 +1,74 @@
+# Proposal workflow: source build, selected proof and controls.
+name: CH28 VeriFast strict-native proof
+
+on:
+  pull_request:
+    # Current direct inputs are under the proof/add-on subtree or pinned native
+    # library sources. Expand this list if a future gate reads other repo paths.
+    paths:
+      - 'verifast-proofs/core/num/imp/flt2dec/**'
+      - 'library/core/src/num/imp/**'
+      - '.github/workflows/verifast-ch28-strict-native.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prove:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Check host and disk
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tool in python3 git curl patch make timeout unshare runuser sudo; do
+            command -v "$tool" >/dev/null
+          done
+          sudo -n true
+          python3 --version
+          git --version
+          df -h "$RUNNER_TEMP"
+
+      - name: Acquire and pin public inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 verifast-proofs/core/num/imp/flt2dec/ci/public-source-v6/provision_public_inputs.py \
+            --checkout-root "$GITHUB_WORKSPACE" \
+            --out "$RUNNER_TEMP/ch28-public-inputs"
+
+      - name: Build and verify offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_root="$RUNNER_TEMP/ch28-public-inputs"
+          ci=verifast-proofs/core/num/imp/flt2dec/ci/public-source-v6
+          sudo -n unshare --net runuser -u "$(id -un)" -- /usr/bin/python3 -B \
+            "$GITHUB_WORKSPACE/$ci/strict_offline_gate.py" \
+            --checkout-root "$GITHUB_WORKSPACE" \
+            --source-root "$source_root/reconstructed/source" \
+            --decoder-source-root "$source_root/logs/decoder_checkout" \
+            --compiler-root "$source_root/selected_compiler" \
+            --vfdeps-root "$source_root/vfdeps_extract/vfdeps-adf88dc" \
+            --cargo-home "$source_root/cargo_home" \
+            --cargo-executable "$source_root/rust_install/rustup/toolchains/nightly-2026-09-25-x86_64-unknown-linux-gnu/bin/cargo" \
+            --out "$RUNNER_TEMP/ch28-offline-gate"
+
+      - name: Summarize verification receipt
+        if: success()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          p = pathlib.Path(os.environ['RUNNER_TEMP']) / 'ch28-offline-gate/RECEIPT.json'
+          d = json.loads(p.read_text())
+          assert d['status'] == 'PASS_STRICT_5857_COMPARATOR_SOURCE13_ROUND11_PLUS2'
+          print(d['status'])
+          print('Tool hashes:', d['tool_binary_sha256'])
+          PY

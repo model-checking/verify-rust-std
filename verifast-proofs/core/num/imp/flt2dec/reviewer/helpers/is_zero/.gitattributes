@@ -1,0 +1,6 @@
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.ll text eol=lf
+*.txt text eol=lf
+RUST-LICENSE-MIT text eol=lf

@@ -1,0 +1,9 @@
+# Frozen proof inputs must retain their exact recorded bytes, including line endings.
+original/** -text
+verified/** -text
+runtime-models/** -text
+replay/** -text
+audit/** -text
+selection.json -text
+coverage.csv -text
+tool-extension-review/** -text

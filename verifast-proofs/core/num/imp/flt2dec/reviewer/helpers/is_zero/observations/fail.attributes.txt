@@ -1,0 +1,2 @@
+attributes #20 = { cold noinline noreturn uwtable "frame-pointer"="non-leaf" "probe-stack"="inline-asm" "target-cpu"="generic" "target-features"="+v8a,+outline-atomics" }
+attributes #51 = { noreturn }

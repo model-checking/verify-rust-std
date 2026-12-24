@@ -1,0 +1,14 @@
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -371,6 +371,11 @@
+             );
+             if self.read_only {
+                 assert_eq!(preprocessed_contents, contents);
++                // Read-only export describes the native Rust program. A ~mut label
++                // changes only VeriFast's permission tracking; it must not override
++                // native local mutability in source correspondence checks.
++                // Normal verification still retains and enforces these labels.
++                ghost_ranges.retain(|range| range.kind != preprocessor::GhostRangeKind::Mut);
+             }
+             self.source_files.lock().unwrap().push(SourceFile {
+                 path: path.into(),

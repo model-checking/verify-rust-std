@@ -1,0 +1,184 @@
+{
+  "schema": "ch28.private-tool-source-delta.v1",
+  "created_at_utc": "2026-12-12T19:17:56.169559+00:00",
+  "status": "PASS_17_OVERLAY_DELTA_ROUNDTRIP",
+  "public_operations": false,
+  "base_commit": "c4b40d56ae6268422b56c8c5ab66d0aded177dc0",
+  "base_tree": "0a762c5a1ca65dfcd316364892109b59fcaa6566",
+  "base_tar_sha256": "7c6dc92828de97142b519359b24a19f0e6ffa1b160d4d29c3c1e4cb65ba78dd6",
+  "kit_sha256": "f2957dbf4fc7432acaf8b00a7733e07403994eeb10dd70c7fbd1b7aa5df5f146",
+  "baseline_git_tree": "07ad2d9ec113b997e2e6f80906173bcdbb1dc0d3",
+  "overlay_count": 17,
+  "new_files": 2,
+  "added_lines": 1226,
+  "removed_lines": 149,
+  "patch_bytes": 1108206,
+  "patch_sha256": "ca19bff099730a4d28693d90f48b9fae6dcede917e09e97caf25a7ac2cd42286",
+  "v2_unwind_patch_sha256": "1b656f48db0b0a9a44e7bc895956929f03b9b1094307a0c7fe6507e63aa7c418",
+  "v4_readonly_exporter_patch_sha256": "6b3257e14d35e9f245dcb1757b28e1542c98ec26da2abf3b1f128ff8797b3c54",
+  "roundtrip": "git apply --check and --index PASS; all 17 paths and bytes equal selected overlays",
+  "high_priority_review_areas": [
+    "rust_fe.ml actual overflow-check/panic-unwind session guard",
+    "vf_mir_translator.ml unsafe-trait generated-contract #assume false bridge",
+    "verifast.ml source-bound callback lifetime assume_forall and FullDecoded niche-payload loan",
+    "refinement_checker.ml semantic value/constant-pointer equality",
+    "vf_mir_exporter/src/lib.rs rustc session/layout/provenance metadata",
+    "verifast1.ml integer/bitwise arithmetic assumptions"
+  ],
+  "claim_boundary": "Mechanical exact source delta and application only. No compiler/verifier soundness, source-build bit reproducibility, or selected proof acceptance is established.",
+  "files": [
+    {
+      "path": "src/frontend/lexer.ml",
+      "base_exists": true,
+      "base_sha256": "719ce5cb5bd6671468a69d2153a0e1891af98b405ab942f1041b075f88487d6a",
+      "overlay_sha256": "433725e868d6137d5eb09645e842ea6facea5b0d84014d77e01a60fd963815cd",
+      "overlay_bytes": 80474,
+      "added_lines": 17,
+      "removed_lines": 1
+    },
+    {
+      "path": "src/refinement_checker/dune",
+      "base_exists": true,
+      "base_sha256": "298d15013fb64df72b86a0144b6e462c0793b0df205e5f805f5acf9ffd394755",
+      "overlay_sha256": "f1605e102f97dd49695582dc0b69d7af1301e556d6a6acaf32e1e92e703736a8",
+      "overlay_bytes": 133,
+      "added_lines": 1,
+      "removed_lines": 1
+    },
+    {
+      "path": "src/refinement_checker/refinement_checker.ml",
+      "base_exists": true,
+      "base_sha256": "938d399b75f601ed82fed8ea7c5dc0380aa189616828e9784684b7635b5973ea",
+      "overlay_sha256": "8e50e16e3590f0bc63abf805ed49c4bbca7fb625ed979041803aeeb77aa4c805",
+      "overlay_bytes": 170849,
+      "added_lines": 121,
+      "removed_lines": 7
+    },
+    {
+      "path": "src/refinement_checker/stringifier.ml",
+      "base_exists": true,
+      "base_sha256": "8a350baca4e9e46691b283ca7b68b67f0207420f9611c6e1a4aa19179f73c777",
+      "overlay_sha256": "56020e6a9d9ed630ff4485927932189d7e6b37de2ec7cbf1adf70581cabac4e7",
+      "overlay_bytes": 7843,
+      "added_lines": 4,
+      "removed_lines": 0
+    },
+    {
+      "path": "src/rust_frontend/rust_fe.ml",
+      "base_exists": true,
+      "base_sha256": "ac42ad6e83657a9bcab775ef178b217df82aeaf7c19eb78b4b6a91634ffb4de3",
+      "overlay_sha256": "6ef92f08586a130c7d5e8403de630f11457c028dd7430175e850f7d3aaa7f408",
+      "overlay_bytes": 14863,
+      "added_lines": 18,
+      "removed_lines": 4
+    },
+    {
+      "path": "src/rust_frontend/vf_mir/vf_mir.capnp",
+      "base_exists": true,
+      "base_sha256": "f5a9e45d27090b9d13a84c5777e116831f3d72365feadf288827bbd0fe11c137",
+      "overlay_sha256": "dea49a24a45de82a81d054d2bf063da266938ecb45e661c94e3d93b9b79029a5",
+      "overlay_bytes": 38694,
+      "added_lines": 80,
+      "removed_lines": 2
+    },
+    {
+      "path": "src/rust_frontend/vf_mir_constants/dune",
+      "base_exists": false,
+      "base_sha256": null,
+      "overlay_sha256": "503f26813e908ce0cf3b623a1e8413eb3d4e0055582c80c60500eec2cab3e162",
+      "overlay_bytes": 70,
+      "added_lines": 3,
+      "removed_lines": 0
+    },
+    {
+      "path": "src/rust_frontend/vf_mir_constants/vf_mir_constants.ml",
+      "base_exists": false,
+      "base_sha256": null,
+      "overlay_sha256": "c0dee57d6e7fb0f42fbbf65a5b7aed126e30df083a067b08c53789ff9ac1b2b4",
+      "overlay_bytes": 6010,
+      "added_lines": 91,
+      "removed_lines": 0
+    },
+    {
+      "path": "src/rust_frontend/vf_mir_exporter/src/lib.rs",
+      "base_exists": true,
+      "base_sha256": "d6ba178a26dbe028a0bbc2d550c9f1cfd0f8ac26a7f1a9e5a1381a17f5dd4e3e",
+      "overlay_sha256": "b56042683fec473ac5f1480f743f6690f4845f2d0a3a9b4d437063ddb26a2672",
+      "overlay_bytes": 248196,
+      "added_lines": 238,
+      "removed_lines": 8
+    },
+    {
+      "path": "src/rust_frontend/vf_mir_exporter/src/preprocessor.rs",
+      "base_exists": true,
+      "base_sha256": "a8cdebab8afdfbdb5ea038b5ac66582376e97c9de67acd1f4b8534a1617dc3c8",
+      "overlay_sha256": "eab246b20ad3b07322320349e7c488281f00d2ead828d22f06718c4ee693941a",
+      "overlay_bytes": 56555,
+      "added_lines": 4,
+      "removed_lines": 2
+    },
+    {
+      "path": "src/rust_frontend/vf_mir_translator/dune",
+      "base_exists": true,
+      "base_sha256": "d7c9bd3248d5c0f2c3f4a59836d5d4087b62080c9aaaf189dcff25fe0262c017",
+      "overlay_sha256": "8986a84aaa757fed559866a30b662a47f47bdebb2641218b83be280646597054",
+      "overlay_bytes": 143,
+      "added_lines": 1,
+      "removed_lines": 1
+    },
+    {
+      "path": "src/rust_frontend/vf_mir_translator/rust_parser.ml",
+      "base_exists": true,
+      "base_sha256": "b797109f122279ceac8c576ea9476c6954af501e03276ec36c4bb93c1a0a68b3",
+      "overlay_sha256": "ec7369d698df95f10211c41bc802fb4c5d8b0088cb4f7cdec6f22c6a5aef4757",
+      "overlay_bytes": 63402,
+      "added_lines": 18,
+      "removed_lines": 5
+    },
+    {
+      "path": "src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml",
+      "base_exists": true,
+      "base_sha256": "976f76cb3d85e103265458f01d515d4def1e322cfba3edc0c78e5fe548d876b7",
+      "overlay_sha256": "ff4aeaef0bf6797caf558349d20511cdc274518b794a7a2f7e9ae6e614e56b94",
+      "overlay_bytes": 5021,
+      "added_lines": 7,
+      "removed_lines": 0
+    },
+    {
+      "path": "src/rust_frontend/vf_mir_translator/vf_mir_translator.ml",
+      "base_exists": true,
+      "base_sha256": "eb948c319f0bd25ce8559deca73499408cda3522c8696116852e98bfe59eb703",
+      "overlay_sha256": "a01f046c4d8a824d67f9ac91da512733dc332f1a887899e2254d5fb774519831",
+      "overlay_bytes": 463319,
+      "added_lines": 394,
+      "removed_lines": 67
+    },
+    {
+      "path": "src/verifast.ml",
+      "base_exists": true,
+      "base_sha256": "7095c4dbed02af7fab2399748f03b77828f98822fd35a7a000925b9d3dd81d80",
+      "overlay_sha256": "3952ca3505a729d39274a21e228df3a29fe6d5efae83fea5b23772245c6a7c4b",
+      "overlay_bytes": 304136,
+      "added_lines": 91,
+      "removed_lines": 11
+    },
+    {
+      "path": "src/verifast1.ml",
+      "base_exists": true,
+      "base_sha256": "20500c6cf0df2e80970b6f148f813f799e7f1b8c6d06c18dbc46072cea4e0d89",
+      "overlay_sha256": "ff4e9ef79353af825c2bf4fbf7d5a8c4decb6ab7a287e87f4d84bd2a9c5c2512",
+      "overlay_bytes": 483464,
+      "added_lines": 133,
+      "removed_lines": 37
+    },
+    {
+      "path": "src/verify_expr.ml",
+      "base_exists": true,
+      "base_sha256": "a1bb5fa63b7f8a3a3d373de9679fbeb152b21e8e2ced7481ad46064e70916ffc",
+      "overlay_sha256": "f15536691fb1e0d45ccfaad91ec6f37b18b5a3085954222704e959888db1dcaa",
+      "overlay_bytes": 209672,
+      "added_lines": 5,
+      "removed_lines": 3
+    }
+  ]
+}

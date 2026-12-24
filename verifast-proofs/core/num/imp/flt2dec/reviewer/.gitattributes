@@ -1,0 +1,2 @@
+# Evidence manifests pin bytes. Do not normalize these files on checkout.
+* -text

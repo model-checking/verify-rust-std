@@ -1,0 +1,22 @@
+{
+  "o0/candidate": {
+    "call": "%zero = call zeroext i1 @_RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero(ptr align 8 %mant)",
+    "declaration": "declare zeroext i1 @_RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero(ptr align 8) unnamed_addr #0",
+    "header": "define hidden void @_RNvNtCsfrVlngmbLfR_14correspondence17dragon_exact_body12format_exact(ptr sret([24 x i8]) align 8 %_0, ptr align 8 %d, ptr %buf.0, i64 %buf.1, i16 %limit) unnamed_addr #0 !guid !176 {"
+  },
+  "o0/original": {
+    "call": "%_102 = call zeroext i1 @_RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero(ptr align 8 %mant)",
+    "declaration": "declare zeroext i1 @_RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero(ptr align 8) unnamed_addr #1",
+    "header": "define hidden void @_RNvNtCsfrVlngmbLfR_14correspondence17dragon_exact_body12format_exact(ptr sret([24 x i8]) align 8 %_0, ptr align 8 %d, ptr %buf.0, i64 %buf.1, i16 %limit) unnamed_addr #1 !guid !175 {"
+  },
+  "o2/candidate": {
+    "call": "%zero = call noundef zeroext i1 @_RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero(ptr noalias nofree noundef nonnull readonly align 8 captures(address, read_provenance) dereferenceable(168) %mant)",
+    "declaration": "declare noundef zeroext i1 @_RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero(ptr noalias nofree noundef readonly align 8 captures(address, read_provenance) dereferenceable(168)) unnamed_addr #2",
+    "header": "define hidden void @_RNvNtCsfrVlngmbLfR_14correspondence17dragon_exact_body12format_exact(ptr dead_on_unwind noalias nofree noundef writable writeonly sret([24 x i8]) align 8 captures(none) dereferenceable(24) %_0, ptr noalias nofree noundef readonly align 8 captures(none) dereferenceable(32) %d, ptr noalias nofree noundef nonnull %buf.0, i64 noundef range(i64 0, -9223372036854775808) %buf.1, i16 noundef %limit) unnamed_addr #2 personality ptr @rust_eh_personality !guid !114 {"
+  },
+  "o2/original": {
+    "call": "%_74 = call noundef zeroext i1 @_RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero(ptr noalias nofree noundef nonnull readonly align 8 captures(address, read_provenance) dereferenceable(168) %mant)",
+    "declaration": "declare noundef zeroext i1 @_RNvMs2_NtNtNtCs5ZhkG3cinP0_4core3num3imp6bignumNtB5_8Big64x207is_zero(ptr noalias nofree noundef readonly align 8 captures(address, read_provenance) dereferenceable(168)) unnamed_addr #2",
+    "header": "define hidden void @_RNvNtCsfrVlngmbLfR_14correspondence17dragon_exact_body12format_exact(ptr dead_on_unwind noalias nofree noundef writable writeonly sret([24 x i8]) align 8 captures(none) dereferenceable(24) %_0, ptr noalias nofree noundef readonly align 8 captures(none) dereferenceable(32) %d, ptr noalias nofree noundef nonnull %buf.0, i64 noundef range(i64 0, -9223372036854775808) %buf.1, i16 noundef %limit) unnamed_addr #2 personality ptr @rust_eh_personality !guid !114 {"
+  }
+}
