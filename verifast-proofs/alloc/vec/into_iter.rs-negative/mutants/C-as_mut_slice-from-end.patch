@@ -1,0 +1,10 @@
+Mutant: C-as_mut_slice-from-end
+Breaks: as_mut_slice makes its `&mut [T]` of one element at `end`, past the last element: a dangling mutable reference.
+Function: IntoIter::<T, A>::as_mut_slice
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -843,1 +843,1 @@
+-        let r = unsafe { &mut *self.as_raw_mut_slice() };
++        let r = unsafe { &mut *ptr::slice_from_raw_parts_mut(self.end as *mut T, 1) };

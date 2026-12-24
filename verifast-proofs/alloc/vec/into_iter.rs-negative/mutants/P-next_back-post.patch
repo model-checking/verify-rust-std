@@ -1,0 +1,16 @@
+Mutant: P-next_back-post
+Breaks: The postcondition of next_back also says that the result is None: false whenever an element remains.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::DoubleEndedIterator>::next_back
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -803,7 +803,7 @@
+     #[inline]
+     fn next_back(&mut self) -> Option<T>
+     //@ req thread_token(?t) &*& *self |-> ?self0 &*& <IntoIter<T, A>>.own(t, self0);
+-    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1) &*& <std::option::Option<T>>.own(t, result);
++    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1) &*& <std::option::Option<T>>.own(t, result) &*& result == std::option::Option::None;
+     //@ on_unwind_ens false;
+     {
+         //@ open <IntoIter<T, A>>.own(t, self0);

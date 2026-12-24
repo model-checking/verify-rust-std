@@ -1,0 +1,16 @@
+Mutant: C-next_chunk-range-plus-one
+Breaks: next_chunk gives array::IntoIter the range 0..len + 1: element len is not initialized.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::next_chunk
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -1426,7 +1426,7 @@
+                 //@ take_append_mu::<std::mem::MaybeUninit<T>>(map(std::mem::MaybeUninit::new_maybe_uninit, map(some, vs)), map(std::mem::MaybeUninit::new_maybe_uninit, drop(len, map(std::mem::MaybeUninit::inner, ms0))));
+                 //@ leak array::<T>(p0, m, vs);
+                 self.forget_remaining_elements();
+-                let r3 = Err(array::IntoIter::new_unchecked(raw_ary, 0..len));
++                let r3 = Err(array::IntoIter::new_unchecked(raw_ary, 0..len + 1));
+                 //@ close <std::result::Result<[T; N], std::array::IntoIter<T, N>>>.own(t, r3);
+                 return r3;
+             }

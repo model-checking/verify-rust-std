@@ -1,0 +1,16 @@
+Mutant: C-get_unchecked-wrong-element
+Breaks: __iterator_get_unchecked reads element 0 instead of element i: an element the caller did not give access to, and not the one asked for.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::__iterator_get_unchecked
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -749,7 +749,7 @@
+         // Also note the implementation of `Self: TrustedRandomAccess` requires
+         // that `T: Copy` so reading elements from the buffer doesn't invalidate
+         // them for `Drop`.
+-        unsafe { self.ptr.add(i).read() }
++        unsafe { self.ptr.read() }
+         //@ close_points_to(self);
+     }
+ }

@@ -1,0 +1,16 @@
+Mutant: C-size_hint-offset-swapped
+Breaks: size_hint (T not zero-sized) measures from `end` back to `ptr`: offset_from_unsigned with its two pointers swapped is UB when an element remains.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::size_hint
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -587,7 +587,7 @@
+             //@ points_to_limits(&(*self).end);
+             //@ std::ptr::ptr_place_to_NonNull_frac::<T>(&(*self).end);
+             // ignore-tidy-undocumented-unsafe
+-            unsafe { non_null!(self.end, T).offset_from_unsigned(self.ptr) }
++            unsafe { self.ptr.offset_from_unsigned(non_null!(self.end, T)) }
+         };
+         //@ if std::mem::size_of::<T>() != 0 { std::ptr::NonNull_place_to_ptr_frac::<T>(&(*self).end); close_points_to(self, fq); }
+         //@ close [fq]mk_points_to::<IntoIter<T, A>>(self, it)();

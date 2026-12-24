@@ -1,0 +1,53 @@
+name: VeriFast Challenge 24
+
+# The proof of Challenge 24 (vec::IntoIter) needs a VeriFast with changes that are not yet in a release (see
+# verifast-proofs/alloc/vec/into_iter.rs/README.md), so it has a workflow of its own, which builds that VeriFast from
+# source. Once a VeriFast release has the changes, the proof can be called from check-verifast-proofs.sh, and this file and
+# build-verifast.sh can go.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'library/alloc/src/vec/into_iter.rs'
+      - 'library/alloc/src/raw_vec/mod.rs'
+      - 'verifast-proofs/alloc/vec/into_iter.rs/**'
+      - 'verifast-proofs/alloc/vec/into_iter.rs-negative/**'
+      - '.github/workflows/verifast-challenge-24.yml'
+  push:
+    paths:
+      - 'library/alloc/src/vec/into_iter.rs'
+      - 'library/alloc/src/raw_vec/mod.rs'
+      - 'verifast-proofs/alloc/vec/into_iter.rs/**'
+      - 'verifast-proofs/alloc/vec/into_iter.rs-negative/**'
+      - '.github/workflows/verifast-challenge-24.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: verifast-proofs/alloc/vec/into_iter.rs
+
+jobs:
+  vec-into-iter:
+    name: Verify the functions of vec::IntoIter
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Build the pinned VeriFast (commit 245dfd4d, branch vrs-ch24-nextchunk-2026-12-24)
+        run: bash build-verifast.sh "$RUNNER_TEMP/verifast"
+
+      - name: Check the proof (10 functions, debug assertions on and off)
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh
+
+      - name: Check that every mutant is refused
+        working-directory: verifast-proofs/alloc/vec/into_iter.rs-negative
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh

@@ -1,0 +1,16 @@
+Mutant: C-next-zst-no-step
+Breaks: next (zero-sized T) does not shorten the iterator: the element it returns is still counted, so it would be returned (and dropped) again.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::next
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -563,7 +563,7 @@
+             // `ptr` has to stay where it is to remain aligned, so we reduce the length by 1 by
+             // reducing the `end`.
+             //@ into_iter_zst_nonempty::<T>(self0.ptr.as_ptr(), self0.end, n);
+-            self.end = self.end.wrapping_byte_sub(1);
++            self.end = self.end.wrapping_byte_sub(0);
+             //@ ptr_wrapping_sub_u8_address(self0.end as *u8, 1);
+             self.ptr
+         } else {

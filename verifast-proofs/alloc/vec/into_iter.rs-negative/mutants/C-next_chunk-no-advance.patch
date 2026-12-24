@@ -1,0 +1,16 @@
+Mutant: C-next_chunk-no-advance
+Breaks: next_chunk does not advance ptr after moving N elements out: they would be yielded and dropped twice.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::next_chunk
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -1446,7 +1446,7 @@
+             //@ std::mem::array__to_array_MaybeUninit(dst_n);
+             //@ leak array::<T>(p0, int_of_const(typeid(N)), _);
+             //@ mul_mono_l(int_of_const(typeid(N)), m, std::mem::size_of::<T>());
+-            self.ptr = self.ptr.add(N);
++            self.ptr = self.ptr.add(0);
+             //@ into_iter_inv_skip_front::<T>(p0, self0.end, m, int_of_const(typeid(N)), vs);
+             //@ close_points_to(self);
+             //@ let sp = self;

@@ -1,0 +1,14 @@
+Mutant: P-share-empty
+Breaks: The share of an IntoIter claims that no element remains, so a proof could read nothing and still pass.
+Function: vec::into_iter::IntoIter_share_full
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -225,5 +225,5 @@
+ // A shared IntoIter: read access to its fields, which satisfy the invariant, and a share of each remaining element (for as_slice).
+ pred<T, A> <IntoIter<T, A>>.share(k, t, l) =
+     [_]exists::<IntoIter<T, A>>(?it) &*& [_]frac_borrow(k, mk_points_to(l, it)) &*& [_]exists::<usize>(?n) &*& into_iter_inv::<T>(it.ptr.as_ptr(), it.end, n) == true &*&
+-    [_]array_share::<T>(k, t, it.ptr.as_ptr(), n);
++    [_]array_share::<T>(k, t, it.ptr.as_ptr(), n) &*& n == 0;
+

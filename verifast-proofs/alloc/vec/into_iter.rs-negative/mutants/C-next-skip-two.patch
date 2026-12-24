@@ -1,0 +1,16 @@
+Mutant: C-next-skip-two
+Breaks: next (T not zero-sized) moves `ptr` two elements on: past `end` when one element remains, and an element is lost.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::next
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -586,7 +586,7 @@
+             //@ ptr_add_one_aligned::<T>(self0.ptr.as_ptr());
+             let old = self.ptr;
+             // ignore-tidy-undocumented-unsafe
+-            self.ptr = unsafe { old.add(1) };
++            self.ptr = unsafe { old.add(2) };
+             old
+         };
+         //@ close_points_to(self);

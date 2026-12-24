@@ -1,0 +1,12 @@
+Mutant: C-advance_by-drop-n
+Breaks: advance_by drops n elements instead of min(len, n): past the end of the remaining elements if n > len.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::advance_by
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -1179,3 +1179,3 @@
+         //@ open_points_to(self);
+-        let to_drop = self.ptr.as_ptr().cast_slice(step_size);
++        let to_drop = self.ptr.as_ptr().cast_slice(n);
+         //@ array_split(self0.ptr.as_ptr(), step_size);

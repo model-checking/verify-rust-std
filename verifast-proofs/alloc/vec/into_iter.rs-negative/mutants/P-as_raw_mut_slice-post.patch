@@ -1,0 +1,10 @@
+Mutant: P-as_raw_mut_slice-post
+Breaks: as_raw_mut_slice claims that the slice is empty, which it is not if elements remain.
+Function: IntoIter::<T, A>::as_raw_mut_slice
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -878,1 +878,1 @@
+-    //@ ens thread_token(t) &*& *self |-> self0 &*& result as *T == self0.ptr.as_ptr() &*& result.len() == into_iter_len::<T>(self0.ptr.as_ptr(), self0.end) &*& array::<T>(result as *T, result.len(), ?vs) &*& foreach(vs, own::<T>(t)) &*& into_iter_inv::<T>(self0.ptr.as_ptr(), self0.end, result.len()) == true;
++    //@ ens thread_token(t) &*& *self |-> self0 &*& result as *T == self0.ptr.as_ptr() &*& result.len() == into_iter_len::<T>(self0.ptr.as_ptr(), self0.end) &*& array::<T>(result as *T, result.len(), ?vs) &*& foreach(vs, own::<T>(t)) &*& into_iter_inv::<T>(self0.ptr.as_ptr(), self0.end, result.len()) == true &*& result.len() == 0;
