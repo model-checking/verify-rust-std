@@ -1,0 +1,16 @@
+Mutant: M-lib-char-len-utf8
+Breaks: char::len_utf8 measures half the code point (self as u32 / 2): 1 byte for U+00FF.
+Focus: library_bodies.rs:272
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/client/library_bodies.rs
++++ b/client/library_bodies.rs
+@@ -274,6 +274,6 @@
+     //@ ens result == char_len_utf8(self);
+     //@ on_unwind_ens false;
+     {
+-        len_utf8(self as u32)
++        len_utf8(self as u32 / 2)
+     }
+ }

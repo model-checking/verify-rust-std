@@ -1,0 +1,17 @@
+Mutant: P-twoway-next
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: str/pattern.rs:3963
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -3973,7 +3973,7 @@
+         0 <= haystack.len() &*& haystack.len() <= isize::MAX &*& 0 <= needle.len() &*& needle.len() <= isize::MAX;
+     @*/
+     /*@
+-    ens thread_token(currentThread) &*&
++    ens 1 == 2 &*& thread_token(currentThread) &*&
+         (*self).crit_pos |-> c &*& (*self).crit_pos_back |-> cb &*& (*self).period |-> per &*&
+         (*self).byteset |-> bset &*& (*self).position |-> ?p1 &*& (*self).end |-> e0 &*&
+         (*self).memory |-> ?m1 &*& (*self).memory_back |-> mb0 &*& struct_TwoWaySearcher_padding(self) &*&

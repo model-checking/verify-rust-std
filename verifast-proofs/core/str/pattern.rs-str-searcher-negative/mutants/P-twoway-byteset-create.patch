@@ -1,0 +1,17 @@
+Mutant: P-twoway-byteset-create
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: str/pattern.rs:3859
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -3860,7 +3860,7 @@
+     // The spec only frames the bytes; byteset contents are not used by C. `fold` needs the thread token. An empty slice's
+     // pointer is not null (for its share, which `iter` needs; `bytes` says nothing about the pointer of an empty slice).
+     //@ req thread_token(?t) &*& [?f]bytes(bytes as *u8, bytes.len(), ?all) &*& (0 < bytes.len() || bytes.len() == 0 && bytes as *u8 as usize != 0);
+-    //@ ens thread_token(t) &*& [f]bytes(bytes as *u8, bytes.len(), all);
++    //@ ens 1 == 2 &*& thread_token(t) &*& [f]bytes(bytes as *u8, bytes.len(), all);
+     // If `fold` panicked (the closure cannot, but fold's contract does not say so), the bytes are back too (on_unwind below).
+     //@ on_unwind_ens thread_token(t) &*& if bytes.len() <= 0 { all == nil } else { [f](bytes as *u8)[..bytes.len()] |-> all };
+     /*@

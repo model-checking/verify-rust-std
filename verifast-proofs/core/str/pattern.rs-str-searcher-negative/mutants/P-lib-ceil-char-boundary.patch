@@ -1,0 +1,17 @@
+Mutant: P-lib-ceil-char-boundary
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: library_bodies.rs:214
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/client/library_bodies.rs
++++ b/client/library_bodies.rs
+@@ -214,7 +214,7 @@
+     unsafe fn ceil_char_boundary(&self, index: usize) -> usize
+     //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
+     /*@
+-    ens [f](self as *u8)[..self.len()] |-> bs &*& result <= self.len() &*& is_char_boundary(bs, result) == true &*&
++    ens 1 == 2 &*& [f](self as *u8)[..self.len()] |-> bs &*& result <= self.len() &*& is_char_boundary(bs, result) == true &*&
+         (index <= self.len() && index <= result || self.len() < index && result == self.len()) &*&
+         (!(index <= self.len() && is_char_boundary(bs, index)) || result == index);
+     @*/

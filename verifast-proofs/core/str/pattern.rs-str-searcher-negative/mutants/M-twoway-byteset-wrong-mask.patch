@@ -1,0 +1,17 @@
+Mutant: M-twoway-byteset-wrong-mask
+Breaks: TwoWaySearcher::byteset_create masks the byte with 0x7f, not 0x3f: a shift by 64 or more. VeriFast checks the closure (focus on its line; focus on the fn line skips it).
+Focus: str/pattern.rs:3903
+Refused-by: verifast
+Expect: Shifting by an amount greater than or equal to the width of the operand has undefined behavior.
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -3900,7 +3900,7 @@
+         //@ close u64_own(t, 0);
+         //@ let_lft 'k = k;
+         bytes.iter/*@::<u8, 'k>@*/() /*@ |it| std::slice::iter_own_from_share::<'k, u8>(it); @*/
+-            .fold/*@::<'k, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, &b| (1 << (b & 0x3f)) | a)
++            .fold/*@::<'k, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, &b| (1 << (b & 0x7f)) | a)
+             /*@ on_unwind {
+                 end_lifetime(k);
+                 if 0 < bytes.len() { array_unlend(k, t, bytes as *u8, bytes.len(), f/2); }

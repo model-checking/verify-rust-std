@@ -1,0 +1,17 @@
+Mutant: M-lib-u8-is-utf8-char-boundary
+Breaks: u8::is_utf8_char_boundary compares with > instead of >=: the byte 0xC0 is taken for a continuation byte.
+Focus: library_bodies.rs:146
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/client/library_bodies.rs
++++ b/client/library_bodies.rs
+@@ -150,7 +150,7 @@
+     {
+         //@ open [_]lb_u8_tail(self, tail);
+         // This is bit magic equivalent to: b < 128 || b >= 192
+-        (self as i8) >= -0x40
++        (self as i8) > -0x40
+     }
+ }
+

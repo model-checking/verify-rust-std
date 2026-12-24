@@ -1,0 +1,18 @@
+Mutant: U-twoway-reverse-maximal-suffix
+Breaks: the postcondition after a panic is made false (1 == 2): the proof must not prove it.
+Focus: str/pattern.rs:4547
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+Debug: on
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -4555,7 +4555,7 @@
+     // Only the `debug_assert!` can panic, and only if known_period is 0, or is in range and not a period of the slice.
+     // `TwoWaySearcher::new` never calls it like that.
+     /*@
+-    on_unwind_ens [f]bytes(arr as *u8, arr.len(), bs) &*&
++    on_unwind_ens 1 == 2 &*& [f]bytes(arr as *u8, arr.len(), bs) &*&
+         known_period < 1 || 0 < arr.len() && known_period <= arr.len() && !is_period(bs, known_period);
+     @*/
+     /*@

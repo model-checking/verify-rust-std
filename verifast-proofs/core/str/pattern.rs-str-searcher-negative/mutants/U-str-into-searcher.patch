@@ -1,0 +1,17 @@
+Mutant: U-str-into-searcher
+Breaks: the postcondition after a panic is made false (1 == 2): the proof must not prove it.
+Focus: str/pattern.rs:1126
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -1134,7 +1134,7 @@
+     @*/
+     // As for `StrSearcher::new`.
+     /*@
+-    on_unwind_ens thread_token(t) &*& 2 <= self.len() &*&
++    on_unwind_ens 1 == 2 &*& thread_token(t) &*& 2 <= self.len() &*&
+         [?h]std::slice::elems_or_empty::<u8>(self as *u8, self.len(), nb) &*&
+         if h == f/3 {
+             [f*2/3]bytes(self as *u8, self.len(), nb)

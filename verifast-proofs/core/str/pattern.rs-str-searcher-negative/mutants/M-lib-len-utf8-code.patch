@@ -1,0 +1,17 @@
+Mutant: M-lib-len-utf8-code
+Breaks: the private len_utf8(code) says 2 bytes for an ASCII code.
+Focus: library_bodies.rs:257
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/client/library_bodies.rs
++++ b/client/library_bodies.rs
+@@ -260,7 +260,7 @@
+ //@ on_unwind_ens false;
+ {
+     match code {
+-        ..MAX_ONE_B => 1,
++        ..MAX_ONE_B => 2,
+         ..MAX_TWO_B => 2,
+         ..MAX_THREE_B => 3,
+         _ => 4,

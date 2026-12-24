@@ -1,0 +1,17 @@
+Mutant: M-twoway-byteset-no-end-lifetime
+Breaks: after fold returns, byteset_create does not end the lifetime it lent the bytes to.
+Focus: str/pattern.rs:3859
+Refused-by: verifast
+Expect: Function leaks heap chunks: [((1/2 * 1) + (1/2 * 1))]lifetime_token(lft_of(typeid_of_lft(k)))
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -3907,7 +3907,7 @@
+             } @*/
+         /*@
+         {
+-            end_lifetime(k);
++            assert true;
+             if bytes.len() <= 0 {
+                 close [f]bytes(bytes as *u8, 0, nil);
+             } else {
