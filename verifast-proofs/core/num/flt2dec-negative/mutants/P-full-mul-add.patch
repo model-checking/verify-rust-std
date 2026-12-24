@@ -1,0 +1,17 @@
+Mutant: P-full-mul-add
+Breaks: the postcondition of full_mul_add is made false (1 == 2): the proof must not prove it.
+Function: num::imp::bignum::<u8 as num::imp::bignum::FullOps>::full_mul_add
+Focus: num/imp/bignum.rs:86
+Refused-by: verifast
+
+--- a/num/imp/bignum.rs
++++ b/num/imp/bignum.rs
+@@ -85,7 +85,7 @@
+             impl FullOps for $ty {
+                 fn full_mul_add(self, other: $ty, other2: $ty, carry: $ty) -> ($ty, $ty)
+                 //@ req thread_token(?t);
+-                //@ ens thread_token(t) &*& <(Self, Self)>.own(t, result);
++                //@ ens thread_token(t) &*& <(Self, Self)>.own(t, result) &*& 1 == 2;
+                 // `carrying_mul_add` cannot panic.
+                 //@ on_unwind_ens false;
+                 {

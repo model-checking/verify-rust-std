@@ -1,13 +1,13 @@
 Mutant: P-dragon-cmp
 Breaks: the postcondition of num::imp::flt2dec::strategy::dragon::cmp__VeriFast_wrapper is made false (1 == 2): the proof must not prove it.
 Function: num::imp::flt2dec::strategy::dragon::cmp__VeriFast_wrapper
-Focus: num/imp/flt2dec/strategy/dragon.rs:540
+Focus: num/imp/flt2dec/strategy/dragon.rs:583
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -536,7 +536,7 @@
- fn mul_pow10__VeriFast_wrapper(x: &mut Big, n: usize) { mul_pow10({ x }, n); }
+@@ -582,7 +582,7 @@
+ }
  fn cmp__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> Ordering
  //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]Big64x20_share('b, t, x) &*& [_]Big64x20_share('b, t, y);
 -//@ ens thread_token(t) &*& [q]lifetime_token('b) &*& <Ordering>.own(t, result);

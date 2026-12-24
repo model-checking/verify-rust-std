@@ -1,7 +1,7 @@
 Mutant: W-div-rem-small-assert
 Breaks: div_rem_small's on_unwind block at `assert!(other > 0)` drops the borrow without giving the lifetime token back (it leaks the token instead of the borrow): the path after that panic must be refused.
 Function: num::imp::bignum::Big64x20::div_rem_small
-Focus: num/imp/bignum.rs:604
+Focus: num/imp/bignum.rs:1351
 Run: panic
 Refused-by: verifast
 

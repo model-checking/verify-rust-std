@@ -1,0 +1,18 @@
+Mutant: U-dragon-mul-pow10-wrapper
+Breaks: mul_pow10__VeriFast_wrapper is claimed not to panic (mul_pow10 can): the second run must not prove it.
+Function: num::imp::flt2dec::strategy::dragon::mul_pow10__VeriFast_wrapper
+Focus: num/imp/flt2dec/strategy/dragon.rs:560
+Run: panic
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/dragon.rs
++++ b/num/imp/flt2dec/strategy/dragon.rs
+@@ -561,7 +561,7 @@
+ //@ req thread_token(?t) &*& t == currentThread &*& *x |-> ?v0 &*& Big64x20_own(t, v0);
+ //@ ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1);
+ // After a panic (mul_pow10 gives up its borrow of *x): the loan ends, and *x is back, as in sub__VeriFast_wrapper.
+-//@ on_unwind_ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1);
++//@ on_unwind_ens false;
+ //@ safety_proof { call(); }
+ {
+     // As mul_small__VeriFast_wrapper: *x is lent for k to the call, and comes back when k ends.

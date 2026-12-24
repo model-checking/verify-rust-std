@@ -1,7 +1,7 @@
 Mutant: W-full-div-rem-divisor
 Breaks: full_div_rem divides by `rhs - 1`, so it panics when the divisor is 1, which its on_unwind_ens (divisor 0) does not allow.
 Function: num::imp::bignum::<u8 as num::imp::bignum::FullOps>::full_div_rem
-Focus: num/imp/bignum.rs:90
+Focus: num/imp/bignum.rs:117
 Run: panic
 Refused-by: verifast
 

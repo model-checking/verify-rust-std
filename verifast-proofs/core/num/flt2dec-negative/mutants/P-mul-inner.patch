@@ -1,0 +1,17 @@
+Mutant: P-mul-inner
+Breaks: mul_inner is claimed to need slices of the same length: the proof must not prove it.
+Function: num::imp::bignum::Big64x20::mul_digits::mul_inner
+Focus: num/imp/bignum.rs:1007
+Refused-by: verifast
+
+--- a/num/imp/bignum.rs
++++ b/num/imp/bignum.rs
+@@ -1011,7 +1011,7 @@
+                     [?fb]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(bb), bb.len(), ?vb);
+                 @*/
+                 /*@
+-                ens thread_token(t) &*& *ret |-> ?r1 &*&
++                ens thread_token(t) &*& aa.len() == bb.len() &*& *ret |-> ?r1 &*&
+                     [fa]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(aa), aa.len(), va) &*&
+                     [fb]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(bb), bb.len(), vb);
+                 @*/

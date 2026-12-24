@@ -1,7 +1,7 @@
 Mutant: M-dragon-exact-last
 Breaks: Dragon format_exact reads the digit after the last one it wrote.
 Function: num::imp::flt2dec::strategy::dragon::format_exact
-Focus: num/imp/flt2dec/strategy/dragon.rs:1214
+Focus: num/imp/flt2dec/strategy/dragon.rs:1334
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs

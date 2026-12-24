@@ -66,19 +66,39 @@ static POW5TO256: [Digit; 10] = [
 ];
 
 #[doc(hidden)]
-pub fn mul_pow10(x: &mut Big, n: usize) -> &mut Big {
+pub fn mul_pow10(x: &mut Big, n: usize) -> &mut Big
+//@ req thread_token(?t) &*& t == currentThread &*& full_borrow(?k, Big64x20_full_borrow_content(t, x)) &*& [?q]lifetime_token(k);
+//@ ens thread_token(t) &*& full_borrow(k, Big64x20_full_borrow_content(t, result)) &*& [q]lifetime_token(k);
+// After a panic in a big-number operation (an index, or mul_pow2's assert!): the on_unwind blocks close the borrow of *x again and
+// give it up (mul_digits does so itself), as div_2pow10 does.
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
+//@ safety_proof { call(); }
+{
     debug_assert!(n < 512);
     // Save ourself the left shift for the smallest cases.
     if n < 8 {
-        return x.mul_small(POW10[n & 7]);
+        // (The index on a line of its own, in a block that is the argument: it and the call can both panic, in different states.)
+        //@ on_unwind { big_unwound_split_close(t, x, k); leak full_borrow(k, _); }
+        return x.mul_small({
+            //@ on_unwind { leak full_borrow(k, _); }
+            POW10[n & 7]
+        });
     }
     // Multiply by the powers of 5 and shift the 2s in at the end.
     // This keeps the intermediate products smaller and faster.
     if n & 7 != 0 {
-        x.mul_small(POW10[n & 7] >> (n & 7));
+        //@ on_unwind { big_unwound_split_close(t, x, k); leak full_borrow(k, _); }
+        x.mul_small({
+            //@ on_unwind { leak full_borrow(k, _); }
+            POW10[n & 7] >> (n & 7)
+        });
     }
     if n & 8 != 0 {
-        x.mul_small(POW10[8] >> 8);
+        //@ on_unwind { big_unwound_split_close(t, x, k); leak full_borrow(k, _); }
+        x.mul_small({
+            //@ on_unwind { leak full_borrow(k, _); }
+            POW10[8] >> 8
+        });
     }
     if n & 16 != 0 {
         x.mul_digits(&POW5TO16);
@@ -95,6 +115,7 @@ pub fn mul_pow10(x: &mut Big, n: usize) -> &mut Big {
     if n & 256 != 0 {
         x.mul_digits(&POW5TO256);
     }
+    //@ on_unwind { big_unwound_whole_close(t, x, k); leak full_borrow(k, _); }
     x.mul_pow2(n)
 }
 
@@ -536,7 +557,29 @@ safety_proof {
     //@ close big_mut_after(t, x, k, false);
     //@ leak big_mut_after(t, x, k, false);
 }
-fn mul_pow10__VeriFast_wrapper(x: &mut Big, n: usize) { mul_pow10({ x }, n); }
+fn mul_pow10__VeriFast_wrapper(x: &mut Big, n: usize)
+//@ req thread_token(?t) &*& t == currentThread &*& *x |-> ?v0 &*& Big64x20_own(t, v0);
+//@ ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1);
+// After a panic (mul_pow10 gives up its borrow of *x): the loan ends, and *x is back, as in sub__VeriFast_wrapper.
+//@ on_unwind_ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1);
+//@ safety_proof { call(); }
+{
+    // As mul_small__VeriFast_wrapper: *x is lent for k to the call, and comes back when k ends.
+    //@ big_mut_done(x);
+    //@ Big64x20_fbc_close(t, x);
+    //@ let k = begin_lifetime();
+    //@ borrow(k, Big64x20_full_borrow_content(t, x));
+    {
+        //@ let_lft 'b = k;
+        //@ on_unwind { end_lifetime(k); borrow_end(k, Big64x20_full_borrow_content(t, x)); Big64x20_fbc_open(t, x); big_mut(t, x); }
+        mul_pow10/*@::<'b>@*/({ x }, n);
+        //@ leak full_borrow(_, _);
+    }
+    //@ end_lifetime(k);
+    //@ borrow_end(k, Big64x20_full_borrow_content(t, x));
+    //@ Big64x20_fbc_open(t, x);
+    //@ big_mut(t, x);
+}
 fn cmp__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> Ordering
 //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]Big64x20_share('b, t, x) &*& [_]Big64x20_share('b, t, y);
 //@ ens thread_token(t) &*& [q]lifetime_token('b) &*& <Ordering>.own(t, result);

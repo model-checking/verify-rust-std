@@ -1,7 +1,7 @@
 Mutant: M-dragon-shortest-no-write
 Breaks: Dragon format_shortest does not write the digit it counts as written (it writes the old, uninitialized byte back).
 Function: num::imp::flt2dec::strategy::dragon::format_shortest
-Focus: num/imp/flt2dec/strategy/dragon.rs:695
+Focus: num/imp/flt2dec/strategy/dragon.rs:815
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs

@@ -24,6 +24,9 @@ pub trait FullOps: Sized {
     /// Returns `(carry', v')` such that `carry' * 2^W + v' = self * other + other2 + carry`,
     /// where `W` is the number of bits in `Self`.
     fn full_mul_add(self, other: Self, other2: Self, carry: Self) -> (Self /* carry */, Self);
+    //@ req thread_token(?t) &*& t == currentThread &*& <Self>.own(t, self) &*& <Self>.own(t, other) &*& <Self>.own(t, other2) &*& <Self>.own(t, carry);
+    //@ ens thread_token(t) &*& <(Self, Self)>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
 
     /// Returns `(quo, rem)` such that `borrow * 2^W + self = quo * other + rem`
     /// and `0 <= rem < other`, where `W` is the number of bits in `Self`.
@@ -80,10 +83,34 @@ macro_rules! impl_full_ops {
     ($($ty:ty: add($addfn:path), mul/div($bigty:ident);)*) => (
         $(
             impl FullOps for $ty {
-                fn full_mul_add(self, other: $ty, other2: $ty, carry: $ty) -> ($ty, $ty) {
+                fn full_mul_add(self, other: $ty, other2: $ty, carry: $ty) -> ($ty, $ty)
+                //@ req thread_token(?t);
+                //@ ens thread_token(t) &*& <(Self, Self)>.own(t, result);
+                // `carrying_mul_add` cannot panic.
+                //@ on_unwind_ens false;
+                {
                     // This cannot overflow;
                     // the output is between `0` and `2^nbits * (2^nbits - 1)`.
                     let (lo, hi) = self.carrying_mul_add(other, other2, carry);
+                    /*@
+                    if typeid(Self) == typeid(u8) {
+                        close u8_own(t, hi as u8);
+                        close u8_own(t, lo as u8);
+                        close_tuple_2_own::<u8, u8>(t, std_tuple_2_::<u8, u8> { 0: hi as u8, 1: lo as u8 });
+                    } else if typeid(Self) == typeid(u16) {
+                        close u16_own(t, hi as u16);
+                        close u16_own(t, lo as u16);
+                        close_tuple_2_own::<u16, u16>(t, std_tuple_2_::<u16, u16> { 0: hi as u16, 1: lo as u16 });
+                    } else if typeid(Self) == typeid(u32) {
+                        close u32_own(t, hi as u32);
+                        close u32_own(t, lo as u32);
+                        close_tuple_2_own::<u32, u32>(t, std_tuple_2_::<u32, u32> { 0: hi as u32, 1: lo as u32 });
+                    } else {
+                        close u64_own(t, hi as u64);
+                        close u64_own(t, lo as u64);
+                        close_tuple_2_own::<u64, u64>(t, std_tuple_2_::<u64, u64> { 0: hi as u64, 1: lo as u64 });
+                    }
+                    @*/
                     (hi, lo)
                 }
 
@@ -213,8 +240,92 @@ macro_rules! define_bignum {
             /// Returns the internal digits as a slice `[a, b, c, ...]` such that the numeric
             /// value is `a + b * 2^W + c * 2^(2W) + ...` where `W` is the number of bits in
             /// the digit type.
-            pub fn digits(&self) -> &[$ty] {
-                &self.base[..self.size]
+            pub fn digits<'a>(&'a self) -> &'a [$ty]
+            //@ req thread_token(?t) &*& [_](<Self>.share(?ka, t, self)) &*& [?q]lifetime_token(ka);
+            // As the contract of a safe function with this signature (the safety proof shows it), and, for `mul_digits`, the digits of
+            // the result still open for reading (the read token closes them again).
+            /*@
+            ens thread_token(t) &*& [q/2]lifetime_token(ka) &*& 0 <= result.len() &*& result.len() <= isize::MAX &*&
+                [?f]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(result), result.len(), ?vs) &*&
+                if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                    [_](<[u64]>.share(ka, t, result as *[u64])) &*&
+                    num::imp::bignum::u64_digits_out(ka, t, num::imp::bignum::slice_ptr(result) as *u64, result.len(), f, q/2, true)
+                } else {
+                    [_](<[u8]>.share(ka, t, result as *[u8])) &*&
+                    num::imp::bignum::u8_digits_out(ka, t, num::imp::bignum::slice_ptr(result) as *u8, result.len(), f, q/2, true)
+                };
+            @*/
+            // It panics only when the size is more than the number of digits (the index); the on_unwind block ends the loans.
+            /*@
+            on_unwind_ens thread_token(t) &*& [q/2]lifetime_token(ka) &*&
+                if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                    num::imp::bignum::u64_digits_out(ka, t, num::imp::bignum::digits_ptr(&(*self).base) as *u64, 0, 1, q/2, false)
+                } else {
+                    num::imp::bignum::u8_digits_out(ka, t, num::imp::bignum::digits_ptr(&(*self).base) as *u8, 0, 1, q/2, false)
+                };
+            @*/
+            /*@
+            safety_proof {
+                let o = call();
+                match o {
+                    returning(r) => {
+                        if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                            open num::imp::bignum::u64_digits_out('a, _t, _, _, _, _, true);
+                            num::imp::bignum::u64_read_end('a, _t, num::imp::bignum::slice_ptr(r) as *u64, r.len());
+                        } else {
+                            open num::imp::bignum::u8_digits_out('a, _t, _, _, _, _, true);
+                            num::imp::bignum::u8_read_end('a, _t, num::imp::bignum::slice_ptr(r) as *u8, r.len());
+                        }
+                    }
+                    unwinding => {
+                        if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                            open num::imp::bignum::u64_digits_out('a, _t, _, _, _, _, false);
+                        } else {
+                            open num::imp::bignum::u8_digits_out('a, _t, _, _, _, _, false);
+                        }
+                    }
+                }
+            }
+            @*/
+            {
+                /*@
+                if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                    num::imp::bignum::big64_digits_begin(ka, t, self as *num::imp::bignum::Big64x20, q);
+                } else {
+                    num::imp::bignum::big8_digits_begin(ka, t, self as *num::imp::bignum::tests::Big8x3, q);
+                }
+                @*/
+                // After a panic (self.size > N): the loans of digits_begin end.
+                /*@
+                on_unwind {
+                    if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                        num::imp::bignum::big64_digits_abort(ka, t, self as *num::imp::bignum::Big64x20);
+                        close num::imp::bignum::u64_digits_out(ka, t, num::imp::bignum::digits_ptr(&(*self).base) as *u64, 0, 1, q/2, false);
+                    } else {
+                        num::imp::bignum::big8_digits_abort(ka, t, self as *num::imp::bignum::tests::Big8x3);
+                        close num::imp::bignum::u8_digits_out(ka, t, num::imp::bignum::digits_ptr(&(*self).base) as *u8, 0, 1, q/2, false);
+                    }
+                }
+                @*/
+                let r = &self.base[..self.size];
+                /*@
+                if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                    num::imp::bignum::big64_digits_end(ka, t, self as *num::imp::bignum::Big64x20);
+                    close slice_share::<u64>()(ka, t, r as *[u64]);
+                    leak slice_share::<u64>()(ka, t, r as *[u64]);
+                    num::imp::bignum::shared_slice_elems(ka, t, r as *[u64]);
+                    let g = num::imp::bignum::u64_read_begin(ka, t, num::imp::bignum::slice_ptr(r) as *u64, r.len(), q/2);
+                    close num::imp::bignum::u64_digits_out(ka, t, num::imp::bignum::slice_ptr(r) as *u64, r.len(), g, q/2, true);
+                } else {
+                    num::imp::bignum::big8_digits_end(ka, t, self as *num::imp::bignum::tests::Big8x3);
+                    close slice_share::<u8>()(ka, t, r as *[u8]);
+                    leak slice_share::<u8>()(ka, t, r as *[u8]);
+                    num::imp::bignum::shared_slice_elems(ka, t, r as *[u8]);
+                    let g = num::imp::bignum::u8_read_begin(ka, t, num::imp::bignum::slice_ptr(r) as *u8, r.len(), q/2);
+                    close num::imp::bignum::u8_digits_out(ka, t, num::imp::bignum::slice_ptr(r) as *u8, r.len(), g, q/2, true);
+                }
+                @*/
+                r
             }
 
             /// Returns the `i`-th bit where bit 0 is the least significant one.
@@ -599,7 +710,7 @@ macro_rules! define_bignum {
             /// mutable reference.
             pub fn mul_small(&mut self, other: $ty) -> &mut $name
             //@ req thread_token(?t) &*& full_borrow(?k, <Self>.full_borrow_content(t, self)) &*& [?q]lifetime_token(k);
-            //@ ens thread_token(t) &*& full_borrow(k, <Self>.full_borrow_content(t, result)) &*& [q]lifetime_token(k);
+            //@ ens thread_token(t) &*& full_borrow(k, <Self>.full_borrow_content(t, result)) &*& [q]lifetime_token(k) &*& result == self;
             // After a panic (`&mut self.base[..sz]` or `self.base[sz]`, the two places that can panic) the borrow of *self is still open:
             // VeriFast runs no ghost code after a panic. So this gives back what is open: half of the lifetime token is outside the borrow,
             // the other half waits in the close token. The digits are in one of three forms, by the size. The safety proof closes the
@@ -725,7 +836,7 @@ macro_rules! define_bignum {
             /// Multiplies itself by `2^bits` and returns its own mutable reference.
             pub fn mul_pow2(&mut self, bits: usize) -> &mut $name
             //@ req thread_token(?t) &*& full_borrow(?k, <Self>.full_borrow_content(t, self)) &*& [?q]lifetime_token(k);
-            //@ ens thread_token(t) &*& full_borrow(k, <Self>.full_borrow_content(t, result)) &*& [q]lifetime_token(k);
+            //@ ens thread_token(t) &*& full_borrow(k, <Self>.full_borrow_content(t, result)) &*& [q]lifetime_token(k) &*& result == self;
             // After a panic (`assert!(digits < $n)` or an index out of the digits) the borrow of *self is open, as in mul_small; here
             // the digits are always whole.
             /*@
@@ -859,42 +970,379 @@ macro_rules! define_bignum {
             /// Multiplies itself by a number described by `other[0] + other[1] * 2^W +
             /// other[2] * 2^(2W) + ...` (where `W` is the number of bits in the digit type)
             /// and returns its own mutable reference.
-            pub fn mul_digits<'a>(&'a mut self, other: &[$ty]) -> &'a mut $name {
+            pub fn mul_digits<'a, 'b>(&'a mut self, other: &'b [$ty]) -> &'a mut $name
+            /*@
+            req thread_token(?t) &*& t == currentThread &*& full_borrow(?k0, <Self>.full_borrow_content(t, self)) &*& [?qa]lifetime_token(k0) &*&
+                0 <= other.len() &*& other.len() <= isize::MAX &*&
+                [?fo]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(other), other.len(), ?vo);
+            @*/
+            /*@
+            ens thread_token(t) &*& full_borrow(k0, <Self>.full_borrow_content(t, result)) &*& [qa]lifetime_token(k0) &*& result == self &*&
+                [fo]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(other), other.len(), vo);
+            @*/
+            // After a panic (in `digits`, when the size is more than the number of digits, or an index in mul_inner): the borrow of
+            // *self is closed again and given up (on_unwind blocks), and other's elements are back.
+            //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token(k0) &*& [fo]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(other), other.len(), vo);
+            /*@
+            safety_proof {
+                // `other` is shared for 'b: its elements are read through one fractured borrow (as in mul_inner's safety proof).
+                assert [?qb]lifetime_token('b);
+                num::imp::bignum::shared_slice_elems('b, _t, other);
+                let O = num::imp::bignum::slice_ptr(other);
+                if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                    num::imp::bignum::u64_read_begin('b, _t, O as *u64, other.len(), qb);
+                } else {
+                    num::imp::bignum::u8_read_begin('b, _t, O as *u8, other.len(), qb);
+                }
+                call();
+                if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                    num::imp::bignum::u64_read_end('b, _t, O as *u64, other.len());
+                } else {
+                    num::imp::bignum::u8_read_end('b, _t, O as *u8, other.len());
+                }
+            }
+            @*/
+            {
                 // the internal routine. works best when aa.len() <= bb.len().
-                fn mul_inner(ret: &mut [$ty; $n], aa: &[$ty], bb: &[$ty]) -> usize {
+                fn mul_inner(ret: &mut [$ty; $n], aa: &[$ty], bb: &[$ty]) -> usize
+                /*@
+                req thread_token(?t) &*& t == currentThread &*& *ret |-> ?r0 &*& 0 <= aa.len() &*& aa.len() <= isize::MAX &*& 0 <= bb.len() &*& bb.len() <= isize::MAX &*&
+                    [?fa]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(aa), aa.len(), ?va) &*&
+                    [?fb]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(bb), bb.len(), ?vb);
+                @*/
+                /*@
+                ens thread_token(t) &*& *ret |-> ?r1 &*&
+                    [fa]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(aa), aa.len(), va) &*&
+                    [fb]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(bb), bb.len(), vb);
+                @*/
+                // After a panic (an index of ret out of range, or full_mul_add): ret's digits, and each slice's elements in the form
+                // in which the loops hold them (slice_read_unwound puts them together).
+                /*@
+                on_unwind_ens thread_token(t) &*&
+                    num::imp::bignum::digits_ptr(ret)[..num::imp::bignum::digits_count(ret)] |-> ?_ &*&
+                    std::slice::slice_alive(num::imp::bignum::slice_ptr(aa), aa.len(), std::slice::SliceRead(fa/2, va)) &*&
+                    [fa/2]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(aa), ?cu, ?w1u) &*&
+                    [fa/2]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(aa) + cu, aa.len() - cu, ?w2u) &*&
+                    append(w1u, w2u) == va &*& 0 <= cu &*& cu <= aa.len() &*&
+                    std::slice::slice_alive(num::imp::bignum::slice_ptr(bb), bb.len(), std::slice::SliceRead(fb/2, vb)) &*&
+                    [fb/2]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(bb), ?du, ?u1u) &*&
+                    [fb/2]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(bb) + du, bb.len() - du, ?u2u) &*&
+                    append(u1u, u2u) == vb &*& 0 <= du &*& du <= bb.len();
+                @*/
+                /*@
+                safety_proof {
+                    // The slices are shared: their elements are read through a fractured borrow each (one for each lifetime).
+                    // (Their lifetimes are not named in the signature, which is the original's: they are found from the shares.)
+                    let kx = num::imp::bignum::shared_slice_lifetime(_t, aa);
+                    let ky = num::imp::bignum::shared_slice_lifetime(_t, bb);
+                    assert [?qx]lifetime_token(kx) &*& [?qy]lifetime_token(ky);
+                    num::imp::bignum::shared_slice_elems(kx, _t, aa);
+                    num::imp::bignum::shared_slice_elems(ky, _t, bb);
+                    let A = num::imp::bignum::slice_ptr(aa);
+                    let B = num::imp::bignum::slice_ptr(bb);
+                    // (`call()` has to be a statement of the proof itself, so the digit type is told apart twice.)
+                    if num::imp::bignum::digits_count(ret) == 20 {
+                        leak (<[u64; 20]>.own)(_t, _);
+                        num::imp::bignum::u64_read_begin(kx, _t, A as *u64, aa.len(), qx);
+                        num::imp::bignum::u64_read_begin(ky, _t, B as *u64, bb.len(), qy);
+                    } else {
+                        leak (<[u8; 3]>.own)(_t, _);
+                        num::imp::bignum::u8_read_begin(kx, _t, A as *u8, aa.len(), qx);
+                        num::imp::bignum::u8_read_begin(ky, _t, B as *u8, bb.len(), qy);
+                    }
+                    let o = call();
+                    match o {
+                        returning(r) => {}
+                        unwinding => {
+                            num::imp::bignum::slice_read_unwound(A, aa.len());
+                            num::imp::bignum::slice_read_unwound(B, bb.len());
+                            array_to_Array(ret);
+                        }
+                    }
+                    if num::imp::bignum::digits_count(ret) == 20 {
+                        num::imp::bignum::u64_array_own(_t, ret as *[u64; 20]);
+                        num::imp::bignum::u64_read_end(kx, _t, A as *u64, aa.len());
+                        num::imp::bignum::u64_read_end(ky, _t, B as *u64, bb.len());
+                    } else {
+                        num::imp::bignum::u8_array_own(_t, ret as *[u8; 3]);
+                        num::imp::bignum::u8_read_end(kx, _t, A as *u8, aa.len());
+                        num::imp::bignum::u8_read_end(ky, _t, B as *u8, bb.len());
+                    }
+                }
+                @*/
+                {
                     use crate::num::imp::bignum::FullOps;
 
+                    //@ let A = num::imp::bignum::slice_ptr(aa);
+                    //@ let B = num::imp::bignum::slice_ptr(bb);
+                    //@ Array_to_array(ret);
+                    //@ let R = num::imp::bignum::digits_ptr(ret);
+                    //@ let N = num::imp::bignum::digits_count(ret);
                     let mut retsz = 0;
+                    // `aa.iter()` asks for evidence that the elements are there: half of the caller's part, given back after the loop.
+                    //@ num::imp::bignum::elems_or_empty_length(A, aa.len());
+                    //@ num::imp::bignum::elems_or_empty_length(B, bb.len());
+                    //@ close std::slice::slice_alive(A, aa.len(), std::slice::SliceRead(fa/2, va));
+                    //@ close [fa/2]std::slice::elems_or_empty(A, 0, nil);
                     for (i, &a) in aa.iter().enumerate() {
+                        /*@
+                        req thread_token(t) &*& iter |-> ?e &*& R[..N] |-> ?_ &*& [fb]std::slice::elems_or_empty(B, bb.len(), vb) &*&
+                            num::imp::bignum::slice_ptr(std::iter::Enumerate_iter(e).as_slice()) == A + std::iter::Enumerate_count(e) &*&
+                            std::iter::Enumerate_iter(e).as_slice().len() == aa.len() - std::iter::Enumerate_count(e) &*&
+                            0 <= std::iter::Enumerate_count(e) &*& std::iter::Enumerate_count(e) <= aa.len() &*&
+                            [fa/2]std::slice::elems_or_empty(A, std::iter::Enumerate_count(e), ?w1) &*&
+                            [fa/2]std::slice::elems_or_empty(A + std::iter::Enumerate_count(e), aa.len() - std::iter::Enumerate_count(e), ?w2) &*&
+                            append(w1, w2) == va &*& length(w2) == aa.len() - std::iter::Enumerate_count(e) &*& length(vb) == bb.len();
+                        ens thread_token(t) &*& iter |-> ?_ &*& R[..N] |-> ?_ &*& [fb]std::slice::elems_or_empty(B, bb.len(), vb) &*&
+                            [fa/2]std::slice::elems_or_empty(A, aa.len(), ?w1e) &*& [fa/2]std::slice::elems_or_empty(A + aa.len(), 0, ?w2e) &*&
+                            append(w1e, w2e) == va;
+                        // After a panic (an index of ret, or full_mul_add, whose trait contract allows one): ret's digits; aa's and
+                        // bb's elements in two parts each, bb's with the part lent to its iterator (mul_inner_unwound puts them together).
+                        on_unwind_ens thread_token(t) &*& iter |-> ?_ &*& R[..N] |-> ?_ &*&
+                            std::slice::slice_alive(B, bb.len(), std::slice::SliceRead(fb/2, vb)) &*&
+                            [fb/2]std::slice::elems_or_empty(B, ?du, ?u1u) &*& [fb/2]std::slice::elems_or_empty(B + du, bb.len() - du, ?u2u) &*&
+                            append(u1u, u2u) == vb &*& 0 <= du &*& du <= bb.len() &*&
+                            [fa/2]std::slice::elems_or_empty(A, ?cu, ?w1u) &*& [fa/2]std::slice::elems_or_empty(A + cu, aa.len() - cu, ?w2u) &*&
+                            append(w1u, w2u) == va &*& 0 <= cu &*& cu <= aa.len();
+                        @*/
+                        //@ let c0 = std::iter::Enumerate_count(e);
+                        //@ match w2 { nil => {} cons(h0, t0) => {} }
+                        //@ num::imp::bignum::elems_snoc(A, c0);
+                        //@ append_assoc(w1, cons(head(w2), nil), tail(w2));
                         if a == 0 {
                             continue;
                         }
                         let mut sz = bb.len();
                         let mut carry = 0;
+                        //@ close std::slice::slice_alive(B, bb.len(), std::slice::SliceRead(fb/2, vb));
+                        //@ close [fb/2]std::slice::elems_or_empty(B, 0, nil);
                         for (j, &b) in bb.iter().enumerate() {
-                            let (c, v) = a.full_mul_add(b, ret[i + j], carry);
+                            /*@
+                            req thread_token(t) &*& iter_1 |-> ?e1 &*& R[..N] |-> ?_ &*&
+                                num::imp::bignum::slice_ptr(std::iter::Enumerate_iter(e1).as_slice()) == B + std::iter::Enumerate_count(e1) &*&
+                                std::iter::Enumerate_iter(e1).as_slice().len() == bb.len() - std::iter::Enumerate_count(e1) &*&
+                                0 <= std::iter::Enumerate_count(e1) &*& std::iter::Enumerate_count(e1) <= bb.len() &*&
+                                [fb/2]std::slice::elems_or_empty(B, std::iter::Enumerate_count(e1), ?u1) &*&
+                                [fb/2]std::slice::elems_or_empty(B + std::iter::Enumerate_count(e1), bb.len() - std::iter::Enumerate_count(e1), ?u2) &*&
+                                append(u1, u2) == vb &*& length(u2) == bb.len() - std::iter::Enumerate_count(e1);
+                            ens thread_token(t) &*& iter_1 |-> ?_ &*& R[..N] |-> ?_ &*&
+                                [fb/2]std::slice::elems_or_empty(B, bb.len(), ?u1e) &*& [fb/2]std::slice::elems_or_empty(B + bb.len(), 0, ?u2e) &*&
+                                append(u1e, u2e) == vb;
+                            on_unwind_ens thread_token(t) &*& iter_1 |-> ?_ &*& R[..N] |-> ?_ &*&
+                                [fb/2]std::slice::elems_or_empty(B, ?du, ?u1u) &*& [fb/2]std::slice::elems_or_empty(B + du, bb.len() - du, ?u2u) &*&
+                                append(u1u, u2u) == vb &*& 0 <= du &*& du <= bb.len();
+                            @*/
+                            //@ let d0 = std::iter::Enumerate_count(e1);
+                            //@ match u2 { nil => {} cons(h1, t1) => {} }
+                            //@ num::imp::bignum::elems_snoc(B, d0);
+                            //@ append_assoc(u1, cons(head(u2), nil), tail(u2));
+                            // (The index on a line of its own: it and the call can both panic, in different states.)
+                            let r = ret[i + j];
+                            /*@
+                            if N == 20 {
+                                close u64_own(t, a as u64);
+                                close u64_own(t, b as u64);
+                                close u64_own(t, r as u64);
+                                close u64_own(t, carry as u64);
+                            } else {
+                                close u8_own(t, a as u8);
+                                close u8_own(t, b as u8);
+                                close u8_own(t, r as u8);
+                                close u8_own(t, carry as u8);
+                            }
+                            @*/
+                            let (c, v) = a.full_mul_add(b, r, carry);
+                            //@ num::imp::bignum::leak_pair_own(t, a);
+                            //@ if i + j < N { array_split(R, i + j); open array(R + (i + j), N - (i + j), _); }
                             ret[i + j] = v;
+                            //@ close array(R + (i + j), N - (i + j), _);
+                            //@ array_join(R);
                             carry = c;
                         }
+                        // (bb's elements are put together after `ret[i + sz]`, which can panic: on_unwind_ens has them in two parts.)
                         if carry > 0 {
+                            //@ if i + sz < N { array_split(R, i + sz); open array(R + (i + sz), N - (i + sz), _); }
                             ret[i + sz] = carry;
+                            //@ close array(R + (i + sz), N - (i + sz), _);
+                            //@ array_join(R);
                             sz += 1;
                         }
+                        //@ open [fb/2]std::slice::elems_or_empty(B + bb.len(), 0, u2e);
+                        //@ append_nil(u1e);
+                        //@ open std::slice::slice_alive(B, bb.len(), _);
                         if retsz < i + sz {
                             retsz = i + sz;
                         }
                     }
+                    //@ open [fa/2]std::slice::elems_or_empty(A + aa.len(), 0, w2e);
+                    //@ append_nil(w1e);
+                    //@ open std::slice::slice_alive(A, aa.len(), _);
+                    //@ array_to_Array(ret);
                     retsz
                 }
 
-                let mut ret = [0; $n];
-                let retsz = if self.size < other.len() {
-                    mul_inner(&mut ret, &self.digits(), other)
+                //@ open_full_borrow(qa, k0, <Self>.full_borrow_content(t, self));
+                /*@
+                if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                    num::imp::bignum::Big64x20_fbc_open(t, self as *num::imp::bignum::Big64x20);
                 } else {
-                    mul_inner(&mut ret, other, &self.digits())
+                    num::imp::bignum::tests::Big8x3_fbc_open(t, self as *num::imp::bignum::tests::Big8x3);
+                }
+                @*/
+                let mut ret = [0; $n];
+                //@ array_to_Array(&ret);
+                // `self.digits()` reborrows *self: it is lent for k to a new shared reference.
+                //@ let k = begin_lifetime();
+                /*@
+                if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                    num::imp::bignum::lend_big64(k, t, self as *num::imp::bignum::Big64x20);
+                } else {
+                    num::imp::bignum::lend_big8(k, t, self as *num::imp::bignum::tests::Big8x3);
+                }
+                @*/
+                //@ open_points_to(self);
+                // After a panic of `digits` (its on_unwind_ens: the token of k is back) or of mul_inner (its on_unwind_ens: the
+                // elements of both slices in parts, put together by slice_read_unwound; the digits' slice is found by its form): the
+                // loan of *self ends, the borrow of *self is closed again and given up, and other's elements go back (on_unwind_ens).
+                // (The two calls on lines of their own: they can both panic, in different states.)
+                let retsz = if self.size < other.len() {
+                        /*@
+                        on_unwind {
+                            close_points_to(self, 1/2);
+                            if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                                open num::imp::bignum::u64_digits_out(k, t, ?D, ?dn, _, _, ?ok);
+                                if ok {
+                                    num::imp::bignum::slice_read_unwound(num::imp::bignum::slice_ptr(other), other.len());
+                                    num::imp::bignum::slice_read_unwound_any::<u64>();
+                                    num::imp::bignum::u64_read_end(k, t, D, dn);
+                                } else {
+                                    Array_to_array(&ret);
+                                }
+                                end_lifetime(k);
+                                num::imp::bignum::unlend_big64(k, self as *num::imp::bignum::Big64x20);
+                                num::imp::bignum::Big64x20_fbc_close(t, self as *num::imp::bignum::Big64x20);
+                            } else {
+                                open num::imp::bignum::u8_digits_out(k, t, ?D, ?dn, _, _, ?ok);
+                                if ok {
+                                    num::imp::bignum::slice_read_unwound(num::imp::bignum::slice_ptr(other), other.len());
+                                    num::imp::bignum::slice_read_unwound_any::<u8>();
+                                    num::imp::bignum::u8_read_end(k, t, D, dn);
+                                } else {
+                                    Array_to_array(&ret);
+                                }
+                                end_lifetime(k);
+                                num::imp::bignum::unlend_big8(k, self as *num::imp::bignum::tests::Big8x3);
+                                num::imp::bignum::tests::Big8x3_fbc_close(t, self as *num::imp::bignum::tests::Big8x3);
+                            }
+                            close_full_borrow(<Self>.full_borrow_content(t, self));
+                            leak full_borrow(k0, _);
+                        }
+                        @*/
+                        mul_inner(&mut ret, &{
+                            /*@
+                            on_unwind {
+                                close_points_to(self, 1/2);
+                                if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                                    open num::imp::bignum::u64_digits_out(k, t, _, _, _, _, false);
+                                    end_lifetime(k);
+                                    num::imp::bignum::unlend_big64(k, self as *num::imp::bignum::Big64x20);
+                                    num::imp::bignum::Big64x20_fbc_close(t, self as *num::imp::bignum::Big64x20);
+                                } else {
+                                    open num::imp::bignum::u8_digits_out(k, t, _, _, _, _, false);
+                                    end_lifetime(k);
+                                    num::imp::bignum::unlend_big8(k, self as *num::imp::bignum::tests::Big8x3);
+                                    num::imp::bignum::tests::Big8x3_fbc_close(t, self as *num::imp::bignum::tests::Big8x3);
+                                }
+                                close_full_borrow(<Self>.full_borrow_content(t, self));
+                                leak full_borrow(k0, _);
+                                Array_to_array(&ret);
+                            }
+                            @*/
+                            self.digits()
+                        }, other)
+                    } else {
+                        /*@
+                        on_unwind {
+                            close_points_to(self, 1/2);
+                            if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                                open num::imp::bignum::u64_digits_out(k, t, ?D, ?dn, _, _, ?ok);
+                                if ok {
+                                    num::imp::bignum::slice_read_unwound(num::imp::bignum::slice_ptr(other), other.len());
+                                    num::imp::bignum::slice_read_unwound_any::<u64>();
+                                    num::imp::bignum::u64_read_end(k, t, D, dn);
+                                } else {
+                                    Array_to_array(&ret);
+                                }
+                                end_lifetime(k);
+                                num::imp::bignum::unlend_big64(k, self as *num::imp::bignum::Big64x20);
+                                num::imp::bignum::Big64x20_fbc_close(t, self as *num::imp::bignum::Big64x20);
+                            } else {
+                                open num::imp::bignum::u8_digits_out(k, t, ?D, ?dn, _, _, ?ok);
+                                if ok {
+                                    num::imp::bignum::slice_read_unwound(num::imp::bignum::slice_ptr(other), other.len());
+                                    num::imp::bignum::slice_read_unwound_any::<u8>();
+                                    num::imp::bignum::u8_read_end(k, t, D, dn);
+                                } else {
+                                    Array_to_array(&ret);
+                                }
+                                end_lifetime(k);
+                                num::imp::bignum::unlend_big8(k, self as *num::imp::bignum::tests::Big8x3);
+                                num::imp::bignum::tests::Big8x3_fbc_close(t, self as *num::imp::bignum::tests::Big8x3);
+                            }
+                            close_full_borrow(<Self>.full_borrow_content(t, self));
+                            leak full_borrow(k0, _);
+                        }
+                        @*/
+                        mul_inner(&mut ret, other, &{
+                            /*@
+                            on_unwind {
+                                close_points_to(self, 1/2);
+                                if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                                    open num::imp::bignum::u64_digits_out(k, t, _, _, _, _, false);
+                                    end_lifetime(k);
+                                    num::imp::bignum::unlend_big64(k, self as *num::imp::bignum::Big64x20);
+                                    num::imp::bignum::Big64x20_fbc_close(t, self as *num::imp::bignum::Big64x20);
+                                } else {
+                                    open num::imp::bignum::u8_digits_out(k, t, _, _, _, _, false);
+                                    end_lifetime(k);
+                                    num::imp::bignum::unlend_big8(k, self as *num::imp::bignum::tests::Big8x3);
+                                    num::imp::bignum::tests::Big8x3_fbc_close(t, self as *num::imp::bignum::tests::Big8x3);
+                                }
+                                close_full_borrow(<Self>.full_borrow_content(t, self));
+                                leak full_borrow(k0, _);
+                                Array_to_array(&ret);
+                            }
+                            @*/
+                            self.digits()
+                        })
                 };
+                //@ close_points_to(self, 1/2);
+                /*@
+                if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                    open num::imp::bignum::u64_digits_out(k, t, ?p, ?n, _, _, true);
+                    num::imp::bignum::u64_read_end(k, t, p, n);
+                    end_lifetime(k);
+                    num::imp::bignum::unlend_big64(k, self as *num::imp::bignum::Big64x20);
+                } else {
+                    open num::imp::bignum::u8_digits_out(k, t, ?p, ?n, _, _, true);
+                    num::imp::bignum::u8_read_end(k, t, p, n);
+                    end_lifetime(k);
+                    num::imp::bignum::unlend_big8(k, self as *num::imp::bignum::tests::Big8x3);
+                }
+                @*/
+                //@ open_points_to(self);
                 self.base = ret;
                 self.size = retsz;
+                //@ close_points_to(self);
+                /*@
+                if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                    num::imp::bignum::Big64x20_fbc_close(t, self as *num::imp::bignum::Big64x20);
+                } else {
+                    num::imp::bignum::tests::Big8x3_fbc_close(t, self as *num::imp::bignum::tests::Big8x3);
+                }
+                @*/
+                //@ close_full_borrow(<Self>.full_borrow_content(t, self));
+                //@ Array_to_array(&ret);
                 self
             }
 
@@ -1350,6 +1798,49 @@ lem Big8x3_sync(t1: thread_id_t)
     leak Big8x3_share(k, t1, l);
 }
 
+// For `digits` of a Big8x3: as for Big64x20 (num::imp::bignum::big64_digits_begin and the lemmas before it), word for word.
+pred_ctor big8_rest(x: *Big8x3)(;) = (*x).size |-> ?_ &*& struct_Big8x3_padding(x);
+
+lem big8_fbc_sep(t: thread_id_t, x: *Big8x3)
+    req [?f]Big8x3_full_borrow_content(t, x)();
+    ens [f]sep_(big8_rest(x), num::imp::bignum::u8_elems(&(*x).base as *u8, 3))();
+{
+    open [f]Big8x3_full_borrow_content(t, x)();
+    Array_to_array(&(*x).base);
+    close [f]big8_rest(x)();
+    close [f]num::imp::bignum::u8_elems(&(*x).base as *u8, 3)();
+    close [f]sep_(big8_rest(x), num::imp::bignum::u8_elems(&(*x).base as *u8, 3))();
+}
+
+lem big8_sep_fbc(t: thread_id_t, x: *Big8x3)
+    req [?f]sep_(big8_rest(x), num::imp::bignum::u8_elems(&(*x).base as *u8, 3))();
+    ens [f]Big8x3_full_borrow_content(t, x)();
+{
+    open [f]sep_(big8_rest(x), num::imp::bignum::u8_elems(&(*x).base as *u8, 3))();
+    open [f]big8_rest(x)();
+    open [f]num::imp::bignum::u8_elems(&(*x).base as *u8, 3)();
+    array_to_Array(&(*x).base);
+    close [f]Big8x3_full_borrow_content(t, x)();
+}
+
+lem big8_base_share(k: lifetime_t, t: thread_id_t, x: *Big8x3)
+    req [_]frac_borrow(k, Big8x3_full_borrow_content(t, x));
+    ens [_]frac_borrow(k, num::imp::bignum::u8_elems(&(*x).base as *u8, 3));
+{
+    produce_lem_ptr_chunk implies_frac(Big8x3_full_borrow_content(t, x), sep_(big8_rest(x), num::imp::bignum::u8_elems(&(*x).base as *u8, 3)))() {
+        big8_fbc_sep(t, x);
+    } {
+        produce_lem_ptr_chunk implies_frac(sep_(big8_rest(x), num::imp::bignum::u8_elems(&(*x).base as *u8, 3)), Big8x3_full_borrow_content(t, x))() {
+            big8_sep_fbc(t, x);
+        } {
+            frac_borrow_implies(k, Big8x3_full_borrow_content(t, x), sep_(big8_rest(x), num::imp::bignum::u8_elems(&(*x).base as *u8, 3)));
+        }
+    }
+    frac_borrow_split(k, big8_rest(x), num::imp::bignum::u8_elems(&(*x).base as *u8, 3));
+}
+
+// (big8_digits_begin and big8_digits_end are at the end of num::imp::bignum: they use the u8 lemmas there.)
+
 @*/
 }
 
@@ -1448,6 +1939,746 @@ lem Big64x20_sync(t1: thread_id_t)
 // The digits of a big number as an array chunk, for both digit types (the text of a contract in define_bignum! is shared by both).
 fix digits_ptr<T, N>(x: *[T; N]) -> *T { x as *T }
 fix digits_count<T, N>(x: *[T; N]) -> i32 { int_of_const(typeid(N)) }
+
+// The address of the first element of a slice, for both digit types (as digits_ptr).
+fix slice_ptr<T>(s: *[T]) -> *T { s as *T }
+
+// For `mul_digits`: the n elements at p, as one precise predicate, so that a shared slice of digits can be read through one
+// fractured borrow. Proved from the shares of the elements (frac_borrow_sep joins them, frac_borrow_implies renames them).
+pred_ctor u64_elems(p: *u64, n: i32)(;) = p[..n] |-> ?_;
+
+// The lifetime for which a slice is shared (for a parameter whose lifetime the signature does not name).
+lem shared_slice_lifetime<T>(t: thread_id_t, s: *[T]) -> lifetime_t
+    req [_](<[T]>.share)(?k, t, s);
+    ens [_](<[T]>.share)(k, t, s) &*& result == k;
+{
+    return k;
+}
+
+// A shared slice reference, as its generated contract gives it: its pointer is valid and each element is shared.
+lem shared_slice_elems<T>(k: lifetime_t, t: thread_id_t, s: *[T])
+    req [_](<[T]>.share)(k, t, s);
+    ens [_]array_share::<T>(k, t, slice_ptr(s), s.len()) &*& slice_ptr_valid::<T>(slice_ptr(s), s.len()) == true &*& 0 <= s.len();
+{
+    open slice_share::<T>()(k, t, s);
+    std::slice::array_share_length_nonneg::<T>(k, t, slice_ptr(s), s.len());
+}
+
+lem elems_or_empty_length<T>(p: *T, n: i32)
+    req [?f]std::slice::elems_or_empty::<T>(p, n, ?vs) &*& 0 <= n;
+    ens [f]std::slice::elems_or_empty::<T>(p, n, vs) &*& length(vs) == n;
+{
+    open [f]std::slice::elems_or_empty::<T>(p, n, vs);
+    close [f]std::slice::elems_or_empty::<T>(p, n, vs);
+}
+
+// The c elements at p and the n - c after them are the n elements at p.
+lem elems_join<T>(p: *T, c: i32, n: i32)
+    req [?f]std::slice::elems_or_empty::<T>(p, c, ?w1) &*& [f]std::slice::elems_or_empty::<T>(p + c, n - c, ?w2) &*& 0 <= c &*& c <= n;
+    ens [f]std::slice::elems_or_empty::<T>(p, n, append(w1, w2));
+{
+    open [f]std::slice::elems_or_empty::<T>(p, c, w1);
+    open [f]std::slice::elems_or_empty::<T>(p + c, n - c, w2);
+    if c == 0 {
+        close [f]std::slice::elems_or_empty::<T>(p, n, w2);
+    } else if c == n {
+        append_nil(w1);
+        close [f]std::slice::elems_or_empty::<T>(p, n, w1);
+    } else {
+        array_join(p);
+        close [f]std::slice::elems_or_empty::<T>(p, n, append(w1, w2));
+    }
+}
+
+// What mul_inner's on_unwind_ens gives for one of its slices (half lent to an iterator, half in two parts): the caller's part again.
+lem slice_read_unwound<T>(p: *T, n: i32)
+    req std::slice::slice_alive::<T>(p, n, std::slice::SliceRead(?h, ?vs)) &*&
+        [h]std::slice::elems_or_empty::<T>(p, ?c, ?w1) &*& [h]std::slice::elems_or_empty::<T>(p + c, n - c, ?w2) &*&
+        append(w1, w2) == vs &*& 0 <= c &*& c <= n;
+    ens [2*h]std::slice::elems_or_empty::<T>(p, n, vs);
+{
+    elems_join(p, c, n);
+    open std::slice::slice_alive::<T>(p, n, _);
+}
+
+// The same, for the one slice_alive chunk left (of element type T), found by its form.
+lem slice_read_unwound_any<T>()
+    req std::slice::slice_alive::<T>(?p, ?n, std::slice::SliceRead(?h, ?vs)) &*&
+        [h]std::slice::elems_or_empty::<T>(p, ?c, ?w1) &*& [h]std::slice::elems_or_empty::<T>(p + c, n - c, ?w2) &*&
+        append(w1, w2) == vs &*& 0 <= c &*& c <= n;
+    ens [2*h]std::slice::elems_or_empty::<T>(p, n, vs);
+{
+    slice_read_unwound(p, n);
+}
+
+// One more element read, at the end of the c elements at p.
+lem elems_snoc<T>(p: *T, c: i32)
+    req [?f]std::slice::elems_or_empty::<T>(p, c, ?w1) &*& [f](*(p + c) |-> ?x) &*& 0 <= c;
+    ens [f]std::slice::elems_or_empty::<T>(p, c + 1, append(w1, cons(x, nil)));
+{
+    open [f]std::slice::elems_or_empty::<T>(p, c, w1);
+    points_to_limits(p + c);
+    close [f]array::<T>(p + c + 1, 0, nil);
+    close [f]array::<T>(p + c, 1, cons(x, nil));
+    if c != 0 { array_join(p); }
+    close [f]std::slice::elems_or_empty::<T>(p, c + 1, append(w1, cons(x, nil)));
+}
+
+lem u64_fbc_elems1(t: thread_id_t, p: *u64)
+    req [?f]u64_full_borrow_content(t, p)();
+    ens [f]u64_elems(p, 1)();
+{
+    open [f]u64_full_borrow_content(t, p)();
+    assert [f](*p |-> ?v);
+    points_to_limits(p);
+    close [f]array::<u64>(p + 1, 0, nil);
+    close [f]array::<u64>(p, 1, cons(v, nil));
+    close [f]u64_elems(p, 1)();
+}
+
+lem u64_elems1_fbc(t: thread_id_t, p: *u64)
+    req [?f]u64_elems(p, 1)();
+    ens [f]u64_full_borrow_content(t, p)();
+{
+    open [f]u64_elems(p, 1)();
+    open [f]array::<u64>(p, 1, _);
+    open [f]array::<u64>(p + 1, 0, _);
+    close [f]u64_full_borrow_content(t, p)();
+}
+
+lem u64_sep_elems(t: thread_id_t, p: *u64, n: i32)
+    req [?f]sep_(u64_full_borrow_content(t, p), u64_elems(p + 1, n - 1))() &*& 1 < n;
+    ens [f]u64_elems(p, n)();
+{
+    open [f]sep_(u64_full_borrow_content(t, p), u64_elems(p + 1, n - 1))();
+    open [f]u64_full_borrow_content(t, p)();
+    open [f]u64_elems(p + 1, n - 1)();
+    assert [f](*p |-> ?v) &*& [f]array::<u64>(p + 1, n - 1, ?vs);
+    points_to_limits(p);
+    close [f]array::<u64>(p, n, cons(v, vs));
+    close [f]u64_elems(p, n)();
+}
+
+lem u64_elems_sep(t: thread_id_t, p: *u64, n: i32)
+    req [?f]u64_elems(p, n)() &*& 1 < n;
+    ens [f]sep_(u64_full_borrow_content(t, p), u64_elems(p + 1, n - 1))();
+{
+    open [f]u64_elems(p, n)();
+    open [f]array::<u64>(p, n, _);
+    close [f]u64_full_borrow_content(t, p)();
+    close [f]u64_elems(p + 1, n - 1)();
+    close [f]sep_(u64_full_borrow_content(t, p), u64_elems(p + 1, n - 1))();
+}
+
+// The n > 0 elements of a shared array of u64s, as one fractured borrow.
+lem u64_elems_borrow(k: lifetime_t, t: thread_id_t, p: *u64, n: i32)
+    req [_]array_share::<u64>(k, t, p, n) &*& 0 < n;
+    ens [_]frac_borrow(k, u64_elems(p, n));
+{
+    open array_share::<u64>(k, t, p, n);
+    open u64_share(k, t, p);
+    if n == 1 {
+        produce_lem_ptr_chunk implies_frac(u64_full_borrow_content(t, p), u64_elems(p, 1))() {
+            u64_fbc_elems1(t, p);
+        } {
+            produce_lem_ptr_chunk implies_frac(u64_elems(p, 1), u64_full_borrow_content(t, p))() {
+                u64_elems1_fbc(t, p);
+            } {
+                frac_borrow_implies(k, u64_full_borrow_content(t, p), u64_elems(p, 1));
+            }
+        }
+    } else {
+        u64_elems_borrow(k, t, p + 1, n - 1);
+        frac_borrow_sep(k, u64_full_borrow_content(t, p), u64_elems(p + 1, n - 1));
+        produce_lem_ptr_chunk implies_frac(sep_(u64_full_borrow_content(t, p), u64_elems(p + 1, n - 1)), u64_elems(p, n))() {
+            u64_sep_elems(t, p, n);
+        } {
+            produce_lem_ptr_chunk implies_frac(u64_elems(p, n), sep_(u64_full_borrow_content(t, p), u64_elems(p + 1, n - 1)))() {
+                u64_elems_sep(t, p, n);
+            } {
+                frac_borrow_implies(k, sep_(u64_full_borrow_content(t, p), u64_elems(p + 1, n - 1)), u64_elems(p, n));
+            }
+        }
+    }
+}
+
+// Reading the n elements of a shared array of u64s for a while: a part of them, and the token that gives it back.
+pred u64_read_token(k: lifetime_t, t: thread_id_t, p: *u64, n: i32, g: real, q: real) =
+    0 <= n &*& if n == 0 { [q]lifetime_token(k) } else { close_frac_borrow_token(g, u64_elems(p, n), q, k) };
+
+lem u64_read_begin(k: lifetime_t, t: thread_id_t, p: *u64, n: i32, q: real) -> real
+    nonghost_callers_only
+    req [_]array_share::<u64>(k, t, p, n) &*& [q]lifetime_token(k) &*& 0 <= n;
+    ens [result]std::slice::elems_or_empty::<u64>(p, n, ?vs) &*& u64_read_token(k, t, p, n, result, q) &*& 0 < result;
+{
+    if n == 0 {
+        close std::slice::elems_or_empty::<u64>(p, 0, nil);
+        close u64_read_token(k, t, p, n, 1, q);
+        return 1;
+    } else {
+        u64_elems_borrow(k, t, p, n);
+        let g = open_frac_borrow(k, u64_elems(p, n), q);
+        open [g]u64_elems(p, n)();
+        assert [g]array::<u64>(p, n, ?vs);
+        close [g]std::slice::elems_or_empty::<u64>(p, n, vs);
+        close u64_read_token(k, t, p, n, g, q);
+        return g;
+    }
+}
+
+lem u64_read_end(k: lifetime_t, t: thread_id_t, p: *u64, n: i32)
+    nonghost_callers_only
+    req u64_read_token(k, t, p, n, ?g, ?q) &*& [g]std::slice::elems_or_empty::<u64>(p, n, ?vs);
+    ens [q]lifetime_token(k);
+{
+    open u64_read_token(k, t, p, n, g, q);
+    open [g]std::slice::elems_or_empty::<u64>(p, n, vs);
+    if n == 0 {
+    } else {
+        close [g]u64_elems(p, n)();
+        close_frac_borrow(g, u64_elems(p, n));
+    }
+}
+
+// The converse of u64_elems_borrow: one fractured borrow of n > 0 u64s gives a share of each.
+// (l is any list of length n: it makes the recursion decrease.)
+lem u64_elems_shares(k: lifetime_t, t: thread_id_t, p: *u64, n: i32, l: list<u64>)
+    req [_]frac_borrow(k, u64_elems(p, n)) &*& 0 < n &*& length(l) == n;
+    ens array_share::<u64>(k, t, p, n);
+{
+    match l { nil => {} cons(l0, l1) => {
+    if n == 1 {
+        produce_lem_ptr_chunk implies_frac(u64_elems(p, 1), u64_full_borrow_content(t, p))() {
+            u64_elems1_fbc(t, p);
+        } {
+            produce_lem_ptr_chunk implies_frac(u64_full_borrow_content(t, p), u64_elems(p, 1))() {
+                u64_fbc_elems1(t, p);
+            } {
+                frac_borrow_implies(k, u64_elems(p, 1), u64_full_borrow_content(t, p));
+            }
+        }
+        close array_share::<u64>(k, t, p + 1, 0);
+        leak array_share::<u64>(k, t, p + 1, 0);
+    } else {
+        produce_lem_ptr_chunk implies_frac(u64_elems(p, n), sep_(u64_full_borrow_content(t, p), u64_elems(p + 1, n - 1)))() {
+            u64_elems_sep(t, p, n);
+        } {
+            produce_lem_ptr_chunk implies_frac(sep_(u64_full_borrow_content(t, p), u64_elems(p + 1, n - 1)), u64_elems(p, n))() {
+                u64_sep_elems(t, p, n);
+            } {
+                frac_borrow_implies(k, u64_elems(p, n), sep_(u64_full_borrow_content(t, p), u64_elems(p + 1, n - 1)));
+            }
+        }
+        frac_borrow_split(k, u64_full_borrow_content(t, p), u64_elems(p + 1, n - 1));
+        u64_elems_shares(k, t, p + 1, n - 1, l1);
+        leak array_share::<u64>(k, t, p + 1, n - 1);
+    }
+    close u64_share(k, t, p);
+    leak u64_share(k, t, p);
+    close array_share::<u64>(k, t, p, n);
+    } }
+}
+
+// The first m of n shared elements are shared.
+lem array_share_take<T>(k: lifetime_t, t: thread_id_t, p: *T, n: i32, m: i32)
+    req [_]array_share::<T>(k, t, p, n) &*& 0 <= m &*& m <= n;
+    ens array_share::<T>(k, t, p, m);
+{
+    if m == 0 {
+        close array_share::<T>(k, t, p, 0);
+    } else {
+        open array_share::<T>(k, t, p, n);
+        array_share_take::<T>(k, t, p + 1, n - 1, m - 1);
+        leak array_share::<T>(k, t, p + 1, m - 1);
+        close array_share::<T>(k, t, p, m);
+    }
+}
+
+// For `digits` of a Big64x20: its size and padding, and its digits, as two parts of its full_borrow_content.
+pred_ctor big64_rest(x: *Big64x20)(;) = (*x).size |-> ?_ &*& struct_Big64x20_padding(x);
+
+lem big64_fbc_sep(t: thread_id_t, x: *Big64x20)
+    req [?f]Big64x20_full_borrow_content(t, x)();
+    ens [f]sep_(big64_rest(x), u64_elems(&(*x).base as *u64, 20))();
+{
+    open [f]Big64x20_full_borrow_content(t, x)();
+    Array_to_array(&(*x).base);
+    close [f]big64_rest(x)();
+    close [f]u64_elems(&(*x).base as *u64, 20)();
+    close [f]sep_(big64_rest(x), u64_elems(&(*x).base as *u64, 20))();
+}
+
+lem big64_sep_fbc(t: thread_id_t, x: *Big64x20)
+    req [?f]sep_(big64_rest(x), u64_elems(&(*x).base as *u64, 20))();
+    ens [f]Big64x20_full_borrow_content(t, x)();
+{
+    open [f]sep_(big64_rest(x), u64_elems(&(*x).base as *u64, 20))();
+    open [f]big64_rest(x)();
+    open [f]u64_elems(&(*x).base as *u64, 20)();
+    array_to_Array(&(*x).base);
+    close [f]Big64x20_full_borrow_content(t, x)();
+}
+
+// The digits of a shared Big64x20 are shared, as an array.
+lem big64_base_share(k: lifetime_t, t: thread_id_t, x: *Big64x20)
+    req [_]frac_borrow(k, Big64x20_full_borrow_content(t, x));
+    ens [_]frac_borrow(k, u64_elems(&(*x).base as *u64, 20));
+{
+    produce_lem_ptr_chunk implies_frac(Big64x20_full_borrow_content(t, x), sep_(big64_rest(x), u64_elems(&(*x).base as *u64, 20)))() {
+        big64_fbc_sep(t, x);
+    } {
+        produce_lem_ptr_chunk implies_frac(sep_(big64_rest(x), u64_elems(&(*x).base as *u64, 20)), Big64x20_full_borrow_content(t, x))() {
+            big64_sep_fbc(t, x);
+        } {
+            frac_borrow_implies(k, Big64x20_full_borrow_content(t, x), sep_(big64_rest(x), u64_elems(&(*x).base as *u64, 20)));
+        }
+    }
+    frac_borrow_split(k, big64_rest(x), u64_elems(&(*x).base as *u64, 20));
+}
+
+// `&self.base[..self.size]` in `digits`, for a Big64x20 shared for k. The reference r to the digits is set up from the share of the
+// digits (init_ref_share), so that it is shared for k too. For the indexing, it lends: a part of r's digits (through r's share), a part
+// of r's ref_initialized, and a part of *x's size (through x's share). digits_end takes them back, and gives the share of the first s
+// digits at r, with the token.
+pred big64_digits_lent(k: lifetime_t, t: thread_id_t, x: *Big64x20, r: *[u64; 20], s: usize, q: real, f1: real, f2: real, f3: real) =
+    close_frac_borrow_token(f1, ref_initialized_(r), q/4, k) &*&
+    close_frac_borrow_token(f2, u64_elems(r as *u64, 20), q/4, k) &*&
+    close_frac_borrow_token(f3, Big64x20_full_borrow_content(t, x), q/4, k) &*&
+    [f3]struct_Big64x20_padding(x) &*&
+    [_]array_share::<u64>(k, t, r as *u64, 20) &*& slice_ptr_valid::<u64>(r as *u64, 20) == true;
+
+lem big64_digits_begin(k: lifetime_t, t: thread_id_t, x: *Big64x20, q: real)
+    nonghost_callers_only
+    req [_]Big64x20_share(k, t, x) &*& [q]lifetime_token(k);
+    ens [q/4]lifetime_token(k) &*& ref_precreated_token(&(*x).base, ?r) &*& [?f1]ref_initialized(r) &*&
+        [?f2](r as *u64)[..20] |-> ?vs &*& slice_ptr_valid::<u64>(r as *u64, 20) == true &*&
+        [?f3](*x).size |-> ?s &*& [f3](*x).base |-> ?b &*& big64_digits_lent(k, t, x, r, s, q, f1, f2, f3);
+{
+    open Big64x20_share(k, t, x);
+    big64_base_share(k, t, x);
+    // The pointer facts of the share of an array: from the digits themselves, read once.
+    let g0 = open_frac_borrow(k, u64_elems(&(*x).base as *u64, 20), q/4);
+    open [g0]u64_elems(&(*x).base as *u64, 20)();
+    let P = &(*x).base as *u64;
+    open [g0]array::<u64>(P, 20, ?vs0);
+    points_to_limits(P);
+    open [g0]points_to(P, ?v0);
+    to_u8s_(P);
+    from_u8s_(P);
+    close [g0]points_to(P, v0);
+    close [g0]array::<u64>(P, 20, vs0);
+    close [g0]u64_elems(&(*x).base as *u64, 20)();
+    close_frac_borrow(g0, u64_elems(&(*x).base as *u64, 20));
+    u64_elems_shares(k, t, &(*x).base as *u64, 20, vs0);
+    close Array_share::<u64, 20>()(k, t, &(*x).base);
+    leak Array_share::<u64, 20>()(k, t, &(*x).base);
+    let r = precreate_ref(&(*x).base);
+    produce_type_interp::<[u64; 20]>();
+    init_ref_share::<[u64; 20]>(k, t, r);
+    leak type_interp::<[u64; 20]>();
+    open Array_share::<u64, 20>()(k, t, r);
+    let f1 = open_frac_borrow(k, ref_initialized_(r), q/4);
+    open [f1]ref_initialized_::<[u64; 20]>(r)();
+    u64_elems_borrow(k, t, r as *u64, 20);
+    let f2 = open_frac_borrow(k, u64_elems(r as *u64, 20), q/4);
+    open [f2]u64_elems(r as *u64, 20)();
+    let f3 = open_frac_borrow(k, Big64x20_full_borrow_content(t, x), q/4);
+    open [f3]Big64x20_full_borrow_content(t, x)();
+    assert [f3](*x).size |-> ?s;
+    close big64_digits_lent(k, t, x, r, s, q, f1, f2, f3);
+}
+
+// After a panic of `&self.base[..self.size]` (size > 20): the loans end, and the token is back.
+lem big64_digits_abort(k: lifetime_t, t: thread_id_t, x: *Big64x20)
+    nonghost_callers_only
+    req big64_digits_lent(k, t, x, ?r, ?s, ?q, ?f1, ?f2, ?f3) &*& [f1]ref_initialized(r) &*& [f2](r as *u64)[..20] |-> ?vs &*&
+        [f3](*x).size |-> s &*& [f3](*x).base |-> ?b &*& [q/4]lifetime_token(k);
+    ens [q]lifetime_token(k);
+{
+    open big64_digits_lent(k, t, x, r, s, q, f1, f2, f3);
+    close [f1]ref_initialized_::<[u64; 20]>(r)();
+    close_frac_borrow(f1, ref_initialized_(r));
+    close [f2]u64_elems(r as *u64, 20)();
+    close_frac_borrow(f2, u64_elems(r as *u64, 20));
+    close [f3]Big64x20_full_borrow_content(t, x)();
+    close_frac_borrow(f3, Big64x20_full_borrow_content(t, x));
+}
+
+lem big64_digits_end(k: lifetime_t, t: thread_id_t, x: *Big64x20)
+    nonghost_callers_only
+    req big64_digits_lent(k, t, x, ?r, ?s, ?q, ?f1, ?f2, ?f3) &*& [f1]ref_initialized(r) &*& [f2](r as *u64)[..20] |-> ?vs &*&
+        [f3](*x).size |-> s &*& [f3](*x).base |-> ?b &*& [q/4]lifetime_token(k) &*& s <= 20;
+    ens [q]lifetime_token(k) &*& array_share::<u64>(k, t, r as *u64, s) &*& slice_ptr_valid::<u64>(r as *u64, s) == true;
+{
+    open big64_digits_lent(k, t, x, r, s, q, f1, f2, f3);
+    close [f1]ref_initialized_::<[u64; 20]>(r)();
+    close_frac_borrow(f1, ref_initialized_(r));
+    close [f2]u64_elems(r as *u64, 20)();
+    close_frac_borrow(f2, u64_elems(r as *u64, 20));
+    close [f3]Big64x20_full_borrow_content(t, x)();
+    close_frac_borrow(f3, Big64x20_full_borrow_content(t, x));
+    array_share_take::<u64>(k, t, r as *u64, 20, s);
+}
+
+// What `digits` gives besides the share of its result, after a return (ok: the read token of the digits) or a panic (the rest of
+// the token). One form for both, so that the caller's on_unwind block, which runs after either a panic of `digits` or one of the
+// next call on the same line, can tell which happened.
+pred u64_digits_out(k: lifetime_t, t: thread_id_t, p: *u64, n: i32, f: real, q: real, ok: bool) =
+    if ok { u64_read_token(k, t, p, n, f, q) } else { [q]lifetime_token(k) };
+
+// Owning an array of u64s is owning each element, which says nothing.
+lem u64s_own(t: thread_id_t, vs: list<u64>)
+    req true;
+    ens foreach(vs, own::<u64>(t));
+{
+    match vs {
+        nil => { close foreach(nil, own::<u64>(t)); }
+        cons(v, vs0) => {
+            u64s_own(t, vs0);
+            close u64_own(t, v);
+            close own::<u64>(t)(v);
+            close foreach(vs, own::<u64>(t));
+        }
+    }
+}
+
+lem u64_array_own(t: thread_id_t, p: *[u64; 20])
+    req [?f](*p |-> ?v);
+    ens [f](*p |-> v) &*& (<[u64; 20]>.own)(t, v);
+{
+    u64s_own(t, Array_elems(v));
+    close Array_own::<u64, 20>()(t, v);
+}
+
+// The same for u8 (the digits of the test-only Big8x3), word for word.
+pred_ctor u8_elems(p: *u8, n: i32)(;) = p[..n] |-> ?_;
+
+lem u8_fbc_elems1(t: thread_id_t, p: *u8)
+    req [?f]u8_full_borrow_content(t, p)();
+    ens [f]u8_elems(p, 1)();
+{
+    open [f]u8_full_borrow_content(t, p)();
+    assert [f](*p |-> ?v);
+    points_to_limits(p);
+    close [f]array::<u8>(p + 1, 0, nil);
+    close [f]array::<u8>(p, 1, cons(v, nil));
+    close [f]u8_elems(p, 1)();
+}
+
+lem u8_elems1_fbc(t: thread_id_t, p: *u8)
+    req [?f]u8_elems(p, 1)();
+    ens [f]u8_full_borrow_content(t, p)();
+{
+    open [f]u8_elems(p, 1)();
+    open [f]array::<u8>(p, 1, _);
+    open [f]array::<u8>(p + 1, 0, _);
+    close [f]u8_full_borrow_content(t, p)();
+}
+
+lem u8_sep_elems(t: thread_id_t, p: *u8, n: i32)
+    req [?f]sep_(u8_full_borrow_content(t, p), u8_elems(p + 1, n - 1))() &*& 1 < n;
+    ens [f]u8_elems(p, n)();
+{
+    open [f]sep_(u8_full_borrow_content(t, p), u8_elems(p + 1, n - 1))();
+    open [f]u8_full_borrow_content(t, p)();
+    open [f]u8_elems(p + 1, n - 1)();
+    assert [f](*p |-> ?v) &*& [f]array::<u8>(p + 1, n - 1, ?vs);
+    points_to_limits(p);
+    close [f]array::<u8>(p, n, cons(v, vs));
+    close [f]u8_elems(p, n)();
+}
+
+lem u8_elems_sep(t: thread_id_t, p: *u8, n: i32)
+    req [?f]u8_elems(p, n)() &*& 1 < n;
+    ens [f]sep_(u8_full_borrow_content(t, p), u8_elems(p + 1, n - 1))();
+{
+    open [f]u8_elems(p, n)();
+    open [f]array::<u8>(p, n, _);
+    close [f]u8_full_borrow_content(t, p)();
+    close [f]u8_elems(p + 1, n - 1)();
+    close [f]sep_(u8_full_borrow_content(t, p), u8_elems(p + 1, n - 1))();
+}
+
+lem u8_elems_borrow(k: lifetime_t, t: thread_id_t, p: *u8, n: i32)
+    req [_]array_share::<u8>(k, t, p, n) &*& 0 < n;
+    ens [_]frac_borrow(k, u8_elems(p, n));
+{
+    open array_share::<u8>(k, t, p, n);
+    open u8_share(k, t, p);
+    if n == 1 {
+        produce_lem_ptr_chunk implies_frac(u8_full_borrow_content(t, p), u8_elems(p, 1))() {
+            u8_fbc_elems1(t, p);
+        } {
+            produce_lem_ptr_chunk implies_frac(u8_elems(p, 1), u8_full_borrow_content(t, p))() {
+                u8_elems1_fbc(t, p);
+            } {
+                frac_borrow_implies(k, u8_full_borrow_content(t, p), u8_elems(p, 1));
+            }
+        }
+    } else {
+        u8_elems_borrow(k, t, p + 1, n - 1);
+        frac_borrow_sep(k, u8_full_borrow_content(t, p), u8_elems(p + 1, n - 1));
+        produce_lem_ptr_chunk implies_frac(sep_(u8_full_borrow_content(t, p), u8_elems(p + 1, n - 1)), u8_elems(p, n))() {
+            u8_sep_elems(t, p, n);
+        } {
+            produce_lem_ptr_chunk implies_frac(u8_elems(p, n), sep_(u8_full_borrow_content(t, p), u8_elems(p + 1, n - 1)))() {
+                u8_elems_sep(t, p, n);
+            } {
+                frac_borrow_implies(k, sep_(u8_full_borrow_content(t, p), u8_elems(p + 1, n - 1)), u8_elems(p, n));
+            }
+        }
+    }
+}
+
+lem u8_elems_shares(k: lifetime_t, t: thread_id_t, p: *u8, n: i32, l: list<u8>)
+    req [_]frac_borrow(k, u8_elems(p, n)) &*& 0 < n &*& length(l) == n;
+    ens array_share::<u8>(k, t, p, n);
+{
+    match l { nil => {} cons(l0, l1) => {
+    if n == 1 {
+        produce_lem_ptr_chunk implies_frac(u8_elems(p, 1), u8_full_borrow_content(t, p))() {
+            u8_elems1_fbc(t, p);
+        } {
+            produce_lem_ptr_chunk implies_frac(u8_full_borrow_content(t, p), u8_elems(p, 1))() {
+                u8_fbc_elems1(t, p);
+            } {
+                frac_borrow_implies(k, u8_elems(p, 1), u8_full_borrow_content(t, p));
+            }
+        }
+        close array_share::<u8>(k, t, p + 1, 0);
+        leak array_share::<u8>(k, t, p + 1, 0);
+    } else {
+        produce_lem_ptr_chunk implies_frac(u8_elems(p, n), sep_(u8_full_borrow_content(t, p), u8_elems(p + 1, n - 1)))() {
+            u8_elems_sep(t, p, n);
+        } {
+            produce_lem_ptr_chunk implies_frac(sep_(u8_full_borrow_content(t, p), u8_elems(p + 1, n - 1)), u8_elems(p, n))() {
+                u8_sep_elems(t, p, n);
+            } {
+                frac_borrow_implies(k, u8_elems(p, n), sep_(u8_full_borrow_content(t, p), u8_elems(p + 1, n - 1)));
+            }
+        }
+        frac_borrow_split(k, u8_full_borrow_content(t, p), u8_elems(p + 1, n - 1));
+        u8_elems_shares(k, t, p + 1, n - 1, l1);
+        leak array_share::<u8>(k, t, p + 1, n - 1);
+    }
+    close u8_share(k, t, p);
+    leak u8_share(k, t, p);
+    close array_share::<u8>(k, t, p, n);
+    } }
+}
+
+pred u8_read_token(k: lifetime_t, t: thread_id_t, p: *u8, n: i32, g: real, q: real) =
+    0 <= n &*& if n == 0 { [q]lifetime_token(k) } else { close_frac_borrow_token(g, u8_elems(p, n), q, k) };
+
+lem u8_read_begin(k: lifetime_t, t: thread_id_t, p: *u8, n: i32, q: real) -> real
+    nonghost_callers_only
+    req [_]array_share::<u8>(k, t, p, n) &*& [q]lifetime_token(k) &*& 0 <= n;
+    ens [result]std::slice::elems_or_empty::<u8>(p, n, ?vs) &*& u8_read_token(k, t, p, n, result, q) &*& 0 < result;
+{
+    if n == 0 {
+        close std::slice::elems_or_empty::<u8>(p, 0, nil);
+        close u8_read_token(k, t, p, n, 1, q);
+        return 1;
+    } else {
+        u8_elems_borrow(k, t, p, n);
+        let g = open_frac_borrow(k, u8_elems(p, n), q);
+        open [g]u8_elems(p, n)();
+        assert [g]array::<u8>(p, n, ?vs);
+        close [g]std::slice::elems_or_empty::<u8>(p, n, vs);
+        close u8_read_token(k, t, p, n, g, q);
+        return g;
+    }
+}
+
+lem u8_read_end(k: lifetime_t, t: thread_id_t, p: *u8, n: i32)
+    nonghost_callers_only
+    req u8_read_token(k, t, p, n, ?g, ?q) &*& [g]std::slice::elems_or_empty::<u8>(p, n, ?vs);
+    ens [q]lifetime_token(k);
+{
+    open u8_read_token(k, t, p, n, g, q);
+    open [g]std::slice::elems_or_empty::<u8>(p, n, vs);
+    if n == 0 {
+    } else {
+        close [g]u8_elems(p, n)();
+        close_frac_borrow(g, u8_elems(p, n));
+    }
+}
+
+pred u8_digits_out(k: lifetime_t, t: thread_id_t, p: *u8, n: i32, f: real, q: real, ok: bool) =
+    if ok { u8_read_token(k, t, p, n, f, q) } else { [q]lifetime_token(k) };
+
+lem u8s_own(t: thread_id_t, vs: list<u8>)
+    req true;
+    ens foreach(vs, own::<u8>(t));
+{
+    match vs {
+        nil => { close foreach(nil, own::<u8>(t)); }
+        cons(v, vs0) => {
+            u8s_own(t, vs0);
+            close u8_own(t, v);
+            close own::<u8>(t)(v);
+            close foreach(vs, own::<u8>(t));
+        }
+    }
+}
+
+lem u8_array_own(t: thread_id_t, p: *[u8; 3])
+    req [?f](*p |-> ?v);
+    ens [f](*p |-> v) &*& (<[u8; 3]>.own)(t, v);
+{
+    u8s_own(t, Array_elems(v));
+    close Array_own::<u8, 3>()(t, v);
+}
+
+// `self.digits()` in `mul_digits`: *x (which mul_digits holds whole) is lent for k to a new shared reference r, as lend_Big in
+// lib.rs does, except that the half of *x that stays is given out, so that mul_digits can read `self.size`.
+pred big64_lent(k: lifetime_t, t: thread_id_t, x: *Big64x20, r: *Big64x20) =
+    borrow_end_token(k, scaledp(1/2, Big64x20_full_borrow_content(t, r))) &*&
+    [1/2]ref_initialized(r) &*&
+    ref_readonly_end_token(r, x, 1/2);
+
+lem lend_big64(k: lifetime_t, t: thread_id_t, x: *Big64x20)
+    nonghost_callers_only
+    req *x |-> ?v;
+    ens [1/2](*x |-> v) &*& ref_precreated_token(x, ?r) &*& [1/2]ref_initialized(r) &*& [_]Big64x20_share(k, t, r) &*& big64_lent(k, t, x, r);
+{
+    let r = precreate_ref(x);
+    init_ref_readonly(r, 1/2);
+    Big64x20_fbc_close(t, r);
+    close scaledp(1/2, Big64x20_full_borrow_content(t, r))();
+    borrow(k, scaledp(1/2, Big64x20_full_borrow_content(t, r)));
+    full_borrow_into_frac(k, scaledp(1/2, Big64x20_full_borrow_content(t, r)));
+    frac_borrow_implies_scaled(k, 1/2, Big64x20_full_borrow_content(t, r));
+    close Big64x20_share(k, t, r);
+    leak Big64x20_share(k, t, r);
+    close big64_lent(k, t, x, r);
+}
+
+lem unlend_big64(k: lifetime_t, x: *Big64x20)
+    nonghost_callers_only
+    req [_]lifetime_dead_token(k) &*& big64_lent(k, ?t, x, ?r) &*& [1/2]ref_initialized(r) &*& [1/2](*x |-> ?v);
+    ens *x |-> v;
+{
+    open big64_lent(k, t, x, r);
+    borrow_end(k, scaledp(1/2, Big64x20_full_borrow_content(t, r)));
+    open scaledp(1/2, Big64x20_full_borrow_content(t, r))();
+    Big64x20_fbc_open(t, r);
+    end_ref_readonly(r);
+}
+
+// The same for a Big8x3.
+pred big8_lent(k: lifetime_t, t: thread_id_t, x: *num::imp::bignum::tests::Big8x3, r: *num::imp::bignum::tests::Big8x3) =
+    borrow_end_token(k, scaledp(1/2, num::imp::bignum::tests::Big8x3_full_borrow_content(t, r))) &*&
+    [1/2]ref_initialized(r) &*&
+    ref_readonly_end_token(r, x, 1/2);
+
+lem lend_big8(k: lifetime_t, t: thread_id_t, x: *num::imp::bignum::tests::Big8x3)
+    nonghost_callers_only
+    req *x |-> ?v;
+    ens [1/2](*x |-> v) &*& ref_precreated_token(x, ?r) &*& [1/2]ref_initialized(r) &*& [_]num::imp::bignum::tests::Big8x3_share(k, t, r) &*& big8_lent(k, t, x, r);
+{
+    let r = precreate_ref(x);
+    init_ref_readonly(r, 1/2);
+    num::imp::bignum::tests::Big8x3_fbc_close(t, r);
+    close scaledp(1/2, num::imp::bignum::tests::Big8x3_full_borrow_content(t, r))();
+    borrow(k, scaledp(1/2, num::imp::bignum::tests::Big8x3_full_borrow_content(t, r)));
+    full_borrow_into_frac(k, scaledp(1/2, num::imp::bignum::tests::Big8x3_full_borrow_content(t, r)));
+    frac_borrow_implies_scaled(k, 1/2, num::imp::bignum::tests::Big8x3_full_borrow_content(t, r));
+    close num::imp::bignum::tests::Big8x3_share(k, t, r);
+    leak num::imp::bignum::tests::Big8x3_share(k, t, r);
+    close big8_lent(k, t, x, r);
+}
+
+lem unlend_big8(k: lifetime_t, x: *num::imp::bignum::tests::Big8x3)
+    nonghost_callers_only
+    req [_]lifetime_dead_token(k) &*& big8_lent(k, ?t, x, ?r) &*& [1/2]ref_initialized(r) &*& [1/2](*x |-> ?v);
+    ens *x |-> v;
+{
+    open big8_lent(k, t, x, r);
+    borrow_end(k, scaledp(1/2, num::imp::bignum::tests::Big8x3_full_borrow_content(t, r)));
+    open scaledp(1/2, num::imp::bignum::tests::Big8x3_full_borrow_content(t, r))();
+    num::imp::bignum::tests::Big8x3_fbc_open(t, r);
+    end_ref_readonly(r);
+}
+
+// `digits` of a Big8x3: as big64_digits_begin and big64_digits_end, word for word.
+pred big8_digits_lent(k: lifetime_t, t: thread_id_t, x: *num::imp::bignum::tests::Big8x3, r: *[u8; 3], s: usize, q: real, f1: real, f2: real, f3: real) =
+    close_frac_borrow_token(f1, ref_initialized_(r), q/4, k) &*&
+    close_frac_borrow_token(f2, u8_elems(r as *u8, 3), q/4, k) &*&
+    close_frac_borrow_token(f3, num::imp::bignum::tests::Big8x3_full_borrow_content(t, x), q/4, k) &*&
+    [f3]num::imp::bignum::tests::struct_Big8x3_padding(x) &*&
+    [_]array_share::<u8>(k, t, r as *u8, 3) &*& slice_ptr_valid::<u8>(r as *u8, 3) == true;
+
+lem big8_digits_begin(k: lifetime_t, t: thread_id_t, x: *num::imp::bignum::tests::Big8x3, q: real)
+    nonghost_callers_only
+    req [_]num::imp::bignum::tests::Big8x3_share(k, t, x) &*& [q]lifetime_token(k);
+    ens [q/4]lifetime_token(k) &*& ref_precreated_token(&(*x).base, ?r) &*& [?f1]ref_initialized(r) &*&
+        [?f2](r as *u8)[..3] |-> ?vs &*& slice_ptr_valid::<u8>(r as *u8, 3) == true &*&
+        [?f3](*x).size |-> ?s &*& [f3](*x).base |-> ?b &*& big8_digits_lent(k, t, x, r, s, q, f1, f2, f3);
+{
+    open num::imp::bignum::tests::Big8x3_share(k, t, x);
+    num::imp::bignum::tests::big8_base_share(k, t, x);
+    let g0 = open_frac_borrow(k, u8_elems(&(*x).base as *u8, 3), q/4);
+    open [g0]u8_elems(&(*x).base as *u8, 3)();
+    let P = &(*x).base as *u8;
+    open [g0]array::<u8>(P, 3, ?vs0);
+    points_to_limits(P);
+    open [g0]points_to(P, ?v0);
+    to_u8s_(P);
+    from_u8s_(P);
+    close [g0]points_to(P, v0);
+    close [g0]array::<u8>(P, 3, vs0);
+    close [g0]u8_elems(&(*x).base as *u8, 3)();
+    close_frac_borrow(g0, u8_elems(&(*x).base as *u8, 3));
+    u8_elems_shares(k, t, &(*x).base as *u8, 3, vs0);
+    close Array_share::<u8, 3>()(k, t, &(*x).base);
+    leak Array_share::<u8, 3>()(k, t, &(*x).base);
+    let r = precreate_ref(&(*x).base);
+    produce_type_interp::<[u8; 3]>();
+    init_ref_share::<[u8; 3]>(k, t, r);
+    leak type_interp::<[u8; 3]>();
+    open Array_share::<u8, 3>()(k, t, r);
+    let f1 = open_frac_borrow(k, ref_initialized_(r), q/4);
+    open [f1]ref_initialized_::<[u8; 3]>(r)();
+    u8_elems_borrow(k, t, r as *u8, 3);
+    let f2 = open_frac_borrow(k, u8_elems(r as *u8, 3), q/4);
+    open [f2]u8_elems(r as *u8, 3)();
+    let f3 = open_frac_borrow(k, num::imp::bignum::tests::Big8x3_full_borrow_content(t, x), q/4);
+    open [f3]num::imp::bignum::tests::Big8x3_full_borrow_content(t, x)();
+    assert [f3](*x).size |-> ?s;
+    close big8_digits_lent(k, t, x, r, s, q, f1, f2, f3);
+}
+
+lem big8_digits_abort(k: lifetime_t, t: thread_id_t, x: *num::imp::bignum::tests::Big8x3)
+    nonghost_callers_only
+    req big8_digits_lent(k, t, x, ?r, ?s, ?q, ?f1, ?f2, ?f3) &*& [f1]ref_initialized(r) &*& [f2](r as *u8)[..3] |-> ?vs &*&
+        [f3](*x).size |-> s &*& [f3](*x).base |-> ?b &*& [q/4]lifetime_token(k);
+    ens [q]lifetime_token(k);
+{
+    open big8_digits_lent(k, t, x, r, s, q, f1, f2, f3);
+    close [f1]ref_initialized_::<[u8; 3]>(r)();
+    close_frac_borrow(f1, ref_initialized_(r));
+    close [f2]u8_elems(r as *u8, 3)();
+    close_frac_borrow(f2, u8_elems(r as *u8, 3));
+    close [f3]num::imp::bignum::tests::Big8x3_full_borrow_content(t, x)();
+    close_frac_borrow(f3, num::imp::bignum::tests::Big8x3_full_borrow_content(t, x));
+}
+
+lem big8_digits_end(k: lifetime_t, t: thread_id_t, x: *num::imp::bignum::tests::Big8x3)
+    nonghost_callers_only
+    req big8_digits_lent(k, t, x, ?r, ?s, ?q, ?f1, ?f2, ?f3) &*& [f1]ref_initialized(r) &*& [f2](r as *u8)[..3] |-> ?vs &*&
+        [f3](*x).size |-> s &*& [f3](*x).base |-> ?b &*& [q/4]lifetime_token(k) &*& s <= 3;
+    ens [q]lifetime_token(k) &*& array_share::<u8>(k, t, r as *u8, s) &*& slice_ptr_valid::<u8>(r as *u8, s) == true;
+{
+    open big8_digits_lent(k, t, x, r, s, q, f1, f2, f3);
+    close [f1]ref_initialized_::<[u8; 3]>(r)();
+    close_frac_borrow(f1, ref_initialized_(r));
+    close [f2]u8_elems(r as *u8, 3)();
+    close_frac_borrow(f2, u8_elems(r as *u8, 3));
+    close [f3]num::imp::bignum::tests::Big8x3_full_borrow_content(t, x)();
+    close_frac_borrow(f3, num::imp::bignum::tests::Big8x3_full_borrow_content(t, x));
+    array_share_take::<u8>(k, t, r as *u8, 3, s);
+}
 
 // For callers of Big64x20::mul_small: what its on_unwind_ens gives back closes the borrow again, with the whole token. (No ghost code
 // runs after a panic, so a caller can only use this where it gets control back with the outcome, e.g. in a safety proof.)

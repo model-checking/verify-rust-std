@@ -1,7 +1,7 @@
 Mutant: W-dragon-div-2pow10-loop
 Breaks: the loop of div_2pow10 claims to keep the borrow of *x after a panic in div_rem_small, which gives it up: the path after that panic must be refused.
 Function: num::imp::flt2dec::strategy::dragon::div_2pow10
-Focus: num/imp/flt2dec/strategy/dragon.rs:101
+Focus: num/imp/flt2dec/strategy/dragon.rs:122
 Run: panic
 Refused-by: verifast
 
