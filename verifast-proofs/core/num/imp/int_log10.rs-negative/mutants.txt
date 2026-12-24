@@ -1,94 +1,196 @@
 # Mutants of ../int_log10.rs/verified/lib.rs. One per line: NAME, FUNCTION, LINE, OLD, NEW and WHAT IT BREAKS, separated by tabs
 # verify.sh replaces the first OLD on line LINE of verified/lib.rs by NEW (it stops if OLD is not there), and VeriFast has to refuse
 # the result while it verifies FUNCTION (num::imp::int_log10::FUNCTION). P: a false or off-by-one contract. M: a bug planted in the code.
-P-u8_impl-2-is-3	u8_impl	295	(100 <= val && result == 2)	(100 <= val && result == 3)	u8_impl claims 3 for 100..=255.
-P-u8_impl-0-is-1	u8_impl	295	(val < 10 && result == 0)	(val < 10 && result == 1)	u8_impl claims 1 for 0..=9 (off by one).
-M-u8_impl-c2	u8_impl	306	- 100;	- 99;	C2 is 413: 99 gives 2.
-P-less_than_5-4-is-5	less_than_5	331	(10000 <= val && result == 4)	(10000 <= val && result == 5)	less_than_5 claims 5 for 10000..=99999.
-P-less_than_5-1-is-2	less_than_5	331	val < 100 && result == 1)	val < 100 && result == 2)	less_than_5 claims 2 for 10..=99 (off by one).
-M-less_than_5-no-domain	less_than_5	330	//@ req val < 100000;	//@ req true;	Without its domain, the contract of less_than_5 is false for larger val (its bit trick holds only below 2^17), and its additions overflow near 2^32.
-M-less_than_5-c3	less_than_5	339	- 1000;	- 1001;	C3 is 916503: 999 gives 3.
-P-u16_impl-4-is-3	u16_impl	382	(10000 <= val && result == 4)	(10000 <= val && result == 3)	u16_impl claims 3 for 10000..=65535.
-P-u16_impl-0-is-1	u16_impl	382	(val < 10 && result == 0)	(val < 10 && result == 1)	u16_impl claims 1 for 0..=9 (off by one).
-M-u16_impl-plus-one	u16_impl	385	less_than_5(val as u32)	less_than_5(val as u32 + 1)	u16_impl computes the logarithm of val + 1: 9 gives 1.
-P-u32_impl-5-is-6	u32_impl	392	val < 1000000) || result == 5)	val < 1000000) || result == 6)	u32_impl claims 6 for 100000..=999999 (off by one).
-P-u32_impl-bound	u32_impl	392	(!(10 <= val && val < 100) || result == 1)	(!(10 <= val && val < 101) || result == 1)	u32_impl claims 1 for 100 (a bound off by one).
-M-u32_impl-log4	u32_impl	399	log += 5;	log += 4;	u32_impl adds 4, not 5, after dividing by 100_000.
-P-u64_impl-12-is-13	u64_impl	409	val < 10000000000000) || result == 12)	val < 10000000000000) || result == 13)	u64_impl claims 13 for 10^12..10^13 (off by one).
-P-u64_impl-bound	u64_impl	409	(!(1000000000 <= val && val < 10000000000) ||	(!(1000000000 <= val && val < 10000000001) ||	u64_impl claims 9 for 10^10 (a bound off by one).
-M-u64_impl-div	u64_impl	415	val /= 10_000_000_000;	val /= 1_000_000_000;	u64_impl divides by 10^9 and adds 10.
-M-u64_impl-gt	u64_impl	420	if val >= 100_000 {	if val > 100_000 {	u64_impl passes 100_000 to less_than_5, outside its domain.
-P-u128_impl-35-is-34	u128_impl	432	val < 1000000000000000000000000000000000000) || result == 35)	val < 1000000000000000000000000000000000000) || result == 34)	u128_impl claims 34 for 10^35..10^36 (off by one).
-P-u128_impl-bound	u128_impl	432	(!(10000000000000000 <= val && val < 100000000000000000) ||	(!(10000000000000000 <= val && val < 100000000000000001) ||	u128_impl claims 16 for 10^17 (a bound off by one).
-M-u128_impl-log31	u128_impl	439	log += 32;	log += 31;	u128_impl adds 31, not 32, after dividing by 10^32.
-M-u128_impl-div	u128_impl	444	val /= 10_000_000_000_000_000;	val /= 1_000_000_000_000_000;	u128_impl divides by 10^15 and adds 16.
-P-u8-plus-one	u8	469	result) == true;	result + 1) == true;	The wrapper u8 claims a result one too high.
-P-u8-bound	u8	469	val.get(), result)	val.get() + 1, result)	The wrapper u8 claims the logarithm of val + 1: wrong for 9.
-M-u8-strict	u8	478	result <= const	result < const	The wrapper u8 asserts (assert_unchecked, undefined behavior if false) that the result is below the maximum's: false for the maximum.
-P-u16-plus-one	u16	485	result) == true;	result + 1) == true;	The wrapper u16 claims a result one too high.
-P-u16-bound	u16	485	val.get(), result)	val.get() + 1, result)	The wrapper u16 claims the logarithm of val + 1: wrong for 9.
-M-u16-strict	u16	494	result <= const	result < const	The wrapper u16 asserts (assert_unchecked, undefined behavior if false) that the result is below the maximum's: false for the maximum.
-P-u32-plus-one	u32	501	result) == true;	result + 1) == true;	The wrapper u32 claims a result one too high.
-P-u32-bound	u32	501	val.get(), result)	val.get() + 1, result)	The wrapper u32 claims the logarithm of val + 1: wrong for 9.
-M-u32-strict	u32	510	result <= const	result < const	The wrapper u32 asserts (assert_unchecked, undefined behavior if false) that the result is below the maximum's: false for the maximum.
-P-u64-plus-one	u64	517	result) == true;	result + 1) == true;	The wrapper u64 claims a result one too high.
-P-u64-bound	u64	517	val.get(), result)	val.get() + 1, result)	The wrapper u64 claims the logarithm of val + 1: wrong for 9.
-M-u64-strict	u64	526	result <= const	result < const	The wrapper u64 asserts (assert_unchecked, undefined behavior if false) that the result is below the maximum's: false for the maximum.
-P-u128-plus-one	u128	533	result) == true;	result + 1) == true;	The wrapper u128 claims a result one too high.
-P-u128-bound	u128	533	val.get(), result)	val.get() + 1, result)	The wrapper u128 claims the logarithm of val + 1: wrong for 9.
-M-u128-strict	u128	542	result <= const	result < const	The wrapper u128 asserts (assert_unchecked, undefined behavior if false) that the result is below the maximum's: false for the maximum.
-P-i8-one	i8	595	0 < val &&	1 < val &&	The wrapper i8 claims Some only for val > 1: false for 1.
-P-i8-none	i8	595	val <= 0,	val < 0,	The wrapper i8 claims None only for val < 0: false for 0.
-M-i8-zero	i8	598	if val > 0 {	if val >= 0 {	The wrapper i8 gives Some(0) for 0.
-P-i16-one	i16	619	0 < val &&	1 < val &&	The wrapper i16 claims Some only for val > 1: false for 1.
-P-i16-none	i16	619	val <= 0,	val < 0,	The wrapper i16 claims None only for val < 0: false for 0.
-M-i16-zero	i16	622	if val > 0 {	if val >= 0 {	The wrapper i16 gives Some(0) for 0.
-P-i32-one	i32	643	0 < val &&	1 < val &&	The wrapper i32 claims Some only for val > 1: false for 1.
-P-i32-none	i32	643	val <= 0,	val < 0,	The wrapper i32 claims None only for val < 0: false for 0.
-M-i32-zero	i32	646	if val > 0 {	if val >= 0 {	The wrapper i32 gives Some(0) for 0.
-P-i64-one	i64	667	0 < val &&	1 < val &&	The wrapper i64 claims Some only for val > 1: false for 1.
-P-i64-none	i64	667	val <= 0,	val < 0,	The wrapper i64 claims None only for val < 0: false for 0.
-M-i64-zero	i64	670	if val > 0 {	if val >= 0 {	The wrapper i64 gives Some(0) for 0.
-P-i128-one	i128	691	0 < val &&	1 < val &&	The wrapper i128 claims Some only for val > 1: false for 1.
-P-i128-none	i128	691	val <= 0,	val < 0,	The wrapper i128 claims None only for val < 0: false for 0.
-M-i128-zero	i128	694	if val > 0 {	if val >= 0 {	The wrapper i128 gives Some(0) for 0.
-P-usize-plus-one	usize	550	result) == true;	result + 1) == true;	The wrapper usize claims a result one too high.
-P-usize-bound	usize	550	val.get(), result)	val.get() + 1, result)	The wrapper usize claims the logarithm of val + 1: wrong for 9.
-M-usize-div	usize	566	NonZero::new_unchecked(val.get() as _)	NonZero::new_unchecked((val.get() / 10) as _)	The wrapper usize makes a NonZero of val / 10, which is 0 for val < 10: undefined behavior.
-P-panic-no-unwind	panic_for_nonpositive_argument	719	on_unwind_ens thread_token(t);	on_unwind_ens false;	panic_for_nonpositive_argument claims it does not panic.
-P-panic-false	panic_for_nonpositive_argument	719	on_unwind_ens thread_token(t);	on_unwind_ens thread_token(t) &*& 1 == 2;	The unwinding postcondition also says 1 == 2.
-P-nz-u8-plus-one	<core::num::NonZero<u8> as num::NonZeroIlog10>::ilog10	735	result) == true;	result + 1) == true;	NonZero<u8>::ilog10 claims a result one too high.
-P-nz-u8-bound	<core::num::NonZero<u8> as num::NonZeroIlog10>::ilog10	735	self.get(), result)	self.get() + 1, result)	NonZero<u8>::ilog10 claims the logarithm of the value + 1: wrong for 9.
-P-nz-u16-plus-one	<core::num::NonZero<u16> as num::NonZeroIlog10>::ilog10	745	result) == true;	result + 1) == true;	NonZero<u16>::ilog10 claims a result one too high.
-P-nz-u16-bound	<core::num::NonZero<u16> as num::NonZeroIlog10>::ilog10	745	self.get(), result)	self.get() + 1, result)	NonZero<u16>::ilog10 claims the logarithm of the value + 1: wrong for 9.
-P-nz-u32-plus-one	<core::num::NonZero<u32> as num::NonZeroIlog10>::ilog10	755	result) == true;	result + 1) == true;	NonZero<u32>::ilog10 claims a result one too high.
-P-nz-u32-bound	<core::num::NonZero<u32> as num::NonZeroIlog10>::ilog10	755	self.get(), result)	self.get() + 1, result)	NonZero<u32>::ilog10 claims the logarithm of the value + 1: wrong for 9.
-P-nz-u64-plus-one	<core::num::NonZero<u64> as num::NonZeroIlog10>::ilog10	765	result) == true;	result + 1) == true;	NonZero<u64>::ilog10 claims a result one too high.
-P-nz-u64-bound	<core::num::NonZero<u64> as num::NonZeroIlog10>::ilog10	765	self.get(), result)	self.get() + 1, result)	NonZero<u64>::ilog10 claims the logarithm of the value + 1: wrong for 9.
-P-nz-u128-plus-one	<core::num::NonZero<u128> as num::NonZeroIlog10>::ilog10	775	result) == true;	result + 1) == true;	NonZero<u128>::ilog10 claims a result one too high.
-P-nz-u128-bound	<core::num::NonZero<u128> as num::NonZeroIlog10>::ilog10	775	self.get(), result)	self.get() + 1, result)	NonZero<u128>::ilog10 claims the logarithm of the value + 1: wrong for 9.
-P-nz-usize-plus-one	<core::num::NonZero<usize> as num::NonZeroIlog10>::ilog10	785	result) == true;	result + 1) == true;	NonZero<usize>::ilog10 claims a result one too high.
-P-nz-usize-bound	<core::num::NonZero<usize> as num::NonZeroIlog10>::ilog10	785	self.get(), result)	self.get() + 1, result)	NonZero<usize>::ilog10 claims the logarithm of the value + 1: wrong for 9.
-P-sc-i8-one	<i8 as num::SignedCheckedIlog10>::checked_ilog10	801	0 < self &&	1 < self &&	i8::checked_ilog10 claims Some only for values > 1: false for 1.
-P-sc-i8-none	<i8 as num::SignedCheckedIlog10>::checked_ilog10	801	self <= 0,	self < 0,	i8::checked_ilog10 claims None only for negative values: false for 0.
-P-sc-i16-one	<i16 as num::SignedCheckedIlog10>::checked_ilog10	811	0 < self &&	1 < self &&	i16::checked_ilog10 claims Some only for values > 1: false for 1.
-P-sc-i16-none	<i16 as num::SignedCheckedIlog10>::checked_ilog10	811	self <= 0,	self < 0,	i16::checked_ilog10 claims None only for negative values: false for 0.
-M-sc-i16-narrow	<i16 as num::SignedCheckedIlog10>::checked_ilog10	814	imp::int_log10::i16(self as i16)	imp::int_log10::i8(self as i8)	i16::checked_ilog10 takes the logarithm of the value cut to a narrower type: a negative value can cut to a positive one, so Some(..) no longer means 0 < self (VeriFast refuses here first), and large values give a wrong logarithm.
-P-sc-i32-one	<i32 as num::SignedCheckedIlog10>::checked_ilog10	821	0 < self &&	1 < self &&	i32::checked_ilog10 claims Some only for values > 1: false for 1.
-P-sc-i32-none	<i32 as num::SignedCheckedIlog10>::checked_ilog10	821	self <= 0,	self < 0,	i32::checked_ilog10 claims None only for negative values: false for 0.
-M-sc-i32-narrow	<i32 as num::SignedCheckedIlog10>::checked_ilog10	824	imp::int_log10::i32(self as i32)	imp::int_log10::i16(self as i16)	i32::checked_ilog10 takes the logarithm of the value cut to a narrower type: a negative value can cut to a positive one, so Some(..) no longer means 0 < self (VeriFast refuses here first), and large values give a wrong logarithm.
-P-sc-i64-one	<i64 as num::SignedCheckedIlog10>::checked_ilog10	831	0 < self &&	1 < self &&	i64::checked_ilog10 claims Some only for values > 1: false for 1.
-P-sc-i64-none	<i64 as num::SignedCheckedIlog10>::checked_ilog10	831	self <= 0,	self < 0,	i64::checked_ilog10 claims None only for negative values: false for 0.
-M-sc-i64-narrow	<i64 as num::SignedCheckedIlog10>::checked_ilog10	834	imp::int_log10::i64(self as i64)	imp::int_log10::i32(self as i32)	i64::checked_ilog10 takes the logarithm of the value cut to a narrower type: a negative value can cut to a positive one, so Some(..) no longer means 0 < self (VeriFast refuses here first), and large values give a wrong logarithm.
-P-sc-i128-one	<i128 as num::SignedCheckedIlog10>::checked_ilog10	841	0 < self &&	1 < self &&	i128::checked_ilog10 claims Some only for values > 1: false for 1.
-P-sc-i128-none	<i128 as num::SignedCheckedIlog10>::checked_ilog10	841	self <= 0,	self < 0,	i128::checked_ilog10 claims None only for negative values: false for 0.
-M-sc-i128-narrow	<i128 as num::SignedCheckedIlog10>::checked_ilog10	844	imp::int_log10::i128(self as i128)	imp::int_log10::i64(self as i64)	i128::checked_ilog10 takes the logarithm of the value cut to a narrower type: a negative value can cut to a positive one, so Some(..) no longer means 0 < self (VeriFast refuses here first), and large values give a wrong logarithm.
-P-sc-isize-one	<isize as num::SignedCheckedIlog10>::checked_ilog10	851	0 < self &&	1 < self &&	isize::checked_ilog10 claims Some only for values > 1: false for 1.
-P-sc-isize-none	<isize as num::SignedCheckedIlog10>::checked_ilog10	851	self <= 0,	self < 0,	isize::checked_ilog10 claims None only for negative values: false for 0.
-M-sc-isize-narrow	<isize as num::SignedCheckedIlog10>::checked_ilog10	854	imp::int_log10::i64(self as i64)	imp::int_log10::i32(self as i32)	isize::checked_ilog10 takes the logarithm of the value cut to a narrower type: a negative value can cut to a positive one, so Some(..) no longer means 0 < self (VeriFast refuses here first), and large values give a wrong logarithm.
-P-sc-i8-log	<i8 as num::SignedCheckedIlog10>::checked_ilog10	801	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	i8::checked_ilog10 claims a logarithm one too high.
-P-sc-i16-log	<i16 as num::SignedCheckedIlog10>::checked_ilog10	811	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	i16::checked_ilog10 claims a logarithm one too high.
-P-sc-i32-log	<i32 as num::SignedCheckedIlog10>::checked_ilog10	821	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	i32::checked_ilog10 claims a logarithm one too high.
-P-sc-i64-log	<i64 as num::SignedCheckedIlog10>::checked_ilog10	831	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	i64::checked_ilog10 claims a logarithm one too high.
-P-sc-i128-log	<i128 as num::SignedCheckedIlog10>::checked_ilog10	841	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	i128::checked_ilog10 claims a logarithm one too high.
-P-sc-isize-log	<isize as num::SignedCheckedIlog10>::checked_ilog10	851	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	isize::checked_ilog10 claims a logarithm one too high.
+P-u8_impl-2-is-3	u8_impl	486	(100 <= val && result == 2)	(100 <= val && result == 3)	u8_impl claims 3 for 100..=255.
+P-u8_impl-0-is-1	u8_impl	486	(val < 10 && result == 0)	(val < 10 && result == 1)	u8_impl claims 1 for 0..=9 (off by one).
+M-u8_impl-c2	u8_impl	497	- 100;	- 99;	C2 is 413: 99 gives 2.
+P-less_than_5-4-is-5	less_than_5	522	(10000 <= val && result == 4)	(10000 <= val && result == 5)	less_than_5 claims 5 for 10000..=99999.
+P-less_than_5-1-is-2	less_than_5	522	val < 100 && result == 1)	val < 100 && result == 2)	less_than_5 claims 2 for 10..=99 (off by one).
+M-less_than_5-no-domain	less_than_5	521	//@ req val < 100000;	//@ req true;	Without its domain, the contract of less_than_5 is false for larger val (its bit trick holds only below 2^17), and its additions overflow near 2^32.
+M-less_than_5-c3	less_than_5	530	- 1000;	- 1001;	C3 is 916503: 999 gives 3.
+P-u16_impl-4-is-3	u16_impl	573	(10000 <= val && result == 4)	(10000 <= val && result == 3)	u16_impl claims 3 for 10000..=65535.
+P-u16_impl-0-is-1	u16_impl	573	(val < 10 && result == 0)	(val < 10 && result == 1)	u16_impl claims 1 for 0..=9 (off by one).
+M-u16_impl-plus-one	u16_impl	576	less_than_5(val as u32)	less_than_5(val as u32 + 1)	u16_impl computes the logarithm of val + 1: 9 gives 1.
+P-u32_impl-5-is-6	u32_impl	583	val < 1000000) || result == 5)	val < 1000000) || result == 6)	u32_impl claims 6 for 100000..=999999 (off by one).
+P-u32_impl-bound	u32_impl	583	(!(10 <= val && val < 100) || result == 1)	(!(10 <= val && val < 101) || result == 1)	u32_impl claims 1 for 100 (a bound off by one).
+M-u32_impl-log4	u32_impl	590	log += 5;	log += 4;	u32_impl adds 4, not 5, after dividing by 100_000.
+P-u64_impl-12-is-13	u64_impl	600	val < 10000000000000) || result == 12)	val < 10000000000000) || result == 13)	u64_impl claims 13 for 10^12..10^13 (off by one).
+P-u64_impl-bound	u64_impl	600	(!(1000000000 <= val && val < 10000000000) ||	(!(1000000000 <= val && val < 10000000001) ||	u64_impl claims 9 for 10^10 (a bound off by one).
+M-u64_impl-div	u64_impl	606	val /= 10_000_000_000;	val /= 1_000_000_000;	u64_impl divides by 10^9 and adds 10.
+M-u64_impl-gt	u64_impl	611	if val >= 100_000 {	if val > 100_000 {	u64_impl passes 100_000 to less_than_5, outside its domain.
+P-u128_impl-35-is-34	u128_impl	623	val < 1000000000000000000000000000000000000) || result == 35)	val < 1000000000000000000000000000000000000) || result == 34)	u128_impl claims 34 for 10^35..10^36 (off by one).
+P-u128_impl-bound	u128_impl	623	(!(10000000000000000 <= val && val < 100000000000000000) ||	(!(10000000000000000 <= val && val < 100000000000000001) ||	u128_impl claims 16 for 10^17 (a bound off by one).
+M-u128_impl-log31	u128_impl	630	log += 32;	log += 31;	u128_impl adds 31, not 32, after dividing by 10^32.
+M-u128_impl-div	u128_impl	635	val /= 10_000_000_000_000_000;	val /= 1_000_000_000_000_000;	u128_impl divides by 10^15 and adds 16.
+M-u8-strict	u8	669	result <= const	result < const	The wrapper u8 asserts (assert_unchecked, undefined behavior if false) that the result is below the maximum's: false for the maximum.
+M-u16-strict	u16	686	result <= const	result < const	The wrapper u16 asserts (assert_unchecked, undefined behavior if false) that the result is below the maximum's: false for the maximum.
+M-u32-strict	u32	703	result <= const	result < const	The wrapper u32 asserts (assert_unchecked, undefined behavior if false) that the result is below the maximum's: false for the maximum.
+M-u64-strict	u64	720	result <= const	result < const	The wrapper u64 asserts (assert_unchecked, undefined behavior if false) that the result is below the maximum's: false for the maximum.
+M-u128-strict	u128	737	result <= const	result < const	The wrapper u128 asserts (assert_unchecked, undefined behavior if false) that the result is below the maximum's: false for the maximum.
+M-i8-zero	i8	794	if val > 0 {	if val >= 0 {	The wrapper i8 gives Some(0) for 0.
+M-i16-zero	i16	819	if val > 0 {	if val >= 0 {	The wrapper i16 gives Some(0) for 0.
+M-i32-zero	i32	844	if val > 0 {	if val >= 0 {	The wrapper i32 gives Some(0) for 0.
+M-i64-zero	i64	869	if val > 0 {	if val >= 0 {	The wrapper i64 gives Some(0) for 0.
+M-i128-zero	i128	894	if val > 0 {	if val >= 0 {	The wrapper i128 gives Some(0) for 0.
+M-usize-div	usize	762	NonZero::new_unchecked(val.get() as _)	NonZero::new_unchecked((val.get() / 10) as _)	The wrapper usize makes a NonZero of val / 10, which is 0 for val < 10: undefined behavior.
+P-panic-no-unwind	panic_for_nonpositive_argument	920	on_unwind_ens thread_token(t);	on_unwind_ens false;	panic_for_nonpositive_argument claims it does not panic.
+P-panic-false	panic_for_nonpositive_argument	920	on_unwind_ens thread_token(t);	on_unwind_ens thread_token(t) &*& 1 == 2;	The unwinding postcondition also says 1 == 2.
+M-sc-i16-narrow	<i16 as num::SignedCheckedIlog10>::checked_ilog10	1015	imp::int_log10::i16(self as i16)	imp::int_log10::i8(self as i8)	i16::checked_ilog10 takes the logarithm of the value cut to a narrower type: a negative value can cut to a positive one, so Some(..) no longer means 0 < self (VeriFast refuses here first), and large values give a wrong logarithm.
+M-sc-i32-narrow	<i32 as num::SignedCheckedIlog10>::checked_ilog10	1025	imp::int_log10::i32(self as i32)	imp::int_log10::i16(self as i16)	i32::checked_ilog10 takes the logarithm of the value cut to a narrower type: a negative value can cut to a positive one, so Some(..) no longer means 0 < self (VeriFast refuses here first), and large values give a wrong logarithm.
+M-sc-i64-narrow	<i64 as num::SignedCheckedIlog10>::checked_ilog10	1035	imp::int_log10::i64(self as i64)	imp::int_log10::i32(self as i32)	i64::checked_ilog10 takes the logarithm of the value cut to a narrower type: a negative value can cut to a positive one, so Some(..) no longer means 0 < self (VeriFast refuses here first), and large values give a wrong logarithm.
+M-sc-i128-narrow	<i128 as num::SignedCheckedIlog10>::checked_ilog10	1045	imp::int_log10::i128(self as i128)	imp::int_log10::i64(self as i64)	i128::checked_ilog10 takes the logarithm of the value cut to a narrower type: a negative value can cut to a positive one, so Some(..) no longer means 0 < self (VeriFast refuses here first), and large values give a wrong logarithm.
+M-sc-isize-narrow	<isize as num::SignedCheckedIlog10>::checked_ilog10	1055	imp::int_log10::i64(self as i64)	imp::int_log10::i32(self as i32)	isize::checked_ilog10 takes the logarithm of the value cut to a narrower type: a negative value can cut to a positive one, so Some(..) no longer means 0 < self (VeriFast refuses here first), and large values give a wrong logarithm.
+P-u8-plus-one	u8	660	result) == true;	result + 1) == true;	The wrapper u8 claims a result one too high.
+P-u8-bound	u8	660	val.get(), result)	val.get() + 1, result)	The wrapper u8 claims the logarithm of val + 1: wrong for 9.
+P-u16-plus-one	u16	677	result) == true;	result + 1) == true;	The wrapper u16 claims a result one too high.
+P-u16-bound	u16	677	val.get(), result)	val.get() + 1, result)	The wrapper u16 claims the logarithm of val + 1: wrong for 9.
+P-u32-plus-one	u32	694	result) == true;	result + 1) == true;	The wrapper u32 claims a result one too high.
+P-u32-bound	u32	694	val.get(), result)	val.get() + 1, result)	The wrapper u32 claims the logarithm of val + 1: wrong for 9.
+P-u64-plus-one	u64	711	result) == true;	result + 1) == true;	The wrapper u64 claims a result one too high.
+P-u64-bound	u64	711	val.get(), result)	val.get() + 1, result)	The wrapper u64 claims the logarithm of val + 1: wrong for 9.
+P-u128-plus-one	u128	728	result) == true;	result + 1) == true;	The wrapper u128 claims a result one too high.
+P-u128-bound	u128	728	val.get(), result)	val.get() + 1, result)	The wrapper u128 claims the logarithm of val + 1: wrong for 9.
+P-i8-one	i8	791	0 < val &&	1 < val &&	The wrapper i8 claims Some only for val > 1: false for 1.
+P-i8-none	i8	791	val <= 0,	val < 0,	The wrapper i8 claims None only for val < 0: false for 0.
+P-i16-one	i16	816	0 < val &&	1 < val &&	The wrapper i16 claims Some only for val > 1: false for 1.
+P-i16-none	i16	816	val <= 0,	val < 0,	The wrapper i16 claims None only for val < 0: false for 0.
+P-i32-one	i32	841	0 < val &&	1 < val &&	The wrapper i32 claims Some only for val > 1: false for 1.
+P-i32-none	i32	841	val <= 0,	val < 0,	The wrapper i32 claims None only for val < 0: false for 0.
+P-i64-one	i64	866	0 < val &&	1 < val &&	The wrapper i64 claims Some only for val > 1: false for 1.
+P-i64-none	i64	866	val <= 0,	val < 0,	The wrapper i64 claims None only for val < 0: false for 0.
+P-i128-one	i128	891	0 < val &&	1 < val &&	The wrapper i128 claims Some only for val > 1: false for 1.
+P-i128-none	i128	891	val <= 0,	val < 0,	The wrapper i128 claims None only for val < 0: false for 0.
+P-usize-plus-one	usize	746	result) == true;	result + 1) == true;	The wrapper usize claims a result one too high.
+P-usize-bound	usize	746	val.get(), result)	val.get() + 1, result)	The wrapper usize claims the logarithm of val + 1: wrong for 9.
+P-nz-u8-plus-one	<core::num::NonZero<u8> as num::NonZeroIlog10>::ilog10	936	result) == true;	result + 1) == true;	NonZero<u8>::ilog10 claims a result one too high.
+P-nz-u8-bound	<core::num::NonZero<u8> as num::NonZeroIlog10>::ilog10	936	self.get(), result)	self.get() + 1, result)	NonZero<u8>::ilog10 claims the logarithm of the value + 1: wrong for 9.
+P-nz-u16-plus-one	<core::num::NonZero<u16> as num::NonZeroIlog10>::ilog10	946	result) == true;	result + 1) == true;	NonZero<u16>::ilog10 claims a result one too high.
+P-nz-u16-bound	<core::num::NonZero<u16> as num::NonZeroIlog10>::ilog10	946	self.get(), result)	self.get() + 1, result)	NonZero<u16>::ilog10 claims the logarithm of the value + 1: wrong for 9.
+P-nz-u32-plus-one	<core::num::NonZero<u32> as num::NonZeroIlog10>::ilog10	956	result) == true;	result + 1) == true;	NonZero<u32>::ilog10 claims a result one too high.
+P-nz-u32-bound	<core::num::NonZero<u32> as num::NonZeroIlog10>::ilog10	956	self.get(), result)	self.get() + 1, result)	NonZero<u32>::ilog10 claims the logarithm of the value + 1: wrong for 9.
+P-nz-u64-plus-one	<core::num::NonZero<u64> as num::NonZeroIlog10>::ilog10	966	result) == true;	result + 1) == true;	NonZero<u64>::ilog10 claims a result one too high.
+P-nz-u64-bound	<core::num::NonZero<u64> as num::NonZeroIlog10>::ilog10	966	self.get(), result)	self.get() + 1, result)	NonZero<u64>::ilog10 claims the logarithm of the value + 1: wrong for 9.
+P-nz-u128-plus-one	<core::num::NonZero<u128> as num::NonZeroIlog10>::ilog10	976	result) == true;	result + 1) == true;	NonZero<u128>::ilog10 claims a result one too high.
+P-nz-u128-bound	<core::num::NonZero<u128> as num::NonZeroIlog10>::ilog10	976	self.get(), result)	self.get() + 1, result)	NonZero<u128>::ilog10 claims the logarithm of the value + 1: wrong for 9.
+P-nz-usize-plus-one	<core::num::NonZero<usize> as num::NonZeroIlog10>::ilog10	986	result) == true;	result + 1) == true;	NonZero<usize>::ilog10 claims a result one too high.
+P-nz-usize-bound	<core::num::NonZero<usize> as num::NonZeroIlog10>::ilog10	986	self.get(), result)	self.get() + 1, result)	NonZero<usize>::ilog10 claims the logarithm of the value + 1: wrong for 9.
+P-sc-i8-one	<i8 as num::SignedCheckedIlog10>::checked_ilog10	1002	0 < self &&	1 < self &&	i8::checked_ilog10 claims Some only for values > 1: false for 1.
+P-sc-i8-none	<i8 as num::SignedCheckedIlog10>::checked_ilog10	1002	self <= 0,	self < 0,	i8::checked_ilog10 claims None only for negative values: false for 0.
+P-sc-i16-one	<i16 as num::SignedCheckedIlog10>::checked_ilog10	1012	0 < self &&	1 < self &&	i16::checked_ilog10 claims Some only for values > 1: false for 1.
+P-sc-i16-none	<i16 as num::SignedCheckedIlog10>::checked_ilog10	1012	self <= 0,	self < 0,	i16::checked_ilog10 claims None only for negative values: false for 0.
+P-sc-i32-one	<i32 as num::SignedCheckedIlog10>::checked_ilog10	1022	0 < self &&	1 < self &&	i32::checked_ilog10 claims Some only for values > 1: false for 1.
+P-sc-i32-none	<i32 as num::SignedCheckedIlog10>::checked_ilog10	1022	self <= 0,	self < 0,	i32::checked_ilog10 claims None only for negative values: false for 0.
+P-sc-i64-one	<i64 as num::SignedCheckedIlog10>::checked_ilog10	1032	0 < self &&	1 < self &&	i64::checked_ilog10 claims Some only for values > 1: false for 1.
+P-sc-i64-none	<i64 as num::SignedCheckedIlog10>::checked_ilog10	1032	self <= 0,	self < 0,	i64::checked_ilog10 claims None only for negative values: false for 0.
+P-sc-i128-one	<i128 as num::SignedCheckedIlog10>::checked_ilog10	1042	0 < self &&	1 < self &&	i128::checked_ilog10 claims Some only for values > 1: false for 1.
+P-sc-i128-none	<i128 as num::SignedCheckedIlog10>::checked_ilog10	1042	self <= 0,	self < 0,	i128::checked_ilog10 claims None only for negative values: false for 0.
+P-sc-isize-one	<isize as num::SignedCheckedIlog10>::checked_ilog10	1052	0 < self &&	1 < self &&	isize::checked_ilog10 claims Some only for values > 1: false for 1.
+P-sc-isize-none	<isize as num::SignedCheckedIlog10>::checked_ilog10	1052	self <= 0,	self < 0,	isize::checked_ilog10 claims None only for negative values: false for 0.
+P-sc-i8-log	<i8 as num::SignedCheckedIlog10>::checked_ilog10	1002	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	i8::checked_ilog10 claims a logarithm one too high.
+P-sc-i16-log	<i16 as num::SignedCheckedIlog10>::checked_ilog10	1012	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	i16::checked_ilog10 claims a logarithm one too high.
+P-sc-i32-log	<i32 as num::SignedCheckedIlog10>::checked_ilog10	1022	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	i32::checked_ilog10 claims a logarithm one too high.
+P-sc-i64-log	<i64 as num::SignedCheckedIlog10>::checked_ilog10	1032	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	i64::checked_ilog10 claims a logarithm one too high.
+P-sc-i128-log	<i128 as num::SignedCheckedIlog10>::checked_ilog10	1042	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	i128::checked_ilog10 claims a logarithm one too high.
+P-sc-isize-log	<isize as num::SignedCheckedIlog10>::checked_ilog10	1052	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	isize::checked_ilog10 claims a logarithm one too high.
+P-SignedIlog10-i8-log	<i8 as num::SignedIlog10>::ilog10	1067	is_ilog(10, self, result)	is_ilog(10, self, result + 1)	i8::ilog10 claims a logarithm one too high.
+P-SignedIlog10-i8-panic	<i8 as num::SignedIlog10>::ilog10	1068	&*& self <= 0;	&*& self < 0;	i8::ilog10 claims it does not panic for 0 (it does).
+P-SignedIlog10-i16-log	<i16 as num::SignedIlog10>::ilog10	1083	is_ilog(10, self, result)	is_ilog(10, self, result + 1)	i16::ilog10 claims a logarithm one too high.
+P-SignedIlog10-i16-panic	<i16 as num::SignedIlog10>::ilog10	1084	&*& self <= 0;	&*& self < 0;	i16::ilog10 claims it does not panic for 0 (it does).
+P-SignedIlog10-i32-log	<i32 as num::SignedIlog10>::ilog10	1099	is_ilog(10, self, result)	is_ilog(10, self, result + 1)	i32::ilog10 claims a logarithm one too high.
+P-SignedIlog10-i32-panic	<i32 as num::SignedIlog10>::ilog10	1100	&*& self <= 0;	&*& self < 0;	i32::ilog10 claims it does not panic for 0 (it does).
+P-SignedIlog10-i64-log	<i64 as num::SignedIlog10>::ilog10	1115	is_ilog(10, self, result)	is_ilog(10, self, result + 1)	i64::ilog10 claims a logarithm one too high.
+P-SignedIlog10-i64-panic	<i64 as num::SignedIlog10>::ilog10	1116	&*& self <= 0;	&*& self < 0;	i64::ilog10 claims it does not panic for 0 (it does).
+P-SignedIlog10-i128-log	<i128 as num::SignedIlog10>::ilog10	1131	is_ilog(10, self, result)	is_ilog(10, self, result + 1)	i128::ilog10 claims a logarithm one too high.
+P-SignedIlog10-i128-panic	<i128 as num::SignedIlog10>::ilog10	1132	&*& self <= 0;	&*& self < 0;	i128::ilog10 claims it does not panic for 0 (it does).
+P-SignedIlog10-isize-log	<isize as num::SignedIlog10>::ilog10	1147	is_ilog(10, self, result)	is_ilog(10, self, result + 1)	isize::ilog10 claims a logarithm one too high.
+P-SignedIlog10-isize-panic	<isize as num::SignedIlog10>::ilog10	1148	&*& self <= 0;	&*& self < 0;	isize::ilog10 claims it does not panic for 0 (it does).
+P-UnsignedIlog10-u8-log	<u8 as num::UnsignedIlog10>::ilog10	1169	is_ilog(10, self, result)	is_ilog(10, self, result + 1)	u8::ilog10 claims a logarithm one too high.
+P-UnsignedIlog10-u8-panic	<u8 as num::UnsignedIlog10>::ilog10	1170	&*& self == 0;	&*& false;	u8::ilog10 claims it does not panic for 0 (it does).
+P-UnsignedIlog10-u16-log	<u16 as num::UnsignedIlog10>::ilog10	1185	is_ilog(10, self, result)	is_ilog(10, self, result + 1)	u16::ilog10 claims a logarithm one too high.
+P-UnsignedIlog10-u16-panic	<u16 as num::UnsignedIlog10>::ilog10	1186	&*& self == 0;	&*& false;	u16::ilog10 claims it does not panic for 0 (it does).
+P-UnsignedIlog10-u32-log	<u32 as num::UnsignedIlog10>::ilog10	1201	is_ilog(10, self, result)	is_ilog(10, self, result + 1)	u32::ilog10 claims a logarithm one too high.
+P-UnsignedIlog10-u32-panic	<u32 as num::UnsignedIlog10>::ilog10	1202	&*& self == 0;	&*& false;	u32::ilog10 claims it does not panic for 0 (it does).
+P-UnsignedIlog10-u64-log	<u64 as num::UnsignedIlog10>::ilog10	1217	is_ilog(10, self, result)	is_ilog(10, self, result + 1)	u64::ilog10 claims a logarithm one too high.
+P-UnsignedIlog10-u64-panic	<u64 as num::UnsignedIlog10>::ilog10	1218	&*& self == 0;	&*& false;	u64::ilog10 claims it does not panic for 0 (it does).
+P-UnsignedIlog10-u128-log	<u128 as num::UnsignedIlog10>::ilog10	1233	is_ilog(10, self, result)	is_ilog(10, self, result + 1)	u128::ilog10 claims a logarithm one too high.
+P-UnsignedIlog10-u128-panic	<u128 as num::UnsignedIlog10>::ilog10	1234	&*& self == 0;	&*& false;	u128::ilog10 claims it does not panic for 0 (it does).
+P-UnsignedIlog10-usize-log	<usize as num::UnsignedIlog10>::ilog10	1249	is_ilog(10, self, result)	is_ilog(10, self, result + 1)	usize::ilog10 claims a logarithm one too high.
+P-UnsignedIlog10-usize-panic	<usize as num::UnsignedIlog10>::ilog10	1250	&*& self == 0;	&*& false;	usize::ilog10 claims it does not panic for 0 (it does).
+P-SignedIlog2-i8-log	<i8 as num::SignedIlog2>::ilog2	1463	is_ilog(2, self, result)	is_ilog(2, self, result + 1)	i8::ilog2 claims a logarithm one too high.
+P-SignedIlog2-i8-panic	<i8 as num::SignedIlog2>::ilog2	1464	&*& self <= 0;	&*& self < 0;	i8::ilog2 claims it does not panic for 0 (it does).
+P-SignedIlog2-i16-log	<i16 as num::SignedIlog2>::ilog2	1479	is_ilog(2, self, result)	is_ilog(2, self, result + 1)	i16::ilog2 claims a logarithm one too high.
+P-SignedIlog2-i16-panic	<i16 as num::SignedIlog2>::ilog2	1480	&*& self <= 0;	&*& self < 0;	i16::ilog2 claims it does not panic for 0 (it does).
+P-SignedIlog2-i32-log	<i32 as num::SignedIlog2>::ilog2	1495	is_ilog(2, self, result)	is_ilog(2, self, result + 1)	i32::ilog2 claims a logarithm one too high.
+P-SignedIlog2-i32-panic	<i32 as num::SignedIlog2>::ilog2	1496	&*& self <= 0;	&*& self < 0;	i32::ilog2 claims it does not panic for 0 (it does).
+P-SignedIlog2-i64-log	<i64 as num::SignedIlog2>::ilog2	1511	is_ilog(2, self, result)	is_ilog(2, self, result + 1)	i64::ilog2 claims a logarithm one too high.
+P-SignedIlog2-i64-panic	<i64 as num::SignedIlog2>::ilog2	1512	&*& self <= 0;	&*& self < 0;	i64::ilog2 claims it does not panic for 0 (it does).
+P-SignedIlog2-i128-log	<i128 as num::SignedIlog2>::ilog2	1527	is_ilog(2, self, result)	is_ilog(2, self, result + 1)	i128::ilog2 claims a logarithm one too high.
+P-SignedIlog2-i128-panic	<i128 as num::SignedIlog2>::ilog2	1528	&*& self <= 0;	&*& self < 0;	i128::ilog2 claims it does not panic for 0 (it does).
+P-SignedIlog2-isize-log	<isize as num::SignedIlog2>::ilog2	1543	is_ilog(2, self, result)	is_ilog(2, self, result + 1)	isize::ilog2 claims a logarithm one too high.
+P-SignedIlog2-isize-panic	<isize as num::SignedIlog2>::ilog2	1544	&*& self <= 0;	&*& self < 0;	isize::ilog2 claims it does not panic for 0 (it does).
+P-UnsignedIlog2-u8-log	<u8 as num::UnsignedIlog2>::ilog2	1565	is_ilog(2, self, result)	is_ilog(2, self, result + 1)	u8::ilog2 claims a logarithm one too high.
+P-UnsignedIlog2-u8-panic	<u8 as num::UnsignedIlog2>::ilog2	1566	&*& self == 0;	&*& false;	u8::ilog2 claims it does not panic for 0 (it does).
+P-UnsignedIlog2-u16-log	<u16 as num::UnsignedIlog2>::ilog2	1581	is_ilog(2, self, result)	is_ilog(2, self, result + 1)	u16::ilog2 claims a logarithm one too high.
+P-UnsignedIlog2-u16-panic	<u16 as num::UnsignedIlog2>::ilog2	1582	&*& self == 0;	&*& false;	u16::ilog2 claims it does not panic for 0 (it does).
+P-UnsignedIlog2-u32-log	<u32 as num::UnsignedIlog2>::ilog2	1597	is_ilog(2, self, result)	is_ilog(2, self, result + 1)	u32::ilog2 claims a logarithm one too high.
+P-UnsignedIlog2-u32-panic	<u32 as num::UnsignedIlog2>::ilog2	1598	&*& self == 0;	&*& false;	u32::ilog2 claims it does not panic for 0 (it does).
+P-UnsignedIlog2-u64-log	<u64 as num::UnsignedIlog2>::ilog2	1613	is_ilog(2, self, result)	is_ilog(2, self, result + 1)	u64::ilog2 claims a logarithm one too high.
+P-UnsignedIlog2-u64-panic	<u64 as num::UnsignedIlog2>::ilog2	1614	&*& self == 0;	&*& false;	u64::ilog2 claims it does not panic for 0 (it does).
+P-UnsignedIlog2-u128-log	<u128 as num::UnsignedIlog2>::ilog2	1629	is_ilog(2, self, result)	is_ilog(2, self, result + 1)	u128::ilog2 claims a logarithm one too high.
+P-UnsignedIlog2-u128-panic	<u128 as num::UnsignedIlog2>::ilog2	1630	&*& self == 0;	&*& false;	u128::ilog2 claims it does not panic for 0 (it does).
+P-UnsignedIlog2-usize-log	<usize as num::UnsignedIlog2>::ilog2	1645	is_ilog(2, self, result)	is_ilog(2, self, result + 1)	usize::ilog2 claims a logarithm one too high.
+P-UnsignedIlog2-usize-panic	<usize as num::UnsignedIlog2>::ilog2	1646	&*& self == 0;	&*& false;	usize::ilog2 claims it does not panic for 0 (it does).
+P-NonZeroIlog2-u8-log	<core::num::NonZero<u8> as num::NonZeroIlog2>::ilog2	1271	is_ilog(2, self.get(), result)	is_ilog(2, self.get(), result + 1)	NonZero<u8>::ilog2 claims a logarithm one too high.
+M-NonZeroIlog2-u8-bits	<core::num::NonZero<u8> as num::NonZeroIlog2>::ilog2	1275	Self::BITS - 1 - self.leading_zeros()	Self::BITS - self.leading_zeros()	NonZero<u8>::ilog2 computes one too many (a planted bug).
+P-NonZeroIlog2-u16-log	<core::num::NonZero<u16> as num::NonZeroIlog2>::ilog2	1282	is_ilog(2, self.get(), result)	is_ilog(2, self.get(), result + 1)	NonZero<u16>::ilog2 claims a logarithm one too high.
+M-NonZeroIlog2-u16-bits	<core::num::NonZero<u16> as num::NonZeroIlog2>::ilog2	1286	Self::BITS - 1 - self.leading_zeros()	Self::BITS - self.leading_zeros()	NonZero<u16>::ilog2 computes one too many (a planted bug).
+P-NonZeroIlog2-u32-log	<core::num::NonZero<u32> as num::NonZeroIlog2>::ilog2	1293	is_ilog(2, self.get(), result)	is_ilog(2, self.get(), result + 1)	NonZero<u32>::ilog2 claims a logarithm one too high.
+M-NonZeroIlog2-u32-bits	<core::num::NonZero<u32> as num::NonZeroIlog2>::ilog2	1297	Self::BITS - 1 - self.leading_zeros()	Self::BITS - self.leading_zeros()	NonZero<u32>::ilog2 computes one too many (a planted bug).
+P-NonZeroIlog2-u64-log	<core::num::NonZero<u64> as num::NonZeroIlog2>::ilog2	1304	is_ilog(2, self.get(), result)	is_ilog(2, self.get(), result + 1)	NonZero<u64>::ilog2 claims a logarithm one too high.
+M-NonZeroIlog2-u64-bits	<core::num::NonZero<u64> as num::NonZeroIlog2>::ilog2	1308	Self::BITS - 1 - self.leading_zeros()	Self::BITS - self.leading_zeros()	NonZero<u64>::ilog2 computes one too many (a planted bug).
+P-NonZeroIlog2-u128-log	<core::num::NonZero<u128> as num::NonZeroIlog2>::ilog2	1315	is_ilog(2, self.get(), result)	is_ilog(2, self.get(), result + 1)	NonZero<u128>::ilog2 claims a logarithm one too high.
+M-NonZeroIlog2-u128-bits	<core::num::NonZero<u128> as num::NonZeroIlog2>::ilog2	1319	Self::BITS - 1 - self.leading_zeros()	Self::BITS - self.leading_zeros()	NonZero<u128>::ilog2 computes one too many (a planted bug).
+P-NonZeroIlog2-usize-log	<core::num::NonZero<usize> as num::NonZeroIlog2>::ilog2	1326	is_ilog(2, self.get(), result)	is_ilog(2, self.get(), result + 1)	NonZero<usize>::ilog2 claims a logarithm one too high.
+M-NonZeroIlog2-usize-bits	<core::num::NonZero<usize> as num::NonZeroIlog2>::ilog2	1330	Self::BITS - 1 - self.leading_zeros()	Self::BITS - self.leading_zeros()	NonZero<usize>::ilog2 computes one too many (a planted bug).
+P-SignedCheckedIlog2-i8-log	<i8 as num::SignedCheckedIlog2>::checked_ilog2	1343	is_ilog(2, self, r)	is_ilog(2, self, r + 1)	i8::checked_ilog2 claims a logarithm one too high.
+P-SignedCheckedIlog2-i8-none	<i8 as num::SignedCheckedIlog2>::checked_ilog2	1343	Option::None => self <= 0,	Option::None => self < 0,	i8::checked_ilog2 claims None only for negative values: false for 0.
+M-SignedCheckedIlog2-i8-zero	<i8 as num::SignedCheckedIlog2>::checked_ilog2	1346	if self <= 0 {	if self < 0 {	i8::checked_ilog2 calls ctlz_nonzero with 0: undefined behavior.
+P-SignedCheckedIlog2-i16-log	<i16 as num::SignedCheckedIlog2>::checked_ilog2	1362	is_ilog(2, self, r)	is_ilog(2, self, r + 1)	i16::checked_ilog2 claims a logarithm one too high.
+P-SignedCheckedIlog2-i16-none	<i16 as num::SignedCheckedIlog2>::checked_ilog2	1362	Option::None => self <= 0,	Option::None => self < 0,	i16::checked_ilog2 claims None only for negative values: false for 0.
+M-SignedCheckedIlog2-i16-zero	<i16 as num::SignedCheckedIlog2>::checked_ilog2	1365	if self <= 0 {	if self < 0 {	i16::checked_ilog2 calls ctlz_nonzero with 0: undefined behavior.
+P-SignedCheckedIlog2-i32-log	<i32 as num::SignedCheckedIlog2>::checked_ilog2	1381	is_ilog(2, self, r)	is_ilog(2, self, r + 1)	i32::checked_ilog2 claims a logarithm one too high.
+P-SignedCheckedIlog2-i32-none	<i32 as num::SignedCheckedIlog2>::checked_ilog2	1381	Option::None => self <= 0,	Option::None => self < 0,	i32::checked_ilog2 claims None only for negative values: false for 0.
+M-SignedCheckedIlog2-i32-zero	<i32 as num::SignedCheckedIlog2>::checked_ilog2	1384	if self <= 0 {	if self < 0 {	i32::checked_ilog2 calls ctlz_nonzero with 0: undefined behavior.
+P-SignedCheckedIlog2-i64-log	<i64 as num::SignedCheckedIlog2>::checked_ilog2	1400	is_ilog(2, self, r)	is_ilog(2, self, r + 1)	i64::checked_ilog2 claims a logarithm one too high.
+P-SignedCheckedIlog2-i64-none	<i64 as num::SignedCheckedIlog2>::checked_ilog2	1400	Option::None => self <= 0,	Option::None => self < 0,	i64::checked_ilog2 claims None only for negative values: false for 0.
+M-SignedCheckedIlog2-i64-zero	<i64 as num::SignedCheckedIlog2>::checked_ilog2	1403	if self <= 0 {	if self < 0 {	i64::checked_ilog2 calls ctlz_nonzero with 0: undefined behavior.
+P-SignedCheckedIlog2-i128-log	<i128 as num::SignedCheckedIlog2>::checked_ilog2	1419	is_ilog(2, self, r)	is_ilog(2, self, r + 1)	i128::checked_ilog2 claims a logarithm one too high.
+P-SignedCheckedIlog2-i128-none	<i128 as num::SignedCheckedIlog2>::checked_ilog2	1419	Option::None => self <= 0,	Option::None => self < 0,	i128::checked_ilog2 claims None only for negative values: false for 0.
+M-SignedCheckedIlog2-i128-zero	<i128 as num::SignedCheckedIlog2>::checked_ilog2	1422	if self <= 0 {	if self < 0 {	i128::checked_ilog2 calls ctlz_nonzero with 0: undefined behavior.
+P-SignedCheckedIlog2-isize-log	<isize as num::SignedCheckedIlog2>::checked_ilog2	1438	is_ilog(2, self, r)	is_ilog(2, self, r + 1)	isize::checked_ilog2 claims a logarithm one too high.
+P-SignedCheckedIlog2-isize-none	<isize as num::SignedCheckedIlog2>::checked_ilog2	1438	Option::None => self <= 0,	Option::None => self < 0,	isize::checked_ilog2 claims None only for negative values: false for 0.
+M-SignedCheckedIlog2-isize-zero	<isize as num::SignedCheckedIlog2>::checked_ilog2	1441	if self <= 0 {	if self < 0 {	isize::checked_ilog2 calls ctlz_nonzero with 0: undefined behavior.
+P-UnsignedCheckedIlog10-u8-log	=<u8 as UnsignedCheckedIlog10>::checked_ilog10	1684	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	u8::checked_ilog10 claims a logarithm one too high.
+P-UnsignedCheckedIlog10-u8-none	=<u8 as UnsignedCheckedIlog10>::checked_ilog10	1684	Option::None => self == 0,	Option::None => self == 1,	u8::checked_ilog10 claims None for 1 rather than 0.
+P-UnsignedCheckedIlog10-u16-log	=<u16 as UnsignedCheckedIlog10>::checked_ilog10	1697	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	u16::checked_ilog10 claims a logarithm one too high.
+P-UnsignedCheckedIlog10-u16-none	=<u16 as UnsignedCheckedIlog10>::checked_ilog10	1697	Option::None => self == 0,	Option::None => self == 1,	u16::checked_ilog10 claims None for 1 rather than 0.
+P-UnsignedCheckedIlog10-u32-log	=<u32 as UnsignedCheckedIlog10>::checked_ilog10	1710	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	u32::checked_ilog10 claims a logarithm one too high.
+P-UnsignedCheckedIlog10-u32-none	=<u32 as UnsignedCheckedIlog10>::checked_ilog10	1710	Option::None => self == 0,	Option::None => self == 1,	u32::checked_ilog10 claims None for 1 rather than 0.
+P-UnsignedCheckedIlog10-u64-log	=<u64 as UnsignedCheckedIlog10>::checked_ilog10	1723	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	u64::checked_ilog10 claims a logarithm one too high.
+P-UnsignedCheckedIlog10-u64-none	=<u64 as UnsignedCheckedIlog10>::checked_ilog10	1723	Option::None => self == 0,	Option::None => self == 1,	u64::checked_ilog10 claims None for 1 rather than 0.
+P-UnsignedCheckedIlog10-u128-log	=<u128 as UnsignedCheckedIlog10>::checked_ilog10	1736	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	u128::checked_ilog10 claims a logarithm one too high.
+P-UnsignedCheckedIlog10-u128-none	=<u128 as UnsignedCheckedIlog10>::checked_ilog10	1736	Option::None => self == 0,	Option::None => self == 1,	u128::checked_ilog10 claims None for 1 rather than 0.
+P-UnsignedCheckedIlog10-usize-log	=<usize as UnsignedCheckedIlog10>::checked_ilog10	1749	is_ilog(10, self, r)	is_ilog(10, self, r + 1)	usize::checked_ilog10 claims a logarithm one too high.
+P-UnsignedCheckedIlog10-usize-none	=<usize as UnsignedCheckedIlog10>::checked_ilog10	1749	Option::None => self == 0,	Option::None => self == 1,	usize::checked_ilog10 claims None for 1 rather than 0.
+P-UnsignedCheckedIlog2-u8-log	=<u8 as UnsignedCheckedIlog2>::checked_ilog2	1768	is_ilog(2, self, r)	is_ilog(2, self, r + 1)	u8::checked_ilog2 claims a logarithm one too high.
+P-UnsignedCheckedIlog2-u8-none	=<u8 as UnsignedCheckedIlog2>::checked_ilog2	1768	Option::None => self == 0,	Option::None => self == 1,	u8::checked_ilog2 claims None for 1 rather than 0.
+P-UnsignedCheckedIlog2-u16-log	=<u16 as UnsignedCheckedIlog2>::checked_ilog2	1781	is_ilog(2, self, r)	is_ilog(2, self, r + 1)	u16::checked_ilog2 claims a logarithm one too high.
+P-UnsignedCheckedIlog2-u16-none	=<u16 as UnsignedCheckedIlog2>::checked_ilog2	1781	Option::None => self == 0,	Option::None => self == 1,	u16::checked_ilog2 claims None for 1 rather than 0.
+P-UnsignedCheckedIlog2-u32-log	=<u32 as UnsignedCheckedIlog2>::checked_ilog2	1794	is_ilog(2, self, r)	is_ilog(2, self, r + 1)	u32::checked_ilog2 claims a logarithm one too high.
+P-UnsignedCheckedIlog2-u32-none	=<u32 as UnsignedCheckedIlog2>::checked_ilog2	1794	Option::None => self == 0,	Option::None => self == 1,	u32::checked_ilog2 claims None for 1 rather than 0.
+P-UnsignedCheckedIlog2-u64-log	=<u64 as UnsignedCheckedIlog2>::checked_ilog2	1807	is_ilog(2, self, r)	is_ilog(2, self, r + 1)	u64::checked_ilog2 claims a logarithm one too high.
+P-UnsignedCheckedIlog2-u64-none	=<u64 as UnsignedCheckedIlog2>::checked_ilog2	1807	Option::None => self == 0,	Option::None => self == 1,	u64::checked_ilog2 claims None for 1 rather than 0.
+P-UnsignedCheckedIlog2-u128-log	=<u128 as UnsignedCheckedIlog2>::checked_ilog2	1820	is_ilog(2, self, r)	is_ilog(2, self, r + 1)	u128::checked_ilog2 claims a logarithm one too high.
+P-UnsignedCheckedIlog2-u128-none	=<u128 as UnsignedCheckedIlog2>::checked_ilog2	1820	Option::None => self == 0,	Option::None => self == 1,	u128::checked_ilog2 claims None for 1 rather than 0.
+P-UnsignedCheckedIlog2-usize-log	=<usize as UnsignedCheckedIlog2>::checked_ilog2	1833	is_ilog(2, self, r)	is_ilog(2, self, r + 1)	usize::checked_ilog2 claims a logarithm one too high.
+P-UnsignedCheckedIlog2-usize-none	=<usize as UnsignedCheckedIlog2>::checked_ilog2	1833	Option::None => self == 0,	Option::None => self == 1,	usize::checked_ilog2 claims None for 1 rather than 0.

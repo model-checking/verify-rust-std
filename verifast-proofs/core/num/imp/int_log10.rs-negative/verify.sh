@@ -29,7 +29,8 @@ while IFS="$TAB" read -r NAME FN LINE OLD NEW BREAKS; do
   case "$NAME" in ''|'#'*) continue ;; esac
   case "$NAME" in "${1:-}"*) ;; *) continue ;; esac
   [ -n "$BREAKS" ] || stop "$NAME: it does not say what it breaks."
-  case "$FN" in '<'*) FN="num::$FN" ;; *) FN="num::imp::int_log10::$FN" ;; esac
+  # A FUNCTION that starts with `=` is a full name (a method at the crate root); one that starts with `<` is in `crate::num`.
+  case "$FN" in '='*) FN="${FN#=}" ;; '<'*) FN="num::$FN" ;; *) FN="num::imp::int_log10::$FN" ;; esac
   rm -rf "$TMP/m"
   cp -R "$PROOF/verified" "$TMP/m"
   awk -v l="$LINE" -v o="$OLD" -v n="$NEW" '

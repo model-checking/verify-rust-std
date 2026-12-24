@@ -1,13 +1,16 @@
 // verifast_options{skip_specless_fns}
 
 #![no_std]
+#![allow(internal_features)]
 #![allow(unused_macros)]
 #![allow(dead_code)]
+#![feature(core_intrinsics)]
 
 use core::hint;
 
 mod num {
     pub use core::num::NonZero;
+    use core::intrinsics;
 
     pub mod imp {
 
@@ -30,14 +33,8 @@ fix n12() -> nat { nat_plus(n8, succ(succ(succ(succ(zero))))) }
 fix n17() -> nat { nat_plus(n8, nat_plus(n8, succ(zero))) }
 fix n21() -> nat { nat_plus(n8, nat_plus(n8, succ(succ(succ(succ(succ(zero))))))) }
 
-// pow(b, r) is b^r: b multiplied by itself r times, for 0 <= r < 128 (pow_f counts the steps with its fuel).
-fix pow_f(b: i32, r: i32, fuel: nat) -> i32 { match fuel { zero => 1, succ(f) => if r <= 0 { 1 } else { b * pow_f(b, r - 1, f) } } }
-fix n128() -> nat { nat_plus(n8, nat_plus(n8, nat_plus(n8, nat_plus(n8, nat_plus(n8, nat_plus(n8, nat_plus(n8, nat_plus(n8,
-    nat_plus(n8, nat_plus(n8, nat_plus(n8, nat_plus(n8, nat_plus(n8, nat_plus(n8, nat_plus(n8, n8))))))))))))))) }
-fix pow(b: i32, r: i32) -> i32 { pow_f(b, r, n128) }
-
-// r is the integer logarithm of n in base b: the greatest r with b^r <= n (as b^(r + 1) > n).
-fix is_ilog(b: i32, n: i32, r: i32) -> bool { 0 <= r && pow(b, r) <= n && n < pow(b, r + 1) }
+// The contracts use std::num::is_ilog(b, n, r) and std::num::ilog_pow(b, r) (definitions in VeriFast's std/lib.rsspec): r is the
+// greatest r with b^r <= n, with b^r b multiplied by itself r times.
 
 lem nat_int_nonneg(n: nat)
     req true;
@@ -268,6 +265,200 @@ lem and_shr8(x: i32, y: i32)
     bitand_high(n8, succ(succ(succ(n21))), x, y);
 }
 
+// From the range contract of a helper with results 0..2 to is_ilog, for val >= 1.
+lem ilog10_of_range_2(val: i32, r: i32)
+    req 1 <= val &*& val < 1000 &*& (!(val < 10) || r == 0) &*& (!(10 <= val && val < 100) || r == 1) &*& (!(100 <= val) || r == 2);
+    ens std::num::is_ilog(10, val, r) == true;
+{
+    if val < 10 {
+        if r == 0 { std::num::is_ilog_intro(10, val, 0); } else { assert false; }
+    } else if val < 100 {
+        if r == 1 { std::num::is_ilog_intro(10, val, 1); } else { assert false; }
+    } else {
+        if r == 2 { std::num::is_ilog_intro(10, val, 2); } else { assert false; }
+    }
+}
+
+// From the range contract of a helper with results 0..4 to is_ilog, for val >= 1.
+lem ilog10_of_range_4(val: i32, r: i32)
+    req 1 <= val &*& val < 100000 &*& (!(val < 10) || r == 0) &*& (!(10 <= val && val < 100) || r == 1) &*& (!(100 <= val && val < 1000) || r == 2) &*& (!(1000 <= val && val < 10000) || r == 3) &*& (!(10000 <= val) || r == 4);
+    ens std::num::is_ilog(10, val, r) == true;
+{
+    if val < 10 {
+        if r == 0 { std::num::is_ilog_intro(10, val, 0); } else { assert false; }
+    } else if val < 100 {
+        if r == 1 { std::num::is_ilog_intro(10, val, 1); } else { assert false; }
+    } else if val < 1000 {
+        if r == 2 { std::num::is_ilog_intro(10, val, 2); } else { assert false; }
+    } else if val < 10000 {
+        if r == 3 { std::num::is_ilog_intro(10, val, 3); } else { assert false; }
+    } else {
+        if r == 4 { std::num::is_ilog_intro(10, val, 4); } else { assert false; }
+    }
+}
+
+// From the range contract of a helper with results 0..9 to is_ilog, for val >= 1.
+lem ilog10_of_range_9(val: i32, r: i32)
+    req 1 <= val &*& val < 10000000000 &*& (!(val < 10) || r == 0) &*& (!(10 <= val && val < 100) || r == 1) &*& (!(100 <= val && val < 1000) || r == 2) &*& (!(1000 <= val && val < 10000) || r == 3) &*& (!(10000 <= val && val < 100000) || r == 4) &*& (!(100000 <= val && val < 1000000) || r == 5) &*& (!(1000000 <= val && val < 10000000) || r == 6) &*& (!(10000000 <= val && val < 100000000) || r == 7) &*& (!(100000000 <= val && val < 1000000000) || r == 8) &*& (!(1000000000 <= val) || r == 9);
+    ens std::num::is_ilog(10, val, r) == true;
+{
+    if val < 10 {
+        if r == 0 { std::num::is_ilog_intro(10, val, 0); } else { assert false; }
+    } else if val < 100 {
+        if r == 1 { std::num::is_ilog_intro(10, val, 1); } else { assert false; }
+    } else if val < 1000 {
+        if r == 2 { std::num::is_ilog_intro(10, val, 2); } else { assert false; }
+    } else if val < 10000 {
+        if r == 3 { std::num::is_ilog_intro(10, val, 3); } else { assert false; }
+    } else if val < 100000 {
+        if r == 4 { std::num::is_ilog_intro(10, val, 4); } else { assert false; }
+    } else if val < 1000000 {
+        if r == 5 { std::num::is_ilog_intro(10, val, 5); } else { assert false; }
+    } else if val < 10000000 {
+        if r == 6 { std::num::is_ilog_intro(10, val, 6); } else { assert false; }
+    } else if val < 100000000 {
+        if r == 7 { std::num::is_ilog_intro(10, val, 7); } else { assert false; }
+    } else if val < 1000000000 {
+        if r == 8 { std::num::is_ilog_intro(10, val, 8); } else { assert false; }
+    } else {
+        if r == 9 { std::num::is_ilog_intro(10, val, 9); } else { assert false; }
+    }
+}
+
+// From the range contract of a helper with results 0..19 to is_ilog, for val >= 1.
+lem ilog10_of_range_19(val: i32, r: i32)
+    req 1 <= val &*& val < 100000000000000000000 &*& (!(val < 10) || r == 0) &*& (!(10 <= val && val < 100) || r == 1) &*& (!(100 <= val && val < 1000) || r == 2) &*& (!(1000 <= val && val < 10000) || r == 3) &*& (!(10000 <= val && val < 100000) || r == 4) &*& (!(100000 <= val && val < 1000000) || r == 5) &*& (!(1000000 <= val && val < 10000000) || r == 6) &*& (!(10000000 <= val && val < 100000000) || r == 7) &*& (!(100000000 <= val && val < 1000000000) || r == 8) &*& (!(1000000000 <= val && val < 10000000000) || r == 9) &*& (!(10000000000 <= val && val < 100000000000) || r == 10) &*& (!(100000000000 <= val && val < 1000000000000) || r == 11) &*& (!(1000000000000 <= val && val < 10000000000000) || r == 12) &*& (!(10000000000000 <= val && val < 100000000000000) || r == 13) &*& (!(100000000000000 <= val && val < 1000000000000000) || r == 14) &*& (!(1000000000000000 <= val && val < 10000000000000000) || r == 15) &*& (!(10000000000000000 <= val && val < 100000000000000000) || r == 16) &*& (!(100000000000000000 <= val && val < 1000000000000000000) || r == 17) &*& (!(1000000000000000000 <= val && val < 10000000000000000000) || r == 18) &*& (!(10000000000000000000 <= val) || r == 19);
+    ens std::num::is_ilog(10, val, r) == true;
+{
+    if val < 10 {
+        if r == 0 { std::num::is_ilog_intro(10, val, 0); } else { assert false; }
+    } else if val < 100 {
+        if r == 1 { std::num::is_ilog_intro(10, val, 1); } else { assert false; }
+    } else if val < 1000 {
+        if r == 2 { std::num::is_ilog_intro(10, val, 2); } else { assert false; }
+    } else if val < 10000 {
+        if r == 3 { std::num::is_ilog_intro(10, val, 3); } else { assert false; }
+    } else if val < 100000 {
+        if r == 4 { std::num::is_ilog_intro(10, val, 4); } else { assert false; }
+    } else if val < 1000000 {
+        if r == 5 { std::num::is_ilog_intro(10, val, 5); } else { assert false; }
+    } else if val < 10000000 {
+        if r == 6 { std::num::is_ilog_intro(10, val, 6); } else { assert false; }
+    } else if val < 100000000 {
+        if r == 7 { std::num::is_ilog_intro(10, val, 7); } else { assert false; }
+    } else if val < 1000000000 {
+        if r == 8 { std::num::is_ilog_intro(10, val, 8); } else { assert false; }
+    } else if val < 10000000000 {
+        if r == 9 { std::num::is_ilog_intro(10, val, 9); } else { assert false; }
+    } else if val < 100000000000 {
+        if r == 10 { std::num::is_ilog_intro(10, val, 10); } else { assert false; }
+    } else if val < 1000000000000 {
+        if r == 11 { std::num::is_ilog_intro(10, val, 11); } else { assert false; }
+    } else if val < 10000000000000 {
+        if r == 12 { std::num::is_ilog_intro(10, val, 12); } else { assert false; }
+    } else if val < 100000000000000 {
+        if r == 13 { std::num::is_ilog_intro(10, val, 13); } else { assert false; }
+    } else if val < 1000000000000000 {
+        if r == 14 { std::num::is_ilog_intro(10, val, 14); } else { assert false; }
+    } else if val < 10000000000000000 {
+        if r == 15 { std::num::is_ilog_intro(10, val, 15); } else { assert false; }
+    } else if val < 100000000000000000 {
+        if r == 16 { std::num::is_ilog_intro(10, val, 16); } else { assert false; }
+    } else if val < 1000000000000000000 {
+        if r == 17 { std::num::is_ilog_intro(10, val, 17); } else { assert false; }
+    } else if val < 10000000000000000000 {
+        if r == 18 { std::num::is_ilog_intro(10, val, 18); } else { assert false; }
+    } else {
+        if r == 19 { std::num::is_ilog_intro(10, val, 19); } else { assert false; }
+    }
+}
+
+// From the range contract of a helper with results 0..38 to is_ilog, for val >= 1.
+lem ilog10_of_range_38(val: i32, r: i32)
+    req 1 <= val &*& val < 1000000000000000000000000000000000000000 &*& (!(val < 10) || r == 0) &*& (!(10 <= val && val < 100) || r == 1) &*& (!(100 <= val && val < 1000) || r == 2) &*& (!(1000 <= val && val < 10000) || r == 3) &*& (!(10000 <= val && val < 100000) || r == 4) &*& (!(100000 <= val && val < 1000000) || r == 5) &*& (!(1000000 <= val && val < 10000000) || r == 6) &*& (!(10000000 <= val && val < 100000000) || r == 7) &*& (!(100000000 <= val && val < 1000000000) || r == 8) &*& (!(1000000000 <= val && val < 10000000000) || r == 9) &*& (!(10000000000 <= val && val < 100000000000) || r == 10) &*& (!(100000000000 <= val && val < 1000000000000) || r == 11) &*& (!(1000000000000 <= val && val < 10000000000000) || r == 12) &*& (!(10000000000000 <= val && val < 100000000000000) || r == 13) &*& (!(100000000000000 <= val && val < 1000000000000000) || r == 14) &*& (!(1000000000000000 <= val && val < 10000000000000000) || r == 15) &*& (!(10000000000000000 <= val && val < 100000000000000000) || r == 16) &*& (!(100000000000000000 <= val && val < 1000000000000000000) || r == 17) &*& (!(1000000000000000000 <= val && val < 10000000000000000000) || r == 18) &*& (!(10000000000000000000 <= val && val < 100000000000000000000) || r == 19) &*& (!(100000000000000000000 <= val && val < 1000000000000000000000) || r == 20) &*& (!(1000000000000000000000 <= val && val < 10000000000000000000000) || r == 21) &*& (!(10000000000000000000000 <= val && val < 100000000000000000000000) || r == 22) &*& (!(100000000000000000000000 <= val && val < 1000000000000000000000000) || r == 23) &*& (!(1000000000000000000000000 <= val && val < 10000000000000000000000000) || r == 24) &*& (!(10000000000000000000000000 <= val && val < 100000000000000000000000000) || r == 25) &*& (!(100000000000000000000000000 <= val && val < 1000000000000000000000000000) || r == 26) &*& (!(1000000000000000000000000000 <= val && val < 10000000000000000000000000000) || r == 27) &*& (!(10000000000000000000000000000 <= val && val < 100000000000000000000000000000) || r == 28) &*& (!(100000000000000000000000000000 <= val && val < 1000000000000000000000000000000) || r == 29) &*& (!(1000000000000000000000000000000 <= val && val < 10000000000000000000000000000000) || r == 30) &*& (!(10000000000000000000000000000000 <= val && val < 100000000000000000000000000000000) || r == 31) &*& (!(100000000000000000000000000000000 <= val && val < 1000000000000000000000000000000000) || r == 32) &*& (!(1000000000000000000000000000000000 <= val && val < 10000000000000000000000000000000000) || r == 33) &*& (!(10000000000000000000000000000000000 <= val && val < 100000000000000000000000000000000000) || r == 34) &*& (!(100000000000000000000000000000000000 <= val && val < 1000000000000000000000000000000000000) || r == 35) &*& (!(1000000000000000000000000000000000000 <= val && val < 10000000000000000000000000000000000000) || r == 36) &*& (!(10000000000000000000000000000000000000 <= val && val < 100000000000000000000000000000000000000) || r == 37) &*& (!(100000000000000000000000000000000000000 <= val) || r == 38);
+    ens std::num::is_ilog(10, val, r) == true;
+{
+    if val < 10 {
+        if r == 0 { std::num::is_ilog_intro(10, val, 0); } else { assert false; }
+    } else if val < 100 {
+        if r == 1 { std::num::is_ilog_intro(10, val, 1); } else { assert false; }
+    } else if val < 1000 {
+        if r == 2 { std::num::is_ilog_intro(10, val, 2); } else { assert false; }
+    } else if val < 10000 {
+        if r == 3 { std::num::is_ilog_intro(10, val, 3); } else { assert false; }
+    } else if val < 100000 {
+        if r == 4 { std::num::is_ilog_intro(10, val, 4); } else { assert false; }
+    } else if val < 1000000 {
+        if r == 5 { std::num::is_ilog_intro(10, val, 5); } else { assert false; }
+    } else if val < 10000000 {
+        if r == 6 { std::num::is_ilog_intro(10, val, 6); } else { assert false; }
+    } else if val < 100000000 {
+        if r == 7 { std::num::is_ilog_intro(10, val, 7); } else { assert false; }
+    } else if val < 1000000000 {
+        if r == 8 { std::num::is_ilog_intro(10, val, 8); } else { assert false; }
+    } else if val < 10000000000 {
+        if r == 9 { std::num::is_ilog_intro(10, val, 9); } else { assert false; }
+    } else if val < 100000000000 {
+        if r == 10 { std::num::is_ilog_intro(10, val, 10); } else { assert false; }
+    } else if val < 1000000000000 {
+        if r == 11 { std::num::is_ilog_intro(10, val, 11); } else { assert false; }
+    } else if val < 10000000000000 {
+        if r == 12 { std::num::is_ilog_intro(10, val, 12); } else { assert false; }
+    } else if val < 100000000000000 {
+        if r == 13 { std::num::is_ilog_intro(10, val, 13); } else { assert false; }
+    } else if val < 1000000000000000 {
+        if r == 14 { std::num::is_ilog_intro(10, val, 14); } else { assert false; }
+    } else if val < 10000000000000000 {
+        if r == 15 { std::num::is_ilog_intro(10, val, 15); } else { assert false; }
+    } else if val < 100000000000000000 {
+        if r == 16 { std::num::is_ilog_intro(10, val, 16); } else { assert false; }
+    } else if val < 1000000000000000000 {
+        if r == 17 { std::num::is_ilog_intro(10, val, 17); } else { assert false; }
+    } else if val < 10000000000000000000 {
+        if r == 18 { std::num::is_ilog_intro(10, val, 18); } else { assert false; }
+    } else if val < 100000000000000000000 {
+        if r == 19 { std::num::is_ilog_intro(10, val, 19); } else { assert false; }
+    } else if val < 1000000000000000000000 {
+        if r == 20 { std::num::is_ilog_intro(10, val, 20); } else { assert false; }
+    } else if val < 10000000000000000000000 {
+        if r == 21 { std::num::is_ilog_intro(10, val, 21); } else { assert false; }
+    } else if val < 100000000000000000000000 {
+        if r == 22 { std::num::is_ilog_intro(10, val, 22); } else { assert false; }
+    } else if val < 1000000000000000000000000 {
+        if r == 23 { std::num::is_ilog_intro(10, val, 23); } else { assert false; }
+    } else if val < 10000000000000000000000000 {
+        if r == 24 { std::num::is_ilog_intro(10, val, 24); } else { assert false; }
+    } else if val < 100000000000000000000000000 {
+        if r == 25 { std::num::is_ilog_intro(10, val, 25); } else { assert false; }
+    } else if val < 1000000000000000000000000000 {
+        if r == 26 { std::num::is_ilog_intro(10, val, 26); } else { assert false; }
+    } else if val < 10000000000000000000000000000 {
+        if r == 27 { std::num::is_ilog_intro(10, val, 27); } else { assert false; }
+    } else if val < 100000000000000000000000000000 {
+        if r == 28 { std::num::is_ilog_intro(10, val, 28); } else { assert false; }
+    } else if val < 1000000000000000000000000000000 {
+        if r == 29 { std::num::is_ilog_intro(10, val, 29); } else { assert false; }
+    } else if val < 10000000000000000000000000000000 {
+        if r == 30 { std::num::is_ilog_intro(10, val, 30); } else { assert false; }
+    } else if val < 100000000000000000000000000000000 {
+        if r == 31 { std::num::is_ilog_intro(10, val, 31); } else { assert false; }
+    } else if val < 1000000000000000000000000000000000 {
+        if r == 32 { std::num::is_ilog_intro(10, val, 32); } else { assert false; }
+    } else if val < 10000000000000000000000000000000000 {
+        if r == 33 { std::num::is_ilog_intro(10, val, 33); } else { assert false; }
+    } else if val < 100000000000000000000000000000000000 {
+        if r == 34 { std::num::is_ilog_intro(10, val, 34); } else { assert false; }
+    } else if val < 1000000000000000000000000000000000000 {
+        if r == 35 { std::num::is_ilog_intro(10, val, 35); } else { assert false; }
+    } else if val < 10000000000000000000000000000000000000 {
+        if r == 36 { std::num::is_ilog_intro(10, val, 36); } else { assert false; }
+    } else if val < 100000000000000000000000000000000000000 {
+        if r == 37 { std::num::is_ilog_intro(10, val, 37); } else { assert false; }
+    } else {
+        if r == 38 { std::num::is_ilog_intro(10, val, 38); } else { assert false; }
+    }
+}
+
 lem andxor_shr17(x: i32, y: i32, z: i32, w: i32)
     req 0 <= x &*& 0 <= y &*& 0 <= z &*& 0 <= w;
     ens (bitxor_uintN(bitand_uintN(x, y, 32), bitand_uintN(z, w, 32), 32) >> 17) ==
@@ -466,7 +657,7 @@ macro_rules! define_unsigned_ilog10 {
 #[inline]
 pub(in crate::num) const fn u8(val: NonZero<u8>) -> u32
 //@ req <std::num::NonZero<u8>>.own(?t, val);
-//@ ens is_ilog(10, val.get(), result) == true;
+//@ ens std::num::is_ilog(10, val.get(), result) == true;
 //@ on_unwind_ens false;
 {
     //@ leak <std::num::NonZero<u8>>.own(t, val);
@@ -477,12 +668,13 @@ pub(in crate::num) const fn u8(val: NonZero<u8>) -> u32
     // exceed the value produced for the maximum input.
     unsafe { crate::hint::assert_unchecked(result <= const { u8_impl(u8::MAX) }) };
 
+    //@ ilog10_of_range_2(val.get(), result);
     result
 }
 #[inline]
 pub(in crate::num) const fn u16(val: NonZero<u16>) -> u32
 //@ req <std::num::NonZero<u16>>.own(?t, val);
-//@ ens is_ilog(10, val.get(), result) == true;
+//@ ens std::num::is_ilog(10, val.get(), result) == true;
 //@ on_unwind_ens false;
 {
     //@ leak <std::num::NonZero<u16>>.own(t, val);
@@ -493,12 +685,13 @@ pub(in crate::num) const fn u16(val: NonZero<u16>) -> u32
     // exceed the value produced for the maximum input.
     unsafe { crate::hint::assert_unchecked(result <= const { u16_impl(u16::MAX) }) };
 
+    //@ ilog10_of_range_4(val.get(), result);
     result
 }
 #[inline]
 pub(in crate::num) const fn u32(val: NonZero<u32>) -> u32
 //@ req <std::num::NonZero<u32>>.own(?t, val);
-//@ ens is_ilog(10, val.get(), result) == true;
+//@ ens std::num::is_ilog(10, val.get(), result) == true;
 //@ on_unwind_ens false;
 {
     //@ leak <std::num::NonZero<u32>>.own(t, val);
@@ -509,12 +702,13 @@ pub(in crate::num) const fn u32(val: NonZero<u32>) -> u32
     // exceed the value produced for the maximum input.
     unsafe { crate::hint::assert_unchecked(result <= const { u32_impl(u32::MAX) }) };
 
+    //@ ilog10_of_range_9(val.get(), result);
     result
 }
 #[inline]
 pub(in crate::num) const fn u64(val: NonZero<u64>) -> u32
 //@ req <std::num::NonZero<u64>>.own(?t, val);
-//@ ens is_ilog(10, val.get(), result) == true;
+//@ ens std::num::is_ilog(10, val.get(), result) == true;
 //@ on_unwind_ens false;
 {
     //@ leak <std::num::NonZero<u64>>.own(t, val);
@@ -525,12 +719,13 @@ pub(in crate::num) const fn u64(val: NonZero<u64>) -> u32
     // exceed the value produced for the maximum input.
     unsafe { crate::hint::assert_unchecked(result <= const { u64_impl(u64::MAX) }) };
 
+    //@ ilog10_of_range_19(val.get(), result);
     result
 }
 #[inline]
 pub(in crate::num) const fn u128(val: NonZero<u128>) -> u32
 //@ req <std::num::NonZero<u128>>.own(?t, val);
-//@ ens is_ilog(10, val.get(), result) == true;
+//@ ens std::num::is_ilog(10, val.get(), result) == true;
 //@ on_unwind_ens false;
 {
     //@ leak <std::num::NonZero<u128>>.own(t, val);
@@ -541,13 +736,14 @@ pub(in crate::num) const fn u128(val: NonZero<u128>) -> u32
     // exceed the value produced for the maximum input.
     unsafe { crate::hint::assert_unchecked(result <= const { u128_impl(u128::MAX) }) };
 
+    //@ ilog10_of_range_38(val.get(), result);
     result
 }
 
 #[inline]
 pub(in crate::num) const fn usize(val: NonZero<usize>) -> u32
 //@ req <std::num::NonZero<usize>>.own(?t, val);
-//@ ens is_ilog(10, val.get(), result) == true;
+//@ ens std::num::is_ilog(10, val.get(), result) == true;
 //@ on_unwind_ens false;
 {
     //@ leak <std::num::NonZero<usize>>.own(t, val);
@@ -592,7 +788,7 @@ macro_rules! define_signed_ilog10 {
 #[inline]
 pub(in crate::num) const fn i8(val: i8) -> Option<u32>
 //@ req thread_token(?t);
-//@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => val <= 0, Option::Some(r) => 0 < val && is_ilog(10, val, r) };
+//@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => val <= 0, Option::Some(r) => 0 < val && std::num::is_ilog(10, val, r) };
 //@ on_unwind_ens false;
 {
     if val > 0 {
@@ -604,6 +800,7 @@ pub(in crate::num) const fn i8(val: i8) -> Option<u32>
             crate::hint::assert_unchecked(result <= const { u8_impl(i8::MAX.cast_unsigned()) });
         }
 
+        //@ ilog10_of_range_2(val, result);
         //@ close u32_own(t, result);
         //@ close <std::option::Option<u32>>.own(t, std::option::Option::Some(result));
         Some(result)
@@ -616,7 +813,7 @@ pub(in crate::num) const fn i8(val: i8) -> Option<u32>
 #[inline]
 pub(in crate::num) const fn i16(val: i16) -> Option<u32>
 //@ req thread_token(?t);
-//@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => val <= 0, Option::Some(r) => 0 < val && is_ilog(10, val, r) };
+//@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => val <= 0, Option::Some(r) => 0 < val && std::num::is_ilog(10, val, r) };
 //@ on_unwind_ens false;
 {
     if val > 0 {
@@ -628,6 +825,7 @@ pub(in crate::num) const fn i16(val: i16) -> Option<u32>
             crate::hint::assert_unchecked(result <= const { u16_impl(i16::MAX.cast_unsigned()) });
         }
 
+        //@ ilog10_of_range_4(val, result);
         //@ close u32_own(t, result);
         //@ close <std::option::Option<u32>>.own(t, std::option::Option::Some(result));
         Some(result)
@@ -640,7 +838,7 @@ pub(in crate::num) const fn i16(val: i16) -> Option<u32>
 #[inline]
 pub(in crate::num) const fn i32(val: i32) -> Option<u32>
 //@ req thread_token(?t);
-//@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => val <= 0, Option::Some(r) => 0 < val && is_ilog(10, val, r) };
+//@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => val <= 0, Option::Some(r) => 0 < val && std::num::is_ilog(10, val, r) };
 //@ on_unwind_ens false;
 {
     if val > 0 {
@@ -652,6 +850,7 @@ pub(in crate::num) const fn i32(val: i32) -> Option<u32>
             crate::hint::assert_unchecked(result <= const { u32_impl(i32::MAX.cast_unsigned()) });
         }
 
+        //@ ilog10_of_range_9(val, result);
         //@ close u32_own(t, result);
         //@ close <std::option::Option<u32>>.own(t, std::option::Option::Some(result));
         Some(result)
@@ -664,7 +863,7 @@ pub(in crate::num) const fn i32(val: i32) -> Option<u32>
 #[inline]
 pub(in crate::num) const fn i64(val: i64) -> Option<u32>
 //@ req thread_token(?t);
-//@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => val <= 0, Option::Some(r) => 0 < val && is_ilog(10, val, r) };
+//@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => val <= 0, Option::Some(r) => 0 < val && std::num::is_ilog(10, val, r) };
 //@ on_unwind_ens false;
 {
     if val > 0 {
@@ -676,6 +875,7 @@ pub(in crate::num) const fn i64(val: i64) -> Option<u32>
             crate::hint::assert_unchecked(result <= const { u64_impl(i64::MAX.cast_unsigned()) });
         }
 
+        //@ ilog10_of_range_19(val, result);
         //@ close u32_own(t, result);
         //@ close <std::option::Option<u32>>.own(t, std::option::Option::Some(result));
         Some(result)
@@ -688,7 +888,7 @@ pub(in crate::num) const fn i64(val: i64) -> Option<u32>
 #[inline]
 pub(in crate::num) const fn i128(val: i128) -> Option<u32>
 //@ req thread_token(?t);
-//@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => val <= 0, Option::Some(r) => 0 < val && is_ilog(10, val, r) };
+//@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => val <= 0, Option::Some(r) => 0 < val && std::num::is_ilog(10, val, r) };
 //@ on_unwind_ens false;
 {
     if val > 0 {
@@ -700,6 +900,7 @@ pub(in crate::num) const fn i128(val: i128) -> Option<u32>
             crate::hint::assert_unchecked(result <= const { u128_impl(i128::MAX.cast_unsigned()) });
         }
 
+        //@ ilog10_of_range_38(val, result);
         //@ close u32_own(t, result);
         //@ close <std::option::Option<u32>>.own(t, std::option::Option::Some(result));
         Some(result)
@@ -732,7 +933,7 @@ pub(in crate::num) const fn panic_for_nonpositive_argument() -> !
     impl NonZeroIlog10 for NonZero<u8> {
         fn ilog10(self) -> u32
         //@ req <std::num::NonZero<u8>>.own(?t, self);
-        //@ ens imp::int_log10::is_ilog(10, self.get(), result) == true;
+        //@ ens std::num::is_ilog(10, self.get(), result) == true;
         //@ on_unwind_ens false;
         {
             imp::int_log10::u8(self)
@@ -742,7 +943,7 @@ pub(in crate::num) const fn panic_for_nonpositive_argument() -> !
     impl NonZeroIlog10 for NonZero<u16> {
         fn ilog10(self) -> u32
         //@ req <std::num::NonZero<u16>>.own(?t, self);
-        //@ ens imp::int_log10::is_ilog(10, self.get(), result) == true;
+        //@ ens std::num::is_ilog(10, self.get(), result) == true;
         //@ on_unwind_ens false;
         {
             imp::int_log10::u16(self)
@@ -752,7 +953,7 @@ pub(in crate::num) const fn panic_for_nonpositive_argument() -> !
     impl NonZeroIlog10 for NonZero<u32> {
         fn ilog10(self) -> u32
         //@ req <std::num::NonZero<u32>>.own(?t, self);
-        //@ ens imp::int_log10::is_ilog(10, self.get(), result) == true;
+        //@ ens std::num::is_ilog(10, self.get(), result) == true;
         //@ on_unwind_ens false;
         {
             imp::int_log10::u32(self)
@@ -762,7 +963,7 @@ pub(in crate::num) const fn panic_for_nonpositive_argument() -> !
     impl NonZeroIlog10 for NonZero<u64> {
         fn ilog10(self) -> u32
         //@ req <std::num::NonZero<u64>>.own(?t, self);
-        //@ ens imp::int_log10::is_ilog(10, self.get(), result) == true;
+        //@ ens std::num::is_ilog(10, self.get(), result) == true;
         //@ on_unwind_ens false;
         {
             imp::int_log10::u64(self)
@@ -772,7 +973,7 @@ pub(in crate::num) const fn panic_for_nonpositive_argument() -> !
     impl NonZeroIlog10 for NonZero<u128> {
         fn ilog10(self) -> u32
         //@ req <std::num::NonZero<u128>>.own(?t, self);
-        //@ ens imp::int_log10::is_ilog(10, self.get(), result) == true;
+        //@ ens std::num::is_ilog(10, self.get(), result) == true;
         //@ on_unwind_ens false;
         {
             imp::int_log10::u128(self)
@@ -782,7 +983,7 @@ pub(in crate::num) const fn panic_for_nonpositive_argument() -> !
     impl NonZeroIlog10 for NonZero<usize> {
         fn ilog10(self) -> u32
         //@ req <std::num::NonZero<usize>>.own(?t, self);
-        //@ ens imp::int_log10::is_ilog(10, self.get(), result) == true;
+        //@ ens std::num::is_ilog(10, self.get(), result) == true;
         //@ on_unwind_ens false;
         {
             imp::int_log10::usize(self)
@@ -798,7 +999,7 @@ pub(in crate::num) const fn panic_for_nonpositive_argument() -> !
     impl SignedCheckedIlog10 for i8 {
         fn checked_ilog10(self) -> Option<u32>
         //@ req thread_token(?t);
-        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && imp::int_log10::is_ilog(10, self, r) };
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
         //@ on_unwind_ens false;
         {
             imp::int_log10::i8(self as i8)
@@ -808,7 +1009,7 @@ pub(in crate::num) const fn panic_for_nonpositive_argument() -> !
     impl SignedCheckedIlog10 for i16 {
         fn checked_ilog10(self) -> Option<u32>
         //@ req thread_token(?t);
-        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && imp::int_log10::is_ilog(10, self, r) };
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
         //@ on_unwind_ens false;
         {
             imp::int_log10::i16(self as i16)
@@ -818,7 +1019,7 @@ pub(in crate::num) const fn panic_for_nonpositive_argument() -> !
     impl SignedCheckedIlog10 for i32 {
         fn checked_ilog10(self) -> Option<u32>
         //@ req thread_token(?t);
-        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && imp::int_log10::is_ilog(10, self, r) };
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
         //@ on_unwind_ens false;
         {
             imp::int_log10::i32(self as i32)
@@ -828,7 +1029,7 @@ pub(in crate::num) const fn panic_for_nonpositive_argument() -> !
     impl SignedCheckedIlog10 for i64 {
         fn checked_ilog10(self) -> Option<u32>
         //@ req thread_token(?t);
-        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && imp::int_log10::is_ilog(10, self, r) };
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
         //@ on_unwind_ens false;
         {
             imp::int_log10::i64(self as i64)
@@ -838,7 +1039,7 @@ pub(in crate::num) const fn panic_for_nonpositive_argument() -> !
     impl SignedCheckedIlog10 for i128 {
         fn checked_ilog10(self) -> Option<u32>
         //@ req thread_token(?t);
-        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && imp::int_log10::is_ilog(10, self, r) };
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
         //@ on_unwind_ens false;
         {
             imp::int_log10::i128(self as i128)
@@ -848,11 +1049,794 @@ pub(in crate::num) const fn panic_for_nonpositive_argument() -> !
     impl SignedCheckedIlog10 for isize {
         fn checked_ilog10(self) -> Option<u32>
         //@ req thread_token(?t);
-        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && imp::int_log10::is_ilog(10, self, r) };
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
         //@ on_unwind_ens false;
         {
             imp::int_log10::i64(self as i64)
         }
     }
 
+    /// The method `ilog10` of the signed integer types (library/core/src/num/int_macros.rs).
+    pub trait SignedIlog10 {
+        fn ilog10(self) -> u32;
+    }
+
+    impl SignedIlog10 for i8 {
+        fn ilog10(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(10, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self <= 0;
+        {
+            if let Some(log) = self.checked_ilog10() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog10 for i16 {
+        fn ilog10(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(10, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self <= 0;
+        {
+            if let Some(log) = self.checked_ilog10() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog10 for i32 {
+        fn ilog10(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(10, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self <= 0;
+        {
+            if let Some(log) = self.checked_ilog10() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog10 for i64 {
+        fn ilog10(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(10, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self <= 0;
+        {
+            if let Some(log) = self.checked_ilog10() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog10 for i128 {
+        fn ilog10(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(10, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self <= 0;
+        {
+            if let Some(log) = self.checked_ilog10() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog10 for isize {
+        fn ilog10(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(10, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self <= 0;
+        {
+            if let Some(log) = self.checked_ilog10() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+
+    /// The method `ilog10` of the unsigned integer types (library/core/src/num/uint_macros.rs).
+    pub trait UnsignedIlog10 {
+        fn ilog10(self) -> u32;
+    }
+
+    impl UnsignedIlog10 for u8 {
+        fn ilog10(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(10, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self == 0;
+        {
+            if let Some(log) = self.checked_ilog10() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog10 for u16 {
+        fn ilog10(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(10, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self == 0;
+        {
+            if let Some(log) = self.checked_ilog10() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog10 for u32 {
+        fn ilog10(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(10, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self == 0;
+        {
+            if let Some(log) = self.checked_ilog10() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog10 for u64 {
+        fn ilog10(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(10, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self == 0;
+        {
+            if let Some(log) = self.checked_ilog10() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog10 for u128 {
+        fn ilog10(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(10, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self == 0;
+        {
+            if let Some(log) = self.checked_ilog10() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog10 for usize {
+        fn ilog10(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(10, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self == 0;
+        {
+            if let Some(log) = self.checked_ilog10() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+
+    /// The method `ilog2` of `impl NonZero<$Int>` (library/core/src/num/nonzero.rs, unsigned types).
+    pub trait NonZeroIlog2 {
+        fn ilog2(self) -> u32;
+    }
+
+    impl NonZeroIlog2 for NonZero<u8> {
+        fn ilog2(self) -> u32
+        //@ req <std::num::NonZero<u8>>.own(?t, self);
+        //@ ens std::num::is_ilog(2, self.get(), result) == true;
+        //@ on_unwind_ens false;
+        {
+            //@ leak <std::num::NonZero<u8>>.own(t, self);
+            Self::BITS - 1 - self.leading_zeros()
+        }
+    }
+
+    impl NonZeroIlog2 for NonZero<u16> {
+        fn ilog2(self) -> u32
+        //@ req <std::num::NonZero<u16>>.own(?t, self);
+        //@ ens std::num::is_ilog(2, self.get(), result) == true;
+        //@ on_unwind_ens false;
+        {
+            //@ leak <std::num::NonZero<u16>>.own(t, self);
+            Self::BITS - 1 - self.leading_zeros()
+        }
+    }
+
+    impl NonZeroIlog2 for NonZero<u32> {
+        fn ilog2(self) -> u32
+        //@ req <std::num::NonZero<u32>>.own(?t, self);
+        //@ ens std::num::is_ilog(2, self.get(), result) == true;
+        //@ on_unwind_ens false;
+        {
+            //@ leak <std::num::NonZero<u32>>.own(t, self);
+            Self::BITS - 1 - self.leading_zeros()
+        }
+    }
+
+    impl NonZeroIlog2 for NonZero<u64> {
+        fn ilog2(self) -> u32
+        //@ req <std::num::NonZero<u64>>.own(?t, self);
+        //@ ens std::num::is_ilog(2, self.get(), result) == true;
+        //@ on_unwind_ens false;
+        {
+            //@ leak <std::num::NonZero<u64>>.own(t, self);
+            Self::BITS - 1 - self.leading_zeros()
+        }
+    }
+
+    impl NonZeroIlog2 for NonZero<u128> {
+        fn ilog2(self) -> u32
+        //@ req <std::num::NonZero<u128>>.own(?t, self);
+        //@ ens std::num::is_ilog(2, self.get(), result) == true;
+        //@ on_unwind_ens false;
+        {
+            //@ leak <std::num::NonZero<u128>>.own(t, self);
+            Self::BITS - 1 - self.leading_zeros()
+        }
+    }
+
+    impl NonZeroIlog2 for NonZero<usize> {
+        fn ilog2(self) -> u32
+        //@ req <std::num::NonZero<usize>>.own(?t, self);
+        //@ ens std::num::is_ilog(2, self.get(), result) == true;
+        //@ on_unwind_ens false;
+        {
+            //@ leak <std::num::NonZero<usize>>.own(t, self);
+            Self::BITS - 1 - self.leading_zeros()
+        }
+    }
+
+
+    /// The method `checked_ilog2` of the signed integer types (library/core/src/num/int_macros.rs).
+    pub trait SignedCheckedIlog2 {
+        fn checked_ilog2(self) -> Option<u32>;
+    }
+
+    impl SignedCheckedIlog2 for i8 {
+        fn checked_ilog2(self) -> Option<u32>
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+        {
+            if self <= 0 {
+                //@ close <std::option::Option<u32>>.own(t, std::option::Option::None);
+                None
+            } else {
+                // SAFETY: We just checked that this number is positive
+                let log = (Self::BITS - 1) - unsafe { intrinsics::ctlz_nonzero(self) as u32 };
+                //@ close u32_own(t, log);
+                //@ close <std::option::Option<u32>>.own(t, std::option::Option::Some(log));
+                Some(log)
+            }
+        }
+    }
+
+    impl SignedCheckedIlog2 for i16 {
+        fn checked_ilog2(self) -> Option<u32>
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+        {
+            if self <= 0 {
+                //@ close <std::option::Option<u32>>.own(t, std::option::Option::None);
+                None
+            } else {
+                // SAFETY: We just checked that this number is positive
+                let log = (Self::BITS - 1) - unsafe { intrinsics::ctlz_nonzero(self) as u32 };
+                //@ close u32_own(t, log);
+                //@ close <std::option::Option<u32>>.own(t, std::option::Option::Some(log));
+                Some(log)
+            }
+        }
+    }
+
+    impl SignedCheckedIlog2 for i32 {
+        fn checked_ilog2(self) -> Option<u32>
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+        {
+            if self <= 0 {
+                //@ close <std::option::Option<u32>>.own(t, std::option::Option::None);
+                None
+            } else {
+                // SAFETY: We just checked that this number is positive
+                let log = (Self::BITS - 1) - unsafe { intrinsics::ctlz_nonzero(self) as u32 };
+                //@ close u32_own(t, log);
+                //@ close <std::option::Option<u32>>.own(t, std::option::Option::Some(log));
+                Some(log)
+            }
+        }
+    }
+
+    impl SignedCheckedIlog2 for i64 {
+        fn checked_ilog2(self) -> Option<u32>
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+        {
+            if self <= 0 {
+                //@ close <std::option::Option<u32>>.own(t, std::option::Option::None);
+                None
+            } else {
+                // SAFETY: We just checked that this number is positive
+                let log = (Self::BITS - 1) - unsafe { intrinsics::ctlz_nonzero(self) as u32 };
+                //@ close u32_own(t, log);
+                //@ close <std::option::Option<u32>>.own(t, std::option::Option::Some(log));
+                Some(log)
+            }
+        }
+    }
+
+    impl SignedCheckedIlog2 for i128 {
+        fn checked_ilog2(self) -> Option<u32>
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+        {
+            if self <= 0 {
+                //@ close <std::option::Option<u32>>.own(t, std::option::Option::None);
+                None
+            } else {
+                // SAFETY: We just checked that this number is positive
+                let log = (Self::BITS - 1) - unsafe { intrinsics::ctlz_nonzero(self) as u32 };
+                //@ close u32_own(t, log);
+                //@ close <std::option::Option<u32>>.own(t, std::option::Option::Some(log));
+                Some(log)
+            }
+        }
+    }
+
+    impl SignedCheckedIlog2 for isize {
+        fn checked_ilog2(self) -> Option<u32>
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+        {
+            if self <= 0 {
+                //@ close <std::option::Option<u32>>.own(t, std::option::Option::None);
+                None
+            } else {
+                // SAFETY: We just checked that this number is positive
+                let log = (Self::BITS - 1) - unsafe { intrinsics::ctlz_nonzero(self) as u32 };
+                //@ close u32_own(t, log);
+                //@ close <std::option::Option<u32>>.own(t, std::option::Option::Some(log));
+                Some(log)
+            }
+        }
+    }
+
+
+    /// The method `ilog2` of the signed integer types (library/core/src/num/int_macros.rs).
+    pub trait SignedIlog2 {
+        fn ilog2(self) -> u32;
+    }
+
+    impl SignedIlog2 for i8 {
+        fn ilog2(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(2, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self <= 0;
+        {
+            if let Some(log) = self.checked_ilog2() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog2 for i16 {
+        fn ilog2(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(2, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self <= 0;
+        {
+            if let Some(log) = self.checked_ilog2() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog2 for i32 {
+        fn ilog2(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(2, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self <= 0;
+        {
+            if let Some(log) = self.checked_ilog2() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog2 for i64 {
+        fn ilog2(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(2, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self <= 0;
+        {
+            if let Some(log) = self.checked_ilog2() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog2 for i128 {
+        fn ilog2(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(2, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self <= 0;
+        {
+            if let Some(log) = self.checked_ilog2() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog2 for isize {
+        fn ilog2(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(2, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self <= 0;
+        {
+            if let Some(log) = self.checked_ilog2() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+
+    /// The method `ilog2` of the unsigned integer types (library/core/src/num/uint_macros.rs).
+    pub trait UnsignedIlog2 {
+        fn ilog2(self) -> u32;
+    }
+
+    impl UnsignedIlog2 for u8 {
+        fn ilog2(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(2, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self == 0;
+        {
+            if let Some(log) = self.checked_ilog2() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog2 for u16 {
+        fn ilog2(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(2, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self == 0;
+        {
+            if let Some(log) = self.checked_ilog2() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog2 for u32 {
+        fn ilog2(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(2, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self == 0;
+        {
+            if let Some(log) = self.checked_ilog2() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog2 for u64 {
+        fn ilog2(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(2, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self == 0;
+        {
+            if let Some(log) = self.checked_ilog2() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog2 for u128 {
+        fn ilog2(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(2, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self == 0;
+        {
+            if let Some(log) = self.checked_ilog2() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog2 for usize {
+        fn ilog2(self) -> u32
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& 0 < self &*& std::num::is_ilog(2, self, result) == true;
+        //@ on_unwind_ens thread_token(t) &*& self == 0;
+        {
+            if let Some(log) = self.checked_ilog2() {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                log
+            } else {
+                //@ leak <std::option::Option<u32>>.own(t, _);
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
 }
+
+use core::num::NonZero;
+
+/*@
+
+lem close_Option_u32_own(t: thread_id_t, r: std::option::Option<u32>)
+    req true;
+    ens <std::option::Option<u32>>.own(t, r);
+{
+    match r {
+        Option::Some(v) => { close u32_own(t, v); close <std::option::Option<u32>>.own(t, r); }
+        Option::None => { close <std::option::Option<u32>>.own(t, r); }
+    }
+}
+
+@*/
+
+/// The method `checked_ilog10` of the unsigned integer types (library/core/src/num/uint_macros.rs).
+pub trait UnsignedCheckedIlog10 {
+    fn checked_ilog10(self) -> Option<u32>;
+}
+
+impl UnsignedCheckedIlog10 for u8 {
+    fn checked_ilog10(self) -> Option<u32>
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+    //@ on_unwind_ens false;
+    {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog10()) /*@ |r| close_Option_u32_own(t, r); @*/,
+            None => None /*@ |r| close_Option_u32_own(t, r); @*/,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog10 for u16 {
+    fn checked_ilog10(self) -> Option<u32>
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+    //@ on_unwind_ens false;
+    {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog10()) /*@ |r| close_Option_u32_own(t, r); @*/,
+            None => None /*@ |r| close_Option_u32_own(t, r); @*/,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog10 for u32 {
+    fn checked_ilog10(self) -> Option<u32>
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+    //@ on_unwind_ens false;
+    {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog10()) /*@ |r| close_Option_u32_own(t, r); @*/,
+            None => None /*@ |r| close_Option_u32_own(t, r); @*/,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog10 for u64 {
+    fn checked_ilog10(self) -> Option<u32>
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+    //@ on_unwind_ens false;
+    {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog10()) /*@ |r| close_Option_u32_own(t, r); @*/,
+            None => None /*@ |r| close_Option_u32_own(t, r); @*/,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog10 for u128 {
+    fn checked_ilog10(self) -> Option<u32>
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+    //@ on_unwind_ens false;
+    {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog10()) /*@ |r| close_Option_u32_own(t, r); @*/,
+            None => None /*@ |r| close_Option_u32_own(t, r); @*/,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog10 for usize {
+    fn checked_ilog10(self) -> Option<u32>
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+    //@ on_unwind_ens false;
+    {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog10()) /*@ |r| close_Option_u32_own(t, r); @*/,
+            None => None /*@ |r| close_Option_u32_own(t, r); @*/,
+        }
+    }
+}
+
+
+/// The method `checked_ilog2` of the unsigned integer types (library/core/src/num/uint_macros.rs).
+pub trait UnsignedCheckedIlog2 {
+    fn checked_ilog2(self) -> Option<u32>;
+}
+
+impl UnsignedCheckedIlog2 for u8 {
+    fn checked_ilog2(self) -> Option<u32>
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+    //@ on_unwind_ens false;
+    {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog2()) /*@ |r| close_Option_u32_own(t, r); @*/,
+            None => None /*@ |r| close_Option_u32_own(t, r); @*/,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog2 for u16 {
+    fn checked_ilog2(self) -> Option<u32>
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+    //@ on_unwind_ens false;
+    {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog2()) /*@ |r| close_Option_u32_own(t, r); @*/,
+            None => None /*@ |r| close_Option_u32_own(t, r); @*/,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog2 for u32 {
+    fn checked_ilog2(self) -> Option<u32>
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+    //@ on_unwind_ens false;
+    {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog2()) /*@ |r| close_Option_u32_own(t, r); @*/,
+            None => None /*@ |r| close_Option_u32_own(t, r); @*/,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog2 for u64 {
+    fn checked_ilog2(self) -> Option<u32>
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+    //@ on_unwind_ens false;
+    {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog2()) /*@ |r| close_Option_u32_own(t, r); @*/,
+            None => None /*@ |r| close_Option_u32_own(t, r); @*/,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog2 for u128 {
+    fn checked_ilog2(self) -> Option<u32>
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+    //@ on_unwind_ens false;
+    {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog2()) /*@ |r| close_Option_u32_own(t, r); @*/,
+            None => None /*@ |r| close_Option_u32_own(t, r); @*/,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog2 for usize {
+    fn checked_ilog2(self) -> Option<u32>
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+    //@ on_unwind_ens false;
+    {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog2()) /*@ |r| close_Option_u32_own(t, r); @*/,
+            None => None /*@ |r| close_Option_u32_own(t, r); @*/,
+        }
+    }
+}
+

@@ -2,7 +2,8 @@ set -e
 
 # Proof of the functions of library/core/src/num/imp/int_log10.rs (Challenge 30): the helpers u8_impl, less_than_5, u16_impl,
 # u32_impl, u64_impl and u128_impl, the wrappers u8, u16, u32, u64, u128, usize, i8, i16, i32, i64 and i128, and
-# panic_for_nonpositive_argument: every function of the file. It needs the VeriFast that README.md names, which is not a release, so it is not yet called from
+# panic_for_nonpositive_argument: every function of the file; and copies of the 60 methods ilog10, checked_ilog10, ilog2 and
+# checked_ilog2 of the integer types and ilog10 and ilog2 of NonZero (see README.md). It needs the VeriFast that README.md names, which is not a release, so it is not yet called from
 # check-verifast-proofs.sh. Put the `bin` directory of that VeriFast on the PATH, and the `bin` directory of TOOLCHAIN before any
 # other `rustc` (VeriFast's Rust front end loads that toolchain's rustc_driver):
 #
@@ -87,32 +88,63 @@ actual_t() {
 # The methods of core verified here, each as the method of a local trait implemented for the type, with core's body: the
 # `ilog10` of `impl NonZero<$Int>` for the six unsigned types (nonzero.rs), and the `checked_ilog10` of the six signed types
 # (int_macros.rs). In their bodies, `imp::int_log10::...` is the module above, as in core.
-methods_text() {
-  method "$NUM/nonzero.rs" 'pub const fn ilog10(self) -> u32 {' > "$TMP/nz-ilog10" || return 1
-  method "$NUM/int_macros.rs" 'pub const fn checked_ilog10(self) -> Option<u32> {' > "$TMP/s-checked-ilog10" || return 1
-  printf '%s\n' '' '    /// The method `ilog10` of `impl NonZero<$Int>` (library/core/src/num/nonzero.rs, unsigned types).' \
-    '    pub trait NonZeroIlog10 {' '        fn ilog10(self) -> u32;' '    }' ''
-  for T in u8 u16 u32 u64 u128 usize; do
-    echo "    impl NonZeroIlog10 for NonZero<$T> {"
-    LC_ALL=C awk -v t="$T" '{ gsub(/\$Int/, t); print }' "$TMP/nz-ilog10"
-    printf '%s\n' '    }' ''
-  done
-  printf '%s\n' '' '    /// The method `checked_ilog10` of the signed integer types (library/core/src/num/int_macros.rs).' \
-    '    pub trait SignedCheckedIlog10 {' '        fn checked_ilog10(self) -> Option<u32>;' '    }' ''
-  for T in i8 i16 i32 i64 i128 isize; do
-    A=$(actual_t "$T") || return 1
-    echo "    impl SignedCheckedIlog10 for $T {"
-    LC_ALL=C awk -v a="$A" '{ gsub(/\$ActualT/, a); print }' "$TMP/s-checked-ilog10"
-    printf '%s\n' '    }' ''
+# group TRAIT FILE SIGNATURE KIND DOC TYPES: the trait TRAIT, with the doc line DOC and one method (core's SIGNATURE in FILE, without
+# `pub const`), and its impl for each of TYPES with core's body: `$Int` replaced by the type, `$ActualT` by its ActualT. KIND is
+# `num` (in `crate::num`, indented as there) or `root` (at the crate root, 4 spaces less; see below). For NonZero groups the impls are
+# for `NonZero<T>`.
+group() {
+  local TRAIT=$1 FILE=$2 SIG=$3 KIND=$4 DOC=$5 TYPES=$6 IND='    ' CUT=0 T A FOR
+  [ "$KIND" = root ] && { IND=''; CUT=4; }
+  method "$NUM/$FILE" "$SIG" > "$TMP/method" || return 1
+  printf '%s\n' '' "$IND/// $DOC" "${IND}pub trait $TRAIT {" "$IND    $(LC_ALL=C awk 'NR == 1 { sub(/^ +/, ""); sub(/ \{$/, ";"); print }' "$TMP/method")" "$IND}" ''
+  for T in $TYPES; do
+    A=; case "$T" in i*) A=$(actual_t "$T") || return 1 ;; esac
+    FOR=$T; case "$TRAIT" in NonZero*) FOR="NonZero<$T>" ;; esac
+    echo "${IND}impl $TRAIT for $FOR {"
+    LC_ALL=C awk -v t="$T" -v a="$A" -v cut="$CUT" '{ gsub(/\$Int/, t); gsub(/\$ActualT/, a); print substr($0, cut + 1) }' "$TMP/method"
+    printf '%s\n' "$IND}" ''
   done
 }
+# The methods of core verified here, each as the method of a local trait implemented for the type, with core's body. In their bodies,
+# `imp::int_log10::...` is the module above and `intrinsics` is core's, as in core. The `checked_ilog10` and `checked_ilog2` of the
+# unsigned types are at the crate root (VeriFast's ghost commands after an expression work there only); their bodies name only
+# `NonZero`, which the root imports, as core's file does.
+U='u8 u16 u32 u64 u128 usize'
+S='i8 i16 i32 i64 i128 isize'
+methods_text() {
+  group NonZeroIlog10 nonzero.rs 'pub const fn ilog10(self) -> u32 {' num \
+    'The method `ilog10` of `impl NonZero<$Int>` (library/core/src/num/nonzero.rs, unsigned types).' "$U" || return 1
+  group SignedCheckedIlog10 int_macros.rs 'pub const fn checked_ilog10(self) -> Option<u32> {' num \
+    'The method `checked_ilog10` of the signed integer types (library/core/src/num/int_macros.rs).' "$S" || return 1
+  group SignedIlog10 int_macros.rs 'pub const fn ilog10(self) -> u32 {' num \
+    'The method `ilog10` of the signed integer types (library/core/src/num/int_macros.rs).' "$S" || return 1
+  group UnsignedIlog10 uint_macros.rs 'pub const fn ilog10(self) -> u32 {' num \
+    'The method `ilog10` of the unsigned integer types (library/core/src/num/uint_macros.rs).' "$U" || return 1
+  group NonZeroIlog2 nonzero.rs 'pub const fn ilog2(self) -> u32 {' num \
+    'The method `ilog2` of `impl NonZero<$Int>` (library/core/src/num/nonzero.rs, unsigned types).' "$U" || return 1
+  group SignedCheckedIlog2 int_macros.rs 'pub const fn checked_ilog2(self) -> Option<u32> {' num \
+    'The method `checked_ilog2` of the signed integer types (library/core/src/num/int_macros.rs).' "$S" || return 1
+  group SignedIlog2 int_macros.rs 'pub const fn ilog2(self) -> u32 {' num \
+    'The method `ilog2` of the signed integer types (library/core/src/num/int_macros.rs).' "$S" || return 1
+  group UnsignedIlog2 uint_macros.rs 'pub const fn ilog2(self) -> u32 {' num \
+    'The method `ilog2` of the unsigned integer types (library/core/src/num/uint_macros.rs).' "$U" || return 1
+}
+root_text() {
+  printf '%s\n' '' 'use core::num::NonZero;'
+  group UnsignedCheckedIlog10 uint_macros.rs 'pub const fn checked_ilog10(self) -> Option<u32> {' root \
+    'The method `checked_ilog10` of the unsigned integer types (library/core/src/num/uint_macros.rs).' "$U" || return 1
+  group UnsignedCheckedIlog2 uint_macros.rs 'pub const fn checked_ilog2(self) -> Option<u32> {' root \
+    'The method `checked_ilog2` of the unsigned integer types (library/core/src/num/uint_macros.rs).' "$U" || return 1
+}
 original_text() {
-  printf '%s\n' '#![no_std]' '#![allow(unused_macros)]' '#![allow(dead_code)]' '' 'use core::hint;' '' 'mod num {' \
-    '    pub use core::num::NonZero;' '' '    pub mod imp {' '' 'pub mod int_log10 {'
+  printf '%s\n' '#![no_std]' '#![allow(internal_features)]' '#![allow(unused_macros)]' '#![allow(dead_code)]' \
+    '#![feature(core_intrinsics)]' '' 'use core::hint;' '' 'mod num {' '    pub use core::num::NonZero;' '    use core::intrinsics;' \
+    '' '    pub mod imp {' '' 'pub mod int_log10 {'
   expand < "$LIB" || return 1
   printf '%s\n' '}' '    }'
   methods_text || return 1
   printf '%s\n' '}'
+  root_text || return 1
 }
 if [ "${1:-}" = print-original ]; then original_text; exit; fi
 
@@ -125,7 +157,7 @@ echo "ok: the files are printable ASCII"
 
 original_text > "$TMP/original" || stop "The library's file is not as expected (see above)."
 cmp "$TMP/original" original/lib.rs || { diff "$TMP/original" original/lib.rs | head -n 20; stop "original/lib.rs is not the library's file, as described above."; }
-echo "ok: original/lib.rs is library/core/src/num/imp/int_log10.rs with its two macro invocations expanded, and core's 12 methods"
+echo "ok: original/lib.rs is library/core/src/num/imp/int_log10.rs with its two macro invocations expanded, and core's 60 methods"
 
 # runtime_text takes out each ghost comment /*@ ... @*/ and each // comment, and nothing else of its line, then the empty
 # lines. It reads the file as rustc does: strings, raw strings, chars and nested /* */ comments, so a // or a /*@ in a
@@ -198,9 +230,10 @@ printf '%s\n' '    let s = "a//b"; /*@ assert x@y; @*/ g(); // c' '    /*@ asser
 [ "$(runtime_text "$TMP/plant.rs")" = "$(printf '%s\n' '    let s = "a//b";  g();' '    h();')" ] || stop "runtime_text hides code after a @ in a ghost comment or a // in a string."
 echo "ok: runtime_text refuses code beside a ghost comment over several lines"
 
-# norm takes the indent off each line and puts a line that is only `{` at the end of the line before it (VeriFast's contract of a
-# function stands between its signature and its `{`). Neither changes what rustc reads.
-norm() { LC_ALL=C awk '{ sub(/^[ \t]+/, "") } $0 == "{" && NR > 1 { prev = prev " {"; next } NR > 1 { print prev } { prev = $0 } END { if (NR) print prev }'; }
+# norm takes the indent off each line, the blanks before a `,` that ends a line (where a ghost command after an expression was), and
+# puts a line that is only `{` at the end of the line before it (VeriFast's contract of a function stands between its signature and its
+# `{`). None of this changes what rustc reads.
+norm() { LC_ALL=C awk '{ sub(/^[ \t]+/, ""); sub(/[ \t]+,$/, ",") } $0 == "{" && NR > 1 { prev = prev " {"; next } NR > 1 { print prev } { prev = $0 } END { if (NR) print prev }'; }
 
 # verified/lib.rs is original/lib.rs with ghost code, and with these four changes, each made once, and no other: the private
 # helper less_than_5 is `unsafe`, so that it can have the precondition val < 100_000 (outside it, its bit trick no longer gives the logarithm, and near 2^32 its additions overflow), and
@@ -241,29 +274,82 @@ if grep -nE 'assume_correct|(^|[^_[:alnum:]])assume(_[a-z_]*)?\(|-trust_fn|trust
 [ "$(grep -c 'verifast_options' verified/lib.rs)" = 1 ] && [ "$(head -n 1 verified/lib.rs)" = '// verifast_options{skip_specless_fns}' ] || stop "verified/lib.rs sets a VeriFast option other than skip_specless_fns."
 echo "ok: nothing assumed"
 
+# A copy's body calls core's own methods (a method of core's type comes before a trait method), so VeriFast's std/lib.rsspec has a
+# contract for each core method that a copy calls: `checked_ilog10` and `checked_ilog2` of each integer type, and `ilog10` and `ilog2`
+# of `NonZero<T>` for each unsigned T. Each has to be, line for line (indents aside), the contract proved here for the copy of that
+# method, except that for the `NonZero` methods `req <std::num::NonZero<T>>.own(?t, self);` (which the copies, safe methods, have to
+# ask for) is `req true;` there: owning a NonZero takes nothing (close_NonZero_<T>_own). So VeriFast uses no contract for these methods
+# that is not proved here. The specs are those of the VeriFast on the PATH (in CI, the one build-verifast.sh builds).
+VF=$(command -v verifast) || stop "No verifast on the PATH."
+if [ "$(head -c 2 "$VF")" = '#!' ]; then VF=$(sed -n 's/^exec "\(.*\)" "\$@"$/\1/p' "$VF"); fi
+SPEC=$(dirname "$VF")/rust/std/lib.rsspec
+[ -f "$SPEC" ] || stop "No $SPEC."
+# contract FILE FIRST: the three contract lines after the one line FIRST (which has to be in FILE once), indents taken off.
+contract() {
+  [ "$(LC_ALL=C grep -cxF -- "$2" "$1")" = 1 ] || { echo "::error::Not once in $1: $2" >&2; return 1; }
+  LC_ALL=C awk -v s="$2" '$0 == s { p = 1; next } p && n < 3 { sub(/^[ \t]+/, ""); print; n++ } n == 3 { exit }' "$1"
+}
+L=0
+for T in $U $S; do
+  case "$T" in u*) R=UnsignedChecked; IN='' ;; *) R=SignedChecked; IN='    ' ;; esac
+  for F in checked_ilog10 checked_ilog2; do
+    case "$F" in checked_ilog10) TR=${R}Ilog10 ;; *) TR=${R}Ilog2 ;; esac
+    LC_ALL=C awk -v s="${IN}impl $TR for $T {" '$0 == s { getline; print; exit }' verified/lib.rs | grep -qxF "$IN    fn $F(self) -> Option<u32>" ||
+      stop "The impl of $TR for $T does not start with fn $F."
+    LC_ALL=C awk -v s="${IN}impl $TR for $T {" '$0 == s { getline; p = 1; next } p && n < 3 { sub(/^[ \t]+/, ""); print; n++ } n == 3 { exit }' verified/lib.rs > "$TMP/c-copy"
+    contract "$SPEC" "        fn $F(self: $T) -> std::option::Option<u32>;" > "$TMP/c-spec" || stop "No single contract of $T::$F in $SPEC."
+    diff "$TMP/c-copy" "$TMP/c-spec" || stop "The contract of $T::$F in VeriFast's specs is not the one proved for its copy."
+    L=$((L + 1))
+  done
+done
+for T in $U; do
+  for F in ilog10 ilog2; do
+    case "$F" in ilog10) TR=NonZeroIlog10 ;; *) TR=NonZeroIlog2 ;; esac
+    LC_ALL=C awk -v s="    impl $TR for NonZero<$T> {" '$0 == s { getline; p = 1; next } p && n < 3 { sub(/^[ \t]+/, ""); print; n++ } n == 3 { exit }' verified/lib.rs |
+      LC_ALL=C awk -v t="$T" 'NR == 1 && $0 == "//@ req <std::num::NonZero<" t ">>.own(?t, self);" { print "//@ req true;"; next } { print }' > "$TMP/c-copy"
+    contract "$SPEC" "        fn $F(self: NonZero<$T>) -> u32;" > "$TMP/c-spec" || stop "No single contract of NonZero<$T>::$F in $SPEC."
+    diff "$TMP/c-copy" "$TMP/c-spec" || stop "The contract of NonZero<$T>::$F in VeriFast's specs is not the one proved for its copy."
+    L=$((L + 1))
+  done
+done
+[ "$L" = 36 ] || stop "$L contracts compared instead of 36."
+echo "ok: the 36 contracts of core's methods in VeriFast's specs are the ones proved for the copies"
+
 FNS='u8_impl less_than_5 u16_impl u32_impl u64_impl u128_impl u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 panic_for_nonpositive_argument'
 OUT=$TMP/out
 for DEBUG in on off; do
   RUSTC_ARGS="--edition 2024 -C panic=unwind -C debug-assertions=$DEBUG"
   verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns verified/lib.rs > "$OUT" 2>&1 || { grep -v '^ *|\|^[0-9]* |' "$OUT" | tail -n 20; stop "VeriFast refuses the proof (debug assertions $DEBUG)."; }
   echo "VeriFast (debug assertions $DEBUG): $(grep '^0 errors found' "$OUT")"
-  grep -q '^0 errors found (541 statements verified)' "$OUT" || stop "Not 0 errors and 541 statements (debug assertions $DEBUG)."
-  # -skip_specless_fns skips a function without a contract. So each of the 30 has to be among those VeriFast says it verifies.
+  grep -q '^0 errors found (1321 statements verified)' "$OUT" || stop "Not 0 errors and 1321 statements (debug assertions $DEBUG)."
+  # -skip_specless_fns skips a function without a contract. So each of the 78 has to be among those VeriFast says it verifies.
   M=0
   for FN in $FNS; do
     grep -qF "Verifying function 'num::imp::int_log10::$FN'" "$OUT" || stop "Not verified (debug assertions $DEBUG): $FN"
     M=$((M + 1))
   done
-  for T in u8 u16 u32 u64 u128 usize; do
-    grep -qF "Verifying function 'num::<core::num::NonZero<$T> as num::NonZeroIlog10>::ilog10'" "$OUT" || stop "Not verified (debug assertions $DEBUG): NonZero<$T>::ilog10"
-    M=$((M + 1))
+  for X in NonZeroIlog10:ilog10 NonZeroIlog2:ilog2; do
+    for T in $U; do
+      grep -qF "Verifying function 'num::<core::num::NonZero<$T> as num::${X%%:*}>::${X#*:}'" "$OUT" || stop "Not verified (debug assertions $DEBUG): NonZero<$T>::${X#*:}"
+      M=$((M + 1))
+    done
   done
-  for T in i8 i16 i32 i64 i128 isize; do
-    grep -qF "Verifying function 'num::<$T as num::SignedCheckedIlog10>::checked_ilog10'" "$OUT" || stop "Not verified (debug assertions $DEBUG): $T::checked_ilog10"
-    M=$((M + 1))
+  for X in SignedCheckedIlog10:checked_ilog10:S SignedIlog10:ilog10:S UnsignedIlog10:ilog10:U SignedCheckedIlog2:checked_ilog2:S \
+           SignedIlog2:ilog2:S UnsignedIlog2:ilog2:U; do
+    TR=${X%%:*}; R=${X#*:}; F=${R%%:*}; case "${R#*:}" in S) TS=$S ;; U) TS=$U ;; esac
+    for T in $TS; do
+      grep -qF "Verifying function 'num::<$T as num::$TR>::$F'" "$OUT" || stop "Not verified (debug assertions $DEBUG): <$T as $TR>::$F"
+      M=$((M + 1))
+    done
   done
-  [ "$M" = 30 ] || stop "$M functions verified instead of 30."
-  echo "ok: the 30 functions are verified (debug assertions $DEBUG)"
+  for X in UnsignedCheckedIlog10:checked_ilog10 UnsignedCheckedIlog2:checked_ilog2; do
+    for T in $U; do
+      grep -qF "Verifying function '<$T as ${X%%:*}>::${X#*:}'" "$OUT" || stop "Not verified (debug assertions $DEBUG): <$T as ${X%%:*}>::${X#*:}"
+      M=$((M + 1))
+    done
+  done
+  [ "$M" = 78 ] || stop "$M functions verified instead of 78."
+  echo "ok: the 78 functions are verified (debug assertions $DEBUG)"
 
   refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$TMP/refinement" 2>&1 || { grep -v '^Called from\|^Raised' "$TMP/refinement" | tail -n 20; stop "verified/ does not refine original/ (debug assertions $DEBUG)."; }
   grep '^No refinement errors found' "$TMP/refinement" || stop "The refinement checker did not report success (debug assertions $DEBUG)."

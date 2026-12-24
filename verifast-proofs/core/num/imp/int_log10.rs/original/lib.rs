@@ -1,11 +1,14 @@
 #![no_std]
+#![allow(internal_features)]
 #![allow(unused_macros)]
 #![allow(dead_code)]
+#![feature(core_intrinsics)]
 
 use core::hint;
 
 mod num {
     pub use core::num::NonZero;
+    use core::intrinsics;
 
     pub mod imp {
 
@@ -398,4 +401,510 @@ pub(in crate::num) const fn panic_for_nonpositive_argument() -> ! {
         }
     }
 
+
+    /// The method `ilog10` of the signed integer types (library/core/src/num/int_macros.rs).
+    pub trait SignedIlog10 {
+        fn ilog10(self) -> u32;
+    }
+
+    impl SignedIlog10 for i8 {
+        fn ilog10(self) -> u32 {
+            if let Some(log) = self.checked_ilog10() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog10 for i16 {
+        fn ilog10(self) -> u32 {
+            if let Some(log) = self.checked_ilog10() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog10 for i32 {
+        fn ilog10(self) -> u32 {
+            if let Some(log) = self.checked_ilog10() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog10 for i64 {
+        fn ilog10(self) -> u32 {
+            if let Some(log) = self.checked_ilog10() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog10 for i128 {
+        fn ilog10(self) -> u32 {
+            if let Some(log) = self.checked_ilog10() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog10 for isize {
+        fn ilog10(self) -> u32 {
+            if let Some(log) = self.checked_ilog10() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+
+    /// The method `ilog10` of the unsigned integer types (library/core/src/num/uint_macros.rs).
+    pub trait UnsignedIlog10 {
+        fn ilog10(self) -> u32;
+    }
+
+    impl UnsignedIlog10 for u8 {
+        fn ilog10(self) -> u32 {
+            if let Some(log) = self.checked_ilog10() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog10 for u16 {
+        fn ilog10(self) -> u32 {
+            if let Some(log) = self.checked_ilog10() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog10 for u32 {
+        fn ilog10(self) -> u32 {
+            if let Some(log) = self.checked_ilog10() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog10 for u64 {
+        fn ilog10(self) -> u32 {
+            if let Some(log) = self.checked_ilog10() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog10 for u128 {
+        fn ilog10(self) -> u32 {
+            if let Some(log) = self.checked_ilog10() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog10 for usize {
+        fn ilog10(self) -> u32 {
+            if let Some(log) = self.checked_ilog10() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+
+    /// The method `ilog2` of `impl NonZero<$Int>` (library/core/src/num/nonzero.rs, unsigned types).
+    pub trait NonZeroIlog2 {
+        fn ilog2(self) -> u32;
+    }
+
+    impl NonZeroIlog2 for NonZero<u8> {
+        fn ilog2(self) -> u32 {
+            Self::BITS - 1 - self.leading_zeros()
+        }
+    }
+
+    impl NonZeroIlog2 for NonZero<u16> {
+        fn ilog2(self) -> u32 {
+            Self::BITS - 1 - self.leading_zeros()
+        }
+    }
+
+    impl NonZeroIlog2 for NonZero<u32> {
+        fn ilog2(self) -> u32 {
+            Self::BITS - 1 - self.leading_zeros()
+        }
+    }
+
+    impl NonZeroIlog2 for NonZero<u64> {
+        fn ilog2(self) -> u32 {
+            Self::BITS - 1 - self.leading_zeros()
+        }
+    }
+
+    impl NonZeroIlog2 for NonZero<u128> {
+        fn ilog2(self) -> u32 {
+            Self::BITS - 1 - self.leading_zeros()
+        }
+    }
+
+    impl NonZeroIlog2 for NonZero<usize> {
+        fn ilog2(self) -> u32 {
+            Self::BITS - 1 - self.leading_zeros()
+        }
+    }
+
+
+    /// The method `checked_ilog2` of the signed integer types (library/core/src/num/int_macros.rs).
+    pub trait SignedCheckedIlog2 {
+        fn checked_ilog2(self) -> Option<u32>;
+    }
+
+    impl SignedCheckedIlog2 for i8 {
+        fn checked_ilog2(self) -> Option<u32> {
+            if self <= 0 {
+                None
+            } else {
+                // SAFETY: We just checked that this number is positive
+                let log = (Self::BITS - 1) - unsafe { intrinsics::ctlz_nonzero(self) as u32 };
+                Some(log)
+            }
+        }
+    }
+
+    impl SignedCheckedIlog2 for i16 {
+        fn checked_ilog2(self) -> Option<u32> {
+            if self <= 0 {
+                None
+            } else {
+                // SAFETY: We just checked that this number is positive
+                let log = (Self::BITS - 1) - unsafe { intrinsics::ctlz_nonzero(self) as u32 };
+                Some(log)
+            }
+        }
+    }
+
+    impl SignedCheckedIlog2 for i32 {
+        fn checked_ilog2(self) -> Option<u32> {
+            if self <= 0 {
+                None
+            } else {
+                // SAFETY: We just checked that this number is positive
+                let log = (Self::BITS - 1) - unsafe { intrinsics::ctlz_nonzero(self) as u32 };
+                Some(log)
+            }
+        }
+    }
+
+    impl SignedCheckedIlog2 for i64 {
+        fn checked_ilog2(self) -> Option<u32> {
+            if self <= 0 {
+                None
+            } else {
+                // SAFETY: We just checked that this number is positive
+                let log = (Self::BITS - 1) - unsafe { intrinsics::ctlz_nonzero(self) as u32 };
+                Some(log)
+            }
+        }
+    }
+
+    impl SignedCheckedIlog2 for i128 {
+        fn checked_ilog2(self) -> Option<u32> {
+            if self <= 0 {
+                None
+            } else {
+                // SAFETY: We just checked that this number is positive
+                let log = (Self::BITS - 1) - unsafe { intrinsics::ctlz_nonzero(self) as u32 };
+                Some(log)
+            }
+        }
+    }
+
+    impl SignedCheckedIlog2 for isize {
+        fn checked_ilog2(self) -> Option<u32> {
+            if self <= 0 {
+                None
+            } else {
+                // SAFETY: We just checked that this number is positive
+                let log = (Self::BITS - 1) - unsafe { intrinsics::ctlz_nonzero(self) as u32 };
+                Some(log)
+            }
+        }
+    }
+
+
+    /// The method `ilog2` of the signed integer types (library/core/src/num/int_macros.rs).
+    pub trait SignedIlog2 {
+        fn ilog2(self) -> u32;
+    }
+
+    impl SignedIlog2 for i8 {
+        fn ilog2(self) -> u32 {
+            if let Some(log) = self.checked_ilog2() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog2 for i16 {
+        fn ilog2(self) -> u32 {
+            if let Some(log) = self.checked_ilog2() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog2 for i32 {
+        fn ilog2(self) -> u32 {
+            if let Some(log) = self.checked_ilog2() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog2 for i64 {
+        fn ilog2(self) -> u32 {
+            if let Some(log) = self.checked_ilog2() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog2 for i128 {
+        fn ilog2(self) -> u32 {
+            if let Some(log) = self.checked_ilog2() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl SignedIlog2 for isize {
+        fn ilog2(self) -> u32 {
+            if let Some(log) = self.checked_ilog2() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+
+    /// The method `ilog2` of the unsigned integer types (library/core/src/num/uint_macros.rs).
+    pub trait UnsignedIlog2 {
+        fn ilog2(self) -> u32;
+    }
+
+    impl UnsignedIlog2 for u8 {
+        fn ilog2(self) -> u32 {
+            if let Some(log) = self.checked_ilog2() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog2 for u16 {
+        fn ilog2(self) -> u32 {
+            if let Some(log) = self.checked_ilog2() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog2 for u32 {
+        fn ilog2(self) -> u32 {
+            if let Some(log) = self.checked_ilog2() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog2 for u64 {
+        fn ilog2(self) -> u32 {
+            if let Some(log) = self.checked_ilog2() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog2 for u128 {
+        fn ilog2(self) -> u32 {
+            if let Some(log) = self.checked_ilog2() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
+    impl UnsignedIlog2 for usize {
+        fn ilog2(self) -> u32 {
+            if let Some(log) = self.checked_ilog2() {
+                log
+            } else {
+                imp::int_log10::panic_for_nonpositive_argument()
+            }
+        }
+    }
+
 }
+
+use core::num::NonZero;
+
+/// The method `checked_ilog10` of the unsigned integer types (library/core/src/num/uint_macros.rs).
+pub trait UnsignedCheckedIlog10 {
+    fn checked_ilog10(self) -> Option<u32>;
+}
+
+impl UnsignedCheckedIlog10 for u8 {
+    fn checked_ilog10(self) -> Option<u32> {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog10()),
+            None => None,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog10 for u16 {
+    fn checked_ilog10(self) -> Option<u32> {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog10()),
+            None => None,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog10 for u32 {
+    fn checked_ilog10(self) -> Option<u32> {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog10()),
+            None => None,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog10 for u64 {
+    fn checked_ilog10(self) -> Option<u32> {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog10()),
+            None => None,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog10 for u128 {
+    fn checked_ilog10(self) -> Option<u32> {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog10()),
+            None => None,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog10 for usize {
+    fn checked_ilog10(self) -> Option<u32> {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog10()),
+            None => None,
+        }
+    }
+}
+
+
+/// The method `checked_ilog2` of the unsigned integer types (library/core/src/num/uint_macros.rs).
+pub trait UnsignedCheckedIlog2 {
+    fn checked_ilog2(self) -> Option<u32>;
+}
+
+impl UnsignedCheckedIlog2 for u8 {
+    fn checked_ilog2(self) -> Option<u32> {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog2()),
+            None => None,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog2 for u16 {
+    fn checked_ilog2(self) -> Option<u32> {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog2()),
+            None => None,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog2 for u32 {
+    fn checked_ilog2(self) -> Option<u32> {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog2()),
+            None => None,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog2 for u64 {
+    fn checked_ilog2(self) -> Option<u32> {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog2()),
+            None => None,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog2 for u128 {
+    fn checked_ilog2(self) -> Option<u32> {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog2()),
+            None => None,
+        }
+    }
+}
+
+impl UnsignedCheckedIlog2 for usize {
+    fn checked_ilog2(self) -> Option<u32> {
+        match NonZero::new(self) {
+            Some(x) => Some(x.ilog2()),
+            None => None,
+        }
+    }
+}
+
