@@ -18,3 +18,6 @@ cd alloc
     cd ..
   cd ..
 cd ..
+
+# Challenge 7: checked atomic views, helpers, intrinsic contracts, and controls.
+bash core/sync/atomic.rs/verify.sh

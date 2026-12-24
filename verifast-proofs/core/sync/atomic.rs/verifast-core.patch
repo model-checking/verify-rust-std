@@ -1,0 +1,258 @@
+--- a/src/frontend/ast.ml
++++ b/src/frontend/ast.ml
+@@ -1120,6 +1120,7 @@
+   struct_attr =
+   | Packed
+   | ReprC
++  | RustcSized (* Internal Rust frontend fact, never parsed from proof annotations. *)
+ and constant_value = (* ?constant_value *)
+   IntConst of big_int
+ | BoolConst of bool
+--- a/src/frontend/ast_aux.ml
++++ b/src/frontend/ast_aux.ml
+@@ -47,7 +47,7 @@
+           ftn,
+           fun ftn -> FuncTypeDecl (l, gh, rt, ftn, tparams, ftxs, xs, contract)
+         )
+-  | TypePredDef (l, tparams, tp, predName, rhs) -> None
++  | TypePredDecl _ | TypePredDef _ -> None
+   | Func
+       ( l,
+         k,
+--- a/src/verifast1.ml
++++ b/src/verifast1.ml
+@@ -2450,7 +2450,9 @@
+                 ctxt#assert_term (ctxt#mk_le int_zero_term base_offset);
+               base, (l, is_virtual, base_offset) 
+             in
+-            (sn, (l, tparams, Some (base_map, fmap, is_polymorphic), padding_predsym_opt, type_info_func)), SizednessCheckingState.NotStarted (tparams, reverse_fmap)
++            (sn, (l, tparams, Some (base_map, fmap, is_polymorphic), padding_predsym_opt, type_info_func)),
++            (if List.mem RustcSized attrs then SizednessCheckingState.Done (Either.Left true)
++             else SizednessCheckingState.NotStarted (tparams, reverse_fmap))
+           | Field (lf, gh, t, f, Instance, Public, final, init)::fds ->
+             if List.mem_assoc f fmap then static_error lf "Duplicate field name." None;
+             let t = check_pure_type ("", []) tparams gh t in
+--- a/src/refinement_checker/main.ml
++++ b/src/refinement_checker/main.ml
+@@ -128,7 +128,7 @@
+ 
+ let wrapper_fn_spans =
+   verified_bodies |> List.map (fun (fn, body) ->
+-    if String.ends_with ~suffix:"__VeriFast_wrapper" fn then
++    if String.ends_with ~suffix:"__VeriFast_wrapper" fn && not (List.mem_assoc fn original_bodies) then
+       [decode_body_span body]
+     else []) |> List.flatten
+ 
+--- a/src/refinement_checker/refinement_checker.ml
++++ b/src/refinement_checker/refinement_checker.ml
+@@ -105,6 +105,7 @@
+ and const_expr =
+   ParamConstExpr of string
+ | LiteralConstExpr of literal_const_expr
++| TreeConstExpr of ty * Vf_mir_decoder.val_tree
+ and ty =
+   Bool
+ | Int of int_width
+@@ -148,6 +149,7 @@
+ let string_of_const_expr = function
+   ParamConstExpr param -> Printf.sprintf "ParamConstExpr %s" param
+ | LiteralConstExpr literal -> string_of_literal_const_expr literal
++| TreeConstExpr _ -> "TreeConstExpr"
+ 
+ let rec string_of_ty = function
+   Bool -> "Bool"
+@@ -297,7 +299,7 @@
+     let valtree = value_cpn.val_tree in
+     match valtree with
+       Leaf scalar_int_cpn -> LiteralConstExpr (decode_scalar_int ty scalar_int_cpn)
+-    | Branch _ -> failwith "Branch not supported"
++    | Branch _ -> TreeConstExpr (ty, valtree)
+ 
+ type call_path = basic_block_path option
+ and basic_block_path = {bb_caller: basic_block_path option; bb_index: int}
+@@ -2236,7 +2238,12 @@
+ 
+ let check_clause_refines_clause genv0 clause0 genv1 clause1 =
+   match clause0, clause1 with
+-    Outlives outlives_clause0, Outlives outlives_clause1 ->
++    ConstArgHasType clause0, ConstArgHasType clause1 ->
++      if decode_const_expr genv0 clause0.arg <> decode_const_expr genv1 clause1.arg then
++        failwith "The const-argument type clauses have different arguments";
++      if decode_ty genv0 clause0.ty <> decode_ty genv1 clause1.ty then
++        failwith "The const-argument type clauses have different types"
++  | Outlives outlives_clause0, Outlives outlives_clause1 ->
+       let region1_0 = outlives_clause0.region1 in
+       let region1_1 = outlives_clause1.region1 in
+       if region1_0 <> region1_1 then failwith "The two outlives clauses have different regions on the left-hand side";
+@@ -2335,6 +2342,10 @@
+   let projection_clauses1, clauses1 = List.partition (function Projection _ -> true | _ -> false) clauses1 in
+   if List.length projection_clauses0 <> List.length projection_clauses1 then failwith "The two functions have a different number of projection clauses";
+   List.iter2 (fun clause0 clause1 -> check_clause_refines_clause root_genv0 clause0 root_genv1 clause1) projection_clauses0 projection_clauses1;
++  let const_clauses0, clauses0 = List.partition (function ConstArgHasType _ -> true | _ -> false) clauses0 in
++  let const_clauses1, clauses1 = List.partition (function ConstArgHasType _ -> true | _ -> false) clauses1 in
++  if List.length const_clauses0 <> List.length const_clauses1 then failwith "The two functions have different numbers of const-argument type clauses";
++  List.iter2 (fun clause0 clause1 -> check_clause_refines_clause root_genv0 clause0 root_genv1 clause1) const_clauses0 const_clauses1;
+   if clauses0 <> [] || clauses1 <> [] then failwith "Clause kind not supported";
+   let inputs0 = body0.inputs in
+   let inputs1 = body1.inputs in
+--- a/src/rust_frontend/vf_mir/vf_mir.capnp
++++ b/src/rust_frontend/vf_mir/vf_mir.capnp
+@@ -279,6 +279,7 @@
+     clauses @7: List(Clause);
+     implementsDrop @8: Bool;
+     isReprC @11: Bool;
++    isAlwaysSized @12: Bool; # Proven by rustc under this ADT's declaration bounds.
+ }
+ 
+ enum AliasTyKind {
+@@ -394,6 +395,10 @@
+ 
+ # A clause that can appear in a 'where' clause
+ struct Clause {
++    struct ConstArgHasType {
++        arg @0: TyConst;
++        ty @1: Ty;
++    }
+     struct Outlives {
+         region1 @0: Region;
+         region2 @1: Region;
+@@ -422,6 +427,7 @@
+         outlives @0: Outlives;
+         trait @2: Trait;
+         projection @3: Projection;
++        constArgHasType @4: ConstArgHasType;
+         ignored @1: Void; # A clause that we are ignoring for now
+     }
+ }
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -930,6 +930,10 @@
+             // Encode traits (consumes annotations)
+             self.encode_traits(&mut req_adt_defs, vf_mir_cpn.reborrow());
+ 
++            // A macro definition's annotations apply to every expansion of its
++            // function body. Keep a copy before the per-body encoder consumes
++            // them; otherwise only the first expansion receives its contract.
++            let mut macro_body_annots = std::collections::HashMap::new();
+             vf_mir_cpn.fill_bodies(&self.bodies, |mut body_cpn, (body, span)| {
+                 Self::encode_span_data(
+                     self.tcx,
+@@ -937,17 +941,19 @@
+                     body_cpn.reborrow().init_fn_sig_span(),
+                 );
+                 let body_span = body.span.data();
+-                let mut annots = self
+-                    .annots
+-                    .extract_if(|annot| {
+-                        body_span.contains(
+-                            annot
+-                                .span()
+-                                .expect("Dummy annot found during serialization")
+-                                .data(),
+-                        )
+-                    })
+-                    .collect::<LinkedList<_>>();
++                let mut extract_annots = || self.annots.extract_if(|annot| {
++                    body_span.contains(
++                        annot.span().expect("Dummy annot found during serialization").data(),
++                    )
++                }).collect::<LinkedList<_>>();
++                let mut annots = if body.span.from_expansion() {
++                    macro_body_annots
++                        .entry((body_span.lo, body_span.hi))
++                        .or_insert_with(extract_annots)
++                        .clone()
++                } else {
++                    extract_annots()
++                };
+                 let mut_annots = annots.extract_if(|annot| {
+                     annot.kind == GhostRangeKind::Mut
+                 }).map(|annot| {
+@@ -1047,6 +1053,10 @@
+             mut adt_def_cpn: adt_def_cpn::Builder<'_>,
+         ) {
+             debug!("Encoding ADT definition {:?}", adt_def);
++            let adt_ty = ty::Ty::new_adt(tcx, *adt_def, ty::GenericArgs::identity_for_item(tcx, adt_def.did()));
++            adt_def_cpn.set_is_always_sized(
++                adt_ty.is_sized(tcx, ty::TypingEnv::non_body_analysis(tcx, adt_def.did()))
++            );
+             let id_cpn = adt_def_cpn.reborrow().init_id();
+             Self::encode_adt_def_id(enc_ctx, adt_def.did(), id_cpn);
+             let mut variant_index = 0;
+@@ -1169,6 +1179,12 @@
+             mut clause_cpn: clause_cpn::Builder<'_>,
+         ) {
+             match clause.0.kind().skip_binder() {
++                ty::ClauseKind::ConstArgHasType(arg, ty)
++                    if clause.0.kind().bound_vars().is_empty() => {
++                    let mut cpn = clause_cpn.init_const_arg_has_type();
++                    Self::encode_typesystem_constant(enc_ctx.tcx, enc_ctx, &arg, cpn.reborrow().init_arg());
++                    Self::encode_ty(enc_ctx.tcx, enc_ctx, ty, cpn.init_ty());
++                }
+                 ty::ClauseKind::RegionOutlives(outlives_clause) => {
+                     let mut outlives_cpn = clause_cpn.init_outlives();
+                     Self::encode_region(enc_ctx.tcx, outlives_clause.0, outlives_cpn.reborrow().init_region1());
+--- a/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
+@@ -68,7 +68,7 @@
+     Mut,
+ }
+ 
+-#[derive(Debug)]
++#[derive(Clone, Debug)]
+ pub struct GhostRange {
+     in_fn_body: bool,
+     pub kind: GhostRangeKind,
+--- a/src/rust_frontend/vf_mir_translator/rust_parser.ml
++++ b/src/rust_frontend/vf_mir_translator/rust_parser.ml
+@@ -1191,8 +1191,14 @@
+      | [ ] -> [Import (l, Ghost, String.concat "::" (List.rev prefix), Some x)]]
+   ] -> imports
+ 
++let parse_ghost_generic_arg = function%parser
++  [ (l, Kwd "_") ] -> InferredTypeExpr l
++| [ parse_type as t ] -> t
++
+ let parse_ghost_generic_arg_list = function%parser
+-  [ (_, Kwd "/*@"); (_, Kwd "::"); parse_type_args as targs; (_, Kwd "@*/") ] -> targs
++  [ (_, Kwd "/*@"); (_, Kwd "::"); (_, Kwd "<");
++    [%let targs = rep_comma parse_ghost_generic_arg];
++    parse_right_angle_bracket as dummy; (_, Kwd "@*/") ] -> targs
+ 
+ let parse_use_decl = function%parser
+   [ (l, Kwd "use"); [%let imports = parse_use_tree []]; (_, Kwd ";") ] -> imports
+@@ -1207,4 +1213,4 @@
+   ] -> ds
+ 
+ let parse_use_decls = function%parser
+-  [ [%let imports = rep parse_use_decl] ] -> List.flatten imports
+\ No newline at end of file
++  [ [%let imports = rep parse_use_decl] ] -> List.flatten imports
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -2364,7 +2364,14 @@
+           | Nothing -> Ok targs
+           | Something ptr_cpn ->
+               let ghost_generic_arg_list_cpn = VfMirRd.of_pointer ptr_cpn in
+-              translate_ghost_generic_arg_list ghost_generic_arg_list_cpn
++              let* ghost_targs = translate_ghost_generic_arg_list ghost_generic_arg_list_cpn in
++              if List.length ghost_targs <> List.length targs then
++                Ast.static_error call_loc "Incorrect number of ghost type arguments." None;
++              Ok (List.map2
++                (fun ghost_arg compiler_arg -> match ghost_arg with
++                  | Ast.InferredTypeExpr _ -> compiler_arg
++                  | _ -> ghost_arg)
++                ghost_targs targs)
+         in
+         let args = List.map (fun expr -> Ast.LitPat expr) args in
+         let call_expr =
+@@ -6278,7 +6285,8 @@
+                       (*instance_pred_decl list*) [],
+                       (*is polymorphic*) false ),
+                   (*struct_attr list*)
+-                  if is_repr_c_get adt_def_cpn then [ ReprC ] else [] )
++                  (if is_repr_c_get adt_def_cpn then [ Ast.ReprC ] else []) @
++                  (if is_always_sized_get adt_def_cpn then [ Ast.RustcSized ] else []) )
+             in
+             let struct_typedef_aux =
+               Ast.TypedefDecl
