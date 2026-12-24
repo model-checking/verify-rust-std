@@ -11,11 +11,11 @@ pointer, one slice, and the `()` of `insert_tail` in `insertion_sort_shift_left`
 `StableSmallSortTypeImpl::small_sort` and the default version of `UnstableSmallSortTypeImpl::small_sort` (for the default versions: for
 `Freeze` types). Not for `UnstableSmallSortFreezeTypeImpl::small_sort`, nor for the version of `UnstableSmallSortTypeImpl::small_sort` that
 calls it (see "What is not proved"). Below them, `insert_tail`, `insertion_sort_shift_left`, `small_sort_fallback`, `sort4_stable`,
-`bidirectional_merge`, `sort8_stable`, `small_sort_general_with_scratch` and `small_sort_general` have a sorted contract (see "Sorted").
+`bidirectional_merge`, `sort8_stable`, `small_sort_general_with_scratch`, `small_sort_general`, `sort9_optimal` and `sort13_optimal` have a sorted contract (see "Sorted").
 
 
 ## What is proved
-For any `T` and slices of any length (3216 statements, 0 errors), free of undefined behavior when the contract is met:
+For any `T` and slices of any length (3832 statements, 0 errors), free of undefined behavior when the contract is met:
 - `<T as StableSmallSortTypeImpl>::small_sort`, `<T as UnstableSmallSortTypeImpl>::small_sort` and
   `<T as UnstableSmallSortFreezeTypeImpl>::small_sort`, each in both of its impls (the default one and the specialized one);
 - `swap_if_less`, `insertion_sort_shift_left`, `sort4_stable` and `has_efficient_in_place_swap`.
@@ -48,16 +48,28 @@ specialized versions for those, so of the `small_sort` versions only `StableSmal
 program meets. For other types a comparator can change the elements through a cell, and nothing is promised about the order. Together with the permutation that the contracts already promise, this is a sort. Nothing is assumed about the comparator: a caller that
 wants the sorted result has to show that the answers fit `rel`.
 
+**The sorting networks.** For a `Freeze` T, `sort9_optimal` (`sort13_optimal`) also promises in this form that its first 9 (13) elements are
+sorted. `swap_if_less` names its one call of the comparator and says, in the predicate `cx_done`, that the two cells changed places if its answer
+was true and stayed if false. The proof is the 0-1 principle, all proved: for a threshold `y`, the bit of a value `x` is "`x` is not less than
+`y`"; if `rel` is an order, a compare-exchange gives the AND and the OR of the two bits (`cx_bits_intro`), so for each threshold the bits of
+the output are what the network does to the bits of the input. That the network sorts every list of bits is a propositional fact about the
+fixed network, which VeriFast's prover checks (`thr9`, `thr13`). Taking each output element as the threshold then gives the order
+(`thr_sorted`). The networks keep track of what each cell holds (`netc`, `net_hole2`), under a new name for the start, so the prover never
+unfolds the caller's list.
+
 The facts about a call come from VeriFast's contract of `FnMut::call_mut` (`fn_called`) and the lemma `std::ops::answered_intro`, both in
 `bin/rust/std/lib.rsspec` of the VeriFast named below, where they are marked as trusted. `answered_intro` says that a call with two references
 that point to fixed values for the whole call answered about those values. Of these functions, all but `bidirectional_merge` and `sort8_stable`, and also `merge_up` and `merge_down`, are checked with the paths after a panic,
-and so are the 78 lemmas added for this.
+and so are the 95 lemmas added for this (17 of them for the sorting networks).
 
 ## What is not proved
 - **Order, for `UnstableSmallSortFreezeTypeImpl::small_sort` (both versions) and the version of `UnstableSmallSortTypeImpl::small_sort` for
   `Freeze` types.** VeriFast checks that the contract of a safe trait fn follows from the one that its signature gives, so the trait's contract
   can't promise an order, and the version that calls it through the trait gets none. Also, the version for `Copy` types may use
-  `small_sort_network` (`sort9_optimal`, `sort13_optimal`), whose order isn't proved. They pass no relation to the functions they call.
+  `small_sort_network`, whose order isn't proved (its `sort9_optimal` and `sort13_optimal` now are). In its loop VeriFast cannot rule out that
+  `region.as_ptr() != v_base` holds for the first half, whose pointer has `v_base`'s address: the slice that `from_raw_parts_mut` makes is a new
+  pointer, and VeriFast's contract says nothing of its origin. On that path the second half would be merged unsorted. They pass no relation to
+  the functions they call.
 - **Panics, for most functions.** Only the functions in the first table below are checked for what happens after a panic. For the others nothing is
   promised then: not safety, and not that the same elements are still there. That includes four of the six versions of `small_sort`: all but the
   default ones for types that aren't `Freeze`.

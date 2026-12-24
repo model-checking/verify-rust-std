@@ -1,18 +1,18 @@
 Mutant: M-sort13-optimal-past-end
 Breaks: the last compare-exchange of sort13_optimal takes the element at 13, one past the end of a slice of 13.
-Focus: slice/sort/shared/smallsort.rs:1722
+Focus: slice/sort/shared/smallsort.rs:1871
 Run: panics
 Refused-by: verifast
 Expect: Cannot prove condition. (Cannot prove pointer_within_limits(ptr_add_(__result, 13, T_typeid)) <==> true.)
 
 --- a/verified/slice/sort/shared/smallsort.rs
 +++ b/verified/slice/sort/shared/smallsort.rs
-@@ -1904,7 +1904,7 @@
-         swap_if_less(v_base, 3, 4, is_less);
-         //@ net_close2(t, v_base, 3, 4);
+@@ -2283,7 +2283,7 @@
+         //@ fits_append(rel, acc43, cs44);
+         //@ let acc44 = append(acc43, cs44);
          //@ net_open2(t, v_base, 5, 6);
 -        swap_if_less(v_base, 5, 6, is_less);
 +        swap_if_less(v_base, 5, 13, is_less);
-         //@ net_close2(t, v_base, 5, 6);
-     }
-     /*@
+         //@ net_step::<F, T>(t, v_base, 5, 6);
+         //@ open cx_last::<F, T>(?cs45, ?a45, ?b45);
+         //@ assert *is_less |-> ?g45;

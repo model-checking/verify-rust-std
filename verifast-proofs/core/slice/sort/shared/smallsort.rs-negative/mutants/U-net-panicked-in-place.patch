@@ -1,9 +1,9 @@
 Mutant: U-net-panicked-in-place
 Breaks: net_panicked promises that after a panic the elements are in their first order, not only the same elements in some order. That is false once the network has swapped two.
-Focus: slice/sort/shared/smallsort.rs:4292
+Focus: slice/sort/shared/smallsort.rs:4784
 Run: panics
 Refused-by: verifast
-Expect: Cannot prove condition. (Cannot prove !(is_Freeze(T_typeid)) || vs = us.)
+Expect: Cannot prove condition. (Cannot prove !(is_Freeze(T_typeid)) || slice::sort::shared::smallsort::put(i, wa, slice::sort::shared::smallsort::put(j, wb, cur)) = us.)
 
 --- a/verified/slice/sort/shared/smallsort.rs
 +++ b/verified/slice/sort/shared/smallsort.rs

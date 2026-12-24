@@ -33,7 +33,7 @@ Five of them say `on_unwind_ens false` (they do not panic), so they have no such
 - `U-net-panicked-in-place`: the lemma net_panicked says that after a panic the elements are in their first order, not only the same ones in
   some order. Refused at its postcondition.
 
-**`M-*` (22): a mutated body.**
+**`M-*` (25): a mutated body.**
 - `M-sort9-optimal-past-end`, `M-sort13-optimal-past-end`: the last compare-exchange of sort9_optimal (sort13_optimal) takes the element one past the end. Refused by VeriFast in the second run.
 - `M-insertion-sort-offset-past-end`: insertion_sort_shift_left lets offset be one past the length, so it starts one element past the end. Refused by VeriFast.
 - `M-insertion-sort-step-two`: insertion_sort_shift_left steps two elements at a time, so it can step past the end. Refused by VeriFast.
@@ -55,14 +55,18 @@ Five of them say `on_unwind_ens false` (they do not panic), so they have no such
 - `M-stable-small-sort-skip-two`: the default StableSmallSortTypeImpl::small_sort leaves a slice of two elements as it is. Memory-safe; refused by VeriFast where the proof says that a slice it does not sort has at most one element.
 - `M-stable-small-sort-1-offset-two`: the specialized StableSmallSortTypeImpl::small_sort calls insertion_sort_shift_left with offset 2. Memory-safe; refused by VeriFast because the result need not be sorted.
 - `M-unstable-small-sort-offset-two`: the default UnstableSmallSortTypeImpl::small_sort calls insertion_sort_shift_left with offset 2. Memory-safe; refused by VeriFast because the result need not be sorted.
+- `M-sort9-optimal-reversed-cx`, `M-sort13-optimal-reversed-cx`: the last compare-exchange of sort9_optimal (sort13_optimal) is on cells 6 and 5, so it puts the greater element first. Memory-safe; refused by VeriFast where the proof takes that exchange's comparison for cells 5 and 6.
+- `M-swap-if-less-compare-swapped`: swap_if_less asks is_less(a, b) instead of is_less(b, a). Memory-safe; refused by VeriFast where the references for that call are passed.
 
-**`S-*` (11): a sorted postcondition that is too strong.** Each drops one condition of a sorted postcondition, so that it is false.
+**`S-*` (15): a sorted postcondition that is too strong.** Each drops one condition of a sorted postcondition, or widens it, so that it is false.
 - `S-insert-tail-no-sorted-prefix`: insert_tail no longer asks that all elements but the last were sorted.
 - `S-insertion-sort-no-sorted-prefix`: insertion_sort_shift_left no longer asks that `v[..offset]` was sorted.
 - `S-fallback-no-order`: small_sort_fallback no longer asks that the relation is an order.
 - `S-sort4-no-order`: sort4_stable no longer asks that the relation is an order.
 - `S-merge-no-right-half-sorted`: bidirectional_merge no longer asks that the right half was sorted.
 - `S-sort8-no-order`: sort8_stable no longer asks that the relation is an order.
+- `S-sort9-no-order`, `S-sort13-no-order`: sort9_optimal (sort13_optimal) no longer asks that the relation is an order.
+- `S-sort9-ten-sorted`, `S-sort13-fourteen-sorted`: sort9_optimal (sort13_optimal) promises one more sorted element than the network compares.
 - `S-general-with-scratch-no-order`, `S-general-no-order`, `S-stable-small-sort-no-order`, `S-stable-small-sort-1-no-order`, `S-unstable-small-sort-no-order`: small_sort_general_with_scratch, small_sort_general, the two versions of StableSmallSortTypeImpl::small_sort and the default UnstableSmallSortTypeImpl::small_sort no longer ask that the relation is an order.
 
 Each patch was made by changing one line (for some `M-*` patches, a few lines, with the ghost code that goes with them) and running `diff -u`. Its header says what it breaks. The whole run takes about 15

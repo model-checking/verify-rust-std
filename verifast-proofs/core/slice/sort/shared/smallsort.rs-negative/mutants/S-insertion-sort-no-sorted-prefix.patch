@@ -1,6 +1,6 @@
 Mutant: S-insertion-sort-no-sorted-prefix
 Breaks: insertion_sort_shift_left promises sorted elements without asking that v[..offset] was sorted. That is false: the proof must not prove it.
-Focus: slice/sort/shared/smallsort.rs:2289
+Focus: slice/sort/shared/smallsort.rs:2681
 Run: first
 Refused-by: verifast
 Expect: Cannot prove condition.

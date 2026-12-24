@@ -1,0 +1,18 @@
+Mutant: S-sort9-ten-sorted
+Breaks: sort9_optimal promises its first 10 elements sorted. That is false when the slice is longer than 9: the tenth is not compared.
+Focus: slice/sort/shared/smallsort.rs:1586
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -1599,7 +1599,7 @@
+     *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+     // cs: the comparator's calls. If rel fits their answers and is an order on these values: the first 9 are sorted (for a Freeze T).
+     exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+-    (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) || sorted_by(rel, take(9, vs1)));
++    (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) || sorted_by(rel, take(10, vs1)));
+ @*/
+ // After a panic in the comparator (or, as far as VeriFast's contracts say, in `select_unpredictable`) in one of the swap_if_less of
+ // cells i and j: the other cells are in net_hole2, and those two are where swap_if_less left them. The lemma net_panicked gives all

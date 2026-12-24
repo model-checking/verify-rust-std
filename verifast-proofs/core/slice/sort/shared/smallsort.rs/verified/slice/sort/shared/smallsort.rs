@@ -1287,12 +1287,16 @@ ens thread_token(t) &*&
         }
         @*/
         let presorted_len = if region.len() >= 13 {
+            //@ close exists::<fix(T, T, bool)>(no_relation);
             sort13_optimal(region, is_less);
+            //@ leak exists::<list<answer<F, T>>>(_);
             //@ assert rp[..rlen] |-> ?r13;
             //@ perm_trans(r13, r0, us);
             13
         } else if region.len() >= 9 {
+            //@ close exists::<fix(T, T, bool)>(no_relation);
             sort9_optimal(region, is_less);
+            //@ leak exists::<list<answer<F, T>>>(_);
             //@ assert rp[..rlen] |-> ?r9;
             //@ perm_trans(r9, r0, us);
             9
@@ -1430,9 +1434,10 @@ req thread_token(?t) &*& type_interp::<T>() &*& a_pos != b_pos &*&
 ens thread_token(t) &*& type_interp::<T>() &*&
     *(v_base + a_pos) |-> ?va1 &*& *(v_base + b_pos) |-> ?vb1 &*&
     <T>.own(t, va1) &*& <T>.own(t, vb1) &*&
-    // A comparator can change a T with interior mutability. For a Freeze T, the two have changed places, or not.
-    (!is_Freeze(typeid(T)) || va1 == va && vb1 == vb || va1 == vb && vb1 == va) &*&
-    *is_less |-> ?f1 &*& <F>.own(t, f1);
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    // cs: the one comparison, of the cell at b_pos with the one at a_pos. For a Freeze T the two have changed places if the answer was
+    // true, and not if false (cx_done). (A comparator can change a T with interior mutability; then nothing is said.)
+    exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*& cx_done::<F, T>(cs, va, vb, va1, vb1);
 @*/
 // If the comparator panics, nothing has moved yet: the lemma swap_panicked gives both elements back, in their own places. VeriFast's
 // contract of `select_unpredictable` doesn't rule out a panic (see panic_site); nothing has moved then either. `ptr::copy` doesn't
@@ -1467,9 +1472,9 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
         {
             //@ let_lft 'a = k;
             //@ let rb = precreate_ref(v_b);
-            //@ init_ref_share::<T>(k, t, rb);
+            //@ cell_ref::<T>(k, t, rb);
             //@ let ra = precreate_ref(v_a);
-            //@ init_ref_share::<T>(k, t, ra);
+            //@ cell_ref::<T>(k, t, ra);
             //@ let fb = open_frac_borrow(k, ref_initialized_(rb), 1/4);
             //@ open [fb]ref_initialized_::<T>(rb)();
             //@ let fa = open_frac_borrow(k, ref_initialized_(ra), 1/4);
@@ -1487,6 +1492,8 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
             //@ close_frac_borrow(fb, ref_initialized_(rb));
             //@ close [fa]ref_initialized_::<T>(ra)();
             //@ close_frac_borrow(fa, ref_initialized_(ra));
+            //@ assert *is_less |-> ?g;
+            //@ cell_answer::<'a, F, T>(k, f0, rb, ra, should_swap, g);
         }
         //@ end_lifetime(k);
         //@ cell_unshare::<T>(k, t, v_b);
@@ -1563,6 +1570,9 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
         //@ end_ref_readonly(tmp_p);
         //@ open array::<T>(v_b, 1, _);
         //@ open array::<T>(v_b + 1, 0, _);
+        //@ close exists::<list<answer<F, T>>>(cons(answer(f0, vb, va, should_swap, g), nil));
+        //@ assert *v_a |-> ?wa &*& *v_b |-> ?wb;
+        //@ close cx_done::<F, T>(cons(answer(f0, vb, va, should_swap, g), nil), va, vb, wa, wb);
     }
 }
 
@@ -1579,20 +1589,24 @@ where
 /*@
 req thread_token(?t) &*& t == currentThread &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*&
     array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
-    *is_less |-> ?f0 &*& <F>.own(t, f0);
+    *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
+    exists::<fix(T, T, bool)>(?rel); // any relation, chosen by the caller
 @*/
 /*@
 ens thread_token(t) &*&
     // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
     array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
-    *is_less |-> ?f1 &*& <F>.own(t, f1);
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    // cs: the comparator's calls. If rel fits their answers and is an order on these values: the first 9 are sorted (for a Freeze T).
+    exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+    (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) || sorted_by(rel, take(9, vs1)));
 @*/
 // After a panic in the comparator (or, as far as VeriFast's contracts say, in `select_unpredictable`) in one of the swap_if_less of
 // cells i and j: the other cells are in net_hole2, and those two are where swap_if_less left them. The lemma net_panicked gives all
 // elements of v back, each once. The empty array is there only to tell the safety proof that there was a panic.
 /*@
 on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
-    9 <= v.len() &*& array::<T>(v as *T, 0, nil) &*& net_hole2::<T>(t, v as *T, v.len(), ?i, ?j, ?a, ?b, vs) &*& panic_at(?site) &*&
+    9 <= v.len() &*& array::<T>(v as *T, 0, nil) &*& net_hole2::<T>(t, v as *T, v.len(), ?i, ?j, ?a, ?b, vs, _) &*& panic_at(?site) &*&
     if site == in_is_less {
         cmp_lent::<T>(?k, t, v as *T + j, v as *T + i, b, a, ?rb, ?ra, ?fb, ?fa) &*& [1/2]lifetime_token(k) &*&
         [fb]ref_initialized::<T>(rb) &*& [fa]ref_initialized::<T>(ra)
@@ -1602,9 +1616,10 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
 @*/
 /*@
 safety_proof {
+    close exists::<fix(T, T, bool)>(no_relation); // a safe caller doesn't choose a relation
     call();
     assert array::<T>(v as *T, ?n, _);
-    if n != v.len() { leak type_interp::<T>(); open array::<T>(v as *T, 0, nil); net_panicked::<T>(_t, v as *T, v.len()); } else {} // after a panic, or not
+    if n != v.len() { leak type_interp::<T>(); open array::<T>(v as *T, 0, nil); net_panicked::<T>(_t, v as *T, v.len()); } else { leak exists::<list<answer<F, T>>>(_); } // after a panic, or not
 }
 @*/
 {
@@ -1614,13 +1629,25 @@ safety_proof {
     }
 
     let v_base = v.as_mut_ptr();
+    //@ open exists::<fix(T, T, bool)>(rel);
     /*@
     {
         close insert_seg::<T>(t, v_base, v.len(), vs);
-        net_start(t, v_base, v.len());
         close array::<T>(v_base, 0, nil);
     }
     @*/
+    // c0: what the cells hold at the start, under a new name (netc_start), so that the order proof never unfolds vs.
+    //@ netc_start(t, v_base);
+    //@ assert netc::<T>(t, v_base, _, vs, ?c0);
+    //@ drop_n_plus_one(0, c0);
+    //@ drop_n_plus_one(1, c0);
+    //@ drop_n_plus_one(2, c0);
+    //@ drop_n_plus_one(3, c0);
+    //@ drop_n_plus_one(4, c0);
+    //@ drop_n_plus_one(5, c0);
+    //@ drop_n_plus_one(6, c0);
+    //@ drop_n_plus_one(7, c0);
+    //@ drop_n_plus_one(8, c0);
 
     // Optimal sorting network see:
     // https://bertdobbelaere.github.io/sorting_networks.html.
@@ -1629,88 +1656,210 @@ safety_proof {
     unsafe {
         //@ net_open2(t, v_base, 0, 3);
         swap_if_less(v_base, 0, 3, is_less);
-        //@ net_close2(t, v_base, 0, 3);
+        //@ net_step::<F, T>(t, v_base, 0, 3);
+        //@ open cx_last::<F, T>(?cs1, ?a1, ?b1);
+        //@ assert *is_less |-> ?g1;
+        //@ calls_append::<F, T>(f0, nil, f0, cs1, g1);
+        //@ fits_append(rel, nil, cs1);
+        //@ let acc1 = append(nil, cs1);
         //@ net_open2(t, v_base, 1, 7);
         swap_if_less(v_base, 1, 7, is_less);
-        //@ net_close2(t, v_base, 1, 7);
+        //@ net_step::<F, T>(t, v_base, 1, 7);
+        //@ open cx_last::<F, T>(?cs2, ?a2, ?b2);
+        //@ assert *is_less |-> ?g2;
+        //@ calls_append::<F, T>(f0, acc1, g1, cs2, g2);
+        //@ fits_append(rel, acc1, cs2);
+        //@ let acc2 = append(acc1, cs2);
         //@ net_open2(t, v_base, 2, 5);
         swap_if_less(v_base, 2, 5, is_less);
-        //@ net_close2(t, v_base, 2, 5);
+        //@ net_step::<F, T>(t, v_base, 2, 5);
+        //@ open cx_last::<F, T>(?cs3, ?a3, ?b3);
+        //@ assert *is_less |-> ?g3;
+        //@ calls_append::<F, T>(f0, acc2, g2, cs3, g3);
+        //@ fits_append(rel, acc2, cs3);
+        //@ let acc3 = append(acc2, cs3);
         //@ net_open2(t, v_base, 4, 8);
         swap_if_less(v_base, 4, 8, is_less);
-        //@ net_close2(t, v_base, 4, 8);
+        //@ net_step::<F, T>(t, v_base, 4, 8);
+        //@ open cx_last::<F, T>(?cs4, ?a4, ?b4);
+        //@ assert *is_less |-> ?g4;
+        //@ calls_append::<F, T>(f0, acc3, g3, cs4, g4);
+        //@ fits_append(rel, acc3, cs4);
+        //@ let acc4 = append(acc3, cs4);
         //@ net_open2(t, v_base, 0, 7);
         swap_if_less(v_base, 0, 7, is_less);
-        //@ net_close2(t, v_base, 0, 7);
+        //@ net_step::<F, T>(t, v_base, 0, 7);
+        //@ open cx_last::<F, T>(?cs5, ?a5, ?b5);
+        //@ assert *is_less |-> ?g5;
+        //@ calls_append::<F, T>(f0, acc4, g4, cs5, g5);
+        //@ fits_append(rel, acc4, cs5);
+        //@ let acc5 = append(acc4, cs5);
         //@ net_open2(t, v_base, 2, 4);
         swap_if_less(v_base, 2, 4, is_less);
-        //@ net_close2(t, v_base, 2, 4);
+        //@ net_step::<F, T>(t, v_base, 2, 4);
+        //@ open cx_last::<F, T>(?cs6, ?a6, ?b6);
+        //@ assert *is_less |-> ?g6;
+        //@ calls_append::<F, T>(f0, acc5, g5, cs6, g6);
+        //@ fits_append(rel, acc5, cs6);
+        //@ let acc6 = append(acc5, cs6);
         //@ net_open2(t, v_base, 3, 8);
         swap_if_less(v_base, 3, 8, is_less);
-        //@ net_close2(t, v_base, 3, 8);
+        //@ net_step::<F, T>(t, v_base, 3, 8);
+        //@ open cx_last::<F, T>(?cs7, ?a7, ?b7);
+        //@ assert *is_less |-> ?g7;
+        //@ calls_append::<F, T>(f0, acc6, g6, cs7, g7);
+        //@ fits_append(rel, acc6, cs7);
+        //@ let acc7 = append(acc6, cs7);
         //@ net_open2(t, v_base, 5, 6);
         swap_if_less(v_base, 5, 6, is_less);
-        //@ net_close2(t, v_base, 5, 6);
+        //@ net_step::<F, T>(t, v_base, 5, 6);
+        //@ open cx_last::<F, T>(?cs8, ?a8, ?b8);
+        //@ assert *is_less |-> ?g8;
+        //@ calls_append::<F, T>(f0, acc7, g7, cs8, g8);
+        //@ fits_append(rel, acc7, cs8);
+        //@ let acc8 = append(acc7, cs8);
         //@ net_open2(t, v_base, 0, 2);
         swap_if_less(v_base, 0, 2, is_less);
-        //@ net_close2(t, v_base, 0, 2);
+        //@ net_step::<F, T>(t, v_base, 0, 2);
+        //@ open cx_last::<F, T>(?cs9, ?a9, ?b9);
+        //@ assert *is_less |-> ?g9;
+        //@ calls_append::<F, T>(f0, acc8, g8, cs9, g9);
+        //@ fits_append(rel, acc8, cs9);
+        //@ let acc9 = append(acc8, cs9);
         //@ net_open2(t, v_base, 1, 3);
         swap_if_less(v_base, 1, 3, is_less);
-        //@ net_close2(t, v_base, 1, 3);
+        //@ net_step::<F, T>(t, v_base, 1, 3);
+        //@ open cx_last::<F, T>(?cs10, ?a10, ?b10);
+        //@ assert *is_less |-> ?g10;
+        //@ calls_append::<F, T>(f0, acc9, g9, cs10, g10);
+        //@ fits_append(rel, acc9, cs10);
+        //@ let acc10 = append(acc9, cs10);
         //@ net_open2(t, v_base, 4, 5);
         swap_if_less(v_base, 4, 5, is_less);
-        //@ net_close2(t, v_base, 4, 5);
+        //@ net_step::<F, T>(t, v_base, 4, 5);
+        //@ open cx_last::<F, T>(?cs11, ?a11, ?b11);
+        //@ assert *is_less |-> ?g11;
+        //@ calls_append::<F, T>(f0, acc10, g10, cs11, g11);
+        //@ fits_append(rel, acc10, cs11);
+        //@ let acc11 = append(acc10, cs11);
         //@ net_open2(t, v_base, 7, 8);
         swap_if_less(v_base, 7, 8, is_less);
-        //@ net_close2(t, v_base, 7, 8);
+        //@ net_step::<F, T>(t, v_base, 7, 8);
+        //@ open cx_last::<F, T>(?cs12, ?a12, ?b12);
+        //@ assert *is_less |-> ?g12;
+        //@ calls_append::<F, T>(f0, acc11, g11, cs12, g12);
+        //@ fits_append(rel, acc11, cs12);
+        //@ let acc12 = append(acc11, cs12);
         //@ net_open2(t, v_base, 1, 4);
         swap_if_less(v_base, 1, 4, is_less);
-        //@ net_close2(t, v_base, 1, 4);
+        //@ net_step::<F, T>(t, v_base, 1, 4);
+        //@ open cx_last::<F, T>(?cs13, ?a13, ?b13);
+        //@ assert *is_less |-> ?g13;
+        //@ calls_append::<F, T>(f0, acc12, g12, cs13, g13);
+        //@ fits_append(rel, acc12, cs13);
+        //@ let acc13 = append(acc12, cs13);
         //@ net_open2(t, v_base, 3, 6);
         swap_if_less(v_base, 3, 6, is_less);
-        //@ net_close2(t, v_base, 3, 6);
+        //@ net_step::<F, T>(t, v_base, 3, 6);
+        //@ open cx_last::<F, T>(?cs14, ?a14, ?b14);
+        //@ assert *is_less |-> ?g14;
+        //@ calls_append::<F, T>(f0, acc13, g13, cs14, g14);
+        //@ fits_append(rel, acc13, cs14);
+        //@ let acc14 = append(acc13, cs14);
         //@ net_open2(t, v_base, 5, 7);
         swap_if_less(v_base, 5, 7, is_less);
-        //@ net_close2(t, v_base, 5, 7);
+        //@ net_step::<F, T>(t, v_base, 5, 7);
+        //@ open cx_last::<F, T>(?cs15, ?a15, ?b15);
+        //@ assert *is_less |-> ?g15;
+        //@ calls_append::<F, T>(f0, acc14, g14, cs15, g15);
+        //@ fits_append(rel, acc14, cs15);
+        //@ let acc15 = append(acc14, cs15);
         //@ net_open2(t, v_base, 0, 1);
         swap_if_less(v_base, 0, 1, is_less);
-        //@ net_close2(t, v_base, 0, 1);
+        //@ net_step::<F, T>(t, v_base, 0, 1);
+        //@ open cx_last::<F, T>(?cs16, ?a16, ?b16);
+        //@ assert *is_less |-> ?g16;
+        //@ calls_append::<F, T>(f0, acc15, g15, cs16, g16);
+        //@ fits_append(rel, acc15, cs16);
+        //@ let acc16 = append(acc15, cs16);
         //@ net_open2(t, v_base, 2, 4);
         swap_if_less(v_base, 2, 4, is_less);
-        //@ net_close2(t, v_base, 2, 4);
+        //@ net_step::<F, T>(t, v_base, 2, 4);
+        //@ open cx_last::<F, T>(?cs17, ?a17, ?b17);
+        //@ assert *is_less |-> ?g17;
+        //@ calls_append::<F, T>(f0, acc16, g16, cs17, g17);
+        //@ fits_append(rel, acc16, cs17);
+        //@ let acc17 = append(acc16, cs17);
         //@ net_open2(t, v_base, 3, 5);
         swap_if_less(v_base, 3, 5, is_less);
-        //@ net_close2(t, v_base, 3, 5);
+        //@ net_step::<F, T>(t, v_base, 3, 5);
+        //@ open cx_last::<F, T>(?cs18, ?a18, ?b18);
+        //@ assert *is_less |-> ?g18;
+        //@ calls_append::<F, T>(f0, acc17, g17, cs18, g18);
+        //@ fits_append(rel, acc17, cs18);
+        //@ let acc18 = append(acc17, cs18);
         //@ net_open2(t, v_base, 6, 8);
         swap_if_less(v_base, 6, 8, is_less);
-        //@ net_close2(t, v_base, 6, 8);
+        //@ net_step::<F, T>(t, v_base, 6, 8);
+        //@ open cx_last::<F, T>(?cs19, ?a19, ?b19);
+        //@ assert *is_less |-> ?g19;
+        //@ calls_append::<F, T>(f0, acc18, g18, cs19, g19);
+        //@ fits_append(rel, acc18, cs19);
+        //@ let acc19 = append(acc18, cs19);
         //@ net_open2(t, v_base, 2, 3);
         swap_if_less(v_base, 2, 3, is_less);
-        //@ net_close2(t, v_base, 2, 3);
+        //@ net_step::<F, T>(t, v_base, 2, 3);
+        //@ open cx_last::<F, T>(?cs20, ?a20, ?b20);
+        //@ assert *is_less |-> ?g20;
+        //@ calls_append::<F, T>(f0, acc19, g19, cs20, g20);
+        //@ fits_append(rel, acc19, cs20);
+        //@ let acc20 = append(acc19, cs20);
         //@ net_open2(t, v_base, 4, 5);
         swap_if_less(v_base, 4, 5, is_less);
-        //@ net_close2(t, v_base, 4, 5);
+        //@ net_step::<F, T>(t, v_base, 4, 5);
+        //@ open cx_last::<F, T>(?cs21, ?a21, ?b21);
+        //@ assert *is_less |-> ?g21;
+        //@ calls_append::<F, T>(f0, acc20, g20, cs21, g21);
+        //@ fits_append(rel, acc20, cs21);
+        //@ let acc21 = append(acc20, cs21);
         //@ net_open2(t, v_base, 6, 7);
         swap_if_less(v_base, 6, 7, is_less);
-        //@ net_close2(t, v_base, 6, 7);
+        //@ net_step::<F, T>(t, v_base, 6, 7);
+        //@ open cx_last::<F, T>(?cs22, ?a22, ?b22);
+        //@ assert *is_less |-> ?g22;
+        //@ calls_append::<F, T>(f0, acc21, g21, cs22, g22);
+        //@ fits_append(rel, acc21, cs22);
+        //@ let acc22 = append(acc21, cs22);
         //@ net_open2(t, v_base, 1, 2);
         swap_if_less(v_base, 1, 2, is_less);
-        //@ net_close2(t, v_base, 1, 2);
+        //@ net_step::<F, T>(t, v_base, 1, 2);
+        //@ open cx_last::<F, T>(?cs23, ?a23, ?b23);
+        //@ assert *is_less |-> ?g23;
+        //@ calls_append::<F, T>(f0, acc22, g22, cs23, g23);
+        //@ fits_append(rel, acc22, cs23);
+        //@ let acc23 = append(acc22, cs23);
         //@ net_open2(t, v_base, 3, 4);
         swap_if_less(v_base, 3, 4, is_less);
-        //@ net_close2(t, v_base, 3, 4);
+        //@ net_step::<F, T>(t, v_base, 3, 4);
+        //@ open cx_last::<F, T>(?cs24, ?a24, ?b24);
+        //@ assert *is_less |-> ?g24;
+        //@ calls_append::<F, T>(f0, acc23, g23, cs24, g24);
+        //@ fits_append(rel, acc23, cs24);
+        //@ let acc24 = append(acc23, cs24);
         //@ net_open2(t, v_base, 5, 6);
         swap_if_less(v_base, 5, 6, is_less);
-        //@ net_close2(t, v_base, 5, 6);
+        //@ net_step::<F, T>(t, v_base, 5, 6);
+        //@ open cx_last::<F, T>(?cs25, ?a25, ?b25);
+        //@ assert *is_less |-> ?g25;
+        //@ calls_append::<F, T>(f0, acc24, g24, cs25, g25);
+        //@ fits_append(rel, acc24, cs25);
+        //@ let acc25 = append(acc24, cs25);
+        //@ net9_sorted::<F, T>(rel, vs, nth(0, c0), nth(1, c0), nth(2, c0), nth(3, c0), nth(4, c0), nth(5, c0), nth(6, c0), nth(7, c0), nth(8, c0), cs1, a1, b1, cs2, a2, b2, cs3, a3, b3, cs4, a4, b4, cs5, a5, b5, cs6, a6, b6, cs7, a7, b7, cs8, a8, b8, cs9, a9, b9, cs10, a10, b10, cs11, a11, b11, cs12, a12, b12, cs13, a13, b13, cs14, a14, b14, cs15, a15, b15, cs16, a16, b16, cs17, a17, b17, cs18, a18, b18, cs19, a19, b19, cs20, a20, b20, cs21, a21, b21, cs22, a22, b22, cs23, a23, b23, cs24, a24, b24, cs25, a25, b25);
+        //@ netc_finish(t, v_base, cons(a16, cons(a23, cons(b23, cons(a24, cons(b24, cons(a25, cons(b25, cons(b22, cons(b19, nil))))))))), drop(9, c0));
+        //@ close exists::<list<answer<F, T>>>(acc25);
+        //@ open array::<T>(v_base, 0, nil);
+        //@ leak type_interp::<T>();
     }
-    /*@
-    {
-        open array::<T>(v_base, 0, nil);
-        open net_seg::<T>(t, v_base, v.len(), vs);
-        open insert_seg::<T>(t, v_base, v.len(), _);
-        leak type_interp::<T>();
-    }
-    @*/
 }
 
 /// Sorts the first 13 elements of `v` with a fast fixed function.
@@ -1725,18 +1874,22 @@ where
 /*@
 req thread_token(?t) &*& t == currentThread &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*&
     array::<T>(v as *T, v.len(), ?vs) &*& slice_ptr_valid::<T>(v as *T, v.len()) == true &*& foreach(vs, own::<T>(t)) &*&
-    *is_less |-> ?f0 &*& <F>.own(t, f0);
+    *is_less |-> ?f0 &*& <F>.own(t, f0) &*&
+    exists::<fix(T, T, bool)>(?rel); // any relation, chosen by the caller
 @*/
 /*@
 ens thread_token(t) &*&
     // A comparator can change a T with interior mutability. For a Freeze T, these are the same elements as before.
     array::<T>(v as *T, v.len(), ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, vs)) &*&
-    *is_less |-> ?f1 &*& <F>.own(t, f1);
+    *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+    // cs: the comparator's calls. If rel fits their answers and is an order on these values: the first 13 are sorted (for a Freeze T).
+    exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+    (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) || sorted_by(rel, take(13, vs1)));
 @*/
 // After a panic: as for sort9_optimal.
 /*@
 on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
-    13 <= v.len() &*& array::<T>(v as *T, 0, nil) &*& net_hole2::<T>(t, v as *T, v.len(), ?i, ?j, ?a, ?b, vs) &*& panic_at(?site) &*&
+    13 <= v.len() &*& array::<T>(v as *T, 0, nil) &*& net_hole2::<T>(t, v as *T, v.len(), ?i, ?j, ?a, ?b, vs, _) &*& panic_at(?site) &*&
     if site == in_is_less {
         cmp_lent::<T>(?k, t, v as *T + j, v as *T + i, b, a, ?rb, ?ra, ?fb, ?fa) &*& [1/2]lifetime_token(k) &*&
         [fb]ref_initialized::<T>(rb) &*& [fa]ref_initialized::<T>(ra)
@@ -1746,9 +1899,10 @@ on_unwind_ens thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?f1 &*& <F
 @*/
 /*@
 safety_proof {
+    close exists::<fix(T, T, bool)>(no_relation); // a safe caller doesn't choose a relation
     call();
     assert array::<T>(v as *T, ?n, _);
-    if n != v.len() { leak type_interp::<T>(); open array::<T>(v as *T, 0, nil); net_panicked::<T>(_t, v as *T, v.len()); } else {} // after a panic, or not
+    if n != v.len() { leak type_interp::<T>(); open array::<T>(v as *T, 0, nil); net_panicked::<T>(_t, v as *T, v.len()); } else { leak exists::<list<answer<F, T>>>(_); } // after a panic, or not
 }
 @*/
 {
@@ -1758,13 +1912,29 @@ safety_proof {
     }
 
     let v_base = v.as_mut_ptr();
+    //@ open exists::<fix(T, T, bool)>(rel);
     /*@
     {
         close insert_seg::<T>(t, v_base, v.len(), vs);
-        net_start(t, v_base, v.len());
         close array::<T>(v_base, 0, nil);
     }
     @*/
+    // c0: what the cells hold at the start, under a new name (netc_start), so that the order proof never unfolds vs.
+    //@ netc_start(t, v_base);
+    //@ assert netc::<T>(t, v_base, _, vs, ?c0);
+    //@ drop_n_plus_one(0, c0);
+    //@ drop_n_plus_one(1, c0);
+    //@ drop_n_plus_one(2, c0);
+    //@ drop_n_plus_one(3, c0);
+    //@ drop_n_plus_one(4, c0);
+    //@ drop_n_plus_one(5, c0);
+    //@ drop_n_plus_one(6, c0);
+    //@ drop_n_plus_one(7, c0);
+    //@ drop_n_plus_one(8, c0);
+    //@ drop_n_plus_one(9, c0);
+    //@ drop_n_plus_one(10, c0);
+    //@ drop_n_plus_one(11, c0);
+    //@ drop_n_plus_one(12, c0);
 
     // Optimal sorting network see:
     // https://bertdobbelaere.github.io/sorting_networks.html.
@@ -1773,148 +1943,370 @@ safety_proof {
     unsafe {
         //@ net_open2(t, v_base, 0, 12);
         swap_if_less(v_base, 0, 12, is_less);
-        //@ net_close2(t, v_base, 0, 12);
+        //@ net_step::<F, T>(t, v_base, 0, 12);
+        //@ open cx_last::<F, T>(?cs1, ?a1, ?b1);
+        //@ assert *is_less |-> ?g1;
+        //@ calls_append::<F, T>(f0, nil, f0, cs1, g1);
+        //@ fits_append(rel, nil, cs1);
+        //@ let acc1 = append(nil, cs1);
         //@ net_open2(t, v_base, 1, 10);
         swap_if_less(v_base, 1, 10, is_less);
-        //@ net_close2(t, v_base, 1, 10);
+        //@ net_step::<F, T>(t, v_base, 1, 10);
+        //@ open cx_last::<F, T>(?cs2, ?a2, ?b2);
+        //@ assert *is_less |-> ?g2;
+        //@ calls_append::<F, T>(f0, acc1, g1, cs2, g2);
+        //@ fits_append(rel, acc1, cs2);
+        //@ let acc2 = append(acc1, cs2);
         //@ net_open2(t, v_base, 2, 9);
         swap_if_less(v_base, 2, 9, is_less);
-        //@ net_close2(t, v_base, 2, 9);
+        //@ net_step::<F, T>(t, v_base, 2, 9);
+        //@ open cx_last::<F, T>(?cs3, ?a3, ?b3);
+        //@ assert *is_less |-> ?g3;
+        //@ calls_append::<F, T>(f0, acc2, g2, cs3, g3);
+        //@ fits_append(rel, acc2, cs3);
+        //@ let acc3 = append(acc2, cs3);
         //@ net_open2(t, v_base, 3, 7);
         swap_if_less(v_base, 3, 7, is_less);
-        //@ net_close2(t, v_base, 3, 7);
+        //@ net_step::<F, T>(t, v_base, 3, 7);
+        //@ open cx_last::<F, T>(?cs4, ?a4, ?b4);
+        //@ assert *is_less |-> ?g4;
+        //@ calls_append::<F, T>(f0, acc3, g3, cs4, g4);
+        //@ fits_append(rel, acc3, cs4);
+        //@ let acc4 = append(acc3, cs4);
         //@ net_open2(t, v_base, 5, 11);
         swap_if_less(v_base, 5, 11, is_less);
-        //@ net_close2(t, v_base, 5, 11);
+        //@ net_step::<F, T>(t, v_base, 5, 11);
+        //@ open cx_last::<F, T>(?cs5, ?a5, ?b5);
+        //@ assert *is_less |-> ?g5;
+        //@ calls_append::<F, T>(f0, acc4, g4, cs5, g5);
+        //@ fits_append(rel, acc4, cs5);
+        //@ let acc5 = append(acc4, cs5);
         //@ net_open2(t, v_base, 6, 8);
         swap_if_less(v_base, 6, 8, is_less);
-        //@ net_close2(t, v_base, 6, 8);
+        //@ net_step::<F, T>(t, v_base, 6, 8);
+        //@ open cx_last::<F, T>(?cs6, ?a6, ?b6);
+        //@ assert *is_less |-> ?g6;
+        //@ calls_append::<F, T>(f0, acc5, g5, cs6, g6);
+        //@ fits_append(rel, acc5, cs6);
+        //@ let acc6 = append(acc5, cs6);
         //@ net_open2(t, v_base, 1, 6);
         swap_if_less(v_base, 1, 6, is_less);
-        //@ net_close2(t, v_base, 1, 6);
+        //@ net_step::<F, T>(t, v_base, 1, 6);
+        //@ open cx_last::<F, T>(?cs7, ?a7, ?b7);
+        //@ assert *is_less |-> ?g7;
+        //@ calls_append::<F, T>(f0, acc6, g6, cs7, g7);
+        //@ fits_append(rel, acc6, cs7);
+        //@ let acc7 = append(acc6, cs7);
         //@ net_open2(t, v_base, 2, 3);
         swap_if_less(v_base, 2, 3, is_less);
-        //@ net_close2(t, v_base, 2, 3);
+        //@ net_step::<F, T>(t, v_base, 2, 3);
+        //@ open cx_last::<F, T>(?cs8, ?a8, ?b8);
+        //@ assert *is_less |-> ?g8;
+        //@ calls_append::<F, T>(f0, acc7, g7, cs8, g8);
+        //@ fits_append(rel, acc7, cs8);
+        //@ let acc8 = append(acc7, cs8);
         //@ net_open2(t, v_base, 4, 11);
         swap_if_less(v_base, 4, 11, is_less);
-        //@ net_close2(t, v_base, 4, 11);
+        //@ net_step::<F, T>(t, v_base, 4, 11);
+        //@ open cx_last::<F, T>(?cs9, ?a9, ?b9);
+        //@ assert *is_less |-> ?g9;
+        //@ calls_append::<F, T>(f0, acc8, g8, cs9, g9);
+        //@ fits_append(rel, acc8, cs9);
+        //@ let acc9 = append(acc8, cs9);
         //@ net_open2(t, v_base, 7, 9);
         swap_if_less(v_base, 7, 9, is_less);
-        //@ net_close2(t, v_base, 7, 9);
+        //@ net_step::<F, T>(t, v_base, 7, 9);
+        //@ open cx_last::<F, T>(?cs10, ?a10, ?b10);
+        //@ assert *is_less |-> ?g10;
+        //@ calls_append::<F, T>(f0, acc9, g9, cs10, g10);
+        //@ fits_append(rel, acc9, cs10);
+        //@ let acc10 = append(acc9, cs10);
         //@ net_open2(t, v_base, 8, 10);
         swap_if_less(v_base, 8, 10, is_less);
-        //@ net_close2(t, v_base, 8, 10);
+        //@ net_step::<F, T>(t, v_base, 8, 10);
+        //@ open cx_last::<F, T>(?cs11, ?a11, ?b11);
+        //@ assert *is_less |-> ?g11;
+        //@ calls_append::<F, T>(f0, acc10, g10, cs11, g11);
+        //@ fits_append(rel, acc10, cs11);
+        //@ let acc11 = append(acc10, cs11);
         //@ net_open2(t, v_base, 0, 4);
         swap_if_less(v_base, 0, 4, is_less);
-        //@ net_close2(t, v_base, 0, 4);
+        //@ net_step::<F, T>(t, v_base, 0, 4);
+        //@ open cx_last::<F, T>(?cs12, ?a12, ?b12);
+        //@ assert *is_less |-> ?g12;
+        //@ calls_append::<F, T>(f0, acc11, g11, cs12, g12);
+        //@ fits_append(rel, acc11, cs12);
+        //@ let acc12 = append(acc11, cs12);
         //@ net_open2(t, v_base, 1, 2);
         swap_if_less(v_base, 1, 2, is_less);
-        //@ net_close2(t, v_base, 1, 2);
+        //@ net_step::<F, T>(t, v_base, 1, 2);
+        //@ open cx_last::<F, T>(?cs13, ?a13, ?b13);
+        //@ assert *is_less |-> ?g13;
+        //@ calls_append::<F, T>(f0, acc12, g12, cs13, g13);
+        //@ fits_append(rel, acc12, cs13);
+        //@ let acc13 = append(acc12, cs13);
         //@ net_open2(t, v_base, 3, 6);
         swap_if_less(v_base, 3, 6, is_less);
-        //@ net_close2(t, v_base, 3, 6);
+        //@ net_step::<F, T>(t, v_base, 3, 6);
+        //@ open cx_last::<F, T>(?cs14, ?a14, ?b14);
+        //@ assert *is_less |-> ?g14;
+        //@ calls_append::<F, T>(f0, acc13, g13, cs14, g14);
+        //@ fits_append(rel, acc13, cs14);
+        //@ let acc14 = append(acc13, cs14);
         //@ net_open2(t, v_base, 7, 8);
         swap_if_less(v_base, 7, 8, is_less);
-        //@ net_close2(t, v_base, 7, 8);
+        //@ net_step::<F, T>(t, v_base, 7, 8);
+        //@ open cx_last::<F, T>(?cs15, ?a15, ?b15);
+        //@ assert *is_less |-> ?g15;
+        //@ calls_append::<F, T>(f0, acc14, g14, cs15, g15);
+        //@ fits_append(rel, acc14, cs15);
+        //@ let acc15 = append(acc14, cs15);
         //@ net_open2(t, v_base, 9, 10);
         swap_if_less(v_base, 9, 10, is_less);
-        //@ net_close2(t, v_base, 9, 10);
+        //@ net_step::<F, T>(t, v_base, 9, 10);
+        //@ open cx_last::<F, T>(?cs16, ?a16, ?b16);
+        //@ assert *is_less |-> ?g16;
+        //@ calls_append::<F, T>(f0, acc15, g15, cs16, g16);
+        //@ fits_append(rel, acc15, cs16);
+        //@ let acc16 = append(acc15, cs16);
         //@ net_open2(t, v_base, 11, 12);
         swap_if_less(v_base, 11, 12, is_less);
-        //@ net_close2(t, v_base, 11, 12);
+        //@ net_step::<F, T>(t, v_base, 11, 12);
+        //@ open cx_last::<F, T>(?cs17, ?a17, ?b17);
+        //@ assert *is_less |-> ?g17;
+        //@ calls_append::<F, T>(f0, acc16, g16, cs17, g17);
+        //@ fits_append(rel, acc16, cs17);
+        //@ let acc17 = append(acc16, cs17);
         //@ net_open2(t, v_base, 4, 6);
         swap_if_less(v_base, 4, 6, is_less);
-        //@ net_close2(t, v_base, 4, 6);
+        //@ net_step::<F, T>(t, v_base, 4, 6);
+        //@ open cx_last::<F, T>(?cs18, ?a18, ?b18);
+        //@ assert *is_less |-> ?g18;
+        //@ calls_append::<F, T>(f0, acc17, g17, cs18, g18);
+        //@ fits_append(rel, acc17, cs18);
+        //@ let acc18 = append(acc17, cs18);
         //@ net_open2(t, v_base, 5, 9);
         swap_if_less(v_base, 5, 9, is_less);
-        //@ net_close2(t, v_base, 5, 9);
+        //@ net_step::<F, T>(t, v_base, 5, 9);
+        //@ open cx_last::<F, T>(?cs19, ?a19, ?b19);
+        //@ assert *is_less |-> ?g19;
+        //@ calls_append::<F, T>(f0, acc18, g18, cs19, g19);
+        //@ fits_append(rel, acc18, cs19);
+        //@ let acc19 = append(acc18, cs19);
         //@ net_open2(t, v_base, 8, 11);
         swap_if_less(v_base, 8, 11, is_less);
-        //@ net_close2(t, v_base, 8, 11);
+        //@ net_step::<F, T>(t, v_base, 8, 11);
+        //@ open cx_last::<F, T>(?cs20, ?a20, ?b20);
+        //@ assert *is_less |-> ?g20;
+        //@ calls_append::<F, T>(f0, acc19, g19, cs20, g20);
+        //@ fits_append(rel, acc19, cs20);
+        //@ let acc20 = append(acc19, cs20);
         //@ net_open2(t, v_base, 10, 12);
         swap_if_less(v_base, 10, 12, is_less);
-        //@ net_close2(t, v_base, 10, 12);
+        //@ net_step::<F, T>(t, v_base, 10, 12);
+        //@ open cx_last::<F, T>(?cs21, ?a21, ?b21);
+        //@ assert *is_less |-> ?g21;
+        //@ calls_append::<F, T>(f0, acc20, g20, cs21, g21);
+        //@ fits_append(rel, acc20, cs21);
+        //@ let acc21 = append(acc20, cs21);
         //@ net_open2(t, v_base, 0, 5);
         swap_if_less(v_base, 0, 5, is_less);
-        //@ net_close2(t, v_base, 0, 5);
+        //@ net_step::<F, T>(t, v_base, 0, 5);
+        //@ open cx_last::<F, T>(?cs22, ?a22, ?b22);
+        //@ assert *is_less |-> ?g22;
+        //@ calls_append::<F, T>(f0, acc21, g21, cs22, g22);
+        //@ fits_append(rel, acc21, cs22);
+        //@ let acc22 = append(acc21, cs22);
         //@ net_open2(t, v_base, 3, 8);
         swap_if_less(v_base, 3, 8, is_less);
-        //@ net_close2(t, v_base, 3, 8);
+        //@ net_step::<F, T>(t, v_base, 3, 8);
+        //@ open cx_last::<F, T>(?cs23, ?a23, ?b23);
+        //@ assert *is_less |-> ?g23;
+        //@ calls_append::<F, T>(f0, acc22, g22, cs23, g23);
+        //@ fits_append(rel, acc22, cs23);
+        //@ let acc23 = append(acc22, cs23);
         //@ net_open2(t, v_base, 4, 7);
         swap_if_less(v_base, 4, 7, is_less);
-        //@ net_close2(t, v_base, 4, 7);
+        //@ net_step::<F, T>(t, v_base, 4, 7);
+        //@ open cx_last::<F, T>(?cs24, ?a24, ?b24);
+        //@ assert *is_less |-> ?g24;
+        //@ calls_append::<F, T>(f0, acc23, g23, cs24, g24);
+        //@ fits_append(rel, acc23, cs24);
+        //@ let acc24 = append(acc23, cs24);
         //@ net_open2(t, v_base, 6, 11);
         swap_if_less(v_base, 6, 11, is_less);
-        //@ net_close2(t, v_base, 6, 11);
+        //@ net_step::<F, T>(t, v_base, 6, 11);
+        //@ open cx_last::<F, T>(?cs25, ?a25, ?b25);
+        //@ assert *is_less |-> ?g25;
+        //@ calls_append::<F, T>(f0, acc24, g24, cs25, g25);
+        //@ fits_append(rel, acc24, cs25);
+        //@ let acc25 = append(acc24, cs25);
         //@ net_open2(t, v_base, 9, 10);
         swap_if_less(v_base, 9, 10, is_less);
-        //@ net_close2(t, v_base, 9, 10);
+        //@ net_step::<F, T>(t, v_base, 9, 10);
+        //@ open cx_last::<F, T>(?cs26, ?a26, ?b26);
+        //@ assert *is_less |-> ?g26;
+        //@ calls_append::<F, T>(f0, acc25, g25, cs26, g26);
+        //@ fits_append(rel, acc25, cs26);
+        //@ let acc26 = append(acc25, cs26);
         //@ net_open2(t, v_base, 0, 1);
         swap_if_less(v_base, 0, 1, is_less);
-        //@ net_close2(t, v_base, 0, 1);
+        //@ net_step::<F, T>(t, v_base, 0, 1);
+        //@ open cx_last::<F, T>(?cs27, ?a27, ?b27);
+        //@ assert *is_less |-> ?g27;
+        //@ calls_append::<F, T>(f0, acc26, g26, cs27, g27);
+        //@ fits_append(rel, acc26, cs27);
+        //@ let acc27 = append(acc26, cs27);
         //@ net_open2(t, v_base, 2, 5);
         swap_if_less(v_base, 2, 5, is_less);
-        //@ net_close2(t, v_base, 2, 5);
+        //@ net_step::<F, T>(t, v_base, 2, 5);
+        //@ open cx_last::<F, T>(?cs28, ?a28, ?b28);
+        //@ assert *is_less |-> ?g28;
+        //@ calls_append::<F, T>(f0, acc27, g27, cs28, g28);
+        //@ fits_append(rel, acc27, cs28);
+        //@ let acc28 = append(acc27, cs28);
         //@ net_open2(t, v_base, 6, 9);
         swap_if_less(v_base, 6, 9, is_less);
-        //@ net_close2(t, v_base, 6, 9);
+        //@ net_step::<F, T>(t, v_base, 6, 9);
+        //@ open cx_last::<F, T>(?cs29, ?a29, ?b29);
+        //@ assert *is_less |-> ?g29;
+        //@ calls_append::<F, T>(f0, acc28, g28, cs29, g29);
+        //@ fits_append(rel, acc28, cs29);
+        //@ let acc29 = append(acc28, cs29);
         //@ net_open2(t, v_base, 7, 8);
         swap_if_less(v_base, 7, 8, is_less);
-        //@ net_close2(t, v_base, 7, 8);
+        //@ net_step::<F, T>(t, v_base, 7, 8);
+        //@ open cx_last::<F, T>(?cs30, ?a30, ?b30);
+        //@ assert *is_less |-> ?g30;
+        //@ calls_append::<F, T>(f0, acc29, g29, cs30, g30);
+        //@ fits_append(rel, acc29, cs30);
+        //@ let acc30 = append(acc29, cs30);
         //@ net_open2(t, v_base, 10, 11);
         swap_if_less(v_base, 10, 11, is_less);
-        //@ net_close2(t, v_base, 10, 11);
+        //@ net_step::<F, T>(t, v_base, 10, 11);
+        //@ open cx_last::<F, T>(?cs31, ?a31, ?b31);
+        //@ assert *is_less |-> ?g31;
+        //@ calls_append::<F, T>(f0, acc30, g30, cs31, g31);
+        //@ fits_append(rel, acc30, cs31);
+        //@ let acc31 = append(acc30, cs31);
         //@ net_open2(t, v_base, 1, 3);
         swap_if_less(v_base, 1, 3, is_less);
-        //@ net_close2(t, v_base, 1, 3);
+        //@ net_step::<F, T>(t, v_base, 1, 3);
+        //@ open cx_last::<F, T>(?cs32, ?a32, ?b32);
+        //@ assert *is_less |-> ?g32;
+        //@ calls_append::<F, T>(f0, acc31, g31, cs32, g32);
+        //@ fits_append(rel, acc31, cs32);
+        //@ let acc32 = append(acc31, cs32);
         //@ net_open2(t, v_base, 2, 4);
         swap_if_less(v_base, 2, 4, is_less);
-        //@ net_close2(t, v_base, 2, 4);
+        //@ net_step::<F, T>(t, v_base, 2, 4);
+        //@ open cx_last::<F, T>(?cs33, ?a33, ?b33);
+        //@ assert *is_less |-> ?g33;
+        //@ calls_append::<F, T>(f0, acc32, g32, cs33, g33);
+        //@ fits_append(rel, acc32, cs33);
+        //@ let acc33 = append(acc32, cs33);
         //@ net_open2(t, v_base, 5, 6);
         swap_if_less(v_base, 5, 6, is_less);
-        //@ net_close2(t, v_base, 5, 6);
+        //@ net_step::<F, T>(t, v_base, 5, 6);
+        //@ open cx_last::<F, T>(?cs34, ?a34, ?b34);
+        //@ assert *is_less |-> ?g34;
+        //@ calls_append::<F, T>(f0, acc33, g33, cs34, g34);
+        //@ fits_append(rel, acc33, cs34);
+        //@ let acc34 = append(acc33, cs34);
         //@ net_open2(t, v_base, 9, 10);
         swap_if_less(v_base, 9, 10, is_less);
-        //@ net_close2(t, v_base, 9, 10);
+        //@ net_step::<F, T>(t, v_base, 9, 10);
+        //@ open cx_last::<F, T>(?cs35, ?a35, ?b35);
+        //@ assert *is_less |-> ?g35;
+        //@ calls_append::<F, T>(f0, acc34, g34, cs35, g35);
+        //@ fits_append(rel, acc34, cs35);
+        //@ let acc35 = append(acc34, cs35);
         //@ net_open2(t, v_base, 1, 2);
         swap_if_less(v_base, 1, 2, is_less);
-        //@ net_close2(t, v_base, 1, 2);
+        //@ net_step::<F, T>(t, v_base, 1, 2);
+        //@ open cx_last::<F, T>(?cs36, ?a36, ?b36);
+        //@ assert *is_less |-> ?g36;
+        //@ calls_append::<F, T>(f0, acc35, g35, cs36, g36);
+        //@ fits_append(rel, acc35, cs36);
+        //@ let acc36 = append(acc35, cs36);
         //@ net_open2(t, v_base, 3, 4);
         swap_if_less(v_base, 3, 4, is_less);
-        //@ net_close2(t, v_base, 3, 4);
+        //@ net_step::<F, T>(t, v_base, 3, 4);
+        //@ open cx_last::<F, T>(?cs37, ?a37, ?b37);
+        //@ assert *is_less |-> ?g37;
+        //@ calls_append::<F, T>(f0, acc36, g36, cs37, g37);
+        //@ fits_append(rel, acc36, cs37);
+        //@ let acc37 = append(acc36, cs37);
         //@ net_open2(t, v_base, 5, 7);
         swap_if_less(v_base, 5, 7, is_less);
-        //@ net_close2(t, v_base, 5, 7);
+        //@ net_step::<F, T>(t, v_base, 5, 7);
+        //@ open cx_last::<F, T>(?cs38, ?a38, ?b38);
+        //@ assert *is_less |-> ?g38;
+        //@ calls_append::<F, T>(f0, acc37, g37, cs38, g38);
+        //@ fits_append(rel, acc37, cs38);
+        //@ let acc38 = append(acc37, cs38);
         //@ net_open2(t, v_base, 6, 8);
         swap_if_less(v_base, 6, 8, is_less);
-        //@ net_close2(t, v_base, 6, 8);
+        //@ net_step::<F, T>(t, v_base, 6, 8);
+        //@ open cx_last::<F, T>(?cs39, ?a39, ?b39);
+        //@ assert *is_less |-> ?g39;
+        //@ calls_append::<F, T>(f0, acc38, g38, cs39, g39);
+        //@ fits_append(rel, acc38, cs39);
+        //@ let acc39 = append(acc38, cs39);
         //@ net_open2(t, v_base, 2, 3);
         swap_if_less(v_base, 2, 3, is_less);
-        //@ net_close2(t, v_base, 2, 3);
+        //@ net_step::<F, T>(t, v_base, 2, 3);
+        //@ open cx_last::<F, T>(?cs40, ?a40, ?b40);
+        //@ assert *is_less |-> ?g40;
+        //@ calls_append::<F, T>(f0, acc39, g39, cs40, g40);
+        //@ fits_append(rel, acc39, cs40);
+        //@ let acc40 = append(acc39, cs40);
         //@ net_open2(t, v_base, 4, 5);
         swap_if_less(v_base, 4, 5, is_less);
-        //@ net_close2(t, v_base, 4, 5);
+        //@ net_step::<F, T>(t, v_base, 4, 5);
+        //@ open cx_last::<F, T>(?cs41, ?a41, ?b41);
+        //@ assert *is_less |-> ?g41;
+        //@ calls_append::<F, T>(f0, acc40, g40, cs41, g41);
+        //@ fits_append(rel, acc40, cs41);
+        //@ let acc41 = append(acc40, cs41);
         //@ net_open2(t, v_base, 6, 7);
         swap_if_less(v_base, 6, 7, is_less);
-        //@ net_close2(t, v_base, 6, 7);
+        //@ net_step::<F, T>(t, v_base, 6, 7);
+        //@ open cx_last::<F, T>(?cs42, ?a42, ?b42);
+        //@ assert *is_less |-> ?g42;
+        //@ calls_append::<F, T>(f0, acc41, g41, cs42, g42);
+        //@ fits_append(rel, acc41, cs42);
+        //@ let acc42 = append(acc41, cs42);
         //@ net_open2(t, v_base, 8, 9);
         swap_if_less(v_base, 8, 9, is_less);
-        //@ net_close2(t, v_base, 8, 9);
+        //@ net_step::<F, T>(t, v_base, 8, 9);
+        //@ open cx_last::<F, T>(?cs43, ?a43, ?b43);
+        //@ assert *is_less |-> ?g43;
+        //@ calls_append::<F, T>(f0, acc42, g42, cs43, g43);
+        //@ fits_append(rel, acc42, cs43);
+        //@ let acc43 = append(acc42, cs43);
         //@ net_open2(t, v_base, 3, 4);
         swap_if_less(v_base, 3, 4, is_less);
-        //@ net_close2(t, v_base, 3, 4);
+        //@ net_step::<F, T>(t, v_base, 3, 4);
+        //@ open cx_last::<F, T>(?cs44, ?a44, ?b44);
+        //@ assert *is_less |-> ?g44;
+        //@ calls_append::<F, T>(f0, acc43, g43, cs44, g44);
+        //@ fits_append(rel, acc43, cs44);
+        //@ let acc44 = append(acc43, cs44);
         //@ net_open2(t, v_base, 5, 6);
         swap_if_less(v_base, 5, 6, is_less);
-        //@ net_close2(t, v_base, 5, 6);
+        //@ net_step::<F, T>(t, v_base, 5, 6);
+        //@ open cx_last::<F, T>(?cs45, ?a45, ?b45);
+        //@ assert *is_less |-> ?g45;
+        //@ calls_append::<F, T>(f0, acc44, g44, cs45, g45);
+        //@ fits_append(rel, acc44, cs45);
+        //@ let acc45 = append(acc44, cs45);
+        //@ net13_sorted::<F, T>(rel, vs, nth(0, c0), nth(1, c0), nth(2, c0), nth(3, c0), nth(4, c0), nth(5, c0), nth(6, c0), nth(7, c0), nth(8, c0), nth(9, c0), nth(10, c0), nth(11, c0), nth(12, c0), cs1, a1, b1, cs2, a2, b2, cs3, a3, b3, cs4, a4, b4, cs5, a5, b5, cs6, a6, b6, cs7, a7, b7, cs8, a8, b8, cs9, a9, b9, cs10, a10, b10, cs11, a11, b11, cs12, a12, b12, cs13, a13, b13, cs14, a14, b14, cs15, a15, b15, cs16, a16, b16, cs17, a17, b17, cs18, a18, b18, cs19, a19, b19, cs20, a20, b20, cs21, a21, b21, cs22, a22, b22, cs23, a23, b23, cs24, a24, b24, cs25, a25, b25, cs26, a26, b26, cs27, a27, b27, cs28, a28, b28, cs29, a29, b29, cs30, a30, b30, cs31, a31, b31, cs32, a32, b32, cs33, a33, b33, cs34, a34, b34, cs35, a35, b35, cs36, a36, b36, cs37, a37, b37, cs38, a38, b38, cs39, a39, b39, cs40, a40, b40, cs41, a41, b41, cs42, a42, b42, cs43, a43, b43, cs44, a44, b44, cs45, a45, b45);
+        //@ netc_finish(t, v_base, cons(a27, cons(a36, cons(a40, cons(a44, cons(b44, cons(a45, cons(b45, cons(b42, cons(a43, cons(b43, cons(b35, cons(b31, cons(b21, nil))))))))))))), drop(13, c0));
+        //@ close exists::<list<answer<F, T>>>(acc45);
+        //@ open array::<T>(v_base, 0, nil);
+        //@ leak type_interp::<T>();
     }
-    /*@
-    {
-        open array::<T>(v_base, 0, nil);
-        open net_seg::<T>(t, v_base, v.len(), vs);
-        open insert_seg::<T>(t, v_base, v.len(), _);
-        leak type_interp::<T>();
-    }
-    @*/
 }
 
 /*@
@@ -4216,11 +4608,87 @@ fix no_relation<t>(a: t, b: t) -> bool { false }
 pred net_seg<T>(t: thread_id_t, p: *T, len: usize, us: list<T>) =
     insert_seg::<T>(t, p, len, ?vs) &*& (!is_Freeze(typeid(T)) || perm(vs, us));
 
-// The segment p[..n] without its cells i and j, which held a and b.
-pred net_hole2<T>(t: thread_id_t, p: *T, n: usize, i: usize, j: usize, a: T, b: T, us: list<T>) =
+// The sorting networks (sort9_optimal, sort13_optimal) also keep track of what each cell holds: `cur`. For a Freeze T, a
+// permutation of us.
+pred netc<T>(t: thread_id_t, p: *T, len: usize, us: list<T>, cur: list<T>) =
+    insert_seg::<T>(t, p, len, cur) &*& (!is_Freeze(typeid(T)) || perm(cur, us));
+
+// The segment p[..n] without its cells i and j, which held a and b; with them it held cur.
+pred net_hole2<T>(t: thread_id_t, p: *T, n: usize, i: usize, j: usize, a: T, b: T, us: list<T>, cur: list<T>) =
     insert_seg::<T>(t, p, i, ?xs) &*& insert_seg::<T>(t, p + i + 1, j - i - 1, ?ys) &*& insert_seg::<T>(t, p + j + 1, n - j - 1, ?zs) &*&
-    0 <= i &*& i < j &*& j < n &*&
-    (!is_Freeze(typeid(T)) || perm(append(xs, cons(a, append(ys, cons(b, zs)))), us));
+    0 <= i &*& i < j &*& j < n &*& length(xs) == i &*& length(ys) == j - i - 1 &*&
+    cur == append(xs, cons(a, append(ys, cons(b, zs)))) &*&
+    (!is_Freeze(typeid(T)) || perm(cur, us));
+
+// xs with its element i replaced by x.
+fix put<t>(i: i32, x: t, xs: list<t>) -> list<t> {
+    match xs {
+        nil => nil,
+        cons(h, xs0) => if i == 0 { cons(x, xs0) } else { cons(h, put(i - 1, x, xs0)) }
+    }
+}
+
+lem put_append<t>(xs: list<t>, ys: list<t>, k: i32, x: t)
+    req 0 <= k;
+    ens put(length(xs) + k, x, append(xs, ys)) == append(xs, put(k, x, ys));
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { put_append(xs0, ys, k, x); }
+    }
+}
+
+lem insert_seg_len<T>(p: *T)
+    req insert_seg::<T>(?t, p, ?n, ?vs);
+    ens insert_seg::<T>(t, p, n, vs) &*& length(vs) == n;
+{
+    open insert_seg::<T>(t, p, n, vs);
+    array_length(p);
+    close insert_seg::<T>(t, p, n, vs);
+}
+
+lem take_append_len<t>(xs: list<t>, ys: list<t>)
+    req true;
+    ens take(length(xs), append(xs, ys)) == xs;
+{
+    match xs {
+        nil => {}
+        cons(h, xs0) => { take_append_len(xs0, ys); }
+    }
+}
+
+// swap_if_less's comparison. cs is its one call of the comparator, on the cell at b_pos (b) and the one at a_pos (a). For a Freeze T,
+// the cells now hold a1 and b1: the two exchanged if the answer was true, unmoved if false.
+pred cx_done<F, T>(cs: list<answer<F, T>>, a: T, b: T, a1: T, b1: T) =
+    if is_Freeze(typeid(T)) {
+        cs == cons(?h, nil) &*& h.a == b &*& h.b == a &*& (h.c && a1 == b && b1 == a || !h.c && a1 == a && b1 == b)
+    } else {
+        true
+    };
+
+// Hands the last compare-exchange's names to the caller.
+pred cx_last<F, T>(cs: list<answer<F, T>>, a1: T, b1: T) = true;
+
+// A network starts: the cells hold cur, the list it gets here is a new name. For a Freeze T, each element is one of us.
+lem netc_start<T>(t: thread_id_t, p: *T)
+    req insert_seg::<T>(t, p, ?n, ?us);
+    ens netc::<T>(t, p, n, us, ?cur) &*& length(cur) == n &*& (!is_Freeze(typeid(T)) || all_in(cur, us));
+{
+    insert_seg_len(p);
+    perm_refl(us);
+    all_in_self(us);
+    close netc::<T>(t, p, n, us, us);
+}
+
+// A network ends: ws, the first cells, are a new list's first elements; the rest is unchanged.
+lem netc_finish<T>(t: thread_id_t, p: *T, ws: list<T>, rest: list<T>)
+    req netc::<T>(t, p, ?n, ?us, append(ws, rest));
+    ens array::<T>(p, n, ?vs1) &*& foreach(vs1, own::<T>(t)) &*& (!is_Freeze(typeid(T)) || perm(vs1, us)) &*& take(length(ws), vs1) == ws;
+{
+    open netc::<T>(t, p, n, us, append(ws, rest));
+    open insert_seg::<T>(t, p, n, append(ws, rest));
+    take_append_len(ws, rest);
+}
 
 lem net_start<T>(t: thread_id_t, p: *T, n: i32)
     req insert_seg::<T>(t, p, n, ?us);
@@ -4244,12 +4712,12 @@ lem net_join<T>(t: thread_id_t, p: *T, i: i32, j: i32, us1: list<T>, us2: list<T
 }
 
 lem net_open2<T>(t: thread_id_t, p: *T, i: usize, j: usize)
-    req net_seg::<T>(t, p, ?n, ?us) &*& 0 <= i &*& i < j &*& j < n;
+    req netc::<T>(t, p, ?n, ?us, ?cur) &*& 0 <= i &*& i < j &*& j < n;
     ens *(p + i) |-> ?a &*& <T>.own(t, a) &*& *(p + j) |-> ?b &*& <T>.own(t, b) &*&
         pointer_within_limits(p + i) == true &*& pointer_within_limits(p + j) == true &*&
-        net_hole2::<T>(t, p, n, i, j, a, b, us);
+        net_hole2::<T>(t, p, n, i, j, a, b, us, cur) &*& a == nth(i, cur) &*& b == nth(j, cur);
 {
-    open net_seg::<T>(t, p, n, us);
+    open netc::<T>(t, p, n, us, cur);
     insert_seg_split(p, i);
     insert_seg_split(p + i, 1);
     insert_seg_split(p + i + 1, j - i - 1);
@@ -4260,16 +4728,23 @@ lem net_open2<T>(t: thread_id_t, p: *T, i: usize, j: usize)
     points_to_limits::<T>(p + i);
     points_to_limits::<T>(p + j);
     assert *(p + i) |-> ?a &*& *(p + j) |-> ?b;
-    close net_hole2::<T>(t, p, n, i, j, a, b, us);
+    assert insert_seg::<T>(t, p, i, ?xs) &*& insert_seg::<T>(t, p + i + 1, j - i - 1, ?ys) &*& insert_seg::<T>(t, p + j + 1, n - j - 1, ?zs);
+    insert_seg_len(p);
+    insert_seg_len(p + i + 1);
+    assert cur == append(xs, cons(a, append(ys, cons(b, zs))));
+    nth_append_r(xs, cons(a, append(ys, cons(b, zs))), 0);
+    nth_append_r(xs, cons(a, append(ys, cons(b, zs))), j - i);
+    nth_append_r(ys, cons(b, zs), 0);
+    close net_hole2::<T>(t, p, n, i, j, a, b, us, cur);
 }
 
 // swap_if_less has changed the two elements' places, or not.
 lem net_close2<T>(t: thread_id_t, p: *T, i: usize, j: usize)
-    req net_hole2::<T>(t, p, ?n, i, j, ?a, ?b, ?us) &*& *(p + i) |-> ?a1 &*& <T>.own(t, a1) &*& *(p + j) |-> ?b1 &*& <T>.own(t, b1) &*&
+    req net_hole2::<T>(t, p, ?n, i, j, ?a, ?b, ?us, ?cur) &*& *(p + i) |-> ?a1 &*& <T>.own(t, a1) &*& *(p + j) |-> ?b1 &*& <T>.own(t, b1) &*&
         (!is_Freeze(typeid(T)) || a1 == a && b1 == b || a1 == b && b1 == a);
-    ens net_seg::<T>(t, p, n, us);
+    ens netc::<T>(t, p, n, us, put(i, a1, put(j, b1, cur)));
 {
-    open net_hole2::<T>(t, p, n, i, j, a, b, us);
+    open net_hole2::<T>(t, p, n, i, j, a, b, us, cur);
     assert insert_seg::<T>(t, p, i, ?xs) &*& insert_seg::<T>(t, p + i + 1, j - i - 1, ?ys) &*& insert_seg::<T>(t, p + j + 1, n - j - 1, ?zs);
     insert_seg_close1(p + i);
     insert_seg_close1(p + j);
@@ -4278,20 +4753,37 @@ lem net_close2<T>(t: thread_id_t, p: *T, i: usize, j: usize)
     insert_seg_join(p + i + 1);
     insert_seg_join(p + i);
     insert_seg_join(p);
+    put_append(xs, cons(a, append(ys, cons(b, zs))), j - i, b1);
+    put_append(ys, cons(b, zs), 0, b1);
+    put_append(xs, cons(a, append(ys, cons(b1, zs))), 0, a1);
     if is_Freeze(typeid(T)) {
         if a1 == a && b1 == b {} else {
             perm_swap(xs, a, ys, b, zs);
             perm_trans(append(xs, cons(b, append(ys, cons(a, zs)))), append(xs, cons(a, append(ys, cons(b, zs)))), us);
         }
     } else {}
-    close net_seg::<T>(t, p, n, us);
+    close netc::<T>(t, p, n, us, put(i, a1, put(j, b1, cur)));
+}
+
+// After a swap_if_less of a network: its comparison is kept (as a dummy fraction) for the order proof, and cx_last names it.
+lem net_step<F, T>(t: thread_id_t, p: *T, i: usize, j: usize)
+    req net_hole2::<T>(t, p, ?n, i, j, ?a, ?b, ?us, ?cur) &*& *(p + i) |-> ?a1 &*& <T>.own(t, a1) &*& *(p + j) |-> ?b1 &*& <T>.own(t, b1) &*&
+        exists::<list<answer<F, T>>>(?cs) &*& cx_done::<F, T>(cs, a, b, a1, b1);
+    ens netc::<T>(t, p, n, us, put(i, a1, put(j, b1, cur))) &*& [_]cx_done::<F, T>(cs, a, b, a1, b1) &*& cx_last::<F, T>(cs, a1, b1);
+{
+    open exists::<list<answer<F, T>>>(cs);
+    open cx_done::<F, T>(cs, a, b, a1, b1);
+    close cx_done::<F, T>(cs, a, b, a1, b1);
+    leak cx_done::<F, T>(cs, a, b, a1, b1);
+    net_close2::<T>(t, p, i, j);
+    close cx_last::<F, T>(cs, a1, b1);
 }
 
 // After a panic in the swap_if_less of cells i and j of a sorting network: swap_panicked gives both cells back, unmoved, and so every
 // element of p[..n] is there, once. For a Freeze T, they are the elements us, in some order.
 lem net_panicked<T>(t: thread_id_t, p: *T, n: usize)
     nonghost_callers_only
-    req net_hole2::<T>(t, p, n, ?i, ?j, ?a, ?b, ?us) &*& panic_at(?site) &*&
+    req net_hole2::<T>(t, p, n, ?i, ?j, ?a, ?b, ?us, ?cur) &*& panic_at(?site) &*&
         if site == in_is_less {
             cmp_lent::<T>(?k, t, p + j, p + i, b, a, ?rb, ?ra, ?fb, ?fa) &*& [1/2]lifetime_token(k) &*&
             [fb]ref_initialized::<T>(rb) &*& [fa]ref_initialized::<T>(ra)
@@ -4302,8 +4794,342 @@ lem net_panicked<T>(t: thread_id_t, p: *T, n: usize)
 {
     swap_panicked::<T>(t, p + j, p + i, b, a);
     net_close2::<T>(t, p, i, j);
-    open net_seg::<T>(t, p, n, us);
+    open netc::<T>(t, p, n, us, _);
     open insert_seg::<T>(t, p, n, ?vs1);
+}
+
+// ---- Sorting networks sort (the 0-1 principle). All proved.
+// For a threshold y, the bit of a value x is !r(x, y): "x is not less than y". A compare-exchange of a and b (b first if
+// r(b, a), as swap_if_less does) gives, for every threshold, the AND and the OR of the two bits. So the bits of a network's
+// output are what the same network does to the bits of its input, and a network that sorts every list of bits sorts
+// every list on whose elements r is an order.
+
+// Bits: after a 1, only 1s.
+fix below01(b: bool, cs: list<bool>) -> bool {
+    match cs {
+        nil => true,
+        cons(c, cs0) => (!b || c) && below01(b, cs0)
+    }
+}
+
+fix sorted01(bs: list<bool>) -> bool {
+    match bs {
+        nil => true,
+        cons(b, bs0) => below01(b, bs0) && sorted01(bs0)
+    }
+}
+
+// For each y in ys: the bits of a1 and b1 are the AND and the OR of those of a and b.
+fix cx_bits<t>(r: fix(t, t, bool), a: t, b: t, a1: t, b1: t, ys: list<t>) -> bool {
+    match ys {
+        nil => true,
+        cons(y, ys0) => (!r(a1, y) == (!r(a, y) && !r(b, y))) && (!r(b1, y) == (!r(a, y) || !r(b, y))) && cx_bits(r, a, b, a1, b1, ys0)
+    }
+}
+
+// a1, b1: a and b exchanged if c, else unmoved. If c is r's answer for (b, a): the bits are the AND and the OR.
+
+lem cx_bits_intro<t>(r: fix(t, t, bool), vs: list<t>, a: t, b: t, a1: t, b1: t, c: bool, ys: list<t>)
+    req order_on(r, vs) && pmem(a, vs) && pmem(b, vs) && all_in(ys, vs) && (c && a1 == b && b1 == a || !c && a1 == a && b1 == b) && c == r(b, a);
+    ens cx_bits(r, a, b, a1, b1, ys) && pmem(a1, vs) && pmem(b1, vs);
+{
+    match ys {
+        nil => {}
+        cons(y, ys0) => {
+            cx_bits_intro(r, vs, a, b, a1, b1, c, ys0);
+            order_trans(r, vs, y, b, a);
+            order_trans(r, vs, y, a, b);
+            order_asym(r, vs, a, b);
+        }
+    }
+}
+
+lem cx_step<F, T>(r: fix(T, T, bool), vs: list<T>, cs: list<answer<F, T>>, a: T, b: T, a1: T, b1: T)
+    req [_]cx_done::<F, T>(cs, a, b, a1, b1) &*& is_Freeze(typeid(T)) && order_on(r, vs) && pmem(a, vs) && pmem(b, vs) && fits(r, cs);
+    ens cx_bits(r, a, b, a1, b1, vs) && pmem(a1, vs) && pmem(b1, vs);
+{
+    open [_]cx_done::<F, T>(cs, a, b, a1, b1);
+    assert cs == cons(?h, nil);
+    all_in_self(vs);
+    cx_bits_intro(r, vs, a, b, a1, b1, h.c, vs);
+}
+
+lem cx_bits_at<t>(r: fix(t, t, bool), a: t, b: t, a1: t, b1: t, ys: list<t>, y: t)
+    req cx_bits(r, a, b, a1, b1, ys) && pmem(y, ys);
+    ens (!r(a1, y) == (!r(a, y) && !r(b, y))) && (!r(b1, y) == (!r(a, y) || !r(b, y)));
+{
+    match ys {
+        nil => {}
+        cons(h, ys0) => { if h == y {} else { cx_bits_at(r, a, b, a1, b1, ys0, y); } }
+    }
+}
+
+// The bits of ws for the threshold y.
+fix thr_bits<t>(r: fix(t, t, bool), y: t, ws: list<t>) -> list<bool> {
+    match ws {
+        nil => nil,
+        cons(w, ws0) => cons(!r(w, y), thr_bits(r, y, ws0))
+    }
+}
+
+// For every threshold y in ys, the bits of ws are sorted.
+fix all_thr<t>(r: fix(t, t, bool), ys: list<t>, ws: list<t>) -> bool {
+    match ys {
+        nil => true,
+        cons(y, ys0) => sorted01(thr_bits(r, y, ws)) && all_thr(r, ys0, ws)
+    }
+}
+
+lem all_thr_at<t>(r: fix(t, t, bool), ys: list<t>, ws: list<t>, y: t)
+    req all_thr(r, ys, ws) && pmem(y, ys);
+    ens sorted01(thr_bits(r, y, ws)) == true;
+{
+    match ys {
+        nil => {}
+        cons(h, ys0) => { if h == y {} else { all_thr_at(r, ys0, ws, y); } }
+    }
+}
+
+lem all_thr_tail<t>(r: fix(t, t, bool), ys: list<t>, w: t, ws: list<t>)
+    req all_thr(r, ys, cons(w, ws)) == true;
+    ens all_thr(r, ys, ws) == true;
+{
+    match ys {
+        nil => {}
+        cons(h, ys0) => { all_thr_tail(r, ys0, w, ws); }
+    }
+}
+
+// All bits after a 1 are 1: no w is less than y.
+lem thr_below<t>(r: fix(t, t, bool), y: t, ws: list<t>)
+    req below01(true, thr_bits(r, y, ws)) == true;
+    ens below_all(r, y, ws) == true;
+{
+    match ws {
+        nil => {}
+        cons(w, ws0) => { thr_below(r, y, ws0); }
+    }
+}
+
+// The 0-1 principle's last step: the elements of ws are among ys, r is an order on ys, and the bits of ws are sorted for each
+// threshold in ys. Then ws is sorted. (For w in ws, take w itself as the threshold: its own bit is 1, so every later bit is 1.)
+lem thr_sorted<t>(r: fix(t, t, bool), ys: list<t>, ws: list<t>)
+    req order_on(r, ys) && all_in(ws, ys) && all_thr(r, ys, ws);
+    ens sorted_by(r, ws) == true;
+{
+    match ws {
+        nil => {}
+        cons(w, ws0) => {
+            all_thr_at(r, ys, ws, w);
+            order_asym(r, ys, w, w);
+            thr_below(r, w, ws0);
+            all_thr_tail(r, ys, w, ws0);
+            thr_sorted(r, ys, ws0);
+        }
+    }
+}
+// sort9_optimal's network, for the threshold y: the bits of its output are sorted (a propositional fact about the network).
+lem thr9<t>(r: fix(t, t, bool), vs: list<t>, x0: t, x1: t, x2: t, x3: t, x4: t, x5: t, x6: t, x7: t, x8: t, a1: t, b1: t, a2: t, b2: t, a3: t, b3: t, a4: t, b4: t, a5: t, b5: t, a6: t, b6: t, a7: t, b7: t, a8: t, b8: t, a9: t, b9: t, a10: t, b10: t, a11: t, b11: t, a12: t, b12: t, a13: t, b13: t, a14: t, b14: t, a15: t, b15: t, a16: t, b16: t, a17: t, b17: t, a18: t, b18: t, a19: t, b19: t, a20: t, b20: t, a21: t, b21: t, a22: t, b22: t, a23: t, b23: t, a24: t, b24: t, a25: t, b25: t, y: t)
+    req pmem(y, vs) && cx_bits(r, x0, x3, a1, b1, vs) && cx_bits(r, x1, x7, a2, b2, vs) && cx_bits(r, x2, x5, a3, b3, vs) && cx_bits(r, x4, x8, a4, b4, vs) && cx_bits(r, a1, b2, a5, b5, vs) && cx_bits(r, a3, a4, a6, b6, vs) && cx_bits(r, b1, b4, a7, b7, vs) && cx_bits(r, b3, x6, a8, b8, vs) && cx_bits(r, a5, a6, a9, b9, vs) && cx_bits(r, a2, a7, a10, b10, vs) && cx_bits(r, b6, a8, a11, b11, vs) && cx_bits(r, b5, b7, a12, b12, vs) && cx_bits(r, a10, a11, a13, b13, vs) && cx_bits(r, b10, b8, a14, b14, vs) && cx_bits(r, b11, a12, a15, b15, vs) && cx_bits(r, a9, a13, a16, b16, vs) && cx_bits(r, b9, b13, a17, b17, vs) && cx_bits(r, a14, a15, a18, b18, vs) && cx_bits(r, b14, b12, a19, b19, vs) && cx_bits(r, a17, a18, a20, b20, vs) && cx_bits(r, b17, b18, a21, b21, vs) && cx_bits(r, a19, b15, a22, b22, vs) && cx_bits(r, b16, a20, a23, b23, vs) && cx_bits(r, b20, a21, a24, b24, vs) && cx_bits(r, b21, a22, a25, b25, vs);
+    ens sorted01(thr_bits(r, y, cons(a16, cons(a23, cons(b23, cons(a24, cons(b24, cons(a25, cons(b25, cons(b22, cons(b19, nil))))))))))) == true;
+{
+    cx_bits_at(r, x0, x3, a1, b1, vs, y);
+    cx_bits_at(r, x1, x7, a2, b2, vs, y);
+    cx_bits_at(r, x2, x5, a3, b3, vs, y);
+    cx_bits_at(r, x4, x8, a4, b4, vs, y);
+    cx_bits_at(r, a1, b2, a5, b5, vs, y);
+    cx_bits_at(r, a3, a4, a6, b6, vs, y);
+    cx_bits_at(r, b1, b4, a7, b7, vs, y);
+    cx_bits_at(r, b3, x6, a8, b8, vs, y);
+    cx_bits_at(r, a5, a6, a9, b9, vs, y);
+    cx_bits_at(r, a2, a7, a10, b10, vs, y);
+    cx_bits_at(r, b6, a8, a11, b11, vs, y);
+    cx_bits_at(r, b5, b7, a12, b12, vs, y);
+    cx_bits_at(r, a10, a11, a13, b13, vs, y);
+    cx_bits_at(r, b10, b8, a14, b14, vs, y);
+    cx_bits_at(r, b11, a12, a15, b15, vs, y);
+    cx_bits_at(r, a9, a13, a16, b16, vs, y);
+    cx_bits_at(r, b9, b13, a17, b17, vs, y);
+    cx_bits_at(r, a14, a15, a18, b18, vs, y);
+    cx_bits_at(r, b14, b12, a19, b19, vs, y);
+    cx_bits_at(r, a17, a18, a20, b20, vs, y);
+    cx_bits_at(r, b17, b18, a21, b21, vs, y);
+    cx_bits_at(r, a19, b15, a22, b22, vs, y);
+    cx_bits_at(r, b16, a20, a23, b23, vs, y);
+    cx_bits_at(r, b20, a21, a24, b24, vs, y);
+    cx_bits_at(r, b21, a22, a25, b25, vs, y);
+}
+
+// sort9_optimal sorts: x0..x8 are the first cells' elements at the start, a_k and b_k the two cells after the k-th
+// swap_if_less, cs_k its comparison. If r is an order on vs, every x is in vs, and each comparison fits r: the output is sorted.
+lem net9_sorted<F, T>(r: fix(T, T, bool), vs: list<T>, x0: T, x1: T, x2: T, x3: T, x4: T, x5: T, x6: T, x7: T, x8: T, cs1: list<answer<F, T>>, a1: T, b1: T, cs2: list<answer<F, T>>, a2: T, b2: T, cs3: list<answer<F, T>>, a3: T, b3: T, cs4: list<answer<F, T>>, a4: T, b4: T, cs5: list<answer<F, T>>, a5: T, b5: T, cs6: list<answer<F, T>>, a6: T, b6: T, cs7: list<answer<F, T>>, a7: T, b7: T, cs8: list<answer<F, T>>, a8: T, b8: T, cs9: list<answer<F, T>>, a9: T, b9: T, cs10: list<answer<F, T>>, a10: T, b10: T, cs11: list<answer<F, T>>, a11: T, b11: T, cs12: list<answer<F, T>>, a12: T, b12: T, cs13: list<answer<F, T>>, a13: T, b13: T, cs14: list<answer<F, T>>, a14: T, b14: T, cs15: list<answer<F, T>>, a15: T, b15: T, cs16: list<answer<F, T>>, a16: T, b16: T, cs17: list<answer<F, T>>, a17: T, b17: T, cs18: list<answer<F, T>>, a18: T, b18: T, cs19: list<answer<F, T>>, a19: T, b19: T, cs20: list<answer<F, T>>, a20: T, b20: T, cs21: list<answer<F, T>>, a21: T, b21: T, cs22: list<answer<F, T>>, a22: T, b22: T, cs23: list<answer<F, T>>, a23: T, b23: T, cs24: list<answer<F, T>>, a24: T, b24: T, cs25: list<answer<F, T>>, a25: T, b25: T)
+    req [_]cx_done::<F, T>(cs1, x0, x3, a1, b1) &*& [_]cx_done::<F, T>(cs2, x1, x7, a2, b2) &*& [_]cx_done::<F, T>(cs3, x2, x5, a3, b3) &*& [_]cx_done::<F, T>(cs4, x4, x8, a4, b4) &*& [_]cx_done::<F, T>(cs5, a1, b2, a5, b5) &*& [_]cx_done::<F, T>(cs6, a3, a4, a6, b6) &*& [_]cx_done::<F, T>(cs7, b1, b4, a7, b7) &*& [_]cx_done::<F, T>(cs8, b3, x6, a8, b8) &*& [_]cx_done::<F, T>(cs9, a5, a6, a9, b9) &*& [_]cx_done::<F, T>(cs10, a2, a7, a10, b10) &*& [_]cx_done::<F, T>(cs11, b6, a8, a11, b11) &*& [_]cx_done::<F, T>(cs12, b5, b7, a12, b12) &*& [_]cx_done::<F, T>(cs13, a10, a11, a13, b13) &*& [_]cx_done::<F, T>(cs14, b10, b8, a14, b14) &*& [_]cx_done::<F, T>(cs15, b11, a12, a15, b15) &*& [_]cx_done::<F, T>(cs16, a9, a13, a16, b16) &*& [_]cx_done::<F, T>(cs17, b9, b13, a17, b17) &*& [_]cx_done::<F, T>(cs18, a14, a15, a18, b18) &*& [_]cx_done::<F, T>(cs19, b14, b12, a19, b19) &*& [_]cx_done::<F, T>(cs20, a17, a18, a20, b20) &*& [_]cx_done::<F, T>(cs21, b17, b18, a21, b21) &*& [_]cx_done::<F, T>(cs22, a19, b15, a22, b22) &*& [_]cx_done::<F, T>(cs23, b16, a20, a23, b23) &*& [_]cx_done::<F, T>(cs24, b20, a21, a24, b24) &*& [_]cx_done::<F, T>(cs25, b21, a22, a25, b25);
+    ens !is_Freeze(typeid(T)) || !order_on(r, vs) || !all_in(cons(x0, cons(x1, cons(x2, cons(x3, cons(x4, cons(x5, cons(x6, cons(x7, cons(x8, nil))))))))), vs) || !fits(r, cs1) || !fits(r, cs2) || !fits(r, cs3) || !fits(r, cs4) || !fits(r, cs5) || !fits(r, cs6) || !fits(r, cs7) || !fits(r, cs8) || !fits(r, cs9) || !fits(r, cs10) || !fits(r, cs11) || !fits(r, cs12) || !fits(r, cs13) || !fits(r, cs14) || !fits(r, cs15) || !fits(r, cs16) || !fits(r, cs17) || !fits(r, cs18) || !fits(r, cs19) || !fits(r, cs20) || !fits(r, cs21) || !fits(r, cs22) || !fits(r, cs23) || !fits(r, cs24) || !fits(r, cs25) || sorted_by(r, cons(a16, cons(a23, cons(b23, cons(a24, cons(b24, cons(a25, cons(b25, cons(b22, cons(b19, nil))))))))));
+{
+    if is_Freeze(typeid(T)) && order_on(r, vs) && all_in(cons(x0, cons(x1, cons(x2, cons(x3, cons(x4, cons(x5, cons(x6, cons(x7, cons(x8, nil))))))))), vs) && fits(r, cs1) && fits(r, cs2) && fits(r, cs3) && fits(r, cs4) && fits(r, cs5) && fits(r, cs6) && fits(r, cs7) && fits(r, cs8) && fits(r, cs9) && fits(r, cs10) && fits(r, cs11) && fits(r, cs12) && fits(r, cs13) && fits(r, cs14) && fits(r, cs15) && fits(r, cs16) && fits(r, cs17) && fits(r, cs18) && fits(r, cs19) && fits(r, cs20) && fits(r, cs21) && fits(r, cs22) && fits(r, cs23) && fits(r, cs24) && fits(r, cs25) {
+        cx_step::<F, T>(r, vs, cs1, x0, x3, a1, b1);
+        cx_step::<F, T>(r, vs, cs2, x1, x7, a2, b2);
+        cx_step::<F, T>(r, vs, cs3, x2, x5, a3, b3);
+        cx_step::<F, T>(r, vs, cs4, x4, x8, a4, b4);
+        cx_step::<F, T>(r, vs, cs5, a1, b2, a5, b5);
+        cx_step::<F, T>(r, vs, cs6, a3, a4, a6, b6);
+        cx_step::<F, T>(r, vs, cs7, b1, b4, a7, b7);
+        cx_step::<F, T>(r, vs, cs8, b3, x6, a8, b8);
+        cx_step::<F, T>(r, vs, cs9, a5, a6, a9, b9);
+        cx_step::<F, T>(r, vs, cs10, a2, a7, a10, b10);
+        cx_step::<F, T>(r, vs, cs11, b6, a8, a11, b11);
+        cx_step::<F, T>(r, vs, cs12, b5, b7, a12, b12);
+        cx_step::<F, T>(r, vs, cs13, a10, a11, a13, b13);
+        cx_step::<F, T>(r, vs, cs14, b10, b8, a14, b14);
+        cx_step::<F, T>(r, vs, cs15, b11, a12, a15, b15);
+        cx_step::<F, T>(r, vs, cs16, a9, a13, a16, b16);
+        cx_step::<F, T>(r, vs, cs17, b9, b13, a17, b17);
+        cx_step::<F, T>(r, vs, cs18, a14, a15, a18, b18);
+        cx_step::<F, T>(r, vs, cs19, b14, b12, a19, b19);
+        cx_step::<F, T>(r, vs, cs20, a17, a18, a20, b20);
+        cx_step::<F, T>(r, vs, cs21, b17, b18, a21, b21);
+        cx_step::<F, T>(r, vs, cs22, a19, b15, a22, b22);
+        cx_step::<F, T>(r, vs, cs23, b16, a20, a23, b23);
+        cx_step::<F, T>(r, vs, cs24, b20, a21, a24, b24);
+        cx_step::<F, T>(r, vs, cs25, b21, a22, a25, b25);
+        let ws = cons(a16, cons(a23, cons(b23, cons(a24, cons(b24, cons(a25, cons(b25, cons(b22, cons(b19, nil)))))))));
+        all_in_self(ws);
+        order1_sub(r, ws, ws, vs);
+        thr9(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a16);
+        thr9(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a23);
+        thr9(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, b23);
+        thr9(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a24);
+        thr9(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, b24);
+        thr9(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a25);
+        thr9(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, b25);
+        thr9(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, b22);
+        thr9(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, b19);
+        thr_sorted(r, ws, ws);
+    }
+}
+
+// sort13_optimal's network, for the threshold y: the bits of its output are sorted (a propositional fact about the network).
+lem thr13<t>(r: fix(t, t, bool), vs: list<t>, x0: t, x1: t, x2: t, x3: t, x4: t, x5: t, x6: t, x7: t, x8: t, x9: t, x10: t, x11: t, x12: t, a1: t, b1: t, a2: t, b2: t, a3: t, b3: t, a4: t, b4: t, a5: t, b5: t, a6: t, b6: t, a7: t, b7: t, a8: t, b8: t, a9: t, b9: t, a10: t, b10: t, a11: t, b11: t, a12: t, b12: t, a13: t, b13: t, a14: t, b14: t, a15: t, b15: t, a16: t, b16: t, a17: t, b17: t, a18: t, b18: t, a19: t, b19: t, a20: t, b20: t, a21: t, b21: t, a22: t, b22: t, a23: t, b23: t, a24: t, b24: t, a25: t, b25: t, a26: t, b26: t, a27: t, b27: t, a28: t, b28: t, a29: t, b29: t, a30: t, b30: t, a31: t, b31: t, a32: t, b32: t, a33: t, b33: t, a34: t, b34: t, a35: t, b35: t, a36: t, b36: t, a37: t, b37: t, a38: t, b38: t, a39: t, b39: t, a40: t, b40: t, a41: t, b41: t, a42: t, b42: t, a43: t, b43: t, a44: t, b44: t, a45: t, b45: t, y: t)
+    req pmem(y, vs) && cx_bits(r, x0, x12, a1, b1, vs) && cx_bits(r, x1, x10, a2, b2, vs) && cx_bits(r, x2, x9, a3, b3, vs) && cx_bits(r, x3, x7, a4, b4, vs) && cx_bits(r, x5, x11, a5, b5, vs) && cx_bits(r, x6, x8, a6, b6, vs) && cx_bits(r, a2, a6, a7, b7, vs) && cx_bits(r, a3, a4, a8, b8, vs) && cx_bits(r, x4, b5, a9, b9, vs) && cx_bits(r, b4, b3, a10, b10, vs) && cx_bits(r, b6, b2, a11, b11, vs) && cx_bits(r, a1, a9, a12, b12, vs) && cx_bits(r, a7, a8, a13, b13, vs) && cx_bits(r, b8, b7, a14, b14, vs) && cx_bits(r, a10, a11, a15, b15, vs) && cx_bits(r, b10, b11, a16, b16, vs) && cx_bits(r, b9, b1, a17, b17, vs) && cx_bits(r, b12, b14, a18, b18, vs) && cx_bits(r, a5, a16, a19, b19, vs) && cx_bits(r, b15, a17, a20, b20, vs) && cx_bits(r, b16, b17, a21, b21, vs) && cx_bits(r, a12, a19, a22, b22, vs) && cx_bits(r, a14, a20, a23, b23, vs) && cx_bits(r, a18, a15, a24, b24, vs) && cx_bits(r, b18, b20, a25, b25, vs) && cx_bits(r, b19, a21, a26, b26, vs) && cx_bits(r, a22, a13, a27, b27, vs) && cx_bits(r, b13, b22, a28, b28, vs) && cx_bits(r, a25, a26, a29, b29, vs) && cx_bits(r, b24, b23, a30, b30, vs) && cx_bits(r, b26, b25, a31, b31, vs) && cx_bits(r, b27, a23, a32, b32, vs) && cx_bits(r, a28, a24, a33, b33, vs) && cx_bits(r, b28, a29, a34, b34, vs) && cx_bits(r, b29, a31, a35, b35, vs) && cx_bits(r, a32, a33, a36, b36, vs) && cx_bits(r, b32, b33, a37, b37, vs) && cx_bits(r, a34, a30, a38, b38, vs) && cx_bits(r, b34, b30, a39, b39, vs) && cx_bits(r, b36, a37, a40, b40, vs) && cx_bits(r, b37, a38, a41, b41, vs) && cx_bits(r, a39, b38, a42, b42, vs) && cx_bits(r, b39, a35, a43, b43, vs) && cx_bits(r, b40, a41, a44, b44, vs) && cx_bits(r, b41, a42, a45, b45, vs);
+    ens sorted01(thr_bits(r, y, cons(a27, cons(a36, cons(a40, cons(a44, cons(b44, cons(a45, cons(b45, cons(b42, cons(a43, cons(b43, cons(b35, cons(b31, cons(b21, nil))))))))))))))) == true;
+{
+    cx_bits_at(r, x0, x12, a1, b1, vs, y);
+    cx_bits_at(r, x1, x10, a2, b2, vs, y);
+    cx_bits_at(r, x2, x9, a3, b3, vs, y);
+    cx_bits_at(r, x3, x7, a4, b4, vs, y);
+    cx_bits_at(r, x5, x11, a5, b5, vs, y);
+    cx_bits_at(r, x6, x8, a6, b6, vs, y);
+    cx_bits_at(r, a2, a6, a7, b7, vs, y);
+    cx_bits_at(r, a3, a4, a8, b8, vs, y);
+    cx_bits_at(r, x4, b5, a9, b9, vs, y);
+    cx_bits_at(r, b4, b3, a10, b10, vs, y);
+    cx_bits_at(r, b6, b2, a11, b11, vs, y);
+    cx_bits_at(r, a1, a9, a12, b12, vs, y);
+    cx_bits_at(r, a7, a8, a13, b13, vs, y);
+    cx_bits_at(r, b8, b7, a14, b14, vs, y);
+    cx_bits_at(r, a10, a11, a15, b15, vs, y);
+    cx_bits_at(r, b10, b11, a16, b16, vs, y);
+    cx_bits_at(r, b9, b1, a17, b17, vs, y);
+    cx_bits_at(r, b12, b14, a18, b18, vs, y);
+    cx_bits_at(r, a5, a16, a19, b19, vs, y);
+    cx_bits_at(r, b15, a17, a20, b20, vs, y);
+    cx_bits_at(r, b16, b17, a21, b21, vs, y);
+    cx_bits_at(r, a12, a19, a22, b22, vs, y);
+    cx_bits_at(r, a14, a20, a23, b23, vs, y);
+    cx_bits_at(r, a18, a15, a24, b24, vs, y);
+    cx_bits_at(r, b18, b20, a25, b25, vs, y);
+    cx_bits_at(r, b19, a21, a26, b26, vs, y);
+    cx_bits_at(r, a22, a13, a27, b27, vs, y);
+    cx_bits_at(r, b13, b22, a28, b28, vs, y);
+    cx_bits_at(r, a25, a26, a29, b29, vs, y);
+    cx_bits_at(r, b24, b23, a30, b30, vs, y);
+    cx_bits_at(r, b26, b25, a31, b31, vs, y);
+    cx_bits_at(r, b27, a23, a32, b32, vs, y);
+    cx_bits_at(r, a28, a24, a33, b33, vs, y);
+    cx_bits_at(r, b28, a29, a34, b34, vs, y);
+    cx_bits_at(r, b29, a31, a35, b35, vs, y);
+    cx_bits_at(r, a32, a33, a36, b36, vs, y);
+    cx_bits_at(r, b32, b33, a37, b37, vs, y);
+    cx_bits_at(r, a34, a30, a38, b38, vs, y);
+    cx_bits_at(r, b34, b30, a39, b39, vs, y);
+    cx_bits_at(r, b36, a37, a40, b40, vs, y);
+    cx_bits_at(r, b37, a38, a41, b41, vs, y);
+    cx_bits_at(r, a39, b38, a42, b42, vs, y);
+    cx_bits_at(r, b39, a35, a43, b43, vs, y);
+    cx_bits_at(r, b40, a41, a44, b44, vs, y);
+    cx_bits_at(r, b41, a42, a45, b45, vs, y);
+}
+
+// sort13_optimal sorts: x0..x12 are the first cells' elements at the start, a_k and b_k the two cells after the k-th
+// swap_if_less, cs_k its comparison. If r is an order on vs, every x is in vs, and each comparison fits r: the output is sorted.
+lem net13_sorted<F, T>(r: fix(T, T, bool), vs: list<T>, x0: T, x1: T, x2: T, x3: T, x4: T, x5: T, x6: T, x7: T, x8: T, x9: T, x10: T, x11: T, x12: T, cs1: list<answer<F, T>>, a1: T, b1: T, cs2: list<answer<F, T>>, a2: T, b2: T, cs3: list<answer<F, T>>, a3: T, b3: T, cs4: list<answer<F, T>>, a4: T, b4: T, cs5: list<answer<F, T>>, a5: T, b5: T, cs6: list<answer<F, T>>, a6: T, b6: T, cs7: list<answer<F, T>>, a7: T, b7: T, cs8: list<answer<F, T>>, a8: T, b8: T, cs9: list<answer<F, T>>, a9: T, b9: T, cs10: list<answer<F, T>>, a10: T, b10: T, cs11: list<answer<F, T>>, a11: T, b11: T, cs12: list<answer<F, T>>, a12: T, b12: T, cs13: list<answer<F, T>>, a13: T, b13: T, cs14: list<answer<F, T>>, a14: T, b14: T, cs15: list<answer<F, T>>, a15: T, b15: T, cs16: list<answer<F, T>>, a16: T, b16: T, cs17: list<answer<F, T>>, a17: T, b17: T, cs18: list<answer<F, T>>, a18: T, b18: T, cs19: list<answer<F, T>>, a19: T, b19: T, cs20: list<answer<F, T>>, a20: T, b20: T, cs21: list<answer<F, T>>, a21: T, b21: T, cs22: list<answer<F, T>>, a22: T, b22: T, cs23: list<answer<F, T>>, a23: T, b23: T, cs24: list<answer<F, T>>, a24: T, b24: T, cs25: list<answer<F, T>>, a25: T, b25: T, cs26: list<answer<F, T>>, a26: T, b26: T, cs27: list<answer<F, T>>, a27: T, b27: T, cs28: list<answer<F, T>>, a28: T, b28: T, cs29: list<answer<F, T>>, a29: T, b29: T, cs30: list<answer<F, T>>, a30: T, b30: T, cs31: list<answer<F, T>>, a31: T, b31: T, cs32: list<answer<F, T>>, a32: T, b32: T, cs33: list<answer<F, T>>, a33: T, b33: T, cs34: list<answer<F, T>>, a34: T, b34: T, cs35: list<answer<F, T>>, a35: T, b35: T, cs36: list<answer<F, T>>, a36: T, b36: T, cs37: list<answer<F, T>>, a37: T, b37: T, cs38: list<answer<F, T>>, a38: T, b38: T, cs39: list<answer<F, T>>, a39: T, b39: T, cs40: list<answer<F, T>>, a40: T, b40: T, cs41: list<answer<F, T>>, a41: T, b41: T, cs42: list<answer<F, T>>, a42: T, b42: T, cs43: list<answer<F, T>>, a43: T, b43: T, cs44: list<answer<F, T>>, a44: T, b44: T, cs45: list<answer<F, T>>, a45: T, b45: T)
+    req [_]cx_done::<F, T>(cs1, x0, x12, a1, b1) &*& [_]cx_done::<F, T>(cs2, x1, x10, a2, b2) &*& [_]cx_done::<F, T>(cs3, x2, x9, a3, b3) &*& [_]cx_done::<F, T>(cs4, x3, x7, a4, b4) &*& [_]cx_done::<F, T>(cs5, x5, x11, a5, b5) &*& [_]cx_done::<F, T>(cs6, x6, x8, a6, b6) &*& [_]cx_done::<F, T>(cs7, a2, a6, a7, b7) &*& [_]cx_done::<F, T>(cs8, a3, a4, a8, b8) &*& [_]cx_done::<F, T>(cs9, x4, b5, a9, b9) &*& [_]cx_done::<F, T>(cs10, b4, b3, a10, b10) &*& [_]cx_done::<F, T>(cs11, b6, b2, a11, b11) &*& [_]cx_done::<F, T>(cs12, a1, a9, a12, b12) &*& [_]cx_done::<F, T>(cs13, a7, a8, a13, b13) &*& [_]cx_done::<F, T>(cs14, b8, b7, a14, b14) &*& [_]cx_done::<F, T>(cs15, a10, a11, a15, b15) &*& [_]cx_done::<F, T>(cs16, b10, b11, a16, b16) &*& [_]cx_done::<F, T>(cs17, b9, b1, a17, b17) &*& [_]cx_done::<F, T>(cs18, b12, b14, a18, b18) &*& [_]cx_done::<F, T>(cs19, a5, a16, a19, b19) &*& [_]cx_done::<F, T>(cs20, b15, a17, a20, b20) &*& [_]cx_done::<F, T>(cs21, b16, b17, a21, b21) &*& [_]cx_done::<F, T>(cs22, a12, a19, a22, b22) &*& [_]cx_done::<F, T>(cs23, a14, a20, a23, b23) &*& [_]cx_done::<F, T>(cs24, a18, a15, a24, b24) &*& [_]cx_done::<F, T>(cs25, b18, b20, a25, b25) &*& [_]cx_done::<F, T>(cs26, b19, a21, a26, b26) &*& [_]cx_done::<F, T>(cs27, a22, a13, a27, b27) &*& [_]cx_done::<F, T>(cs28, b13, b22, a28, b28) &*& [_]cx_done::<F, T>(cs29, a25, a26, a29, b29) &*& [_]cx_done::<F, T>(cs30, b24, b23, a30, b30) &*& [_]cx_done::<F, T>(cs31, b26, b25, a31, b31) &*& [_]cx_done::<F, T>(cs32, b27, a23, a32, b32) &*& [_]cx_done::<F, T>(cs33, a28, a24, a33, b33) &*& [_]cx_done::<F, T>(cs34, b28, a29, a34, b34) &*& [_]cx_done::<F, T>(cs35, b29, a31, a35, b35) &*& [_]cx_done::<F, T>(cs36, a32, a33, a36, b36) &*& [_]cx_done::<F, T>(cs37, b32, b33, a37, b37) &*& [_]cx_done::<F, T>(cs38, a34, a30, a38, b38) &*& [_]cx_done::<F, T>(cs39, b34, b30, a39, b39) &*& [_]cx_done::<F, T>(cs40, b36, a37, a40, b40) &*& [_]cx_done::<F, T>(cs41, b37, a38, a41, b41) &*& [_]cx_done::<F, T>(cs42, a39, b38, a42, b42) &*& [_]cx_done::<F, T>(cs43, b39, a35, a43, b43) &*& [_]cx_done::<F, T>(cs44, b40, a41, a44, b44) &*& [_]cx_done::<F, T>(cs45, b41, a42, a45, b45);
+    ens !is_Freeze(typeid(T)) || !order_on(r, vs) || !all_in(cons(x0, cons(x1, cons(x2, cons(x3, cons(x4, cons(x5, cons(x6, cons(x7, cons(x8, cons(x9, cons(x10, cons(x11, cons(x12, nil))))))))))))), vs) || !fits(r, cs1) || !fits(r, cs2) || !fits(r, cs3) || !fits(r, cs4) || !fits(r, cs5) || !fits(r, cs6) || !fits(r, cs7) || !fits(r, cs8) || !fits(r, cs9) || !fits(r, cs10) || !fits(r, cs11) || !fits(r, cs12) || !fits(r, cs13) || !fits(r, cs14) || !fits(r, cs15) || !fits(r, cs16) || !fits(r, cs17) || !fits(r, cs18) || !fits(r, cs19) || !fits(r, cs20) || !fits(r, cs21) || !fits(r, cs22) || !fits(r, cs23) || !fits(r, cs24) || !fits(r, cs25) || !fits(r, cs26) || !fits(r, cs27) || !fits(r, cs28) || !fits(r, cs29) || !fits(r, cs30) || !fits(r, cs31) || !fits(r, cs32) || !fits(r, cs33) || !fits(r, cs34) || !fits(r, cs35) || !fits(r, cs36) || !fits(r, cs37) || !fits(r, cs38) || !fits(r, cs39) || !fits(r, cs40) || !fits(r, cs41) || !fits(r, cs42) || !fits(r, cs43) || !fits(r, cs44) || !fits(r, cs45) || sorted_by(r, cons(a27, cons(a36, cons(a40, cons(a44, cons(b44, cons(a45, cons(b45, cons(b42, cons(a43, cons(b43, cons(b35, cons(b31, cons(b21, nil))))))))))))));
+{
+    if is_Freeze(typeid(T)) && order_on(r, vs) && all_in(cons(x0, cons(x1, cons(x2, cons(x3, cons(x4, cons(x5, cons(x6, cons(x7, cons(x8, cons(x9, cons(x10, cons(x11, cons(x12, nil))))))))))))), vs) && fits(r, cs1) && fits(r, cs2) && fits(r, cs3) && fits(r, cs4) && fits(r, cs5) && fits(r, cs6) && fits(r, cs7) && fits(r, cs8) && fits(r, cs9) && fits(r, cs10) && fits(r, cs11) && fits(r, cs12) && fits(r, cs13) && fits(r, cs14) && fits(r, cs15) && fits(r, cs16) && fits(r, cs17) && fits(r, cs18) && fits(r, cs19) && fits(r, cs20) && fits(r, cs21) && fits(r, cs22) && fits(r, cs23) && fits(r, cs24) && fits(r, cs25) && fits(r, cs26) && fits(r, cs27) && fits(r, cs28) && fits(r, cs29) && fits(r, cs30) && fits(r, cs31) && fits(r, cs32) && fits(r, cs33) && fits(r, cs34) && fits(r, cs35) && fits(r, cs36) && fits(r, cs37) && fits(r, cs38) && fits(r, cs39) && fits(r, cs40) && fits(r, cs41) && fits(r, cs42) && fits(r, cs43) && fits(r, cs44) && fits(r, cs45) {
+        cx_step::<F, T>(r, vs, cs1, x0, x12, a1, b1);
+        cx_step::<F, T>(r, vs, cs2, x1, x10, a2, b2);
+        cx_step::<F, T>(r, vs, cs3, x2, x9, a3, b3);
+        cx_step::<F, T>(r, vs, cs4, x3, x7, a4, b4);
+        cx_step::<F, T>(r, vs, cs5, x5, x11, a5, b5);
+        cx_step::<F, T>(r, vs, cs6, x6, x8, a6, b6);
+        cx_step::<F, T>(r, vs, cs7, a2, a6, a7, b7);
+        cx_step::<F, T>(r, vs, cs8, a3, a4, a8, b8);
+        cx_step::<F, T>(r, vs, cs9, x4, b5, a9, b9);
+        cx_step::<F, T>(r, vs, cs10, b4, b3, a10, b10);
+        cx_step::<F, T>(r, vs, cs11, b6, b2, a11, b11);
+        cx_step::<F, T>(r, vs, cs12, a1, a9, a12, b12);
+        cx_step::<F, T>(r, vs, cs13, a7, a8, a13, b13);
+        cx_step::<F, T>(r, vs, cs14, b8, b7, a14, b14);
+        cx_step::<F, T>(r, vs, cs15, a10, a11, a15, b15);
+        cx_step::<F, T>(r, vs, cs16, b10, b11, a16, b16);
+        cx_step::<F, T>(r, vs, cs17, b9, b1, a17, b17);
+        cx_step::<F, T>(r, vs, cs18, b12, b14, a18, b18);
+        cx_step::<F, T>(r, vs, cs19, a5, a16, a19, b19);
+        cx_step::<F, T>(r, vs, cs20, b15, a17, a20, b20);
+        cx_step::<F, T>(r, vs, cs21, b16, b17, a21, b21);
+        cx_step::<F, T>(r, vs, cs22, a12, a19, a22, b22);
+        cx_step::<F, T>(r, vs, cs23, a14, a20, a23, b23);
+        cx_step::<F, T>(r, vs, cs24, a18, a15, a24, b24);
+        cx_step::<F, T>(r, vs, cs25, b18, b20, a25, b25);
+        cx_step::<F, T>(r, vs, cs26, b19, a21, a26, b26);
+        cx_step::<F, T>(r, vs, cs27, a22, a13, a27, b27);
+        cx_step::<F, T>(r, vs, cs28, b13, b22, a28, b28);
+        cx_step::<F, T>(r, vs, cs29, a25, a26, a29, b29);
+        cx_step::<F, T>(r, vs, cs30, b24, b23, a30, b30);
+        cx_step::<F, T>(r, vs, cs31, b26, b25, a31, b31);
+        cx_step::<F, T>(r, vs, cs32, b27, a23, a32, b32);
+        cx_step::<F, T>(r, vs, cs33, a28, a24, a33, b33);
+        cx_step::<F, T>(r, vs, cs34, b28, a29, a34, b34);
+        cx_step::<F, T>(r, vs, cs35, b29, a31, a35, b35);
+        cx_step::<F, T>(r, vs, cs36, a32, a33, a36, b36);
+        cx_step::<F, T>(r, vs, cs37, b32, b33, a37, b37);
+        cx_step::<F, T>(r, vs, cs38, a34, a30, a38, b38);
+        cx_step::<F, T>(r, vs, cs39, b34, b30, a39, b39);
+        cx_step::<F, T>(r, vs, cs40, b36, a37, a40, b40);
+        cx_step::<F, T>(r, vs, cs41, b37, a38, a41, b41);
+        cx_step::<F, T>(r, vs, cs42, a39, b38, a42, b42);
+        cx_step::<F, T>(r, vs, cs43, b39, a35, a43, b43);
+        cx_step::<F, T>(r, vs, cs44, b40, a41, a44, b44);
+        cx_step::<F, T>(r, vs, cs45, b41, a42, a45, b45);
+        let ws = cons(a27, cons(a36, cons(a40, cons(a44, cons(b44, cons(a45, cons(b45, cons(b42, cons(a43, cons(b43, cons(b35, cons(b31, cons(b21, nil)))))))))))));
+        all_in_self(ws);
+        order1_sub(r, ws, ws, vs);
+        thr13(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a26, b26, a27, b27, a28, b28, a29, b29, a30, b30, a31, b31, a32, b32, a33, b33, a34, b34, a35, b35, a36, b36, a37, b37, a38, b38, a39, b39, a40, b40, a41, b41, a42, b42, a43, b43, a44, b44, a45, b45, a27);
+        thr13(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a26, b26, a27, b27, a28, b28, a29, b29, a30, b30, a31, b31, a32, b32, a33, b33, a34, b34, a35, b35, a36, b36, a37, b37, a38, b38, a39, b39, a40, b40, a41, b41, a42, b42, a43, b43, a44, b44, a45, b45, a36);
+        thr13(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a26, b26, a27, b27, a28, b28, a29, b29, a30, b30, a31, b31, a32, b32, a33, b33, a34, b34, a35, b35, a36, b36, a37, b37, a38, b38, a39, b39, a40, b40, a41, b41, a42, b42, a43, b43, a44, b44, a45, b45, a40);
+        thr13(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a26, b26, a27, b27, a28, b28, a29, b29, a30, b30, a31, b31, a32, b32, a33, b33, a34, b34, a35, b35, a36, b36, a37, b37, a38, b38, a39, b39, a40, b40, a41, b41, a42, b42, a43, b43, a44, b44, a45, b45, a44);
+        thr13(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a26, b26, a27, b27, a28, b28, a29, b29, a30, b30, a31, b31, a32, b32, a33, b33, a34, b34, a35, b35, a36, b36, a37, b37, a38, b38, a39, b39, a40, b40, a41, b41, a42, b42, a43, b43, a44, b44, a45, b45, b44);
+        thr13(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a26, b26, a27, b27, a28, b28, a29, b29, a30, b30, a31, b31, a32, b32, a33, b33, a34, b34, a35, b35, a36, b36, a37, b37, a38, b38, a39, b39, a40, b40, a41, b41, a42, b42, a43, b43, a44, b44, a45, b45, a45);
+        thr13(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a26, b26, a27, b27, a28, b28, a29, b29, a30, b30, a31, b31, a32, b32, a33, b33, a34, b34, a35, b35, a36, b36, a37, b37, a38, b38, a39, b39, a40, b40, a41, b41, a42, b42, a43, b43, a44, b44, a45, b45, b45);
+        thr13(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a26, b26, a27, b27, a28, b28, a29, b29, a30, b30, a31, b31, a32, b32, a33, b33, a34, b34, a35, b35, a36, b36, a37, b37, a38, b38, a39, b39, a40, b40, a41, b41, a42, b42, a43, b43, a44, b44, a45, b45, b42);
+        thr13(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a26, b26, a27, b27, a28, b28, a29, b29, a30, b30, a31, b31, a32, b32, a33, b33, a34, b34, a35, b35, a36, b36, a37, b37, a38, b38, a39, b39, a40, b40, a41, b41, a42, b42, a43, b43, a44, b44, a45, b45, a43);
+        thr13(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a26, b26, a27, b27, a28, b28, a29, b29, a30, b30, a31, b31, a32, b32, a33, b33, a34, b34, a35, b35, a36, b36, a37, b37, a38, b38, a39, b39, a40, b40, a41, b41, a42, b42, a43, b43, a44, b44, a45, b45, b43);
+        thr13(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a26, b26, a27, b27, a28, b28, a29, b29, a30, b30, a31, b31, a32, b32, a33, b33, a34, b34, a35, b35, a36, b36, a37, b37, a38, b38, a39, b39, a40, b40, a41, b41, a42, b42, a43, b43, a44, b44, a45, b45, b35);
+        thr13(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a26, b26, a27, b27, a28, b28, a29, b29, a30, b30, a31, b31, a32, b32, a33, b33, a34, b34, a35, b35, a36, b36, a37, b37, a38, b38, a39, b39, a40, b40, a41, b41, a42, b42, a43, b43, a44, b44, a45, b45, b31);
+        thr13(r, vs, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9, a10, b10, a11, b11, a12, b12, a13, b13, a14, b14, a15, b15, a16, b16, a17, b17, a18, b18, a19, b19, a20, b20, a21, b21, a22, b22, a23, b23, a24, b24, a25, b25, a26, b26, a27, b27, a28, b28, a29, b29, a30, b30, a31, b31, a32, b32, a33, b33, a34, b34, a35, b35, a36, b36, a37, b37, a38, b38, a39, b39, a40, b40, a41, b41, a42, b42, a43, b43, a44, b44, a45, b45, b21);
+        thr_sorted(r, ws, ws);
+    }
 }
 
 fix list4<t>(a: t, b: t, c: t, d: t) -> list<t> { cons(a, cons(b, cons(c, cons(d, nil)))) }

@@ -1,6 +1,6 @@
 Mutant: M-swap-if-less-same
 Breaks: swap_if_less compares and swaps an element with itself.
-Focus: slice/sort/shared/smallsort.rs:1419
+Focus: slice/sort/shared/smallsort.rs:1423
 Run: first
 Refused-by: verifast
 Expect: No matching heap chunks: points_to<T>(ptr_add_(v_base, a_pos,

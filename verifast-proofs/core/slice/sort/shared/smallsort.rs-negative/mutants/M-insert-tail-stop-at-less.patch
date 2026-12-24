@@ -1,6 +1,6 @@
 Mutant: M-insert-tail-stop-at-less
 Breaks: insert_tail stops shifting at an element that the last one is less than, and goes on past one it is not. Memory-safe, but the result is not sorted.
-Focus: slice/sort/shared/smallsort.rs:2012
+Focus: slice/sort/shared/smallsort.rs:2404
 Run: first
 Refused-by: verifast
 Expect: Cannot prove condition.

@@ -1,6 +1,6 @@
 Mutant: S-merge-no-right-half-sorted
 Breaks: bidirectional_merge promises a sorted result without asking that the right half was sorted. That is false: the proof must not prove it.
-Focus: slice/sort/shared/smallsort.rs:5501
+Focus: slice/sort/shared/smallsort.rs:6327
 Run: first
 Refused-by: verifast
 Expect: Cannot prove condition.
