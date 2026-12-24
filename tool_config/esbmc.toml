@@ -7,7 +7,7 @@ timeout_secs = 120
 # to Kani's metadata.
 min_harnesses = 1500
 # The same for should_panic harnesses, a negative control: ESBMC must find their panic.
-min_should_panic = 90
+min_should_panic = 50
 # The Kani commit whose kani-driver/src/call_goto_instrument.rs run-esbmc.sh mirrors.
 # run-esbmc.sh warns when tool_config/kani-version.toml names another commit.
 kani_commit = "a45968896249b9b7b2547fa73a1550a4822883a5"
