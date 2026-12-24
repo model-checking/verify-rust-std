@@ -13,8 +13,9 @@ refines `original/`. `verify.sh` also compares the text of the code without ghos
   means (`None => Ok(())`, `Some(left) => Err(left)`), bound to a local.
 
 ## The VeriFast
-The proof needs VeriFast 26.10 with changes that are not yet in a release: commit bfdcfb66 of
-https://github.com/tonygair/verifast (branch `ch24-ptrspecs-2026-12-23`). `build-verifast.sh` builds it and checks the Git tree of
+The proof needs VeriFast 26.10 with changes that are not yet in a release: commit 93507763 of
+https://github.com/tonygair/verifast (branch `vrs-ch24-fixes-2026-12-24`: commit bfdcfb66 of branch `ch24-ptrspecs-2026-12-23`
+with the two commits of branch `rawderef-ref-fix-2026-12-24` on top). `build-verifast.sh` builds it and checks the Git tree of
 the source. The workflow `.github/workflows/verifast-challenge-24.yml` builds it and runs `verify.sh` and the negative tests in
 `../into_iter.rs-negative`. Run by hand:
 
@@ -45,7 +46,7 @@ That commit adds these library specs (rules taken on trust, each with the reason
   The pointer has no provenance, so no memory can be read or written through it. `advance_back_by` uses it only as the
   address of zero-sized elements.
 
-It also changes VeriFast in three ways that are not rules taken on trust:
+It also changes VeriFast in four ways that are not rules taken on trust:
 - `==` and `!=` of raw pointers compare the addresses (and the length of a slice pointer), as in Rust. Before, VeriFast compared
   the whole pointer, provenance included, so it could not tell from `ptr != end` that the addresses differ. That is the meaning
   of the operator.
@@ -58,6 +59,10 @@ It also changes VeriFast in three ways that are not rules taken on trust:
 - A fix: `<*mut T>::cast_slice` was mapped to `std::ptr::slice_from_raw_parts_mut`, but with the paths after a panic the outcome of
   the call was used as the pointer, so every `cast_slice` was refused. Now the result of the call is taken, as for `byte_sub`. This
   is sound because the spec of `slice_from_raw_parts_mut` says that it does not panic.
+- A fix: `&mut *p` through a raw pointer `p` (`&mut *self.as_raw_mut_slice()` in `as_mut_slice`) was translated as `p` itself, with
+  nothing checked, so a null, dangling or freed `&mut` verified. Now it needs the memory: for a slice, the elements at `p`, and
+  `p` non-null and aligned (`slice_ptr_valid`). The check gives back what it takes. This is why `as_raw_mut_slice` hands the
+  elements back outside the ownership of the `IntoIter`: the check runs in the same expression as the call.
 
 ## What is proved
 For any `T`, zero-sized or not, and any allocator, debug assertions on and off, with the paths after a panic. Nine functions:
@@ -72,7 +77,7 @@ For any `T`, zero-sized or not, and any allocator, debug assertions on and off, 
 | `advance_back_by` | The generated one (safe), as `advance_by` |
 | `as_slice` | The generated one (safe): from a shared `IntoIter`, a shared slice for the same lifetime |
 | `as_mut_slice` | The generated one (safe): from a mutable borrow of an `IntoIter`, a mutable borrow of a slice for the same lifetime |
-| `as_raw_mut_slice` | Private. It takes `*self` and its ownership and gives both back unchanged; the result points at `self.ptr`, and its length is the number of elements |
+| `as_raw_mut_slice` | Private. It takes `*self` and its ownership. It gives back `*self` unchanged and the ownership opened: the `n` remaining elements at the result, each owned, and the invariant of the fields for `n`. With these the caller closes the ownership again; its `safety_proof` does so, which shows VeriFast that the contract fits the one of a safe function. The result points at `self.ptr`, and its length is the number of elements |
 
 The contract of `__iterator_get_unchecked` asks for element `i` only, so that every caller in the library fits: the in-place
 collect loop (`library/alloc/src/vec/in_place_collect.rs`) calls it after it has written over the elements before `i`, and the
@@ -87,9 +92,9 @@ which is what `as_slice` gives out.
 
 ## Limits of VeriFast that the proof relies on
 These are VeriFast's, not this proof's, and were there before it:
-- In `as_mut_slice`, `&mut *self.as_raw_mut_slice()` makes a mutable reference from a raw pointer. VeriFast checks that step only
-  when it is run with `-track_raw_ref_mut`, and this proof is not; without it, the reference is taken to be the raw pointer.
-  The ownership of the elements that the borrow of the result holds is proved.
+- In `as_mut_slice`, `&mut *self.as_raw_mut_slice()` makes a mutable reference from a raw pointer. VeriFast checks that the
+  memory is there (see above), but it checks that no other reference aliases it only when it is run with `-track_raw_ref_mut`,
+  and this proof is not. The ownership of the elements that the borrow of the result holds is proved.
 - VeriFast assumes that the address of every pointer value lies within the limits of its provenance (`assume_bounds`), so it
   cannot refuse a claim that depends on a pointer being outside them.
 

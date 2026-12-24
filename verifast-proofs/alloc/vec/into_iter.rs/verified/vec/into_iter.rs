@@ -842,9 +842,7 @@ impl<T, A: Allocator> IntoIter<T, A> {
         // ignore-tidy-undocumented-unsafe
         let r = unsafe { &mut *self.as_raw_mut_slice() };
         //@ assert *self |-> self0;
-        //@ open <IntoIter<T, A>>.own(t, self0);
-        //@ open into_iter_elems::<T>(t, self0.ptr.as_ptr(), ?m);
-        //@ into_iter_len_eq::<T>(self0.ptr.as_ptr(), self0.end, m);
+        //@ let m = r.len();
         //@ assert array::<T>(_, _, ?vs);
         /*@
         {
@@ -875,8 +873,11 @@ impl<T, A: Allocator> IntoIter<T, A> {
 
     fn as_raw_mut_slice(&mut self) -> *mut [T]
     //@ req thread_token(?t) &*& *self |-> ?self0 &*& <IntoIter<T, A>>.own(t, self0);
-    //@ ens thread_token(t) &*& *self |-> self0 &*& <IntoIter<T, A>>.own(t, self0) &*& result as *T == self0.ptr.as_ptr() &*& result.len() == into_iter_len::<T>(self0.ptr.as_ptr(), self0.end);
+    // The ownership of the remaining elements is given back outside `own`: a caller that makes `&mut *` of the result in
+    // the same expression needs the elements there. With into_iter_inv they close `own` again.
+    //@ ens thread_token(t) &*& *self |-> self0 &*& result as *T == self0.ptr.as_ptr() &*& result.len() == into_iter_len::<T>(self0.ptr.as_ptr(), self0.end) &*& array::<T>(result as *T, result.len(), ?vs) &*& foreach(vs, own::<T>(t)) &*& into_iter_inv::<T>(self0.ptr.as_ptr(), self0.end, result.len()) == true;
     //@ on_unwind_ens false;
+    //@ safety_proof { let o = call(); match o { returning(r) => { close into_iter_elems::<T>(_t, r as *T, r.len()); close <IntoIter<T, A>>.own(_t, _v0_self); } unwinding => { } } }
     {
         //@ open <IntoIter<T, A>>.own(t, self0);
         //@ assert into_iter_elems::<T>(t, _, ?m);
@@ -898,7 +899,7 @@ impl<T, A: Allocator> IntoIter<T, A> {
         //@ end_lifetime(k);
         //@ end_len_share::<T, A>(self_ref);
         //@ leak type_interp::<T>();
-        //@ close <IntoIter<T, A>>.own(t, self0);
+        //@ open into_iter_elems::<T>(t, self0.ptr.as_ptr(), m);
         r
     }
 

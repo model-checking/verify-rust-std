@@ -26,6 +26,8 @@ needs) and `C-` mutants plant a bug in the code.
 | `C-advance_by-drop-n` | `advance_by` | `n` elements are dropped instead of `min(len, n)`: past the end if `n > len` |
 | `C-advance_back_by-drop-front` | `advance_back_by` | The first elements are dropped instead of the last ones (a double drop later) |
 | `P-as_slice-post` | `as_slice` | The postcondition says the slice is empty |
+| `P-as_raw_mut_slice-post` | `as_raw_mut_slice` | The postcondition says the slice is empty |
+| `C-as_mut_slice-from-end` | `as_mut_slice` | The `&mut [T]` is made of one element at `end`, past the last element: a dangling mutable reference. VeriFast refuses the `&mut *` itself, as there is no element there |
 | `P-share-empty` | `IntoIter_share_full` | The share claims that no element remains |
 
 All are refused by VeriFast.

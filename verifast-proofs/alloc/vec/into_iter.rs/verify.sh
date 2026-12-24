@@ -2,7 +2,7 @@ set -e
 
 # Challenge 24 (vec::IntoIter), partial. This proof needs VeriFast changes that are not yet in a released VeriFast (see
 # README.md), so it is not yet called from check-verifast-proofs.sh. Put the `bin` directory of the VeriFast that
-# build-verifast.sh builds (commit bfdcfb66 of https://github.com/tonygair/verifast) on the PATH. TOOLCHAIN is the Rust
+# build-verifast.sh builds (commit 93507763 of https://github.com/tonygair/verifast) on the PATH. TOOLCHAIN is the Rust
 # toolchain of that VeriFast.
 #
 # The crate is built with `--cfg no_global_oom_handling`: `impl Clone for IntoIter` calls alloc's `[T]::to_vec_in`, whose
@@ -141,7 +141,7 @@ for DEBUG in on off; do
   # All functions with a contract, with the paths after a panic.
   verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -allow_assume verified/lib.rs > "$OUT" 2>&1 || { tail -n 20 "$OUT"; stop "VeriFast refuses (debug assertions $DEBUG)."; }
   echo "debug assertions $DEBUG: $(grep '^0 errors found' "$OUT")"
-  grep -q '^0 errors found (915 statements verified)' "$OUT" || stop "Not 0 errors and 915 statements (debug assertions $DEBUG)."
+  grep -q '^0 errors found (916 statements verified)' "$OUT" || stop "Not 0 errors and 916 statements (debug assertions $DEBUG)."
   # -skip_specless_fns skips a function without a contract, so the functions of the challenge that are claimed have to be among
   # the functions that VeriFast says it verifies.
   N=0
