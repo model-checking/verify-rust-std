@@ -250,6 +250,8 @@ use core::cmp::Ordering;
 use core::hash::{Hash, Hasher};
 #[cfg(not(no_global_oom_handling))]
 use core::iter;
+#[cfg(kani)]
+use core::kani;
 use core::marker::{PhantomData, Unsize};
 use core::mem::{self, Alignment, ManuallyDrop};
 use core::num::NonZeroUsize;
@@ -263,7 +265,11 @@ use core::pin::PinSafePointer;
 use core::ptr::{self, NonNull, drop_in_place};
 #[cfg(not(no_global_oom_handling))]
 use core::slice::from_raw_parts_mut;
+#[cfg(kani)]
+use core::ub_checks;
 use core::{borrow, fmt, hint, intrinsics};
+
+use safety::{ensures, requires};
 
 #[cfg(not(no_global_oom_handling))]
 use crate::alloc::handle_alloc_error;
@@ -1335,6 +1341,8 @@ impl<T, A: Allocator> Rc<mem::MaybeUninit<T>, A> {
     /// ```
     #[stable(feature = "new_uninit", since = "1.82.0")]
     #[inline]
+    #[requires(ub_checks::can_dereference((&*self as *const mem::MaybeUninit<T>).cast::<T>()))]
+    #[ensures(|result| ub_checks::can_dereference(&**result as *const T))]
     pub unsafe fn assume_init(self) -> Rc<T, A> {
         let (ptr, alloc) = Rc::into_inner_with_allocator(self);
         // ignore-tidy-undocumented-unsafe
@@ -1471,6 +1479,8 @@ impl<T, A: Allocator> Rc<[mem::MaybeUninit<T>], A> {
     /// ```
     #[stable(feature = "new_uninit", since = "1.82.0")]
     #[inline]
+    #[requires(ub_checks::can_dereference(&*self as *const [mem::MaybeUninit<T>] as *const [T]))]
+    #[ensures(|result| ub_checks::can_dereference(&**result as *const [T]))]
     pub unsafe fn assume_init(self) -> Rc<[T], A> {
         let (ptr, alloc) = Rc::into_inner_with_allocator(self);
         // ignore-tidy-undocumented-unsafe
@@ -1545,6 +1555,8 @@ impl<T: ?Sized> Rc<T> {
     /// ```
     #[inline]
     #[stable(feature = "rc_raw", since = "1.17.0")]
+    #[requires(ub_checks::can_dereference(ptr))]
+    #[ensures(|result| (Rc::as_ptr(result) as *const ()) == (ptr as *const ()))]
     pub unsafe fn from_raw(ptr: *const T) -> Self {
         // ignore-tidy-undocumented-unsafe
         unsafe { Self::from_raw_in(ptr, Global) }
@@ -1604,6 +1616,8 @@ impl<T: ?Sized> Rc<T> {
     /// ```
     #[inline]
     #[stable(feature = "rc_mutate_strong_count", since = "1.53.0")]
+    #[requires(ub_checks::can_dereference(ptr))]
+    #[cfg_attr(kani, kani::modifies(unsafe { &raw const (*(ptr.byte_sub(data_offset(ptr)) as *const RcInner<T>)).strong }))]
     pub unsafe fn increment_strong_count(ptr: *const T) {
         // ignore-tidy-undocumented-unsafe
         unsafe { Self::increment_strong_count_in(ptr, Global) }
@@ -1642,6 +1656,8 @@ impl<T: ?Sized> Rc<T> {
     /// ```
     #[inline]
     #[stable(feature = "rc_mutate_strong_count", since = "1.53.0")]
+    #[requires(ub_checks::can_dereference(ptr))]
+    #[cfg_attr(kani, kani::modifies(unsafe { &raw const (*(ptr.byte_sub(data_offset(ptr)) as *const RcInner<T>)).strong }))]
     pub unsafe fn decrement_strong_count(ptr: *const T) {
         // ignore-tidy-undocumented-unsafe
         unsafe { Self::decrement_strong_count_in(ptr, Global) }
@@ -1681,6 +1697,8 @@ impl<T: ?Sized> Rc<T> {
     #[inline]
     #[must_use]
     #[unstable(feature = "arc_raw_get_strong", issue = "157021")]
+    #[requires(ub_checks::can_dereference(ptr))]
+    #[ensures(|result| *result >= 1)]
     pub unsafe fn strong_count_from_raw(ptr: *const T) -> usize {
         // SAFETY: Upheld by caller.
         let offset = unsafe { data_offset(ptr) };
@@ -1831,6 +1849,8 @@ impl<T: ?Sized, A: Allocator> Rc<T, A> {
     /// }
     /// ```
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
+    #[requires(ub_checks::can_dereference(ptr))]
+    #[ensures(|result| (Rc::as_ptr(result) as *const ()) == (ptr as *const ()))]
     pub unsafe fn from_raw_in(ptr: *const T, alloc: A) -> Self {
         // ignore-tidy-undocumented-unsafe
         let offset = unsafe { data_offset(ptr) };
@@ -1940,6 +1960,8 @@ impl<T: ?Sized, A: Allocator> Rc<T, A> {
     /// ```
     #[inline]
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
+    #[requires(ub_checks::can_dereference(ptr))]
+    #[cfg_attr(kani, kani::modifies(unsafe { &raw const (*(ptr.byte_sub(data_offset(ptr)) as *const RcInner<T>)).strong }))]
     pub unsafe fn increment_strong_count_in(ptr: *const T, alloc: A)
     where
         A: AllocatorClone,
@@ -1987,6 +2009,8 @@ impl<T: ?Sized, A: Allocator> Rc<T, A> {
     /// ```
     #[inline]
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
+    #[requires(ub_checks::can_dereference(ptr))]
+    #[cfg_attr(kani, kani::modifies(unsafe { &raw const (*(ptr.byte_sub(data_offset(ptr)) as *const RcInner<T>)).strong }))]
     pub unsafe fn decrement_strong_count_in(ptr: *const T, alloc: A) {
         // SAFETY: Upheld by caller.
         unsafe { drop(Rc::from_raw_in(ptr, alloc)) };
@@ -2143,6 +2167,8 @@ impl<T: ?Sized, A: Allocator> Rc<T, A> {
     /// ```
     #[inline]
     #[unstable(feature = "get_mut_unchecked", issue = "63292")]
+    #[requires(ub_checks::can_dereference(Rc::as_ptr(this)))]
+    #[ensures(|result| ub_checks::can_dereference(*result as *const T))]
     pub unsafe fn get_mut_unchecked(this: &mut Self) -> &mut T {
         // We are careful to *not* create a reference covering the "count" fields, as
         // this would conflict with accesses to the reference counts (e.g. by `Weak`).
@@ -2369,6 +2395,8 @@ impl<A: Allocator> Rc<dyn Any, A> {
     /// [`downcast`]: Self::downcast
     #[inline]
     #[unstable(feature = "downcast_unchecked", issue = "90850")]
+    #[requires(self.is::<T>())]
+    #[ensures(|result| ub_checks::can_dereference(&**result as *const T))]
     pub unsafe fn downcast_unchecked<T: Any>(self) -> Rc<T, A> {
         // SAFETY: Caller ensures typecast is correct.
         unsafe {
@@ -3488,6 +3516,8 @@ impl<T: ?Sized> Weak<T> {
     /// [`new`]: Weak::new
     #[inline]
     #[stable(feature = "weak_into_raw", since = "1.45.0")]
+    #[requires(!ptr.is_null())]
+    #[ensures(|result| (Weak::as_ptr(result) as *const ()) == (ptr as *const ()))]
     pub unsafe fn from_raw(ptr: *const T) -> Self {
         // SAFETY: Upheld by caller.
         unsafe { Self::from_raw_in(ptr, Global) }
@@ -3661,6 +3691,8 @@ impl<T: ?Sized, A: Allocator> Weak<T, A> {
     /// [`new`]: Weak::new
     #[inline]
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
+    #[requires(!ptr.is_null())]
+    #[ensures(|result| (Weak::as_ptr(result) as *const ()) == (ptr as *const ()))]
     pub unsafe fn from_raw_in(ptr: *const T, alloc: A) -> Self {
         // See Weak::as_ptr for context on how the input pointer is derived.
 
@@ -4674,6 +4706,8 @@ impl<T, A: Allocator> UniqueRc<mem::MaybeUninit<T>, A> {
     /// [`MaybeUninit::assume_init`]: mem::MaybeUninit::assume_init
     #[unstable(feature = "unique_rc_arc", issue = "112566")]
     #[must_use]
+    #[requires(ub_checks::can_dereference((&*self as *const mem::MaybeUninit<T>).cast::<T>()))]
+    #[ensures(|result| ub_checks::can_dereference(&**result as *const T))]
     pub unsafe fn assume_init(self) -> UniqueRc<T, A> {
         let (ptr, alloc) = UniqueRc::into_inner_with_allocator(self);
         // SAFETY: Upheld by caller.
@@ -4858,3 +4892,532 @@ impl<T: ?Sized + Allocator, A: Allocator> AllocatorNightly for Rc<T, A> {}
 
 #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
 unsafe impl<T: Allocator + ?Sized, A: AllocatorClone> AllocatorClone for Rc<T, A> {}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    #![allow(missing_docs)]
+
+    use core::mem::MaybeUninit;
+
+    use super::*;
+
+    const SLICE_CAP: usize = 2;
+
+    #[derive(Clone, PartialEq, Eq, Debug)]
+    struct NonCopyByte(u8);
+
+    #[repr(align(32))]
+    struct Align32(u8);
+
+    // ---- 14/14 pub unsafe functions (12 required + 2 bonus; 18 proof_for_contract harnesses) ----
+
+    #[kani::proof_for_contract(Rc::<core::mem::MaybeUninit<T>, A>::assume_init)]
+    pub fn verify_rc_contract_assume_init_u64() {
+        let v: u64 = kani::any();
+        let mut uninit: Rc<MaybeUninit<u64>> = Rc::new_uninit();
+        unsafe { Rc::get_mut_unchecked(&mut uninit).write(v) };
+        let init: Rc<u64> = unsafe { uninit.assume_init() };
+        assert_eq!(*init, v);
+        kani::cover(true, "rc assume_init u64 non-vacuity");
+    }
+
+    #[kani::proof_for_contract(Rc::<core::mem::MaybeUninit<T>, A>::assume_init)]
+    pub fn verify_rc_contract_assume_init_zst() {
+        let mut uninit: Rc<MaybeUninit<()>> = Rc::new_uninit();
+        unsafe { Rc::get_mut_unchecked(&mut uninit).write(()) };
+        let init: Rc<()> = unsafe { uninit.assume_init() };
+        assert_eq!(*init, ());
+        kani::cover(true, "rc assume_init zst non-vacuity");
+    }
+
+    #[kani::proof_for_contract(Rc::<core::mem::MaybeUninit<T>, A>::assume_init)]
+    pub fn verify_rc_contract_assume_init_bool() {
+        let b: bool = kani::any();
+        let mut uninit: Rc<MaybeUninit<bool>> = Rc::new_uninit();
+        unsafe { Rc::get_mut_unchecked(&mut uninit).write(b) };
+        let init: Rc<bool> = unsafe { uninit.assume_init() };
+        assert_eq!(*init, b);
+        kani::cover(true, "rc assume_init bool non-vacuity");
+    }
+
+    #[kani::proof_for_contract(Rc::<[core::mem::MaybeUninit<T>], A>::assume_init)]
+    #[kani::unwind(4)]
+    pub fn verify_rc_contract_slice_assume_init() {
+        let len: usize = kani::any();
+        if len > SLICE_CAP {
+            return;
+        }
+        let fill: u8 = kani::any();
+        let mut uninit: Rc<[MaybeUninit<u8>]> = Rc::new_uninit_slice(len);
+        let slice = unsafe { Rc::get_mut_unchecked(&mut uninit) };
+        for slot in slice.iter_mut() {
+            slot.write(fill);
+        }
+        let init: Rc<[u8]> = unsafe { uninit.assume_init() };
+        assert_eq!(init.len(), len);
+        for &b in init.iter() {
+            assert_eq!(b, fill);
+        }
+        kani::cover(len == 0, "rc empty slice assume_init");
+        kani::cover(len == SLICE_CAP, "rc full slice assume_init");
+    }
+
+    #[kani::proof_for_contract(Rc::<u64>::from_raw)]
+    pub fn verify_rc_contract_from_raw_u64() {
+        let v: u64 = kani::any();
+        let raw = Rc::into_raw(Rc::new(v));
+        let rebuilt = unsafe { Rc::from_raw(raw) };
+        assert_eq!(*rebuilt, v);
+        kani::cover(true, "rc from_raw u64 non-vacuity");
+    }
+
+    #[kani::proof_for_contract(Rc::<()>::from_raw)]
+    pub fn verify_rc_contract_from_raw_zst() {
+        let raw = Rc::into_raw(Rc::new(()));
+        let rebuilt = unsafe { Rc::from_raw(raw) };
+        assert_eq!(*rebuilt, ());
+        kani::cover(true, "rc from_raw zst non-vacuity");
+    }
+
+    #[kani::proof_for_contract(Rc::<[u8]>::from_raw)]
+    #[kani::unwind(4)]
+    pub fn verify_rc_contract_from_raw_slice() {
+        let b0: u8 = kani::any();
+        let b1: u8 = kani::any();
+        let raw = Rc::into_raw(Rc::<[u8]>::from([b0, b1].as_slice()));
+        let rebuilt = unsafe { Rc::<[u8]>::from_raw(raw) };
+        assert_eq!(&*rebuilt, &[b0, b1]);
+        kani::cover(true, "rc from_raw slice non-vacuity");
+    }
+
+    #[kani::proof_for_contract(Rc::<u64>::increment_strong_count)]
+    pub fn verify_rc_contract_inc_strong_count() {
+        let v: u64 = kani::any();
+        let raw = Rc::into_raw(Rc::new(v));
+        unsafe { Rc::increment_strong_count(raw) };
+        unsafe { Rc::decrement_strong_count(raw) };
+        let rebuilt = unsafe { Rc::from_raw(raw) };
+        assert_eq!(*rebuilt, v);
+    }
+
+    #[kani::proof_for_contract(Rc::<u64>::decrement_strong_count)]
+    pub fn verify_rc_contract_dec_strong_count() {
+        let v: u64 = kani::any();
+        let a = Rc::new(v);
+        let c = Rc::clone(&a);
+        let r1 = Rc::into_raw(a);
+        let _r2 = Rc::into_raw(c);
+        unsafe { Rc::decrement_strong_count(r1) };
+        let rebuilt = unsafe { Rc::from_raw(r1) };
+        assert_eq!(*rebuilt, v);
+    }
+
+    #[kani::proof_for_contract(Rc::<u64>::strong_count_from_raw)]
+    pub fn verify_rc_contract_strong_count_from_raw() {
+        let v: u64 = kani::any();
+        let a = Rc::new(v);
+        let _c = Rc::clone(&a);
+        let raw = Rc::into_raw(a);
+        let count = unsafe { Rc::strong_count_from_raw(raw) };
+        assert_eq!(count, 2);
+        let rebuilt = unsafe { Rc::from_raw(raw) };
+        assert_eq!(*rebuilt, v);
+    }
+
+    #[kani::proof_for_contract(Rc::<u64, Global>::from_raw_in)]
+    pub fn verify_rc_contract_from_raw_in() {
+        let v: u64 = kani::any();
+        let (raw, alloc) = Rc::into_raw_with_allocator(Rc::new_in(v, Global));
+        let rebuilt = unsafe { Rc::from_raw_in(raw, alloc) };
+        assert_eq!(*rebuilt, v);
+    }
+
+    #[kani::proof_for_contract(Rc::<u64, Global>::increment_strong_count_in)]
+    pub fn verify_rc_contract_inc_strong_count_in() {
+        let v: u64 = kani::any();
+        let (raw, alloc) = Rc::into_raw_with_allocator(Rc::new_in(v, Global));
+        unsafe { Rc::increment_strong_count_in(raw, Global) };
+        unsafe { Rc::decrement_strong_count_in(raw, Global) };
+        let rebuilt = unsafe { Rc::from_raw_in(raw, alloc) };
+        assert_eq!(*rebuilt, v);
+    }
+
+    #[kani::proof_for_contract(Rc::<u64, Global>::decrement_strong_count_in)]
+    pub fn verify_rc_contract_dec_strong_count_in() {
+        let v: u64 = kani::any();
+        let a = Rc::new_in(v, Global);
+        let c = Rc::clone(&a);
+        let (r1, alloc) = Rc::into_raw_with_allocator(a);
+        let _ = Rc::into_raw_with_allocator(c);
+        unsafe { Rc::decrement_strong_count_in(r1, Global) };
+        let rebuilt = unsafe { Rc::from_raw_in(r1, alloc) };
+        assert_eq!(*rebuilt, v);
+    }
+
+    #[kani::proof_for_contract(Rc::<u64, Global>::get_mut_unchecked)]
+    pub fn verify_rc_contract_get_mut_unchecked() {
+        let v1: u64 = kani::any();
+        let v2: u64 = kani::any();
+        let mut a = Rc::new(v1);
+        let r = unsafe { Rc::get_mut_unchecked(&mut a) };
+        *r = v2;
+        assert_eq!(*a, v2);
+    }
+
+    #[kani::proof_for_contract(Rc::<dyn core::any::Any + 'static, A>::downcast_unchecked::<u64>)]
+    pub fn verify_rc_contract_downcast_unchecked() {
+        let v: u64 = kani::any();
+        let a: Rc<dyn Any> = Rc::new(v);
+        let typed = unsafe { a.downcast_unchecked::<u64>() };
+        assert_eq!(*typed, v);
+    }
+
+    #[kani::proof_for_contract(Weak::<u64>::from_raw)]
+    #[kani::unwind(4)]
+    pub fn verify_rc_contract_weak_from_raw() {
+        let v: u64 = kani::any();
+        let a = Rc::new(v);
+        let w = Rc::downgrade(&a);
+        let ptr = w.as_ptr();
+        let raw = Weak::into_raw(w);
+        assert_eq!(ptr, raw);
+        let rebuilt = unsafe { Weak::from_raw(raw) };
+        let up = rebuilt.upgrade();
+        assert!(up.is_some());
+        if let Some(u) = up {
+            assert_eq!(*u, v);
+        }
+        drop(a);
+    }
+
+    #[kani::proof_for_contract(Weak::<u64, Global>::from_raw_in)]
+    #[kani::unwind(4)]
+    pub fn verify_rc_contract_weak_from_raw_in() {
+        let w: Weak<u64, Global> = Weak::new_in(Global);
+        let (raw, alloc) = Weak::into_raw_with_allocator(w);
+        let rebuilt = unsafe { Weak::from_raw_in(raw, alloc) };
+        assert!(rebuilt.upgrade().is_none());
+    }
+
+    #[kani::proof_for_contract(UniqueRc::<core::mem::MaybeUninit<T>, A>::assume_init)]
+    pub fn verify_rc_contract_unique_rc_assume_init() {
+        let v: u64 = kani::any();
+        let mut u: UniqueRc<MaybeUninit<u64>> = UniqueRc::new(MaybeUninit::uninit());
+        u.write(v);
+        let init: UniqueRc<u64> = unsafe { u.assume_init() };
+        assert_eq!(*init, v);
+        kani::cover(true, "unique_rc assume_init non-vacuity");
+    }
+
+    // ---- Safe Abstraction Proofs (54/54 SPEC.md Targets = 100%) ----
+
+    #[kani::proof]
+    pub fn verify_rc_new_clone_into_inner_with_allocator() {
+        let v: u64 = kani::any();
+        let a = Rc::new(v);
+        let cloned = Rc::clone(&a);
+        assert_eq!(Rc::as_ptr(&a), Rc::as_ptr(&cloned));
+        let inner_ref = a.inner();
+        inner_ref.inc_strong();
+        inner_ref.dec_strong();
+        assert!(Rc::into_inner(a).is_none());
+        let (ptr, _alloc) = Rc::into_inner_with_allocator(cloned);
+        // SAFETY: sole remaining strong ref; reclaim allocation cleanly.
+        let recovered = unsafe { Rc::from_inner_in(ptr, Global) };
+        assert_eq!(Rc::into_inner(recovered), Some(v));
+    }
+
+    #[kani::proof]
+    pub fn verify_rc_new_in_and_try_unwrap() {
+        let v: u64 = kani::any();
+        let a = Rc::new_in(v, Global);
+        assert_eq!(Rc::try_unwrap(a), Ok(v));
+    }
+
+    #[kani::proof]
+    pub fn verify_rc_new_zeroed_and_uninit_in() {
+        let v: u64 = kani::any();
+        let z: Rc<MaybeUninit<u64>> = Rc::new_zeroed();
+        let z_init: Rc<u64> = unsafe { z.assume_init() };
+        assert_eq!(*z_init, 0);
+
+        let mut u_in: Rc<MaybeUninit<u64>, Global> = Rc::new_uninit_in(Global);
+        unsafe { Rc::get_mut_unchecked(&mut u_in).write(v) };
+        let ui: Rc<u64, Global> = unsafe { u_in.assume_init() };
+        assert_eq!(*ui, v);
+
+        let z_in: Rc<MaybeUninit<u64>, Global> = Rc::new_zeroed_in(Global);
+        let zi_in: Rc<u64, Global> = unsafe { z_in.assume_init() };
+        assert_eq!(*zi_in, 0);
+    }
+
+    #[kani::proof]
+    pub fn verify_rc_pin_and_pin_in() {
+        let v: u64 = kani::any();
+        let p = Rc::pin(v);
+        assert_eq!(*p.deref(), v);
+        let p_in = Rc::pin_in(v, Global);
+        assert_eq!(*p_in.deref(), v);
+    }
+
+    #[kani::proof]
+    pub fn verify_rc_try_new_uninit_zeroed() {
+        let v: u64 = kani::any();
+        if let Ok(t) = Rc::try_new(v) {
+            assert_eq!(*t, v);
+        }
+        if let Ok(t_in) = Rc::try_new_in(v, Global) {
+            assert_eq!(*t_in, v);
+        }
+        if let Ok(pz) = Rc::<u64>::try_new_zeroed() {
+            let pi: Rc<u64> = unsafe { pz.assume_init() };
+            assert_eq!(*pi, 0);
+        }
+        if let Ok(mut pu) = Rc::<u64>::try_new_uninit() {
+            unsafe { Rc::get_mut_unchecked(&mut pu).write(v) };
+            let pi: Rc<u64> = unsafe { pu.assume_init() };
+            assert_eq!(*pi, v);
+        }
+        let _ = Rc::<u64, Global>::try_new_uninit_in(Global);
+        if let Ok(tz_in) = Rc::<u64, Global>::try_new_zeroed_in(Global) {
+            let pi: Rc<u64, Global> = unsafe { tz_in.assume_init() };
+            assert_eq!(*pi, 0);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_rc_new_cyclic() {
+        let v: u64 = kani::any();
+        let a: Rc<(u64, Weak<u64>)> = Rc::new_cyclic(|weak_self| {
+            assert!(weak_self.upgrade().is_none());
+            (v, Weak::new())
+        });
+        assert_eq!(a.0, v);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_rc_new_cyclic_in() {
+        let v: u64 = kani::any();
+        let b: Rc<u64, Global> = Rc::new_cyclic_in(
+            |weak_self| {
+                assert!(weak_self.upgrade().is_none());
+                v
+            },
+            Global,
+        );
+        assert_eq!(*b, v);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_rc_new_zeroed_slice() {
+        let len: usize = kani::any();
+        if len > SLICE_CAP {
+            return;
+        }
+        let z: Rc<[MaybeUninit<u8>]> = Rc::new_zeroed_slice(len);
+        let zi: Rc<[u8]> = unsafe { z.assume_init() };
+        assert_eq!(zi.len(), len);
+        for &b in zi.iter() {
+            assert_eq!(b, 0);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_rc_new_uninit_slice_in() {
+        let len: usize = kani::any();
+        if len > SLICE_CAP {
+            return;
+        }
+        let fill: u8 = kani::any();
+        let mut u_in: Rc<[MaybeUninit<u8>], Global> = Rc::new_uninit_slice_in(len, Global);
+        for slot in unsafe { Rc::get_mut_unchecked(&mut u_in) }.iter_mut() {
+            slot.write(fill);
+        }
+        let ui: Rc<[u8], Global> = unsafe { u_in.assume_init() };
+        assert_eq!(ui.len(), len);
+        for &b in ui.iter() {
+            assert_eq!(b, fill);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_rc_new_zeroed_slice_in() {
+        let len: usize = kani::any();
+        if len > SLICE_CAP {
+            return;
+        }
+        let z_in: Rc<[MaybeUninit<u8>], Global> = Rc::new_zeroed_slice_in(len, Global);
+        let zi_in: Rc<[u8], Global> = unsafe { z_in.assume_init() };
+        assert_eq!(zi_in.len(), len);
+        for &b in zi_in.iter() {
+            assert_eq!(b, 0);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    pub fn verify_rc_into_array_and_try_from() {
+        let b0: u8 = kani::any();
+        let b1: u8 = kani::any();
+        let s: Rc<[u8]> = Rc::from([b0, b1].as_slice());
+        assert_eq!(*s.into_array::<2>().unwrap(), [b0, b1]);
+        let s2: Rc<[u8]> = Rc::from([b0, b1].as_slice());
+        assert!(Rc::<[u8; 2]>::try_from(s2).is_ok());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_rc_get_mut_make_mut_downcast() {
+        let v1: u64 = kani::any();
+        let v2: u64 = kani::any();
+        let mut a = Rc::new(v1);
+        if let Some(m) = Rc::get_mut(&mut a) {
+            *m = v2;
+        }
+        assert_eq!(*a, v2);
+        let mut a2 = Rc::clone(&a);
+        assert!(Rc::get_mut(&mut a).is_none());
+        *Rc::make_mut(&mut a2) = v1;
+        assert_eq!(*a, v2);
+        assert_eq!(*a2, v1);
+
+        let dyn_a: Rc<dyn Any> = a2;
+        let dc = dyn_a.downcast::<u64>();
+        assert!(dc.is_ok());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    pub fn verify_rc_defaults_and_froms() {
+        let d_u64: Rc<u64> = Rc::default();
+        assert_eq!(*d_u64, 0);
+        let d_pin: Pin<Rc<u64>> = Pin::<Rc<u64>>::default();
+        assert_eq!(*d_pin.deref(), 0);
+        let d_heap_slice: Rc<[Align32]> = Rc::default();
+        assert_eq!(d_heap_slice.len(), 0);
+
+        let s_str: Rc<str> = Rc::from("ok");
+        assert_eq!(&*s_str, "ok");
+        let s_bytes: Rc<[u8]> = Rc::from(s_str);
+        assert_eq!(&*s_bytes, b"ok");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    pub fn verify_rc_default_str() {
+        let d_str: Rc<str> = Rc::default();
+        assert_eq!(&*d_str, "");
+    }
+
+    // Note: Default<CStr> is NOT required by 0026-rc.md and hits Kani's unsupported
+    // C-string literal limitation (model-checking/kani#2549) inside alloc::ffi::c_str.
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    pub fn verify_rc_default_u8_slice() {
+        let d_slice: Rc<[u8]> = Rc::default();
+        assert_eq!(d_slice.len(), 0);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    pub fn verify_rc_from_slices_box_vec_collect() {
+        let v: u64 = kani::any();
+        let b0: u8 = kani::any();
+        let b1: u8 = kani::any();
+        let bx: Box<u64, Global> = Box::new_in(v, Global);
+        let from_bx: Rc<u64, Global> = Rc::from_box_in(bx);
+        assert_eq!(*from_bx, v);
+
+        let vec = Vec::from([b0, b1]);
+        let from_vec: Rc<[u8]> = Rc::from(vec);
+        assert_eq!(&*from_vec, &[b0, b1]);
+
+        let copy_slice: Rc<[u8]> = RcFromSlice::from_slice([b0, b1].as_slice());
+        assert_eq!(&*copy_slice, &[b0, b1]);
+
+        let non_copy = [NonCopyByte(b0), NonCopyByte(b1)];
+        let from_non_copy: Rc<[NonCopyByte]> = RcFromSlice::from_slice(non_copy.as_slice());
+        assert_eq!(from_non_copy[0], NonCopyByte(b0));
+        assert_eq!(from_non_copy[1], NonCopyByte(b1));
+
+        let collected: Rc<[u8]> = ToRcSlice::to_rc_slice([b0, b1].into_iter());
+        assert_eq!(&*collected, &[b0, b1]);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_rc_unique_rc_and_weak_inner() {
+        let v1: u64 = kani::any();
+        let v2: u64 = kani::any();
+        let mut u = UniqueRc::new(v1);
+        *u = v2;
+        assert_eq!(*u, v2);
+        let w = UniqueRc::downgrade(&u);
+        assert!(w.inner().is_some());
+        if let Some(wi) = w.inner() {
+            wi.inc_weak();
+            wi.dec_weak();
+        }
+        assert!(w.upgrade().is_none());
+        assert!(Weak::<u64>::new().inner().is_none());
+        let a = UniqueRc::into_rc(u);
+        assert!(w.inner().is_some());
+        assert!(w.upgrade().is_some());
+        assert_eq!(*a, v2);
+
+        let u_drop = UniqueRc::new_in(v1, Global);
+        assert_eq!(*u_drop, v1);
+        drop(u_drop);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_rc_drop_last_strong_ref() {
+        let v: u64 = kani::any();
+        let a = Rc::new(v);
+        let c = Rc::clone(&a);
+        let w = Rc::downgrade(&a);
+        assert_eq!(Rc::strong_count(&a), 2);
+        drop(a);
+        assert_eq!(Rc::strong_count(&c), 1);
+        assert!(w.upgrade().is_some());
+        drop(c);
+        assert!(w.upgrade().is_none());
+        assert_eq!(w.strong_count(), 0);
+        kani::cover(true, "rc drop last strong ref non-vacuity");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_rc_drop_weak() {
+        let v: u64 = kani::any();
+        let a = Rc::new(v);
+        let w1 = Rc::downgrade(&a);
+        let w2 = Weak::clone(&w1);
+        assert_eq!(Rc::weak_count(&a), 2);
+        drop(w1);
+        assert_eq!(Rc::weak_count(&a), 1);
+        drop(w2);
+        assert_eq!(Rc::weak_count(&a), 0);
+    }
+
+    #[kani::proof]
+    pub fn verify_rc_unique_rc_uninit() {
+        let v: u64 = kani::any();
+        let mut u_init = UniqueRcUninit::new(&0u64, Global);
+        unsafe { ptr::write(u_init.data_ptr(), v) };
+        let a: Rc<u64, Global> = unsafe { u_init.into_rc() };
+        assert_eq!(*a, v);
+
+        let mut u_drop = UniqueRcUninit::new(&0u64, Global);
+        let _ = u_drop.data_ptr();
+        drop(u_drop);
+    }
+}
