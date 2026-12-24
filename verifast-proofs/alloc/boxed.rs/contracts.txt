@@ -18,9 +18,6 @@ pred<T, A> <Box<T, A>>.own(t, b) =
         std::alloc::alloc_block_in(alloc_id, strip_pointer_metadata(b.0.pointer.as_ptr() as pointer) as *u8, std::alloc::Layout::for_value(b.0.pointer.as_ptr()))
     };
 
-// TRUSTED: the two lemmas below are not proved (their bodies are trusted). VeriFast asks for both as soon as <Box<T, A>>.own is
-// defined, and cannot prove them for an unsized T (see README.md, "Assumptions"). verify.sh pins their whole text, as VeriFast
-// would also accept a stronger, false version.
 lem Box_own_mono<T0: ?Sized, T1: ?Sized, A0, A1>()
     req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& Box_own::<T0, A0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& Box_own::<T1, A1>(t, Box::<T1, A1> { 0: upcast(v.0), 1: upcast(v.1) });

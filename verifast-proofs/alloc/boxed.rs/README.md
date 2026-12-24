@@ -77,14 +77,14 @@ and for `dyn` values this was not tried). There the contracts are narrower than 
 were read, not proved: they pass pointers from a box or from an allocation of their own.
 
 The only undefined behavior in the bodies of the four unsafe functions is `NonNull::new_unchecked` of a null pointer. The negative
-suite in `../boxed.rs-negative` (26 mutants) shows that the non-null condition is needed (`R-...`), that each postcondition is checked
+suite in `../boxed.rs-negative` (27 mutants) shows that the non-null condition is needed (`R-...`), that each postcondition is checked
 (`P-...`, `E-...`, `G-...`), and that the whole value and the block have to be given (`V-...`, `B-...`); for
 `into_raw_with_allocator`, also that it cannot claim to give the allocator twice (`A-...`) or a block for a zero-sized value
 (`Z-...`). Each of these is refused by VeriFast while it verifies the function it changes, or, for `into_raw_with_allocator`, while it
 checks that function's contract against the meaning of its types. (No planted bug in the code of `into_raw_with_allocator` is
 used: it is a `const fn`, so rustc refuses any change that drops a value, and its pointer is of an unsized type, for which VeriFast
-has no pointer arithmetic.) The three `W-...` mutants make a trusted lemma stronger, and false (see "Assumptions"); VeriFast accepts them, so they
-are refused by `verify.sh` instead.
+has no pointer arithmetic.) Three `W-...` mutants make a trusted lemma stronger, and false (see "Assumptions"); VeriFast accepts them, so they
+are refused by `verify.sh` instead. A fourth, `W-own`, makes the definition `<Box<T, A>>.own` weaker, and `verify.sh` refuses it too.
 
 ## Scope: what is not covered
 
@@ -112,8 +112,9 @@ this VeriFast cannot prove either for an unsized `T` (a slice, `str`, `dyn`), wh
      `T`, one of the attribute lines that `library-edits.txt` takes out for the older compiler) and in `A`, which is a by-value field.
      Subtyping in Rust changes only lifetimes, never the layout or the address, so the value, the block and its layout are the same
      bytes under both types.
-   - *Why VeriFast cannot prove it:* that takes an upcast of `points_to_at_lft` and of the allocator's predicate
-     (https://github.com/verifast/verifast/issues/610), and of `<T>.own` for an unsized `T`.
+   - *Why VeriFast cannot prove it:* that takes an upcast of `points_to_at_lft`, which VeriFast does not have
+     (https://github.com/verifast/verifast/issues/610), the pointer of the upcast `BoxRaw`, and an upcast of `<T>.own` for an
+     unsized `T`. (VeriFast does have the upcast of the allocator's predicate: `std::alloc::Allocator_upcast`.)
    - *Precedent:* VeriFast's own proof of `Vec` trusts the same kind of lemma for `RawVec` and `RawVecInner`
      (`tests/rust/safe_abstraction/vec/verified/raw_vec/mod.rs`, `RawVec_own_mono`, `RawVecInner_own_mono`, citing issue 610), for a
      sized `T` only and without a `<T>.own`; so `Box_own_mono` is a broader trust than that precedent.
@@ -129,9 +130,10 @@ this VeriFast cannot prove either for an unsized `T` (a slice, `str`, `dyn`), wh
 
 VeriFast checks a written lemma only against the obligation it generates, by implication, so it would also accept a stronger, false
 version (for instance without `is_subtype_of::<A0, A1>() == true` or without `is_Send(typeid(Box<T, A>)) == true` in the
-precondition). `verify.sh` therefore pins the whole text of both lemmas (`TRUSTED_LEMMAS`, and `contracts.txt`), checks that the
+precondition). `verify.sh` therefore pins the whole text of both lemmas, and of the definition `<Box<T, A>>.own` that gives them
+their meaning (`TRUSTED_LEMMAS`, and `contracts.txt`), checks that the
 crate's only `assume` tokens in ghost code are their two bodies and that it has no other lemma, and the `W-...` mutants show that it
-refuses each of the three weakenings. Neither lemma is called by the proof; they are there because VeriFast refuses the crate without
+refuses each of the three weakenings of a lemma, and one of `own`. Neither lemma is called by the proof; they are there because VeriFast refuses the crate without
 them. VeriFast also generates `Box_upcast` (the upcast of a `Box` is the `Box` of the upcasts of its fields), as it does for any struct
 whose `own` a crate defines; that lemma and its body, which VeriFast assumes, are VeriFast's own (its MIR translator, item 3 below),
 not text of this crate.

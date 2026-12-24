@@ -220,12 +220,20 @@ awk '!d && /^ *\/\/@ ens / { print "    //@ assume\t(false);"; d = 1 } { print }
 [ "$(assume_lines "$TMP/assume-selftest")" != "$EXPECTED_ASSUME" ] || stop "Self-test: an assume with a tab before ( was not noticed."
 echo "ok: only the two trusted lemmas assume anything (self-test: an assume with a tab before ( is noticed)"
 
-# The two trusted lemmas, whole. VeriFast checks a written lemma only against the obligation it generates, by implication, so it
+# The two trusted lemmas, whole, and the definition of <Box<T, A>>.own, which gives them their meaning. VeriFast checks a written lemma only against the obligation it generates, by implication, so it
 # would also accept a stronger, false lemma (for instance one without `is_subtype_of::<A0, A1>() == true` or without
 # `is_Send(typeid(Box<T, A>)) == true` in its precondition). So their text is pinned here as well as in contracts.txt: the lines
-# of verified/boxed.rs from `lem Box_own_mono` to the `}` that closes Box_send are exactly TRUSTED_LEMMAS, and there is no other
+# of verified/boxed.rs from `pred<T, A> <Box<T, A>>.own` to the `}` that closes Box_send are exactly TRUSTED_LEMMAS, and there is no other
 # `lem` in verified/boxed.rs. See README.md, "Assumptions", for why each is true.
 cat > "$TMP/trusted-lemmas" <<'TRUSTED_LEMMAS'
+pred<T, A> <Box<T, A>>.own(t, b) =
+    std::alloc::Allocator::<A>(t, b.1, ?alloc_id) &*&
+    points_to_at_lft(alloc_id.lft, b.0.pointer.as_ptr(), ?value) &*& <T>.own(t, value) &*&
+    (b.0.pointer.as_ptr() as pointer).address % std::mem::align_of_val(b.0.pointer.as_ptr()) == 0 &*&
+    if std::mem::size_of_val(b.0.pointer.as_ptr()) == 0 { true } else {
+        std::alloc::alloc_block_in(alloc_id, strip_pointer_metadata(b.0.pointer.as_ptr() as pointer) as *u8, std::alloc::Layout::for_value(b.0.pointer.as_ptr()))
+    };
+
 lem Box_own_mono<T0: ?Sized, T1: ?Sized, A0, A1>()
     req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& Box_own::<T0, A0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& Box_own::<T1, A1>(t, Box::<T1, A1> { 0: upcast(v.0), 1: upcast(v.1) });
@@ -240,10 +248,10 @@ lem Box_send<T: ?Sized, A>(t1: thread_id_t)
     assume(false);
 }
 TRUSTED_LEMMAS
-awk '/^lem Box_own_mono</ { p = 1 } p { print } p && /^}$/ { if (++n == 2) exit }' verified/boxed.rs > "$TMP/lemmas"
-cmp -s "$TMP/trusted-lemmas" "$TMP/lemmas" || { diff "$TMP/trusted-lemmas" "$TMP/lemmas" || true; stop "The trusted lemmas of verified/boxed.rs are not TRUSTED_LEMMAS."; }
+awk '/^pred<T, A> <Box<T, A>>\.own\(t, b\) =$/ { p = 1 } p { print } p && /^}$/ { if (++n == 2) exit }' verified/boxed.rs > "$TMP/lemmas"
+cmp -s "$TMP/trusted-lemmas" "$TMP/lemmas" || { diff "$TMP/trusted-lemmas" "$TMP/lemmas" || true; stop "The own definition and the trusted lemmas of verified/boxed.rs are not TRUSTED_LEMMAS."; }
 [ "$(grep -c -E '^[[:space:]]*(lem|lem_auto|lemma)[[:space:]]' verified/boxed.rs)" = 2 ] || { grep -n -E '^[[:space:]]*(lem|lem_auto|lemma)[[:space:]]' verified/boxed.rs; stop "verified/boxed.rs has other lemmas than the two trusted ones."; }
-echo "ok: the two trusted lemmas are exactly TRUSTED_LEMMAS, and there is no other lemma"
+echo "ok: <Box<T, A>>.own and the two trusted lemmas are exactly TRUSTED_LEMMAS, and there is no other lemma"
 
 # The stand-in for the crate `safety`, whose attributes `requires` and `ensures` the library's boxed.rs uses (for Kani). Each returns
 # the item unchanged, as the real crate does without Kani; it is checked here, byte for byte, as it could change the code.
@@ -267,8 +275,9 @@ RUSTUP_TOOLCHAIN=$TOOLCHAIN rustc --crate-type proc-macro --edition 2024 --out-d
 SAFETY=$(ls "$TMP"/libsafety.*)
 
 # The functions that this proof claims, as VeriFast names them, the helper it also verifies, and the lemmas: the two trusted ones
-# (above) and Box_upcast, which VeriFast itself generates, with a body of its own, for a struct whose `own` the crate defines (the
-# upcast of a Box is the Box of the upcasts of its fields).
+# (above) and Box_upcast, which VeriFast itself generates for a struct whose `own` the crate defines, and whose body VeriFast
+# assumes (the generated body is `assume(false)`; it is not text of this crate): the upcast of a Box is the Box of the upcasts of
+# its fields.
 CLAIMED="boxed::Box::<T, A>::from_raw_in
 boxed::Box::<T, A>::from_non_null_in
 boxed::Box::<T>::from_raw
@@ -284,14 +293,14 @@ boxed::Box_upcast"
 # panic either). A proof whose precondition could not hold would make all of a function's code unreachable, so this list is
 # checked exactly, by a run without -allow_dead_code; the run that counts then allows it. (The negative suite has a wrong
 # postcondition of each of these functions refused, so their bodies are reached.)
-EXPECTED_DEAD='boxed.rs(1797,5-1809,6): dead code
-boxed.rs(1809,5-6): dead code
-boxed.rs(1867,5-1878,6): dead code
-boxed.rs(1878,5-6): dead code
-boxed.rs(1878,5-6): dead code
-boxed.rs(1932,5-1983,6): dead code
-boxed.rs(1983,5-6): dead code
-boxed.rs(1983,5-6): dead code'
+EXPECTED_DEAD='boxed.rs(1794,5-1806,6): dead code
+boxed.rs(1806,5-6): dead code
+boxed.rs(1864,5-1875,6): dead code
+boxed.rs(1875,5-6): dead code
+boxed.rs(1875,5-6): dead code
+boxed.rs(1929,5-1980,6): dead code
+boxed.rs(1980,5-6): dead code
+boxed.rs(1980,5-6): dead code'
 
 OUT=$TMP/out
 for DEBUG in on off; do

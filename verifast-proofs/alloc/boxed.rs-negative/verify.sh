@@ -1,7 +1,7 @@
 set -e
 
 # Negative tests of the proof in ../boxed.rs: every mutant in mutants.txt breaks a contract or the code, and has to be refused by
-# VeriFast while it verifies the function that the mutant changes; or, for a trusted lemma made stronger (FUNCTION `verify.sh`),
+# VeriFast while it verifies the function that the mutant changes; or, for a trusted lemma made stronger or the `own` definition made weaker (FUNCTION `verify.sh`),
 # by ../boxed.rs/verify.sh, run on a copy of the proof (it needs VERIFAST_SOURCE as that script does). Like ../boxed.rs/verify.sh, this needs the VeriFast that
 # ../boxed.rs/README.md names, on the PATH, with the toolchain's `bin` before any other `rustc`.
 #
@@ -39,8 +39,8 @@ while IFS='|' read -r NAME FN LINE OLD NEW BREAKS; do
   ! cmp -s "$PROOF/verified/boxed.rs" "$TMP/m/boxed.rs" || stop "$NAME: changes nothing."
   N=$((N + 1))
   if [ "$FN" = verify.sh ]; then
-    # A stronger trusted lemma, which VeriFast itself accepts. The same change is made in contracts.txt (on its line with the same
-    # text), so that only the pin of the trusted lemmas is left to notice it, and ../boxed.rs/verify.sh runs on a copy of the proof
+    # A stronger trusted lemma, or a weaker own definition. The same change is made in contracts.txt (on its line with the same
+    # text), so that the pin of the own definition and the trusted lemmas is left to notice it, and ../boxed.rs/verify.sh runs on a copy of the proof
     # with the library where it looks for it.
     rm -rf "$TMP/w"; mkdir -p "$TMP/w/verifast-proofs/alloc"
     cp -R "$PROOF" "$TMP/w/verifast-proofs/alloc/boxed.rs"
@@ -54,10 +54,10 @@ while IFS='|' read -r NAME FN LINE OLD NEW BREAKS; do
     if bash "$W/verify.sh" > "$TMP/out" 2>&1; then
       echo "FAIL $NAME: ../boxed.rs/verify.sh accepts it"; FAILED=$((FAILED + 1)); continue
     fi
-    if ! grep -qxF '::error::The trusted lemmas of verified/boxed.rs are not TRUSTED_LEMMAS.' "$TMP/out"; then
+    if ! grep -qxF '::error::The own definition and the trusted lemmas of verified/boxed.rs are not TRUSTED_LEMMAS.' "$TMP/out"; then
       echo "FAIL $NAME: refused for another reason: $(grep -m 1 '::error::' "$TMP/out")"; FAILED=$((FAILED + 1)); continue
     fi
-    echo "ok   $NAME -- ../boxed.rs/verify.sh: the trusted lemmas are not TRUSTED_LEMMAS"
+    echo "ok   $NAME -- ../boxed.rs/verify.sh: the own definition and the trusted lemmas are not TRUSTED_LEMMAS"
     continue
   fi
   if (cd "$TMP/m" && verifast -verbose 1 -rustc_args "$RUSTC_ARGS" $OPTIONS lib.rs) > "$TMP/out" 2>&1; then
