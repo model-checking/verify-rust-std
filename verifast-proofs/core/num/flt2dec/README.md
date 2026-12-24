@@ -28,23 +28,25 @@ The functions are generic over the float type `T`. The proof covers any `T` whos
 function that uses them, is one of the trusted helpers.
 
 ## What is assumed
-1. **8 helper functions are not verified** (`trusted_fns.txt`, passed to VeriFast as `-trust_fn`). VeriFast checks every call to them against
+1. **4 helper functions are not verified** (`trusted_fns.txt`, passed to VeriFast as `-trust_fn`). VeriFast checks every call to them against
    the contract it generates from their signature, which says only what their Rust types say. So the proofs of the 12 rely on these helpers
-   being safe, and on nothing else about them (not on their results). None of the 8 has `unsafe` code in its source, so their safety rests on
-   Rust's type safety and on the safe library functions they call. VeriFast prints the 8 names in every run.
+   being safe, and on nothing else about them (not on their results). None of the 4 has `unsafe` code in its source, so their safety rests on
+   Rust's type safety and on the safe library functions they call. VeriFast prints the 4 names in every run.
 
    | Where | Helpers |
    |---|---|
-   | `bignum` (`Big64x20`) | `add` |
    | `diy_float` | `Fp::normalize_to` |
    | `flt2dec` | `decoder::decode`, `round_up` |
-   | `strategy::dragon` | 4 one-line wrappers of big-number operations: `mul_pow10`, `sub`, `ge`, `is_zero` |
+   | `strategy::dragon` | the one-line wrapper of `is_zero` |
 
-   Why they aren't verified: they need contracts of library functions that VeriFast doesn't have yet (`zip`, `rposition`, `fill`, `all`,
-   `assert_failed`). Those contracts would be trusted too. Other big-number functions are verified: `from_small`, `from_u64`, `mul_small`, `mul_pow2`, `clone`, `div_rem_upto_16`,
+   Why they aren't verified: they need contracts of library functions that VeriFast doesn't have yet (`rposition`, `fill`, `all`,
+   `assert_failed`, and float operations). Those contracts would be trusted too. Other big-number functions are verified: `from_small`,
+   `from_u64`, `mul_small`, `mul_pow2`, `add` and `sub` (using `zip` and `carrying_add`, assumption 2), `partial_cmp` (for `>=`), `mul_digits`
+   with its inner `mul_inner` and `digits` (using `enumerate` and `carrying_mul_add`, assumption 2), `full_mul_add`, `clone`, `div_rem_upto_16`,
    `div_rem_small`, `full_div_rem`,
    `cmp` (`Ord::cmp`, using the contracts of `Index` on arrays and of `iter().cloned().rev()` and `cmp` in assumption 2), and the wrappers of
-   `mul_pow2`, `mul_small`, `cmp` and `cmp_mul_small`. So are the two wrappers of the comparisons of `Ordering`, `order_eq` and `order_lt`
+   `mul_pow2`, `mul_small`, `cmp`, `cmp_mul_small`, `sub`, `>=` and `mul_pow10` (Dragon's `mul_pow10` itself is verified too, reading the
+   `static` tables `POW10` and `POW5TO16` .. `POW5TO256`). So are the two wrappers of the comparisons of `Ordering`, `order_eq` and `order_lt`
    (they use the contracts of assumption 2). model-checking/verify-rust-std#601 checked `Ord::cmp` earlier, with Kani (bounded).
    Dragon's `div_2pow10` and Grisu's `cached_power` are verified too: they read the `static` tables `POW10` and `CACHED_POW10`, which this
    VeriFast can read (see "The changed VeriFast"). model-checking/verify-rust-std#850 verified `div_2pow10` earlier, with VeriFast (its own
@@ -57,7 +59,11 @@ function that uses them, is one of the trusted helpers.
    memory, `u64::leading_zeros`, `unbounded_shr` and `carrying_mul` (on `u64` and `u8`); `==` and `<` on `Ordering`, which read both
    operands, leave them as they were, and say nothing about the answer; and `iter().cloned().rev()` on a slice of `u64` or `u8`, with `cmp` of
    two of those, which never panic, read both slices, leave them as they were, and say nothing about the answer (for other element types the
-   contract can't be used); `iter_mut()` on a slice, `rev()` on its iterator, and `next` of the reversed iterator (for `div_rem_small`).
+   contract can't be used); `iter_mut()` on a slice, `rev()` on its iterator, and `next` of the reversed iterator (for `div_rem_small`);
+   `PartialOrd::partial_cmp` and its default `ge`, as the contracts of safe functions with those signatures (for `>=`); `iter::zip` of a
+   `&mut [T]` and a `&[T]` and its `next` (for `add` and `sub`); `enumerate()` on a slice iterator and `next` of the result, which gives the
+   index and the address of the next element and asks for a read part of the elements still to come (for `mul_digits`); and, saying only that
+   they return without touching memory, `carrying_add` (on `u64` and `u8`) and `carrying_mul_add` (on `u8`, `u16`, `u32` and `u64`).
    `[T]::iter`, `[T]::is_empty`, and `Index` for `..end` and `start..` on slices ask for evidence that the slice's memory is still there:
    read permission for its elements, or the share of a slice with the same element pointer and length together with a part of the
    lifetime's token (`slice_alive` and `whole_slice`). Both rules are stated on the slice's element pointer and length, not on the slice
@@ -99,7 +105,7 @@ function that uses them, is one of the trusted helpers.
   them on, `debug_assert!` makes references that the proof has no ghost code for, and 4 of the 12 don't verify (`format_shortest_opt`,
   `format_exact_opt`, `to_exact_fixed_str` and Dragon's `format_exact`). The helper `mul_pow2` doesn't either: its assertion passes a closure to
   `all`.
-- The 8 helpers (above).
+- The 4 helpers (above).
 - What happens while unwinding after a panic (`-ignore_unwind_paths`), except in the functions of the table under "Run"; termination; and the
   absence of panics.
 - The results beyond safety, such as that the digits are correct.
@@ -111,6 +117,10 @@ The refinement checker accepts all of these. They are:
 - **Wrappers in `dragon.rs`** (`…__VeriFast_wrapper`): each big-number operation of the two Dragon functions (`mul_pow2`, `mul_small`,
   `mul_pow10`, `cmp`, `>=`, `is_zero`, `sub`, `mul_small` followed by `cmp`) and the two comparisons of `Ordering` (`==`, `<`) is a call of a
   one-line function. The refinement checker inlines them, so what is checked is the original sequence of operations.
+- **Calls that can panic, on lines of their own** (so that each gets its own `on_unwind` block): in `mul_digits`, `&self.digits()` is written
+  `&{ self.digits() }` with the block on its own lines; in `mul_pow10`, the argument of each `mul_small` (a `POW10` index) is such a block; in
+  `mul_inner`, `ret[i + j]` is read into a local before `full_mul_add`; in `digits`, the slice is bound to a local before it is returned.
+  The blocks keep the original order of the operations (a `let` before the call would not). `mul_digits` and `digits` name their lifetimes.
 - **Fresh references:** `&*(x as *const T)` makes a new shared reference from an existing one, so that the proof can give it its own lifetime: in
   `div_rem_upto_16` (eight), `cmp_mul_small__VeriFast_wrapper` (one), the two Grisu wrappers (two each), Dragon's `format_shortest` (three) and
   `format_exact` (two), and the four `to_*_str` functions (one each).
@@ -138,7 +148,7 @@ Rust toolchain that this VeriFast uses, which `build-verifast.sh` installs.
 
 The options for VeriFast: `-skip_specless_fns` (functions without a contract aren't verified), `-ignore_unwind_paths` (paths after a panic aren't
 checked), `-wrapping_arithmetic` (assumption 3), `-track_raw_ref_mut` (assumption 4), `-allow_dead_code` (the disabled `debug_assert!`s), and
-`-trust_fn` for each of the 8 helpers (assumption 1). The proof is for aarch64 with `-C target-feature=-neon`.
+`-trust_fn` for each of the 4 helpers (assumption 1). The proof is for aarch64 with `-C target-feature=-neon`.
 
 **Second run: the paths after a panic.** The first run is unchanged. A second one checks, one function at a time (`-focus`), each function named
 in `panic_fns.txt` (its full name, as VeriFast prints it) with the same options except `-ignore_unwind_paths`: so every path after a panic in
@@ -150,11 +160,11 @@ check Dragon's `format_shortest` and `format_exact` there.
 
 | Module | Functions verified also on the paths after a panic |
 |---|---|
-| `bignum.rs` | `from_small`, `from_u64`, `clone`, `mul_small`, `mul_pow2` and `Ord::cmp`, each for `Big64x20` and `Big8x3`; `from_u64` and `mul_pow2` say what their loops hold after a panic (G1, `on_unwind_ens` on a loop specification); `mul_small` gives back its open borrow, `Ord::cmp` what it has lent (its safety proof ends it); `from_small` and `clone` cannot panic; `div_rem_small`, for both: after a panic (`assert!(other > 0)`, `&mut self.base[..sz]`, or `full_div_rem` in its loop, which its loop specification's `on_unwind_ens` covers) an `on_unwind` block closes the borrow of `*self` again, and it gives back the lifetime token; `full_div_rem` of `FullOps` for `u8`, `u16`, `u32` and `u64`: panics only on a division by zero (`other == 0`) |
+| `bignum.rs` | `full_mul_add` (all four digit types; cannot panic); `digits`, `mul_digits` and its `mul_inner`, each for `Big64x20` and `Big8x3`: `digits` panics only at its index and gives the tokens back, `mul_inner` says what its loops hold, `mul_digits` closes the borrow of `*self` again and gives it up (one `on_unwind` block for each call); `from_small`, `from_u64`, `clone`, `mul_small`, `mul_pow2` and `Ord::cmp`, each for `Big64x20` and `Big8x3`; `from_u64` and `mul_pow2` say what their loops hold after a panic (G1, `on_unwind_ens` on a loop specification); `mul_small` gives back its open borrow, `Ord::cmp` what it has lent (its safety proof ends it); `from_small` and `clone` cannot panic; `div_rem_small`, for both: after a panic (`assert!(other > 0)`, `&mut self.base[..sz]`, or `full_div_rem` in its loop, which its loop specification's `on_unwind_ens` covers) an `on_unwind` block closes the borrow of `*self` again, and it gives back the lifetime token; `full_div_rem` of `FullOps` for `u8`, `u16`, `u32` and `u64`: panics only on a division by zero (`other == 0`) |
 | `diy_float.rs` | `Fp::mul`, `Fp::normalize`: cannot panic |
 | `flt2dec/estimator.rs` | `estimate_scaling_factor`: cannot panic |
 | `flt2dec/mod.rs` | `determine_sign`, `estimate_max_buf_len`: cannot panic; `digits_to_dec_str` and `digits_to_exp_str` (two of the 12): say what is held at each panic, and their safety proofs give the caller back what its types promise; `to_shortest_str`, `to_shortest_exp_str`, `to_exact_exp_str` and `to_exact_fixed_str` (four of the 12): after a panic they give back the thread token and the lifetime token of `'a`, ending what they hold with `on_unwind` blocks (T5), except where they write `parts` themselves: there they say what is held (`tos_at`), and their safety proofs end it (`tos_recover`) |
-| `strategy/dragon.rs` | `order_eq` and `order_lt` wrappers: cannot panic; `div_rem_upto_16`, and the `mul_pow2` and `mul_small` wrappers: say what is held after a panic; the `cmp` and `cmp_mul_small` wrappers: give back the thread token and their lifetime token (and `cmp_mul_small` its `*y`), ending their loans in `on_unwind` blocks (T5); `format_shortest` (one of the 12): gives back the thread token and the lifetime tokens of `'a` and of `d`'s share, with an `on_unwind` block at each of its 39 places that can panic (they end the loans and lifetimes open there, close `buf`'s borrow again and split the local big numbers into their fields, as VeriFast frees a local); `div_2pow10`: gives back the thread token and the lifetime token, as `div_rem_small` does (its loop says the same in its `on_unwind_ens`); `format_exact` (one of the 12): the same as `format_shortest`, with 32 `on_unwind` blocks, and an `on_unwind_ens` on each of its six blocks with a contract (see "Dragon's `format_exact`" below) |
+| `strategy/dragon.rs` | `mul_pow10` and its wrapper: after a panic `mul_pow10` closes the borrow of `*x` again and gives it up, and the wrapper gives `*x` back; `order_eq` and `order_lt` wrappers: cannot panic; `div_rem_upto_16`, and the `mul_pow2` and `mul_small` wrappers: say what is held after a panic; the `cmp` and `cmp_mul_small` wrappers: give back the thread token and their lifetime token (and `cmp_mul_small` its `*y`), ending their loans in `on_unwind` blocks (T5); `format_shortest` (one of the 12): gives back the thread token and the lifetime tokens of `'a` and of `d`'s share, with an `on_unwind` block at each of its 39 places that can panic (they end the loans and lifetimes open there, close `buf`'s borrow again and split the local big numbers into their fields, as VeriFast frees a local); `div_2pow10`: gives back the thread token and the lifetime token, as `div_rem_small` does (its loop says the same in its `on_unwind_ens`); `format_exact` (one of the 12): the same as `format_shortest`, with 32 `on_unwind` blocks, and an `on_unwind_ens` on each of its six blocks with a contract (see "Dragon's `format_exact`" below) |
 | `strategy/grisu.rs` | `max_pow10_no_more_than`: cannot panic; `cached_power`: panics only at its table's bounds check, and gives the thread token back; `format_shortest_opt` and `format_exact_opt` (two of the 12), with their safety proofs; `round_and_weed` (panics only on an empty buffer) and `possibly_round`, each checked together with the function it is nested in; `format_shortest` and `format_exact` (two of the 12): after a panic in Dragon's fallback, what Dragon gives back; after one in `format_shortest_opt` or `format_exact_opt`, what that gives back, which its safety proof ends |
 
 So 47 functions are verified also on the paths after a panic (`panic_fns.txt`), all 12 of the 12 among them.
