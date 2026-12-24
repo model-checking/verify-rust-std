@@ -145,11 +145,13 @@ before the match, so the payload chunk is held at the read.
 
 ## Running it
 
-`bash build-verifast.sh DIR` builds VeriFast commit 31931626959f93feae338af86328f237fe2b2555 (source tree
-a593a097a6598ed09a9d99260107984f1bbf12e0) of https://github.com/tonygair/verifast (branch `ch16-adapters-2026-12-23`:
+`bash build-verifast.sh DIR` builds VeriFast commit 403b772bfd360d521cbad3f358f87368d7f2357b (source tree
+5b0703afd2cc3e061542ade1f494fa045d9cfa43) of https://github.com/tonygair/verifast (branch `closure-hold-key-on-ch16-2026-12-24`:
 release 26.10 plus not yet released changes, among them overflow-checked operators of `#[rustc_inherit_overflow_checks]`
 fns, a panic out of a loop with a loop spec, contract B of `NonZero::new_unchecked`, the places of a variant of a
-generic enum (`Some(ref mut iter)`), the trusted items C and the `Option` discriminant rule D).
+generic enum (`Some(ref mut iter)`), the trusted items C and the `Option` discriminant rule D; on top of commit
+31931626959f93feae338af86328f237fe2b2555 of branch `ch16-adapters-2026-12-23`, it holds a closure call's lifetimes per
+calling body, not per source location, a soundness fix that changes no file in `bin`).
 Then run `bash verify.sh` with `DIR/bin` on the PATH; without rustup, put the `bin` directory of toolchain
 nightly-2026-09-25 before any other `rustc`. `../adapters.rs-negative/verify.sh` runs the negative tests.
 `.github/workflows/verifast-challenge-16.yml` does all three.
