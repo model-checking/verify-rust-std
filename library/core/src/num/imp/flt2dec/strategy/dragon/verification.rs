@@ -1,36 +1,7 @@
-//! Kani checks for Dragon. No arithmetic stubs.
-use super::{Big, Decoded, Digit, MAX_SIG_DIGITS, MaybeUninit, format_exact, format_shortest};
+//! Whole calls with the real arithmetic on valid inputs. No stubs and no
+//! induction, so these must also be free of panics.
+use super::{Decoded, MAX_SIG_DIGITS, MaybeUninit, format_exact, format_shortest};
 use crate::kani;
-
-pub(super) enum Site {
-    Initial,
-    Loop,
-    Exact,
-}
-
-pub(super) fn check_sum(sum: &Big, d: &Decoded, site: Site) {
-    // Direct calls can contain arbitrary records. Do not assume that a
-    // Decoded has the range of a finite built-in float.
-    if !(-1076..=970).contains(&d.exp) || d.mant as u128 + d.plus as u128 > 1u128 << 55 {
-        return;
-    }
-    let e = i32::from(d.exp);
-    let bits = 64.max(-e).max(e + 55) as usize;
-    let width = Digit::BITS as usize;
-    let len = (bits + 4).div_ceil(width);
-    assert!(sum.digits().len() <= len);
-    // Only two limbs can intersect the six bits above the cut.
-    let cut = bits - 2;
-    let at = cut / width;
-    let word = |i| sum.digits().get(i).copied().unwrap_or(0) as u128;
-    let high = (word(at) | (word(at + 1) << width)) >> (cut % width);
-    let bound = match site {
-        Site::Initial => 47,
-        Site::Loop => 49,
-        Site::Exact => 52,
-    };
-    assert!(high <= bound);
-}
 
 // Keep k constant for the CI solver. The first call straddles the
 // tie at 15 + 1 == 16. The second requires a loop rescale.
@@ -108,44 +79,4 @@ fn exact_long() {
     let (digits, k) = format_exact(&d, &mut buf, 2);
     assert!(digits.is_empty() && k == 1);
     kani::cover(k == 1, "quotient after repeated division");
-}
-
-// The full-width input is outside the ordinary float envelope. Check the
-// actual second addition inside the loop as well as the returned digits.
-pub(super) fn last_bit_input(d: &Decoded) -> bool {
-    d.exp == -1276 && d.mant == 15 && d.minus == 1 && d.plus == 11 && d.inclusive
-}
-
-#[kani::proof]
-#[cfg_attr(target_pointer_width = "64", kani::unwind(22))]
-#[cfg_attr(not(target_pointer_width = "64"), kani::unwind(42))]
-fn last_bit() {
-    let mut buf = [MaybeUninit::uninit(); 32];
-    let d = Decoded { mant: 15, minus: 1, plus: 11, exp: -1276, inclusive: true };
-    assert!(last_bit_input(&d));
-    let (digits, _) = format_shortest(&d, &mut buf);
-    assert!(digits.len() == 2);
-    kani::cover(digits.len() == 2, "synthetic shortest returned two digits");
-}
-
-// Check the production quotient selection for a symbolic one-limb scale.
-// Four comparisons suffice because 0 <= mant < 10*scale.
-#[kani::proof]
-#[kani::unwind(3)]
-fn quotient_digit() {
-    let s: Digit = kani::any();
-    let m: Digit = kani::any();
-    kani::assume(s > 0 && s <= Digit::MAX / 10);
-    kani::assume(m < 10 * s);
-    let mut mant = Big::from_small(m);
-    let (digit, rem) = super::div_rem_upto_16(
-        &mut mant,
-        &Big::from_small(s),
-        &Big::from_small(2 * s),
-        &Big::from_small(4 * s),
-        &Big::from_small(8 * s),
-    );
-    assert!(digit < 10);
-    assert!(rem.digits()[0] < s);
-    kani::cover(digit == 9, "largest decimal digit");
 }

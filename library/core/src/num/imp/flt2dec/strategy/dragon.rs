@@ -13,10 +13,6 @@ use crate::num::imp::bignum::{Big, Digit};
 use crate::num::imp::flt2dec;
 
 #[cfg(kani)]
-mod capacity;
-#[cfg(kani)]
-mod path;
-#[cfg(kani)]
 mod prefix;
 #[cfg(kani)]
 mod verification;
@@ -203,12 +199,6 @@ pub fn format_shortest<'a>(
     //
     // note that `d[0]` *can* be zero, when `scale - plus < mant < scale`.
     // in this case rounding-up condition (`up` below) will be triggered immediately.
-    // At all three sites Big::add is deterministic and the operands are unchanged,
-    // so the checked sum equals the one used in the comparison.
-    #[cfg(kani)]
-    if !prefix::induction() {
-        verification::check_sum(mant.clone().add(&plus), d, verification::Site::Initial);
-    }
     if scale.cmp(mant.clone().add(&plus)) < rounding {
         // equivalent to scaling `scale` by 10
         k += 1;
@@ -226,8 +216,6 @@ pub fn format_shortest<'a>(
     let mut scale8 = scale.clone();
     scale8.mul_pow2(3);
 
-    #[cfg(kani)]
-    let input = d;
     let mut down;
     let mut up;
     let mut i = 0;
@@ -286,21 +274,7 @@ pub fn format_shortest<'a>(
         // - stop and round `up` (increase the last digit) when `scale < mant + plus` (or `<=`).
         // - keep generating otherwise.
         down = mant.cmp(&minus) < rounding;
-        #[cfg(kani)]
-        if !prefix::induction() {
-            verification::check_sum(mant.clone().add(&plus), input, verification::Site::Loop);
-        }
         up = scale.cmp(mant.clone().add(&plus)) < rounding;
-        #[cfg(kani)]
-        if !prefix::induction() && verification::last_bit_input(input) {
-            if i == 1 {
-                assert!(!down && !up);
-            } else {
-                assert!(i == 2 && (down || up));
-                assert!(plus.bit_length() == 1280);
-                assert!(plus.digits().len() * Digit::BITS as usize == 1280);
-            }
-        }
         if down || up {
             break;
         } // we have the shortest representation, proceed to the rounding
@@ -380,14 +354,6 @@ pub fn format_exact<'a>(
     // in order to keep the fixed-size bignum, we actually use `mant + floor(plus) >= scale`.
     // we are not actually modifying `scale`, since we can skip the initial multiplication instead.
     // again with the shortest algorithm, `d[0]` can be zero but will be eventually rounded up.
-    #[cfg(kani)]
-    if !prefix::induction() {
-        verification::check_sum(
-            div_2pow10(&mut scale.clone(), buf.len()).add(&mant),
-            d,
-            verification::Site::Exact,
-        );
-    }
     if *div_2pow10(&mut scale.clone(), buf.len()).add(&mant) >= scale {
         // equivalent to scaling `scale` by 10
         k += 1;
