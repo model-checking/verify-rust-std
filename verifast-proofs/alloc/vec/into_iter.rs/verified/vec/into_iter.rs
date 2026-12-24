@@ -537,6 +537,87 @@ lem into_iter_inv_skip_back<T>(p: *T, e: *T, m: usize, s: usize)
 }
 
 // Zero-sized values in memory can be moved to any other aligned, non-null address: they have no bytes (to_u8s_, from_u8s_).
+// An array of std::mem::MaybeUninit<T> is, at type T, places that hold what the MaybeUninits hold (open_MaybeUninit for each element).
+lem mu_array_open<T>(p: *std::mem::MaybeUninit<T>)
+    req array::<std::mem::MaybeUninit<T>>(p, ?n, ?ms);
+    ens array_::<T>(p as *T, n, map(std::mem::MaybeUninit::inner, ms));
+{
+    open array::<std::mem::MaybeUninit<T>>(p, n, ms);
+    if n == 0 {
+        close array_::<T>(p as *T, 0, nil);
+    } else {
+        std::mem::open_MaybeUninit(p);
+        mu_array_open::<T>(p + 1);
+        close array_::<T>(p as *T, n, map(std::mem::MaybeUninit::inner, ms));
+    }
+}
+
+// The elements written back as std::mem::MaybeUninit<T>: each holds its value, and those values are the elements.
+lem mu_init_values<T>(vs: list<T>)
+    req true;
+    ens forall(map(std::mem::MaybeUninit::new_maybe_uninit, map(some, vs)), std::mem::MaybeUninit_is_init) == true &*&
+        map(std::mem::MaybeUninit_value, map(std::mem::MaybeUninit::new_maybe_uninit, map(some, vs))) == vs &*&
+        length(map(std::mem::MaybeUninit::new_maybe_uninit, map(some, vs))) == length(vs);
+{
+    match vs { nil => {} cons(v, vs0) => { mu_init_values::<T>(vs0); } }
+}
+
+// The first k of those, each with the ownership of its value, as array::IntoIter::new_unchecked asks for.
+lem mu_init_own<T>(t: thread_id_t, vs: list<T>)
+    req foreach(vs, own::<T>(t));
+    ens foreach(map(std::mem::MaybeUninit::new_maybe_uninit, map(some, vs)), std::mem::MaybeUninit_init_own::<T>(t));
+{
+    open foreach(vs, own::<T>(t));
+    match vs {
+        nil => { close foreach(nil, std::mem::MaybeUninit_init_own::<T>(t)); }
+        cons(v, vs0) => {
+            mu_init_own::<T>(t, vs0);
+            std::mem::MaybeUninit_inner_new_maybe_uninit::<T>(some(v));
+            open own::<T>(t)(v);
+            close std::mem::MaybeUninit_init_own::<T>(t)(std::mem::MaybeUninit::new_maybe_uninit(some(v)));
+            close foreach(map(std::mem::MaybeUninit::new_maybe_uninit, map(some, vs)), std::mem::MaybeUninit_init_own::<T>(t));
+        }
+    }
+}
+
+// For a type of size 0, the std::mem::MaybeUninit<T> elements of q hold the values of the T elements of p: a value of such a type has
+// no bytes, so its bytes are those of any other place of the type (of_u8s_ of no bytes), as in zst_array_move.
+lem zst_mu_array_fill<T>(p: *T, q: *std::mem::MaybeUninit<T>)
+    req array::<T>(p, ?n, ?vs) &*& array::<std::mem::MaybeUninit<T>>(q, n, ?ms) &*& std::mem::size_of::<T>() == 0 &*& p as usize != 0 &*& q as usize != 0;
+    ens array::<T>(p, n, vs) &*& array::<std::mem::MaybeUninit<T>>(q, n, map(std::mem::MaybeUninit::new_maybe_uninit, map(some, vs)));
+{
+    open array::<T>(p, n, vs);
+    open array::<std::mem::MaybeUninit<T>>(q, n, ms);
+    if n == 0 {
+        close array::<T>(p, 0, nil);
+        close array::<std::mem::MaybeUninit<T>>(q, 0, nil);
+    } else {
+        assert *p |-> ?v;
+        open points_to::<T>(p, v);
+        to_u8s_(p);
+        assert array_::<u8>(p as *u8, 0, ?bs);
+        match bs { nil => {} cons(b, bs0) => { assert false; } }
+        from_u8s_(p);
+        close points_to::<T>(p, v);
+        std::mem::open_MaybeUninit(q);
+        to_u8s_(q as *T);
+        assert array_::<u8>(q as *u8, 0, ?bs1);
+        match bs1 { nil => {} cons(b, bs0) => { assert false; } }
+        from_u8s_(q as *T);
+        std::mem::close_MaybeUninit_(q);
+        zst_mu_array_fill::<T>(p + 1, q + 1);
+        close array::<T>(p, n, vs);
+        close array::<std::mem::MaybeUninit<T>>(q, n, map(std::mem::MaybeUninit::new_maybe_uninit, map(some, vs)));
+    }
+}
+
+lem take_append_mu<t>(xs: list<t>, ys: list<t>)
+    req true;
+    ens take(length(xs), append(xs, ys)) == xs &*& drop(0, append(xs, ys)) == append(xs, ys);
+{
+    match xs { nil => {} cons(x, xs0) => { take_append_mu(xs0, ys); } }
+}
+
 lem zst_array_move<T>(p: *T, q: *T)
     req array::<T>(p, ?n, ?vs) &*& std::mem::size_of::<T>() == 0 &*& q as usize % std::mem::align_of::<T>() == 0 &*& q as usize != 0 &*& pointer_within_limits(q) == true;
     ens array::<T>(q, n, vs);
@@ -949,10 +1030,32 @@ impl<T, A: Allocator> IntoIter<T, A> {
     /// This method does not consume `self`, and leaves deallocation to `impl Drop for IntoIter`.
     /// If consuming `self` is possible, consider calling
     /// [`Self::forget_remaining_elements_and_dealloc()`] instead.
-    pub(crate) fn forget_remaining_elements(&mut self) {
+    pub(crate) fn forget_remaining_elements(&mut self)
+    //@ req thread_token(?t) &*& *self |-> ?self0 &*& into_iter_inv::<T>(self0.ptr.as_ptr(), self0.end, into_iter_len::<T>(self0.ptr.as_ptr(), self0.end)) == true;
+    //@ ens thread_token(t) &*& *self |-> ?self1 &*& self1.ptr == self0.ptr &*& self1.end == self0.ptr.as_ptr() &*& <IntoIter<T, A>>.own(t, self1);
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        open <IntoIter<T, A>>.own(_t, _v0_self);
+        assert into_iter_elems::<T>(_t, _, ?n);
+        into_iter_len_eq::<T>(_v0_self.ptr.as_ptr(), _v0_self.end, n);
+        leak into_iter_elems::<T>(_t, _, n);
+        call();
+    }
+    @*/
+    {
+        //@ into_iter_inv_facts::<T>(self0.ptr.as_ptr(), self0.end, into_iter_len::<T>(self0.ptr.as_ptr(), self0.end));
+        //@ open_points_to(self);
         // For the ZST case, it is crucial that we mutate `end` here, not `ptr`.
         // `ptr` must stay aligned, while `end` may be unaligned.
         self.end = self.ptr.as_ptr();
+        //@ close_points_to(self);
+        //@ let sp = self;
+        //@ assert points_to::<IntoIter<T, A>>(sp, ?self1);
+        //@ close array::<T>(self0.ptr.as_ptr(), 0, nil);
+        //@ close foreach(nil, own::<T>(t));
+        //@ close into_iter_elems::<T>(t, self0.ptr.as_ptr(), 0);
+        //@ close <IntoIter<T, A>>.own(t, self1);
     }
 
     /// Forgets to Drop the remaining elements and frees the backing allocation.
@@ -1233,39 +1336,131 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     }
 
     #[inline]
-    fn next_chunk<const N: usize>(&mut self) -> Result<[T; N], core::array::IntoIter<T, N>> {
+    fn next_chunk<const N: usize>(&mut self) -> Result<[T; N], core::array::IntoIter<T, N>>
+    //@ req thread_token(?t) &*& *self |-> ?self0 &*& <IntoIter<T, A>>.own(t, self0);
+    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1) &*& <std::result::Result<[T; N], std::array::IntoIter<T, N>>>.own(t, result);
+    //@ on_unwind_ens false;
+    {
         let mut raw_ary = [const { MaybeUninit::uninit() }; N];
-
+        //@ let ra = &raw_ary as *std::mem::MaybeUninit<T>;
+        //@ assert array::<std::mem::MaybeUninit<T>>(ra, int_of_const(typeid(N)), ?ms0);
+        //@ open <IntoIter<T, A>>.own(t, self0);
+        //@ assert into_iter_elems::<T>(t, _, ?m);
+        //@ into_iter_inv_facts::<T>(self0.ptr.as_ptr(), self0.end, m);
+        //@ into_iter_len_eq::<T>(self0.ptr.as_ptr(), self0.end, m);
+        //@ let k = begin_lifetime();
+        //@ let self_ref = precreate_ref(self);
+        //@ produce_type_interp::<T>();
+        //@ begin_len_share::<T, A>(k, t, self_ref, m);
+        //@ let fi = open_frac_borrow(k, ref_initialized_(self_ref), 1/2);
+        //@ open [fi]ref_initialized_::<IntoIter<T, A>>(self_ref)();
         let len = self.len();
+        //@ close [fi]ref_initialized_::<IntoIter<T, A>>(self_ref)();
+        //@ close_frac_borrow(fi, ref_initialized_(self_ref));
+        //@ assert [_]exists::<IntoIter<T, A>>(?it) &*& [_]frac_borrow(k, mk_points_to(self_ref, it));
+        //@ len_share_value::<T, A>(k, self_ref, self0, it);
+        //@ leak <(usize, std::option::Option<usize>)>.own(t, _);
+        //@ end_lifetime(k);
+        //@ end_len_share::<T, A>(self_ref);
+        //@ leak type_interp::<T>();
+        //@ open into_iter_elems::<T>(t, self0.ptr.as_ptr(), m);
+        //@ assert array::<T>(_, _, ?vs) &*& foreach(vs, own::<T>(t));
+        //@ assert len == m;
+        //@ let p0 = self0.ptr.as_ptr();
 
         if T::IS_ZST {
             if len < N {
+                //@ array_split(ra, len);
+                //@ zst_mu_array_fill::<T>(p0, ra);
+                //@ array_join(ra);
+                //@ mu_init_own::<T>(t, vs);
+                //@ mu_init_values::<T>(vs);
+                //@ take_append_mu::<std::mem::MaybeUninit<T>>(map(std::mem::MaybeUninit::new_maybe_uninit, map(some, vs)), drop(len, ms0));
+                //@ leak array::<T>(p0, m, vs);
                 self.forget_remaining_elements();
                 // SAFETY: ZSTs can be conjured ex nihilo, only the amount has to be correct
-                return Err(unsafe { array::IntoIter::new_unchecked(raw_ary, 0..len) });
+                let r = Err(unsafe { array::IntoIter::new_unchecked(raw_ary, 0..len) });
+                //@ close <std::result::Result<[T; N], std::array::IntoIter<T, N>>>.own(t, r);
+                return r;
             }
 
+            //@ array_split(p0, int_of_const(typeid(N)));
+            //@ zst_mu_array_fill::<T>(p0, ra);
+            //@ leak array::<T>(p0, int_of_const(typeid(N)), _);
+            //@ zst_array_move::<T>(p0 + int_of_const(typeid(N)), p0);
+            //@ open_points_to(self);
             self.end = self.end.wrapping_byte_sub(N);
+            //@ ptr_wrapping_sub_u8_address(self0.end as *u8, int_of_const(typeid(N)));
+            //@ close_points_to(self);
+            //@ let sp = self;
+            //@ assert points_to::<IntoIter<T, A>>(sp, ?self1);
+            //@ foreach_take_drop(vs, int_of_const(typeid(N)));
+            //@ close into_iter_elems::<T>(t, self1.ptr.as_ptr(), m - int_of_const(typeid(N)));
+            //@ close <IntoIter<T, A>>.own(t, self1);
+            //@ mu_init_values::<T>(take(int_of_const(typeid(N)), vs));
             // SAFETY: ditto
-            return Ok(unsafe { raw_ary.transpose().assume_init() });
+            let r2 = Ok(unsafe { raw_ary.transpose().assume_init() });
+            //@ Array_elems_Array_of_elems::<T, N>(take(int_of_const(typeid(N)), vs));
+            //@ close Array_own::<T, N>()(t, Array_of_elems::<T, N>(take(int_of_const(typeid(N)), vs)));
+            //@ close <std::result::Result<[T; N], std::array::IntoIter<T, N>>>.own(t, r2);
+            return r2;
         }
 
         if len < N {
             // SAFETY: `len` indicates that this many elements are available and we
             // just checked that it fits into the array.
             unsafe {
-                ptr::copy_nonoverlapping(self.ptr.as_ptr(), raw_ary.as_mut_ptr() as *mut T, len);
+                //@ open_points_to(self);
+                let src: *const T = self.ptr.as_ptr();
+                //@ close_points_to(self);
+                //@ array_inv::<std::mem::MaybeUninit<T>>();
+                let dst = raw_ary.as_mut_ptr() as *mut T;
+                //@ mu_array_open::<T>(ra);
+                //@ array__split(dst, len);
+                ptr::copy_nonoverlapping(src, dst, len);
+                //@ array_to_array_(dst);
+                //@ std::mem::array__to_array_MaybeUninit(dst);
+                //@ std::mem::array__to_array_MaybeUninit(dst + len);
+                //@ array_join(ra);
+                //@ mu_init_own::<T>(t, vs);
+                //@ mu_init_values::<T>(vs);
+                //@ take_append_mu::<std::mem::MaybeUninit<T>>(map(std::mem::MaybeUninit::new_maybe_uninit, map(some, vs)), map(std::mem::MaybeUninit::new_maybe_uninit, drop(len, map(std::mem::MaybeUninit::inner, ms0))));
+                //@ leak array::<T>(p0, m, vs);
                 self.forget_remaining_elements();
-                return Err(array::IntoIter::new_unchecked(raw_ary, 0..len));
+                let r3 = Err(array::IntoIter::new_unchecked(raw_ary, 0..len));
+                //@ close <std::result::Result<[T; N], std::array::IntoIter<T, N>>>.own(t, r3);
+                return r3;
             }
         }
 
         // SAFETY: `len` is larger than the array size. Copy a fixed amount here to fully initialize
         // the array.
         unsafe {
-            ptr::copy_nonoverlapping(self.ptr.as_ptr(), raw_ary.as_mut_ptr() as *mut T, N);
+            //@ open_points_to(self);
+            let src_n: *const T = self.ptr.as_ptr();
+            //@ array_inv::<std::mem::MaybeUninit<T>>();
+            let dst_n = raw_ary.as_mut_ptr() as *mut T;
+            //@ mu_array_open::<T>(ra);
+            //@ array_split(p0, int_of_const(typeid(N)));
+            ptr::copy_nonoverlapping(src_n, dst_n, N);
+            //@ array_to_array_(dst_n);
+            //@ std::mem::array__to_array_MaybeUninit(dst_n);
+            //@ leak array::<T>(p0, int_of_const(typeid(N)), _);
+            //@ mul_mono_l(int_of_const(typeid(N)), m, std::mem::size_of::<T>());
             self.ptr = self.ptr.add(N);
-            Ok(raw_ary.transpose().assume_init())
+            //@ into_iter_inv_skip_front::<T>(p0, self0.end, m, int_of_const(typeid(N)), vs);
+            //@ close_points_to(self);
+            //@ let sp = self;
+            //@ assert points_to::<IntoIter<T, A>>(sp, ?self1);
+            //@ foreach_take_drop(vs, int_of_const(typeid(N)));
+            //@ close into_iter_elems::<T>(t, self1.ptr.as_ptr(), m - int_of_const(typeid(N)));
+            //@ close <IntoIter<T, A>>.own(t, self1);
+            //@ mu_init_values::<T>(take(int_of_const(typeid(N)), vs));
+            let r4 = Ok(raw_ary.transpose().assume_init());
+            //@ Array_elems_Array_of_elems::<T, N>(take(int_of_const(typeid(N)), vs));
+            //@ close Array_own::<T, N>()(t, Array_of_elems::<T, N>(take(int_of_const(typeid(N)), vs)));
+            //@ close <std::result::Result<[T; N], std::array::IntoIter<T, N>>>.own(t, r4);
+            r4
         }
     }
 

@@ -42,10 +42,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build the pinned VeriFast (commit 93507763, branch vrs-ch24-fixes-2026-12-24)
+      - name: Build the pinned VeriFast (commit 245dfd4d, branch vrs-ch24-nextchunk-2026-12-24)
         run: bash build-verifast.sh "$RUNNER_TEMP/verifast"
 
-      - name: Check the proof (9 functions, debug assertions on and off)
+      - name: Check the proof (10 functions, debug assertions on and off)
         run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh
 
       - name: Check that every mutant is refused

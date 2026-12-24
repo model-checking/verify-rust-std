@@ -1,0 +1,16 @@
+Mutant: P-next_chunk-post
+Breaks: next_chunk claims that it always returns Ok, which is false when fewer than N elements remain.
+Function: <vec::into_iter::IntoIter<T, A> as core::iter::Iterator>::next_chunk
+Refused-by: verifast
+
+--- a/vec/into_iter.rs
++++ b/vec/into_iter.rs
+@@ -1337,7 +1337,7 @@
+     #[inline]
+     fn next_chunk<const N: usize>(&mut self) -> Result<[T; N], core::array::IntoIter<T, N>>
+     //@ req thread_token(?t) &*& *self |-> ?self0 &*& <IntoIter<T, A>>.own(t, self0);
+-    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1) &*& <std::result::Result<[T; N], std::array::IntoIter<T, N>>>.own(t, result);
++    //@ ens thread_token(t) &*& *self |-> ?self1 &*& <IntoIter<T, A>>.own(t, self1) &*& <std::result::Result<[T; N], std::array::IntoIter<T, N>>>.own(t, result) &*& match result { Result::Ok(a) => true, Result::Err(e) => false };
+     //@ on_unwind_ens false;
+     {
+         let mut raw_ary = [const { MaybeUninit::uninit() }; N];

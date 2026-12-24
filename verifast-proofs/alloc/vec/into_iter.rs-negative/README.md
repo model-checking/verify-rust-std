@@ -28,6 +28,10 @@ needs) and `C-` mutants plant a bug in the code.
 | `P-as_slice-post` | `as_slice` | The postcondition says the slice is empty |
 | `P-as_raw_mut_slice-post` | `as_raw_mut_slice` | The postcondition says the slice is empty |
 | `C-as_mut_slice-from-end` | `as_mut_slice` | The `&mut [T]` is made of one element at `end`, past the last element: a dangling mutable reference. VeriFast refuses the `&mut *` itself, as there is no element there |
+| `P-next_chunk-post` | `next_chunk` | The postcondition says the result is always `Ok`, which is false if fewer than `N` elements remain |
+| `C-next_chunk-range-plus-one` | `next_chunk` | `array::IntoIter` is given the range `0..len + 1`: element `len` is not initialized |
+| `C-next_chunk-no-forget` | `next_chunk` | The elements moved out are not forgotten (`T` not zero-sized, fewer than `N` remain): they would be dropped twice |
+| `C-next_chunk-no-advance` | `next_chunk` | `ptr` is not moved on after `N` elements are moved out: they would be yielded and dropped twice |
 | `P-share-empty` | `IntoIter_share_full` | The share claims that no element remains |
 
 All are refused by VeriFast.

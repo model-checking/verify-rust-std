@@ -26,32 +26,37 @@
 >     {
 >         let r = self.ptr.as_ptr().cast_slice(self.len());
 >         r
-125c134,135
+81c90,91
+<     pub(crate) fn forget_remaining_elements(&mut self) {
+---
+>     pub(crate) fn forget_remaining_elements(&mut self)
+>     {
+125c135,136
 <     fn next(&mut self) -> Option<T> {
 ---
 >     fn next(&mut self) -> Option<T>
 >     {
-140c150,151
+140c151,152
 <         Some(unsafe { ptr.read() })
 ---
 >         let r = unsafe { ptr.read() };
 >         Some(r)
-143c154,155
+143c155,156
 <     fn size_hint(&self) -> (usize, Option<usize>) {
 ---
 >     fn size_hint(&self) -> (usize, Option<usize>)
 >     {
-149c161,162
+149c162,163
 <         (exact, Some(exact))
 ---
 >         let r = (exact, Some(exact));
 >         r
-152c165,166
+152c166,167
 <     fn advance_by(&mut self, n: usize) -> Result<(), NonZero<usize>> {
 ---
 >     fn advance_by(&mut self, n: usize) -> Result<(), NonZero<usize>>
 >     {
-163c177,181
+163c178,182
 <         NonZero::new(n - step_size).map_or(Ok(()), Err)
 ---
 >         let r = match NonZero::new(n - step_size) {
@@ -59,33 +64,70 @@
 >             Some(left) => Err(left),
 >         };
 >         r
-253c271,272
+174c193,194
+<     fn next_chunk<const N: usize>(&mut self) -> Result<[T; N], core::array::IntoIter<T, N>> {
+---
+>     fn next_chunk<const N: usize>(&mut self) -> Result<[T; N], core::array::IntoIter<T, N>>
+>     {
+180c200,201
+<                 return Err(unsafe { array::IntoIter::new_unchecked(raw_ary, 0..len) });
+---
+>                 let r = Err(unsafe { array::IntoIter::new_unchecked(raw_ary, 0..len) });
+>                 return r;
+183c204,205
+<             return Ok(unsafe { raw_ary.transpose().assume_init() });
+---
+>             let r2 = Ok(unsafe { raw_ary.transpose().assume_init() });
+>             return r2;
+187c209,211
+<                 ptr::copy_nonoverlapping(self.ptr.as_ptr(), raw_ary.as_mut_ptr() as *mut T, len);
+---
+>                 let src: *const T = self.ptr.as_ptr();
+>                 let dst = raw_ary.as_mut_ptr() as *mut T;
+>                 ptr::copy_nonoverlapping(src, dst, len);
+189c213,214
+<                 return Err(array::IntoIter::new_unchecked(raw_ary, 0..len));
+---
+>                 let r3 = Err(array::IntoIter::new_unchecked(raw_ary, 0..len));
+>                 return r3;
+193c218,220
+<             ptr::copy_nonoverlapping(self.ptr.as_ptr(), raw_ary.as_mut_ptr() as *mut T, N);
+---
+>             let src_n: *const T = self.ptr.as_ptr();
+>             let dst_n = raw_ary.as_mut_ptr() as *mut T;
+>             ptr::copy_nonoverlapping(src_n, dst_n, N);
+195c222,223
+<             Ok(raw_ary.transpose().assume_init())
+---
+>             let r4 = Ok(raw_ary.transpose().assume_init());
+>             r4
+253c281,282
 <     fn next_back(&mut self) -> Option<T> {
 ---
 >     fn next_back(&mut self) -> Option<T>
 >     {
-259c278,279
+259c288,289
 <             Some(unsafe { ptr::read(self.ptr.as_ptr()) })
 ---
 >             let r = unsafe { ptr::read(self.ptr.as_ptr()) };
 >             Some(r)
-264c284
+264c294
 <             unsafe {
 ---
 >             let r = unsafe {
-266,267c286,288
+266,267c296,298
 <                 Some(ptr::read(self.end))
 <             }
 ---
 >                 ptr::read(self.end)
 >             };
 >             Some(r)
-300c321,322
+300c331,332
 <     fn advance_back_by(&mut self, n: usize) -> Result<(), NonZero<usize>> {
 ---
 >     fn advance_back_by(&mut self, n: usize) -> Result<(), NonZero<usize>>
 >     {
-315c337,341
+315c347,351
 <         NonZero::new(n - step_size).map_or(Ok(()), Err)
 ---
 >         let r = match NonZero::new(n - step_size) {
