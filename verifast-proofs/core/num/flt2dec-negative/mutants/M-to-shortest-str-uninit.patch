@@ -1,12 +1,12 @@
 Mutant: M-to-shortest-str-uninit
 Breaks: to_shortest_str hands out 3 parts where it wrote 2.
 Function: num::imp::flt2dec::to_shortest_str
-Focus: num/imp/flt2dec/mod.rs:637
+Focus: num/imp/flt2dec/mod.rs:636
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/mod.rs
 +++ b/num/imp/flt2dec/mod.rs
-@@ -767,7 +767,7 @@
+@@ -766,7 +766,7 @@
                  Formatted {
                      sign,
                      // SAFETY: we just initialized the elements `..2`.

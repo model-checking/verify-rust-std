@@ -234,8 +234,8 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   struct's own `drop` contract is used also when the paths after a panic are checked; and (a soundness repair) the generic drop of a value now
   returns or unwinds, so a function that drops a value whose drop can panic can no longer claim `on_unwind_ens false`. They add no specification.
   With `-ignore_unwind_paths` (the first run) nothing changes.
-- **The share of a plain enum (enum-share, TRIAL: VeriFast commit `b5de52af86b7062f6fd330cdccbd24c816ad7ca3`, local, not yet in the patch or
-  the pin below).** For an enum of the crate without parameters, `Freeze`, whose fields are bool, char, integers, raw pointers or structs of the
+- **The share of a plain enum (enum-share, VeriFast commit `b5de52af86b7062f6fd330cdccbd24c816ad7ca3`, in the patch).** For an enum of the
+  crate without parameters, `Freeze`, whose fields are bool, char, integers, raw pointers or structs of the
   crate that have fields, only public ones of these kinds, and no own or share defined by the program, VeriFast defines the share, which was abstract:
   `pred E_share(k, t, l) = exists::<E>(?v) &*& [_]frac_borrow(k, mk_points_to::<E>(l, v)) &*& [_](<E>.own)(t, v);`. This is trusted text (a
   definition: that it is what the general lemmas that make shares give for such an enum). `determine_sign`'s safety proof needs it.
@@ -286,11 +286,11 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   `slice_alive_unlend` in `bignum.rs`).
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `46e49e1b7601db20a272f5e37e2b38696ed847ad` of
+- **Where it comes from.** The patched `src` and `bin` are those of commit `7eb1a2620ccff5b48f0e593b9849dbf3f553c1c6` of
   https://github.com/tonygair/verifast (branch `ch28-release-2026-12-24`), which has the history and the tests. Nothing is downloaded from there.
   That commit is `cfc70522b68a5155a90811ee84c145078d2c7eb1` (branch `merged-oldx-2026-12-18`) plus the 24 Dec changes approved for Ch28:
   the contracts for `>=`, `zip` and `carrying_add` (H2-H4) with the reader change, `enumerate` and `carrying_mul_add` (H5, H6), and f16, f32
-  and f64 values with their specs (F1, D1, D2, C1, K1, RC1); the overflow checks of the build (cfg-overflow); and a repair: an enum with a
+  and f64 values with their specs (F1, D1, D2, C1, K1, RC1); the share of a plain enum (enum-share); the overflow checks of the build (cfg-overflow); and a repair: an enum with a
   float field no longer crashes VeriFast. `cfc70522` is `3df56d8f` (branch `merged-2026-12-18`) plus a soundness repair of requires/ensures
   loops: a loop's `old_x` values no longer
   reach past the loop (normal exit, back edge, panic), and the loop body may not assign them. The proof passes unchanged on it.
