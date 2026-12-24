@@ -39,11 +39,14 @@
 //! 3 remaining generic targets have documented VeriFast 26.10 limitations:
 //! `IntoIter::next_chunk<const N>` (`Todo: ConstKind::Param`, verified in Kani
 //! over `N in {0, 1, 2, 3, 4, 5, 8, 16}`), `IntoIter::try_fold` (skipped in
-//! VeriFast due to `TODO: Alias` on `R::Residual`; verified unbounded on the
-//! real body in Kani), and `IntoIter::drop` (`Drop::drop` and nested
-//! `DropGuard::drop` skipped by `-skip_specless_fns`; VeriFast verifies only
-//! the normal-path helper halves `drop_elements__VeriFast_wrapper`,
-//! `dealloc_only`, and their sequential composition).
+//! VeriFast due to `refinement-checker` `Failure("TODO: Alias")` on
+//! `R::Residual` in `?`; verified unbounded on the real body in Kani across
+//! `u8`, `(u16, u8)`, `PaddedNiche`, `OverAligned`, `LargeElem`, `NonZero<u8>`,
+//! `()`, `AlignedZst`, `DropTracker`, and consuming `Drop`), and
+//! `IntoIter::drop` (`Drop::drop` and nested `DropGuard::drop` skipped by
+//! `-skip_specless_fns`; VeriFast verifies the refinement-checked helper halves
+//! `drop_elements__VeriFast_wrapper` and `dealloc_only`, their normal-path
+//! sequential composition, and 5 drop UB negative mutants).
 //!
 //! ## Padding & Stub Hygiene
 //!
@@ -664,6 +667,27 @@ impl Shape for NonPow2 {
     }
     fn tag_byte(&self) -> u8 {
         self.0[0]
+    }
+}
+impl Shape for (u16, u8) {
+    fn from_byte(b: u8) -> Self {
+        (u16::from_ne_bytes([b, b]), b)
+    }
+    fn tag_byte(&self) -> u8 {
+        self.1
+    }
+    fn matches_tag(&self, expect: u8) -> bool {
+        self.0 == u16::from_ne_bytes([expect, expect]) && self.1 == expect
+    }
+    unsafe fn init_uninit_slot(p: *mut Self, b: u8) {
+        // SAFETY: Writing each tuple field at its byte offset leaves the trailing
+        // padding byte untouched.
+        unsafe {
+            p.byte_add(mem::offset_of!((u16, u8), 0))
+                .cast::<u16>()
+                .write(u16::from_ne_bytes([b, b]));
+            p.byte_add(mem::offset_of!((u16, u8), 1)).cast::<u8>().write(b);
+        }
     }
 }
 impl Shape for LargeElem {
@@ -2936,11 +2960,21 @@ gen_harnesses! { check_into_iter_try_fold:
     #[kani::solver(minisat)]
     check_into_iter_try_fold_padded_niche => PaddedNiche,
     #[kani::solver(minisat)]
+    check_into_iter_try_fold_tuple_u16_u8 => (u16, u8),
+    #[kani::solver(minisat)]
     check_into_iter_try_fold_large => LargeElem,
     #[kani::solver(minisat)]
-    check_into_iter_try_fold_zst => (),
-    #[kani::solver(minisat)]
     check_into_iter_try_fold_nonzero => NonZero<u8>,
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_into_iter_try_fold_zst() {
+    if kani::any() {
+        check_into_iter_try_fold::<()>();
+    } else {
+        check_into_iter_try_fold::<AlignedZst>();
+    }
 }
 // Note: non-power-of-two element strides (e.g., `NonPow2 = [u8; 3]`) are NOT
 // instantiated on `try_fold` in Kani because proving `3 | (ptr - entry_ptr)`
