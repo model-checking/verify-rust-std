@@ -14,8 +14,9 @@ the function that the mutant changes.
 
 ## What is proved
 
-`std::num::is_ilog(b, n, r)` means `0 <= r && b^r <= n && n < b^(r+1)`: r is the greatest r with b^r <= n, with powers taken
-mathematically (`std::num::ilog_pow`, a recursive definition, by squaring).
+`std::num::is_ilog(b, n, r)` means `0 <= r && r < 255 && b^r <= n && n < b^(r+1)`: r is the greatest r with b^r <= n, with powers
+taken mathematically (`std::num::ilog_pow`, a recursive definition, by squaring, which is b^r for r < 256; every logarithm of an integer
+type is at most 127).
 
 | Function | Contract |
 |---|---|
@@ -84,7 +85,7 @@ Nothing is assumed in this crate: no `assume`, no `assume_correct`, no automatic
 
 ## VeriFast
 
-The proof needs commit 8fd0136b29fe31255a7799b6eb5af4c44581cc90 of https://github.com/tonygair/verifast (branch
+The proof needs commit c014670160db02e47ff9b416cf47f24ca8386935 of https://github.com/tonygair/verifast (branch
 `ch30-methods-specs-2026-12-23`), which is VeriFast 26.10 with these changes, with tests: the specs above, and a change in its MIR
 exporter so that a function item stored in a local of its own type and called through it (`let impl_fn = u64; impl_fn(...)`) is the
 direct call of that function. CI builds it from source (`build-verifast.sh`, which checks the commit and its Git tree), with the Rust
