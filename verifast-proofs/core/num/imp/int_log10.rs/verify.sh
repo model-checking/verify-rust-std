@@ -17,6 +17,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 stop() { echo "::error::$1"; exit 1; }
 LIB=../../../../../library/core/src/num/imp/int_log10.rs
+NUM=../../../../../library/core/src/num
 
 # ---- original/lib.rs: the library file, made into a crate ----
 #
@@ -61,11 +62,57 @@ expand() {
     { print }
     END { if (bad) exit 1; if (length(done) != 2) { print "::error::not both macros were invoked" > "/dev/stderr"; exit 1 } }'
 }
+# method FILE SIGNATURE prints the method of FILE whose first line is SIGNATURE (at the indent of a method in core's macros, 8
+# spaces), through its closing `        }`, with `pub const fn` made `fn` (a trait method cannot be `pub` or `const`). The signature has
+# to be in the file once.
+method() {
+  [ "$(LC_ALL=C grep -cxF -- "        $2" "$1")" = 1 ] || { echo "::error::Not once in $1: $2" >&2; return 1; }
+  LC_ALL=C awk -v s="        $2" '
+    $0 == s { p = 1; sub(/^        pub const fn /, "        fn ") }
+    p { print; n++ }
+    p && $0 == "        }" { exit }
+    END { if (n < 3) { print "::error::the method was not found" > "/dev/stderr"; exit 1 } }' "$1"
+}
+# The ActualT of each signed type, as library/core/src/num/mod.rs gives it in `impl T { int_impl! { Self = T, ActualT = A, ...`; for
+# isize, the impl for 64-bit targets.
+actual_t() {
+  LC_ALL=C awk -v t="$1" '
+    $0 ~ /^#\[cfg\(/ { cfg = $0 }
+    $0 ~ /^}/ { cfg = ""; inimpl = 0 }
+    $0 == "impl " t " {" { inimpl = (t != "isize" || cfg == "#[cfg(target_pointer_width = \"64\")]"); self = 0; next }
+    inimpl && $0 == "        Self = " t "," { self = 1; next }
+    inimpl && self && $0 ~ /^        ActualT = [a-z0-9]+,$/ { a = $3; sub(/,$/, "", a); print a; n++; inimpl = 0 }
+    END { if (n != 1) { print "::error::no single ActualT for " t > "/dev/stderr"; exit 1 } }' "$NUM/mod.rs"
+}
+# The methods of core verified here, each as the method of a local trait implemented for the type, with core's body: the
+# `ilog10` of `impl NonZero<$Int>` for the six unsigned types (nonzero.rs), and the `checked_ilog10` of the six signed types
+# (int_macros.rs). In their bodies, `imp::int_log10::...` is the module above, as in core.
+methods_text() {
+  method "$NUM/nonzero.rs" 'pub const fn ilog10(self) -> u32 {' > "$TMP/nz-ilog10" || return 1
+  method "$NUM/int_macros.rs" 'pub const fn checked_ilog10(self) -> Option<u32> {' > "$TMP/s-checked-ilog10" || return 1
+  printf '%s\n' '' '    /// The method `ilog10` of `impl NonZero<$Int>` (library/core/src/num/nonzero.rs, unsigned types).' \
+    '    pub trait NonZeroIlog10 {' '        fn ilog10(self) -> u32;' '    }' ''
+  for T in u8 u16 u32 u64 u128 usize; do
+    echo "    impl NonZeroIlog10 for NonZero<$T> {"
+    LC_ALL=C awk -v t="$T" '{ gsub(/\$Int/, t); print }' "$TMP/nz-ilog10"
+    printf '%s\n' '    }' ''
+  done
+  printf '%s\n' '' '    /// The method `checked_ilog10` of the signed integer types (library/core/src/num/int_macros.rs).' \
+    '    pub trait SignedCheckedIlog10 {' '        fn checked_ilog10(self) -> Option<u32>;' '    }' ''
+  for T in i8 i16 i32 i64 i128 isize; do
+    A=$(actual_t "$T") || return 1
+    echo "    impl SignedCheckedIlog10 for $T {"
+    LC_ALL=C awk -v a="$A" '{ gsub(/\$ActualT/, a); print }' "$TMP/s-checked-ilog10"
+    printf '%s\n' '    }' ''
+  done
+}
 original_text() {
   printf '%s\n' '#![no_std]' '#![allow(unused_macros)]' '#![allow(dead_code)]' '' 'use core::hint;' '' 'mod num {' \
     '    pub use core::num::NonZero;' '' '    pub mod imp {' '' 'pub mod int_log10 {'
   expand < "$LIB" || return 1
-  printf '%s\n' '}' '    }' '}'
+  printf '%s\n' '}' '    }'
+  methods_text || return 1
+  printf '%s\n' '}'
 }
 if [ "${1:-}" = print-original ]; then original_text; exit; fi
 
@@ -78,7 +125,7 @@ echo "ok: the files are printable ASCII"
 
 original_text > "$TMP/original" || stop "The library's file is not as expected (see above)."
 cmp "$TMP/original" original/lib.rs || { diff "$TMP/original" original/lib.rs | head -n 20; stop "original/lib.rs is not the library's file, as described above."; }
-echo "ok: original/lib.rs is library/core/src/num/imp/int_log10.rs with its two macro invocations expanded"
+echo "ok: original/lib.rs is library/core/src/num/imp/int_log10.rs with its two macro invocations expanded, and core's 12 methods"
 
 # runtime_text takes out each ghost comment /*@ ... @*/ and each // comment, and nothing else of its line, then the empty
 # lines. It reads the file as rustc does: strings, raw strings, chars and nested /* */ comments, so a // or a /*@ in a
@@ -200,15 +247,23 @@ for DEBUG in on off; do
   RUSTC_ARGS="--edition 2024 -C panic=unwind -C debug-assertions=$DEBUG"
   verifast -verbose 1 -rustc_args "$RUSTC_ARGS" -skip_specless_fns verified/lib.rs > "$OUT" 2>&1 || { grep -v '^ *|\|^[0-9]* |' "$OUT" | tail -n 20; stop "VeriFast refuses the proof (debug assertions $DEBUG)."; }
   echo "VeriFast (debug assertions $DEBUG): $(grep '^0 errors found' "$OUT")"
-  grep -q '^0 errors found (504 statements verified)' "$OUT" || stop "Not 0 errors and 504 statements (debug assertions $DEBUG)."
-  # -skip_specless_fns skips a function without a contract. So each of the 18 has to be among those VeriFast says it verifies.
+  grep -q '^0 errors found (541 statements verified)' "$OUT" || stop "Not 0 errors and 541 statements (debug assertions $DEBUG)."
+  # -skip_specless_fns skips a function without a contract. So each of the 30 has to be among those VeriFast says it verifies.
   M=0
   for FN in $FNS; do
     grep -qF "Verifying function 'num::imp::int_log10::$FN'" "$OUT" || stop "Not verified (debug assertions $DEBUG): $FN"
     M=$((M + 1))
   done
-  [ "$M" = 18 ] || stop "$M functions verified instead of 18."
-  echo "ok: the 18 functions are verified (debug assertions $DEBUG)"
+  for T in u8 u16 u32 u64 u128 usize; do
+    grep -qF "Verifying function 'num::<core::num::NonZero<$T> as num::NonZeroIlog10>::ilog10'" "$OUT" || stop "Not verified (debug assertions $DEBUG): NonZero<$T>::ilog10"
+    M=$((M + 1))
+  done
+  for T in i8 i16 i32 i64 i128 isize; do
+    grep -qF "Verifying function 'num::<$T as num::SignedCheckedIlog10>::checked_ilog10'" "$OUT" || stop "Not verified (debug assertions $DEBUG): $T::checked_ilog10"
+    M=$((M + 1))
+  done
+  [ "$M" = 30 ] || stop "$M functions verified instead of 30."
+  echo "ok: the 30 functions are verified (debug assertions $DEBUG)"
 
   refinement-checker --rustc-args "$RUSTC_ARGS" original/lib.rs verified/lib.rs > "$TMP/refinement" 2>&1 || { grep -v '^Called from\|^Raised' "$TMP/refinement" | tail -n 20; stop "verified/ does not refine original/ (debug assertions $DEBUG)."; }
   grep '^No refinement errors found' "$TMP/refinement" || stop "The refinement checker did not report success (debug assertions $DEBUG)."

@@ -723,4 +723,136 @@ pub(in crate::num) const fn panic_for_nonpositive_argument() -> !
 
 }
     }
+
+    /// The method `ilog10` of `impl NonZero<$Int>` (library/core/src/num/nonzero.rs, unsigned types).
+    pub trait NonZeroIlog10 {
+        fn ilog10(self) -> u32;
+    }
+
+    impl NonZeroIlog10 for NonZero<u8> {
+        fn ilog10(self) -> u32
+        //@ req <std::num::NonZero<u8>>.own(?t, self);
+        //@ ens imp::int_log10::is_ilog(10, self.get(), result) == true;
+        //@ on_unwind_ens false;
+        {
+            imp::int_log10::u8(self)
+        }
+    }
+
+    impl NonZeroIlog10 for NonZero<u16> {
+        fn ilog10(self) -> u32
+        //@ req <std::num::NonZero<u16>>.own(?t, self);
+        //@ ens imp::int_log10::is_ilog(10, self.get(), result) == true;
+        //@ on_unwind_ens false;
+        {
+            imp::int_log10::u16(self)
+        }
+    }
+
+    impl NonZeroIlog10 for NonZero<u32> {
+        fn ilog10(self) -> u32
+        //@ req <std::num::NonZero<u32>>.own(?t, self);
+        //@ ens imp::int_log10::is_ilog(10, self.get(), result) == true;
+        //@ on_unwind_ens false;
+        {
+            imp::int_log10::u32(self)
+        }
+    }
+
+    impl NonZeroIlog10 for NonZero<u64> {
+        fn ilog10(self) -> u32
+        //@ req <std::num::NonZero<u64>>.own(?t, self);
+        //@ ens imp::int_log10::is_ilog(10, self.get(), result) == true;
+        //@ on_unwind_ens false;
+        {
+            imp::int_log10::u64(self)
+        }
+    }
+
+    impl NonZeroIlog10 for NonZero<u128> {
+        fn ilog10(self) -> u32
+        //@ req <std::num::NonZero<u128>>.own(?t, self);
+        //@ ens imp::int_log10::is_ilog(10, self.get(), result) == true;
+        //@ on_unwind_ens false;
+        {
+            imp::int_log10::u128(self)
+        }
+    }
+
+    impl NonZeroIlog10 for NonZero<usize> {
+        fn ilog10(self) -> u32
+        //@ req <std::num::NonZero<usize>>.own(?t, self);
+        //@ ens imp::int_log10::is_ilog(10, self.get(), result) == true;
+        //@ on_unwind_ens false;
+        {
+            imp::int_log10::usize(self)
+        }
+    }
+
+
+    /// The method `checked_ilog10` of the signed integer types (library/core/src/num/int_macros.rs).
+    pub trait SignedCheckedIlog10 {
+        fn checked_ilog10(self) -> Option<u32>;
+    }
+
+    impl SignedCheckedIlog10 for i8 {
+        fn checked_ilog10(self) -> Option<u32>
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && imp::int_log10::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+        {
+            imp::int_log10::i8(self as i8)
+        }
+    }
+
+    impl SignedCheckedIlog10 for i16 {
+        fn checked_ilog10(self) -> Option<u32>
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && imp::int_log10::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+        {
+            imp::int_log10::i16(self as i16)
+        }
+    }
+
+    impl SignedCheckedIlog10 for i32 {
+        fn checked_ilog10(self) -> Option<u32>
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && imp::int_log10::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+        {
+            imp::int_log10::i32(self as i32)
+        }
+    }
+
+    impl SignedCheckedIlog10 for i64 {
+        fn checked_ilog10(self) -> Option<u32>
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && imp::int_log10::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+        {
+            imp::int_log10::i64(self as i64)
+        }
+    }
+
+    impl SignedCheckedIlog10 for i128 {
+        fn checked_ilog10(self) -> Option<u32>
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && imp::int_log10::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+        {
+            imp::int_log10::i128(self as i128)
+        }
+    }
+
+    impl SignedCheckedIlog10 for isize {
+        fn checked_ilog10(self) -> Option<u32>
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && imp::int_log10::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+        {
+            imp::int_log10::i64(self as i64)
+        }
+    }
+
 }

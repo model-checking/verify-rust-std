@@ -1,9 +1,9 @@
 name: VeriFast Challenge 30
 
-# The proof of Challenge 30 (the integer logarithms of library/core/src/num/imp/int_log10.rs) needs a VeriFast with changes that
-# are not yet in a release (see verifast-proofs/core/num/imp/int_log10.rs/README.md), so it has a workflow of its own, which builds
-# that VeriFast from source. Once a VeriFast release has the changes, the proof can be called from check-verifast-proofs.sh, and
-# this file and build-verifast.sh can go.
+# The proof of Challenge 30 (the integer logarithms of library/core/src/num/imp/int_log10.rs, and the methods of core that call
+# them) needs a VeriFast with changes that are not yet in a release (see verifast-proofs/core/num/imp/int_log10.rs/README.md), so it
+# has a workflow of its own, which builds that VeriFast from source. Once a VeriFast release has the changes, the proof can be called
+# from check-verifast-proofs.sh, and this file and build-verifast.sh can go.
 
 on:
   workflow_dispatch:
@@ -11,12 +11,18 @@ on:
     branches: [ main ]
     paths:
       - 'library/core/src/num/imp/int_log10.rs'
+      - 'library/core/src/num/nonzero.rs'
+      - 'library/core/src/num/int_macros.rs'
+      - 'library/core/src/num/mod.rs'
       - 'verifast-proofs/core/num/imp/int_log10.rs/**'
       - 'verifast-proofs/core/num/imp/int_log10.rs-negative/**'
       - '.github/workflows/verifast-challenge-30.yml'
   push:
     paths:
       - 'library/core/src/num/imp/int_log10.rs'
+      - 'library/core/src/num/nonzero.rs'
+      - 'library/core/src/num/int_macros.rs'
+      - 'library/core/src/num/mod.rs'
       - 'verifast-proofs/core/num/imp/int_log10.rs/**'
       - 'verifast-proofs/core/num/imp/int_log10.rs-negative/**'
       - '.github/workflows/verifast-challenge-30.yml'
@@ -31,7 +37,7 @@ defaults:
 
 jobs:
   core-num-int-log10:
-    name: Verify the integer logarithms of core::num::imp::int_log10
+    name: Verify the integer logarithms of core::num::imp::int_log10 and the methods that call them
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

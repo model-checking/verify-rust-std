@@ -57,3 +57,32 @@ P-usize-bound	usize	550	val.get(), result)	val.get() + 1, result)	The wrapper us
 M-usize-div	usize	566	NonZero::new_unchecked(val.get() as _)	NonZero::new_unchecked((val.get() / 10) as _)	The wrapper usize makes a NonZero of val / 10, which is 0 for val < 10: undefined behavior.
 P-panic-no-unwind	panic_for_nonpositive_argument	719	on_unwind_ens thread_token(t);	on_unwind_ens false;	panic_for_nonpositive_argument claims it does not panic.
 P-panic-false	panic_for_nonpositive_argument	719	on_unwind_ens thread_token(t);	on_unwind_ens thread_token(t) &*& 1 == 2;	The unwinding postcondition also says 1 == 2.
+P-nz-u8-plus-one	<core::num::NonZero<u8> as num::NonZeroIlog10>::ilog10	735	result) == true;	result + 1) == true;	NonZero<u8>::ilog10 claims a result one too high.
+P-nz-u8-bound	<core::num::NonZero<u8> as num::NonZeroIlog10>::ilog10	735	self.get(), result)	self.get() + 1, result)	NonZero<u8>::ilog10 claims the logarithm of the value + 1: wrong for 9.
+P-nz-u16-plus-one	<core::num::NonZero<u16> as num::NonZeroIlog10>::ilog10	745	result) == true;	result + 1) == true;	NonZero<u16>::ilog10 claims a result one too high.
+P-nz-u16-bound	<core::num::NonZero<u16> as num::NonZeroIlog10>::ilog10	745	self.get(), result)	self.get() + 1, result)	NonZero<u16>::ilog10 claims the logarithm of the value + 1: wrong for 9.
+P-nz-u32-plus-one	<core::num::NonZero<u32> as num::NonZeroIlog10>::ilog10	755	result) == true;	result + 1) == true;	NonZero<u32>::ilog10 claims a result one too high.
+P-nz-u32-bound	<core::num::NonZero<u32> as num::NonZeroIlog10>::ilog10	755	self.get(), result)	self.get() + 1, result)	NonZero<u32>::ilog10 claims the logarithm of the value + 1: wrong for 9.
+P-nz-u64-plus-one	<core::num::NonZero<u64> as num::NonZeroIlog10>::ilog10	765	result) == true;	result + 1) == true;	NonZero<u64>::ilog10 claims a result one too high.
+P-nz-u64-bound	<core::num::NonZero<u64> as num::NonZeroIlog10>::ilog10	765	self.get(), result)	self.get() + 1, result)	NonZero<u64>::ilog10 claims the logarithm of the value + 1: wrong for 9.
+P-nz-u128-plus-one	<core::num::NonZero<u128> as num::NonZeroIlog10>::ilog10	775	result) == true;	result + 1) == true;	NonZero<u128>::ilog10 claims a result one too high.
+P-nz-u128-bound	<core::num::NonZero<u128> as num::NonZeroIlog10>::ilog10	775	self.get(), result)	self.get() + 1, result)	NonZero<u128>::ilog10 claims the logarithm of the value + 1: wrong for 9.
+P-nz-usize-plus-one	<core::num::NonZero<usize> as num::NonZeroIlog10>::ilog10	785	result) == true;	result + 1) == true;	NonZero<usize>::ilog10 claims a result one too high.
+P-nz-usize-bound	<core::num::NonZero<usize> as num::NonZeroIlog10>::ilog10	785	self.get(), result)	self.get() + 1, result)	NonZero<usize>::ilog10 claims the logarithm of the value + 1: wrong for 9.
+P-sc-i8-one	<i8 as num::SignedCheckedIlog10>::checked_ilog10	801	0 < self &&	1 < self &&	i8::checked_ilog10 claims Some only for values > 1: false for 1.
+P-sc-i8-none	<i8 as num::SignedCheckedIlog10>::checked_ilog10	801	self <= 0,	self < 0,	i8::checked_ilog10 claims None only for negative values: false for 0.
+P-sc-i16-one	<i16 as num::SignedCheckedIlog10>::checked_ilog10	811	0 < self &&	1 < self &&	i16::checked_ilog10 claims Some only for values > 1: false for 1.
+P-sc-i16-none	<i16 as num::SignedCheckedIlog10>::checked_ilog10	811	self <= 0,	self < 0,	i16::checked_ilog10 claims None only for negative values: false for 0.
+M-sc-i16-narrow	<i16 as num::SignedCheckedIlog10>::checked_ilog10	814	imp::int_log10::i16(self as i16)	imp::int_log10::i8(self as i8)	i16::checked_ilog10 takes the logarithm of the value cut to i8: wrong for large values.
+P-sc-i32-one	<i32 as num::SignedCheckedIlog10>::checked_ilog10	821	0 < self &&	1 < self &&	i32::checked_ilog10 claims Some only for values > 1: false for 1.
+P-sc-i32-none	<i32 as num::SignedCheckedIlog10>::checked_ilog10	821	self <= 0,	self < 0,	i32::checked_ilog10 claims None only for negative values: false for 0.
+M-sc-i32-narrow	<i32 as num::SignedCheckedIlog10>::checked_ilog10	824	imp::int_log10::i32(self as i32)	imp::int_log10::i16(self as i16)	i32::checked_ilog10 takes the logarithm of the value cut to i16: wrong for large values.
+P-sc-i64-one	<i64 as num::SignedCheckedIlog10>::checked_ilog10	831	0 < self &&	1 < self &&	i64::checked_ilog10 claims Some only for values > 1: false for 1.
+P-sc-i64-none	<i64 as num::SignedCheckedIlog10>::checked_ilog10	831	self <= 0,	self < 0,	i64::checked_ilog10 claims None only for negative values: false for 0.
+M-sc-i64-narrow	<i64 as num::SignedCheckedIlog10>::checked_ilog10	834	imp::int_log10::i64(self as i64)	imp::int_log10::i32(self as i32)	i64::checked_ilog10 takes the logarithm of the value cut to i32: wrong for large values.
+P-sc-i128-one	<i128 as num::SignedCheckedIlog10>::checked_ilog10	841	0 < self &&	1 < self &&	i128::checked_ilog10 claims Some only for values > 1: false for 1.
+P-sc-i128-none	<i128 as num::SignedCheckedIlog10>::checked_ilog10	841	self <= 0,	self < 0,	i128::checked_ilog10 claims None only for negative values: false for 0.
+M-sc-i128-narrow	<i128 as num::SignedCheckedIlog10>::checked_ilog10	844	imp::int_log10::i128(self as i128)	imp::int_log10::i64(self as i64)	i128::checked_ilog10 takes the logarithm of the value cut to i64: wrong for large values.
+P-sc-isize-one	<isize as num::SignedCheckedIlog10>::checked_ilog10	851	0 < self &&	1 < self &&	isize::checked_ilog10 claims Some only for values > 1: false for 1.
+P-sc-isize-none	<isize as num::SignedCheckedIlog10>::checked_ilog10	851	self <= 0,	self < 0,	isize::checked_ilog10 claims None only for negative values: false for 0.
+M-sc-isize-narrow	<isize as num::SignedCheckedIlog10>::checked_ilog10	854	imp::int_log10::i64(self as i64)	imp::int_log10::i32(self as i32)	isize::checked_ilog10 takes the logarithm of the value cut to i32: wrong for large values.

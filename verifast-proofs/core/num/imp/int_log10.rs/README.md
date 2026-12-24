@@ -1,10 +1,22 @@
-# Challenge 30: the integer logarithms of `core::num::imp::int_log10`
+# Challenge 30: the integer logarithms of `core::num::imp::int_log10`, and `NonZero::ilog10` and signed `checked_ilog10`
 
-`verified/lib.rs` is library/core/src/num/imp/int_log10.rs, made into a crate, with contracts and proofs. VeriFast verifies all 18
-functions of the file against their contracts, with debug assertions on and off (504 statements), and the refinement checker checks
-that `verified/` refines `original/`. A negative suite (`../int_log10.rs-negative`) has 56 mutants, false or off-by-one contracts and
-bugs planted in the code, at least two for each function; VeriFast has to refuse each of them while it verifies the function that the
-mutant changes.
+`verified/lib.rs` is library/core/src/num/imp/int_log10.rs, made into a crate, with copies of 12 methods of core that call it, with
+contracts and proofs. VeriFast verifies 30 functions against their contracts, with debug assertions on and off (541 statements): all 18
+functions of int_log10.rs, `NonZero::<T>::ilog10` for the six unsigned T, and `checked_ilog10` of the six signed types. The refinement
+checker checks that `verified/` refines `original/`. A negative suite (`../int_log10.rs-negative`) has 85 mutants, false or off-by-one
+contracts and bugs planted in the code, at least two for each function; VeriFast has to refuse each of them while it verifies the
+function that the mutant changes.
+
+| Method (copy) | Contract |
+|---|---|
+| `NonZero::<T>::ilog10`, T = u8, u16, u32, u64, u128, usize | `is_ilog(10, self.get(), result)`; never panics |
+| `T::checked_ilog10`, T = i8, i16, i32, i64, i128, isize | `None` exactly when self <= 0; otherwise `Some(r)` with `is_ilog(10, self, r)`; never panics |
+
+Each method is the method of a local trait (`NonZeroIlog10`, `SignedCheckedIlog10`) implemented for the type, with core's body
+(core's methods are inherent methods of core's types, which another crate cannot define). `verify.sh` takes the body from
+library/core/src/num/nonzero.rs and int_macros.rs, with `$Int` and `$ActualT` replaced (the `ActualT` of each signed type as
+library/core/src/num/mod.rs gives it; for `isize`, that of 64-bit targets, `i64`). The bodies' calls `imp::int_log10::...` are the
+copies of the module, as in core.
 
 | Function | Contract |
 |---|---|
@@ -27,8 +39,10 @@ through proved lemmas: `x >> k` is x / 2^k, and the bits above the lowest k of `
 and y above the lowest k.
 
 The `usize` wrapper is verified for the 64-bit configuration (the target of the repository's CI), where it calls the `u64` wrapper.
-For 16 and 32 bits it calls the `u16` or `u32` wrapper, verified here too, and `val.get() as _` is then a `usize` of 16 or 32 bits,
-which is not 0 because `val.get()` is not, so `new_unchecked` gets a value that is not 0 for each pointer width.
+The 16- and 32-bit paths are argued here, not verified (the challenge allows this): there it calls the `u16` or `u32` wrapper,
+verified here too, and `val.get() as _` is then a cast from `usize` to a type of the same width, so it keeps the value, which is not
+0 because `val.get()` is not; so `new_unchecked` gets a value that is not 0 for each pointer width. (VeriFast here has a contract of
+`new_unchecked` only for `u64`.)
 
 ## How the crate is made
 
@@ -36,8 +50,9 @@ which is not 0 because `val.get()` is not, so `new_unchecked` gets a value that 
 
 - `original/lib.rs` is the library's file, put into a module `crate::num::imp::int_log10` (so its paths `crate::num::NonZero`,
   `crate::hint::assert_unchecked` and `pub(in crate::num)` mean what they mean in core), with each invocation of the macros
-  `define_unsigned_ilog10!` and `define_signed_ilog10!` replaced by its expansion (the macro's body, for each `ty => impl_fn`).
-  `verify.sh` makes that text from the library and checks that `original/lib.rs` is the same, byte for byte.
+  `define_unsigned_ilog10!` and `define_signed_ilog10!` replaced by its expansion (the macro's body, for each `ty => impl_fn`), and
+  after the module, in `crate::num`, the two traits and their 12 impls with core's method bodies (above). `verify.sh` makes that text
+  from the library and checks that `original/lib.rs` is the same, byte for byte.
 - The code of `verified/lib.rs` (without comments and ghost code, indents taken off) is that of `original/lib.rs`, with four changes and
   no other: the private helper `less_than_5` is `unsafe`, so that it can have its documented domain as a precondition (VeriFast checks
   the contract of a safe function against the contract it makes from the signature, `req true`; outside its domain the helper's bit
@@ -55,8 +70,11 @@ The contracts here ask nothing of them beyond the types.
 
 ## Scope: what is not covered yet
 
-- **The public methods** (`ilog10`, `checked_ilog10`, `ilog2`, `checked_ilog2` of the integer types, `NonZero::ilog2` and
-  `NonZero::ilog10`) are not in this crate.
+- **The other public methods**: `ilog10`, `checked_ilog10`, `ilog2`, `checked_ilog2` of the unsigned types, `ilog10`, `ilog2` and
+  `checked_ilog2` of the signed types, and `NonZero::ilog2`. Their bodies call core's own methods (`self.checked_ilog10()`,
+  `NonZero::new(self)`, `x.ilog2()`, `self.leading_zeros()`) or the intrinsic `ctlz_nonzero`, which resolve to core, not to copies,
+  so VeriFast needs contracts for those. `NonZero::new` is generic over the integer type, and VeriFast's contract language cannot yet
+  compare a value of a type parameter with 0; `leading_zeros` and `ctlz_nonzero` have no contract about their result in VeriFast.
 
 ## Assumptions
 
