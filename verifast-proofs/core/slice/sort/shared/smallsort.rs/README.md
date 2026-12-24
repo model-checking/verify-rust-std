@@ -149,7 +149,7 @@ expected function, at the expected line and for the expected reason. For the sec
 about the guard and the elements after a panic. Each is refused in the expected function and for the expected reason. They are not included here.
 
 ## Run
-**This proof uses a changed VeriFast**: release 26.10 plus not yet released changes, commit `a96c052c8ae73c851d80486fbbfee7a9615c5ff5` of
+**This proof uses a changed VeriFast**: release 26.10 plus not yet released changes, commit `e35fa29fc51725652c0aefefa74e6701156e78e7` of
 https://github.com/tonygair/verifast (see "The changed VeriFast"). To build it and check everything, on Linux (x86_64) or macOS (arm64), in this
 folder:
 
@@ -163,21 +163,23 @@ bash build-verifast.sh ~/vf-ch8 && PATH=~/vf-ch8/bin:$PATH VFTARGET=aarch64-unkn
 ## The changed VeriFast
 Release 26.10 cannot check these files. The changes add what is missing, and repair soundness bugs that we found on the way. They have not been
 reviewed by VeriFast's maintainers; we offered them in verifast/verifast#1073. **Whoever accepts this proof also relies on these changes.**
-Lines added, from release 26.10 (commit `f76012fb`) to commit `a96c052c`, not counting tests:
+Lines added, from release 26.10 (commit `f76012fb`) to commit `e35fa29f`, not counting tests:
 
 | Part of VeriFast | Lines added | What changes |
 |---|---|---|
 | `bin/rust` (specifications, trusted) | 2609 | Contracts of library functions, rules for mutable chunks and raw slices, and rules about Rust's types |
 | `src/rust_frontend/vf_mir_exporter`, `vf_mir` | 7719 | Reads more of rustc's output, and refuses programs on which VeriFast would be unsound |
-| `src/rust_frontend/vf_mir_translator` | 3400 | Associated types, contracts on trait methods, loops, `-track_ref_mut` |
+| `src/rust_frontend/vf_mir_translator` | 3446 | Associated types, contracts on trait methods, loops, `-track_ref_mut`, where a local's storage begins and ends |
 | `src/refinement_checker` | 2234 | Compares more than 26.10 does |
-| the rest of `src` | 2853 | Support for the above in the verifier, and soundness repairs |
+| the rest of `src` | 3097 | Support for the above in the verifier, and soundness repairs |
 
-- **What is checked.** `build-verifast.sh` fetches commit `a96c052c8ae73c851d80486fbbfee7a9615c5ff5` of https://github.com/tonygair/verifast
-  (branch `ch8-copy-nopanic-2026-12-23`), and stops unless it has the expected Git tree hash (`1a76625c9deb8c976c78c506a4d92e575ac70e84`). The
-  other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** That commit has the history and the tests. It is `4ea566a2` (branch `ch8-oldx-2026-12-18`, which this proof used before)
-  plus one change of a trusted text, below. `4ea566a2` is `289a36c9` (branch `fix/drop-contract-unwind`) plus a soundness repair of
+- **What is checked.** `build-verifast.sh` fetches commit `e35fa29fc51725652c0aefefa74e6701156e78e7` of https://github.com/tonygair/verifast
+  (branch `local-outlives-on-a96c052c-2026-12-24`), and stops unless it has the expected Git tree hash (`cb1e5155e9a4d32d84a8f299b3ad12650d6b4636`).
+  The other downloads are pinned by SHA-256 or by Git commit.
+- **Where it comes from.** That commit has the history and the tests. It is `a96c052c` (branch `ch8-copy-nopanic-2026-12-23`, which this proof
+  used before) plus a soundness repair of the storage of locals: a local's memory ends at its StorageDead (the end of its block) and begins anew
+  at its StorageLive, so no pointer or reference to it can be used after its block; no trusted text changes. `a96c052c` is `4ea566a2` (branch
+  `ch8-oldx-2026-12-18`) plus one change of a trusted text, below. `4ea566a2` is `289a36c9` (branch `fix/drop-contract-unwind`) plus a soundness repair of
   requires/ensures loops: a loop's `old_x` values no longer reach past the loop, and the loop body may not assign them. The last three changes of
   `289a36c9` are for the second run: loops that have something to drop after a panic, the contract of a guard's own `drop` after a panic, and
   drops that can panic.

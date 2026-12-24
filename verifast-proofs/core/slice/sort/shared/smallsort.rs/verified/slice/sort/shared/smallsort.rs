@@ -795,7 +795,7 @@ safety_proof {
             1
         };
 
-        // In the loop spec, iter_1 is the inner loop's iterator (VeriFast keeps every local's storage for the whole fn).
+        // The inner loop's iterator (iter_1) is a local of this loop's body: it has no storage at the head of a pass.
         for offset in [0, len_div_2] {
             /*@
             req iter |-> ?it &*& <std::array::IntoIter<usize, 2>>.own(t, it) &*&
