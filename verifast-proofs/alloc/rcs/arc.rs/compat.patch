@@ -1,0 +1,52 @@
+@@ -259,7 +259,6 @@
+ ///
+ /// [rc_examples]: crate::rc#examples
+ #[doc(search_unbox)]
+-#[rustc_diagnostic_item = "Arc"]
+ #[stable(feature = "rust1", since = "1.0.0")]
+ #[rustc_insignificant_dtor]
+ #[diagnostic::on_move(
+@@ -268,7 +267,7 @@
+     note = "consider using `Arc::clone`"
+ )]
+ pub struct Arc<
+-    #[rustc_assert_variance(covariant)] T: ?Sized,
++    T: ?Sized,
+     // FIXME: When stabilizing this parameter, the `AllocatorNightly`
+     // bound on the `From<Box>` impl *must* be weaked to `Allocator`,
+     // as `Box` is fundamental!
+@@ -355,7 +354,6 @@
+ ///
+ /// [`upgrade`]: Weak::upgrade
+ #[stable(feature = "arc_weak", since = "1.4.0")]
+-#[rustc_diagnostic_item = "ArcWeak"]
+ pub struct Weak<
+     T: ?Sized,
+     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")] A: Allocator = Global,
+@@ -2546,7 +2544,7 @@
+         // Otherwise, the counter could be brought to an almost-overflow using a compare-exchange loop,
+         // and then overflow using a few `fetch_add`s.
+         if old_size > MAX_REFCOUNT {
+-            intrinsics::abort_immediate();
++            intrinsics::abort();
+         }
+ 
+         // SAFETY: Pointer is valid & allocator corresponds to the one used to allocate it.
+@@ -3602,7 +3600,7 @@
+ 
+             // See comments in Arc::clone() for why we do this (for mem::forget).
+             if old_size > MAX_REFCOUNT {
+-                intrinsics::abort_immediate();
++                intrinsics::abort();
+             }
+         }
+ 
+@@ -5080,7 +5078,7 @@
+ 
+         // See comments in Arc::clone() for why we do this (for mem::forget).
+         if old_size > MAX_REFCOUNT {
+-            intrinsics::abort_immediate();
++            intrinsics::abort();
+         }
+ 
+         Weak { ptr: this.ptr, alloc: this.alloc.clone() }

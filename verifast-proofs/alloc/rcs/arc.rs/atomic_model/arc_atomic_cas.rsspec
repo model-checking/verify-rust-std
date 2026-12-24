@@ -1,0 +1,377 @@
+// Trusted concurrent separation-logic specification for `core::sync::atomic`
+// including `compare_exchange`, `compare_exchange_weak` (with spurious failure),
+// and `try_update`.
+//
+// Enforces:
+// 1. Exact Rust ordering validity preconditions.
+// 2. Release/Acquire fence discipline via `pending_acquire` + `fence(Acquire)`
+//    on BOTH success AND failure paths:
+//    - `load(Relaxed)`: preserves `frame()`, exposes pure `pure_post(result)`,
+//      locks newly acquired heap resources in `pending_acquire`.
+//    - `store`: requires `has_release(order) == true`.
+//    - `fetch_sub`: requires `has_release(order) == true` and locks acquired
+//      resources in `pending_acquire` when `!has_acquire(order)`.
+//    - `fetch_add`: `Release`/`AcqRel`/`SeqCst` for releasing ownership; `Relaxed`
+//      requires `val > 0` and preserves `frame()` identically (ghost-ticket-only).
+//    - `compare_exchange` / `compare_exchange_weak` / `try_update`:
+//      * On `Ok(v)`: locks `post_ok(v)` in `pending_acquire` unless `has_acquire(success)`.
+//      * On `Err(v)`: preserves `pre()` identically and locks `post_err_acq(v)` in
+//        `pending_acquire` unless `has_acquire(failure)`.
+// 3. Adversarial spurious failure (`spurious: bool`) on `compare_exchange_weak`.
+// 4. Exact wrapping modular arithmetic on `fetch_add` and `fetch_sub`.
+// 5. Zero inconsistent axioms (no global refcount-wrap axiom).
+//
+// See `TRUSTED-MODEL.md` for full soundness justification under C++20/Rust
+// Release-Acquire-Relaxed semantics (RustBelt Relaxed, Dang et al. POPL 2020).
+
+enum ControlFlow<B, C> {
+    Continue(C),
+    Break(B),
+}
+
+enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+
+impl<T, E> std::ops::Try for arc_atomic_cas::Result<T, E> {
+    fn branch(self: Result<T, E>) -> ControlFlow<Result<!, E>, T>;
+    //@ req true;
+    /*@
+    ens match self {
+            Result::Ok(v) => result == ControlFlow::Continue(v),
+            Result::Err(e) => result == ControlFlow::Break(Result::Err(e))
+        };
+    @*/
+    //@ on_unwind_ens false;
+}
+
+impl<T, E> std::ops::FromResidual<arc_atomic_cas::Result<!, E>> for arc_atomic_cas::Result<T, E> {
+    fn from_residual(residual: Result<!, E>) -> Result<T, E>;
+    //@ req true;
+    //@ ens match residual { Result::Ok(v) => result == Result::Err(default_value::<E>), Result::Err(e) => result == Result::Err(e) };
+    //@ on_unwind_ens false;
+}
+
+impl<T, E> Result<T, E> {
+    fn is_ok<'a>(self: &'a Result<T, E>) -> bool;
+    //@ req [?f](*self |-> ?v);
+    //@ ens [f](*self |-> v) &*& result == match v { Result::Ok(_x) => true, Result::Err(_e) => false };
+    //@ on_unwind_ens false;
+
+    fn is_err<'a>(self: &'a Result<T, E>) -> bool;
+    //@ req [?f](*self |-> ?v);
+    //@ ens [f](*self |-> v) &*& result == match v { Result::Ok(_x) => false, Result::Err(_e) => true };
+    //@ on_unwind_ens false;
+
+    fn unwrap(self: Result<T, E>) -> T;
+    /*@
+    req thread_token(?t) &*&
+        match self {
+            Result::Ok(r) => ens thread_token(t) &*& result == r,
+            Result::Err(err) => <E>.own(t, err) &*& ens false
+        };
+    @*/
+    //@ ens true;
+    //@ on_unwind_ens thread_token(t);
+}
+
+enum Ordering {
+    Relaxed,
+    Release,
+    Acquire,
+    AcqRel,
+    SeqCst,
+}
+
+struct Atomic<T>;
+
+type AtomicUsize = Atomic<usize>;
+
+/*@
+
+lem_auto size_of_AtomicUsize();
+    req true;
+    ens std::mem::size_of::<AtomicUsize>() == std::mem::size_of::<usize>();
+
+lem_auto align_of_AtomicUsize();
+    req true;
+    ens std::mem::align_of::<AtomicUsize>() == std::mem::size_of::<usize>();
+
+fix has_acquire(o: Ordering) -> bool {
+    match o {
+        Ordering::Relaxed => false,
+        Ordering::Release => false,
+        Ordering::Acquire => true,
+        Ordering::AcqRel => true,
+        Ordering::SeqCst => true,
+    }
+}
+
+fix has_release(o: Ordering) -> bool {
+    match o {
+        Ordering::Relaxed => false,
+        Ordering::Release => true,
+        Ordering::Acquire => false,
+        Ordering::AcqRel => true,
+        Ordering::SeqCst => true,
+    }
+}
+
+fix valid_load_order(o: Ordering) -> bool {
+    match o {
+        Ordering::Relaxed => true,
+        Ordering::Release => false,
+        Ordering::Acquire => true,
+        Ordering::AcqRel => false,
+        Ordering::SeqCst => true,
+    }
+}
+
+fix valid_store_order(o: Ordering) -> bool {
+    match o {
+        Ordering::Relaxed => true,
+        Ordering::Release => true,
+        Ordering::Acquire => false,
+        Ordering::AcqRel => false,
+        Ordering::SeqCst => true,
+    }
+}
+
+fix valid_fence_order(o: Ordering) -> bool {
+    match o {
+        Ordering::Relaxed => false,
+        Ordering::Release => true,
+        Ordering::Acquire => true,
+        Ordering::AcqRel => true,
+        Ordering::SeqCst => true,
+    }
+}
+
+// Deferred acquisition token: resources extracted by a non-Acquire atomic
+// operation (`load(Relaxed)`, `fetch_sub(Release)`, or CAS on `Ok`/`Err` with
+// non-Acquire ordering) are locked inside `pending_acquire(P)` until
+// `atomic::fence(Acquire)` executes.
+pred pending_acquire(P: pred());
+
+lem discard_pending_acquire(P: pred());
+    req pending_acquire(P);
+    ens true;
+
+fix Atomic::inner<T>(v: Atomic<T>) -> T;
+pred AtomicUsize(p: *AtomicUsize; v: usize) = *p |-> ?v_ &*& v == v_.inner();
+
+lem AtomicUsize_to_usize(p: *AtomicUsize);
+    req *p |-> ?v;
+    ens *(p as *usize) |-> v.inner() &*& (p as usize) % std::mem::size_of::<usize>() == 0;
+
+lem usize_to_AtomicUsize(p: *usize);
+    nonghost_callers_only
+    req *p |-> ?v0 &*& (p as usize) % std::mem::size_of::<usize>() == 0;
+    ens AtomicUsize(p as *AtomicUsize, v0);
+
+// --- Atomic operation ghost update types ---
+
+lem_type AtomicUsize_load_op(self: *AtomicUsize, P: pred(), Q: pred(usize)) = lem();
+    req [?f]AtomicUsize(self, ?v) &*& P();
+    ens [f]AtomicUsize(self, v) &*& Q(v);
+
+lem_type AtomicUsize_load_ghop(self: *AtomicUsize, pre: pred(), post: pred(usize)) = lem();
+    req atomic_mask(MaskTop) &*& is_AtomicUsize_load_op(?op, self, ?P, ?Q) &*& P() &*& pre();
+    ens atomic_mask(MaskTop) &*& is_AtomicUsize_load_op(op, self, P, Q) &*& Q(?result) &*& post(result);
+
+lem_type AtomicUsize_load_relaxed_ghop(self: *AtomicUsize, frame: pred(), pure_post: fix(usize, bool), post_acq: pred(usize)) = lem();
+    req atomic_mask(MaskTop) &*& is_AtomicUsize_load_op(?op, self, ?P, ?Q) &*& P() &*& frame();
+    ens atomic_mask(MaskTop) &*& is_AtomicUsize_load_op(op, self, P, Q) &*& Q(?result) &*& frame() &*& pure_post(result) == true &*& post_acq(result);
+
+lem_type AtomicUsize_store_op(self: *AtomicUsize, val: usize, P: pred(), Q: pred()) = lem();
+    req AtomicUsize(self, ?v0) &*& P();
+    ens AtomicUsize(self, val) &*& Q();
+
+lem_type AtomicUsize_store_ghop(self: *AtomicUsize, val: usize, pre: pred(), post: pred()) = lem();
+    req atomic_mask(MaskTop) &*& is_AtomicUsize_store_op(?op, self, val, ?P, ?Q) &*& P() &*& pre();
+    ens atomic_mask(MaskTop) &*& is_AtomicUsize_store_op(op, self, val, P, Q) &*& Q() &*& post();
+
+lem_type AtomicUsize_fetch_add_op(self: *AtomicUsize, val: usize, P: pred(), Q: pred(usize)) = lem();
+    req AtomicUsize(self, ?v0) &*& P();
+    ens AtomicUsize(self, (v0 + val) % (usize::MAX + 1)) &*& Q(v0);
+
+lem_type AtomicUsize_fetch_add_ghop(self: *AtomicUsize, val: usize, pre: pred(), post_imm: pred(usize), post_acq: pred(usize)) = lem();
+    req atomic_mask(MaskTop) &*& is_AtomicUsize_fetch_add_op(?op, self, val, ?P, ?Q) &*& P() &*& pre();
+    ens atomic_mask(MaskTop) &*& is_AtomicUsize_fetch_add_op(op, self, val, P, Q) &*& Q(?result) &*& post_imm(result) &*& post_acq(result);
+
+lem_type AtomicUsize_fetch_add_relaxed_ghop(self: *AtomicUsize, val: usize, frame: pred(), ghost_post: pred(usize)) = lem();
+    req atomic_mask(MaskTop) &*& is_AtomicUsize_fetch_add_op(?op, self, val, ?P, ?Q) &*& P() &*& frame();
+    ens atomic_mask(MaskTop) &*& is_AtomicUsize_fetch_add_op(op, self, val, P, Q) &*& Q(?result) &*& frame() &*& ghost_post(result);
+
+lem_type AtomicUsize_fetch_sub_op(self: *AtomicUsize, val: usize, P: pred(), Q: pred(usize)) = lem();
+    req AtomicUsize(self, ?v0) &*& P();
+    ens AtomicUsize(self, (v0 - val + usize::MAX + 1) % (usize::MAX + 1)) &*& Q(v0);
+
+lem_type AtomicUsize_fetch_sub_ghop(self: *AtomicUsize, val: usize, pre: pred(), post: pred(usize)) = lem();
+    req atomic_mask(MaskTop) &*& is_AtomicUsize_fetch_sub_op(?op, self, val, ?P, ?Q) &*& P() &*& pre();
+    ens atomic_mask(MaskTop) &*& is_AtomicUsize_fetch_sub_op(op, self, val, P, Q) &*& Q(?result) &*& post(result);
+
+lem_type AtomicUsize_compare_exchange_op(self: *AtomicUsize, current: usize, new: usize, P: pred(), Q: pred(Result<usize, usize>)) = lem();
+    req AtomicUsize(self, ?v0) &*& P();
+    ens if v0 == current { AtomicUsize(self, new) &*& Q(Result::Ok(v0)) } else
+        { AtomicUsize(self, v0) &*& Q(Result::Err(v0)) };
+
+// On `Ok(v)`, `pre()` is transformed into `post_ok(v)` (locked in `pending_acquire`
+// unless `has_acquire(success)`). On `Err(v)`, `pre()` MUST be preserved unchanged
+// and any newly extracted resource goes into `post_err_acq(v)` (locked in
+// `pending_acquire` unless `has_acquire(failure)`).
+lem_type AtomicUsize_compare_exchange_ghop(self: *AtomicUsize, current: usize, new: usize, pre: pred(), post_ok: pred(usize), post_err_acq: pred(usize)) = lem();
+    req atomic_mask(MaskTop) &*& is_AtomicUsize_compare_exchange_op(?op, self, current, new, ?P, ?Q) &*& P() &*& pre();
+    ens atomic_mask(MaskTop) &*& is_AtomicUsize_compare_exchange_op(op, self, current, new, P, Q) &*& Q(?result) &*&
+        match result {
+            Result::Ok(v) => post_ok(v),
+            Result::Err(v) => pre() &*& post_err_acq(v),
+        };
+
+// Spurious failure is explicitly modeled: `spurious: bool` is universally
+// quantified (chosen adversarially by the hardware/environment). When
+// `spurious == true`, the CAS fails with `Err(v0)` even if `v0 == current`.
+lem_type AtomicUsize_compare_exchange_weak_op(self: *AtomicUsize, current: usize, new: usize, spurious: bool, P: pred(), Q: pred(Result<usize, usize>)) = lem();
+    req AtomicUsize(self, ?v0) &*& P();
+    ens if v0 == current && !spurious { AtomicUsize(self, new) &*& Q(Result::Ok(v0)) } else
+        { AtomicUsize(self, v0) &*& Q(Result::Err(v0)) };
+
+lem_type AtomicUsize_compare_exchange_weak_ghop(self: *AtomicUsize, current: usize, new: usize, pre: pred(), post_ok: pred(usize), post_err_acq: pred(usize)) = lem();
+    req atomic_mask(MaskTop) &*& is_AtomicUsize_compare_exchange_weak_op(?op, self, current, new, ?spurious, ?P, ?Q) &*& P() &*& pre();
+    ens atomic_mask(MaskTop) &*& is_AtomicUsize_compare_exchange_weak_op(op, self, current, new, spurious, P, Q) &*& Q(?result) &*&
+        match result {
+            Result::Ok(v) => post_ok(v),
+            Result::Err(v) => pre() &*& post_err_acq(v),
+        };
+
+// Abstract witness tying closure `f: F` to its pure mathematical transition `step`.
+pred try_update_fn<F>(f: F, step: fix(usize, option<usize>));
+
+lem_type AtomicUsize_try_update_op(self: *AtomicUsize, step: fix(usize, option<usize>), P: pred(), Q: pred(Result<usize, usize>)) = lem();
+    req AtomicUsize(self, ?v0) &*& P();
+    ens match step(v0) {
+            some(v1) => AtomicUsize(self, v1) &*& Q(Result::Ok(v0)),
+            none => AtomicUsize(self, v0) &*& Q(Result::Err(v0)),
+        };
+
+lem_type AtomicUsize_try_update_ghop(self: *AtomicUsize, step: fix(usize, option<usize>), pre: pred(), post_ok: pred(usize), post_err_acq: pred(usize)) = lem();
+    req atomic_mask(MaskTop) &*& is_AtomicUsize_try_update_op(?op, self, step, ?P, ?Q) &*& P() &*& pre();
+    ens atomic_mask(MaskTop) &*& is_AtomicUsize_try_update_op(op, self, step, P, Q) &*& Q(?result) &*&
+        match result {
+            Result::Ok(v) => post_ok(v),
+            Result::Err(v) => pre() &*& post_err_acq(v),
+        };
+
+pred_ctor app_usize(post: pred(usize), v: usize)() = post(v);
+
+@*/
+
+fn spin_loop();
+//@ req true;
+//@ ens true;
+//@ on_unwind_ens false;
+
+fn fence(order: Ordering);
+//@ req valid_fence_order(order) == true &*& if has_acquire(order) { pending_acquire(?P) &*& ens P() on_unwind_ens false } else { ens true on_unwind_ens false };
+//@ ens true;
+//@ on_unwind_ens false;
+
+impl Atomic<usize> {
+    fn new(v: usize) -> AtomicUsize;
+    //@ req true;
+    //@ ens result.inner() == v;
+    //@ on_unwind_ens false;
+
+    fn load<'a>(self: &'a AtomicUsize, order: Ordering) -> usize;
+    /*@
+    req valid_load_order(order) == true &*&
+        if has_acquire(order) {
+            is_AtomicUsize_load_ghop(?ghop, self, ?pre, ?post) &*& pre() &*& ens post(result) on_unwind_ens false
+        } else {
+            is_AtomicUsize_load_relaxed_ghop(?ghop, self, ?frame, ?pure_post, ?post_acq) &*& frame() &*&
+            ens frame() &*& pure_post(result) == true &*& pending_acquire(app_usize(post_acq, result)) on_unwind_ens false
+        };
+    @*/
+    //@ ens true;
+    //@ on_unwind_ens false;
+
+    fn store<'a>(self: &'a AtomicUsize, val: usize, order: Ordering);
+    //@ req valid_store_order(order) == true &*& has_release(order) == true &*& is_AtomicUsize_store_ghop(?ghop, self, val, ?pre, ?post) &*& pre();
+    //@ ens post();
+    //@ on_unwind_ens false;
+
+    fn fetch_add<'a>(self: &'a AtomicUsize, val: usize, order: Ordering) -> usize;
+    /*@
+    req if has_release(order) {
+            is_AtomicUsize_fetch_add_ghop(?ghop, self, val, ?pre, ?post_imm, ?post_acq) &*& pre() &*&
+            ens post_imm(result) &*& (if has_acquire(order) { post_acq(result) } else { pending_acquire(app_usize(post_acq, result)) }) on_unwind_ens false
+        } else {
+            order == Ordering::Relaxed &*& val > 0 &*&
+            is_AtomicUsize_fetch_add_relaxed_ghop(?ghop, self, val, ?frame, ?ghost_post) &*& frame() &*&
+            ens frame() &*& ghost_post(result) on_unwind_ens false
+        };
+    @*/
+    //@ ens true;
+    //@ on_unwind_ens false;
+
+    fn fetch_sub<'a>(self: &'a AtomicUsize, val: usize, order: Ordering) -> usize;
+    //@ req has_release(order) == true &*& is_AtomicUsize_fetch_sub_ghop(?ghop, self, val, ?pre, ?post) &*& pre();
+    //@ ens if has_acquire(order) { post(result) } else { pending_acquire(app_usize(post, result)) };
+    //@ on_unwind_ens false;
+
+    fn compare_exchange<'a>(self: &'a AtomicUsize, current: usize, new: usize, success: Ordering, failure: Ordering) -> Result<usize, usize>;
+    /*@
+    req valid_load_order(failure) == true &*&
+        is_AtomicUsize_compare_exchange_ghop(?ghop, self, current, new, ?pre, ?post_ok, ?post_err_acq) &*& pre();
+    @*/
+    /*@
+    ens match result {
+            Result::Ok(v) =>
+                if has_acquire(success) { post_ok(v) }
+                else { pending_acquire(app_usize(post_ok, v)) },
+            Result::Err(v) =>
+                pre() &*&
+                if has_acquire(failure) { post_err_acq(v) }
+                else { pending_acquire(app_usize(post_err_acq, v)) },
+        };
+    @*/
+    //@ on_unwind_ens false;
+
+    fn compare_exchange_weak<'a>(self: &'a AtomicUsize, current: usize, new: usize, success: Ordering, failure: Ordering) -> Result<usize, usize>;
+    /*@
+    req valid_load_order(failure) == true &*&
+        is_AtomicUsize_compare_exchange_weak_ghop(?ghop, self, current, new, ?pre, ?post_ok, ?post_err_acq) &*& pre();
+    @*/
+    /*@
+    ens match result {
+            Result::Ok(v) =>
+                if has_acquire(success) { post_ok(v) }
+                else { pending_acquire(app_usize(post_ok, v)) },
+            Result::Err(v) =>
+                pre() &*&
+                if has_acquire(failure) { post_err_acq(v) }
+                else { pending_acquire(app_usize(post_err_acq, v)) },
+        };
+    @*/
+    //@ on_unwind_ens false;
+
+    fn try_update<'a, F>(self: &'a AtomicUsize, set_order: Ordering, fetch_order: Ordering, f: F) -> Result<usize, usize>;
+    /*@
+    req valid_load_order(fetch_order) == true &*&
+        try_update_fn::<F>(f, ?step) &*&
+        is_AtomicUsize_try_update_ghop(?ghop, self, step, ?pre, ?post_ok, ?post_err_acq) &*& pre();
+    @*/
+    /*@
+    ens match result {
+            Result::Ok(v) =>
+                if has_acquire(set_order) { post_ok(v) }
+                else { pending_acquire(app_usize(post_ok, v)) },
+            Result::Err(v) =>
+                pre() &*&
+                if has_acquire(fetch_order) { post_err_acq(v) }
+                else { pending_acquire(app_usize(post_err_acq, v)) },
+        };
+    @*/
+    //@ on_unwind_ens false;
+}

@@ -1,0 +1,229 @@
+// Trusted concurrent separation-logic specification for `core::sync::atomic`
+// (non-Result-returning operations, compatible with `std::alloc::Allocator`).
+//
+// Enforces:
+// 1. Exact Rust ordering validity preconditions (forbidding e.g. `load(Release)`,
+//    `store(Acquire)`, `fence(Relaxed)`).
+// 2. Release/Acquire fence discipline via `pending_acquire`:
+//    - `load(Relaxed)` preserves the caller's `frame()` unchanged, allows pure
+//      boolean facts `pure_post(result)` about the loaded atomic word, and locks
+//      any newly extracted heap resources inside `pending_acquire(...)`.
+//    - `store` requires `has_release(order) == true`.
+//    - `fetch_sub` requires `has_release(order) == true` and locks acquired
+//      resources inside `pending_acquire(...)` when `!has_acquire(order)`.
+//    - `fetch_add(Relaxed)` uses `AtomicUsize_fetch_add_relaxed_ghop`, which
+//      preserves `frame()` unchanged (cannot consume/release physical ownership
+//      into an invariant; restricted to ghost counter tickets as in `Arc::clone` /
+//      `Weak::clone`). Releasing ownership (as in `Arc::new_cyclic_in`) requires
+//      `has_release(order) == true`.
+//    - `fence(Acquire | AcqRel | SeqCst)` unwraps `pending_acquire(P)` into `P()`.
+// 3. Exact wrapping modular arithmetic on `fetch_add` and `fetch_sub`.
+// 4. Zero inconsistent axioms (no global refcount-wrap axiom).
+//
+// See `TRUSTED-MODEL.md` for full soundness justification under C++20/Rust
+// Release-Acquire-Relaxed semantics (RustBelt Relaxed, Dang et al. POPL 2020).
+
+enum Ordering {
+    Relaxed,
+    Release,
+    Acquire,
+    AcqRel,
+    SeqCst,
+}
+
+struct Atomic<T>;
+
+type AtomicUsize = Atomic<usize>;
+
+/*@
+
+lem_auto size_of_AtomicUsize();
+    req true;
+    ens std::mem::size_of::<AtomicUsize>() == std::mem::size_of::<usize>();
+
+lem_auto align_of_AtomicUsize();
+    req true;
+    ens std::mem::align_of::<AtomicUsize>() == std::mem::size_of::<usize>();
+
+fix has_acquire(o: Ordering) -> bool {
+    match o {
+        Ordering::Relaxed => false,
+        Ordering::Release => false,
+        Ordering::Acquire => true,
+        Ordering::AcqRel => true,
+        Ordering::SeqCst => true,
+    }
+}
+
+fix has_release(o: Ordering) -> bool {
+    match o {
+        Ordering::Relaxed => false,
+        Ordering::Release => true,
+        Ordering::Acquire => false,
+        Ordering::AcqRel => true,
+        Ordering::SeqCst => true,
+    }
+}
+
+fix valid_load_order(o: Ordering) -> bool {
+    match o {
+        Ordering::Relaxed => true,
+        Ordering::Release => false,
+        Ordering::Acquire => true,
+        Ordering::AcqRel => false,
+        Ordering::SeqCst => true,
+    }
+}
+
+fix valid_store_order(o: Ordering) -> bool {
+    match o {
+        Ordering::Relaxed => true,
+        Ordering::Release => true,
+        Ordering::Acquire => false,
+        Ordering::AcqRel => false,
+        Ordering::SeqCst => true,
+    }
+}
+
+fix valid_fence_order(o: Ordering) -> bool {
+    match o {
+        Ordering::Relaxed => false,
+        Ordering::Release => true,
+        Ordering::Acquire => true,
+        Ordering::AcqRel => true,
+        Ordering::SeqCst => true,
+    }
+}
+
+// Deferred acquisition token: resources extracted by a non-Acquire atomic
+// operation (`load(Relaxed)`, `fetch_sub(Release)`) are locked inside
+// `pending_acquire(P)` and CANNOT be accessed until `atomic::fence(Acquire)`
+// (or `AcqRel`/`SeqCst`) synchronizes-with the releasing writes.
+pred pending_acquire(P: pred());
+
+// Discarding an unused deferred acquisition obligation is always sound: the
+// thread simply relinquishes any resources inside `P` without accessing them.
+lem discard_pending_acquire(P: pred());
+    req pending_acquire(P);
+    ens true;
+
+fix Atomic::inner<T>(v: Atomic<T>) -> T;
+pred AtomicUsize(p: *AtomicUsize; v: usize) = *p |-> ?v_ &*& v == v_.inner();
+
+lem AtomicUsize_to_usize(p: *AtomicUsize);
+    req *p |-> ?v;
+    ens *(p as *usize) |-> v.inner() &*& (p as usize) % std::mem::size_of::<usize>() == 0;
+
+lem usize_to_AtomicUsize(p: *usize);
+    nonghost_callers_only
+    req *p |-> ?v0 &*& (p as usize) % std::mem::size_of::<usize>() == 0;
+    ens AtomicUsize(p as *AtomicUsize, v0);
+
+// --- Atomic operation ghost update types ---
+
+lem_type AtomicUsize_load_op(self: *AtomicUsize, P: pred(), Q: pred(usize)) = lem();
+    req [?f]AtomicUsize(self, ?v) &*& P();
+    ens [f]AtomicUsize(self, v) &*& Q(v);
+
+lem_type AtomicUsize_load_ghop(self: *AtomicUsize, pre: pred(), post: pred(usize)) = lem();
+    req atomic_mask(MaskTop) &*& is_AtomicUsize_load_op(?op, self, ?P, ?Q) &*& P() &*& pre();
+    ens atomic_mask(MaskTop) &*& is_AtomicUsize_load_op(op, self, P, Q) &*& Q(?result) &*& post(result);
+
+// Relaxed load ghost update: `frame()` is preserved identically, `pure_post(result)`
+// reports a pure boolean fact about the loaded atomic word itself (e.g. `cnt >= 1`),
+// and any newly extracted heap resources go into `post_acq(result)` (locked in `pending_acquire`).
+lem_type AtomicUsize_load_relaxed_ghop(self: *AtomicUsize, frame: pred(), pure_post: fix(usize, bool), post_acq: pred(usize)) = lem();
+    req atomic_mask(MaskTop) &*& is_AtomicUsize_load_op(?op, self, ?P, ?Q) &*& P() &*& frame();
+    ens atomic_mask(MaskTop) &*& is_AtomicUsize_load_op(op, self, P, Q) &*& Q(?result) &*& frame() &*& pure_post(result) == true &*& post_acq(result);
+
+lem_type AtomicUsize_store_op(self: *AtomicUsize, val: usize, P: pred(), Q: pred()) = lem();
+    req AtomicUsize(self, ?v0) &*& P();
+    ens AtomicUsize(self, val) &*& Q();
+
+lem_type AtomicUsize_store_ghop(self: *AtomicUsize, val: usize, pre: pred(), post: pred()) = lem();
+    req atomic_mask(MaskTop) &*& is_AtomicUsize_store_op(?op, self, val, ?P, ?Q) &*& P() &*& pre();
+    ens atomic_mask(MaskTop) &*& is_AtomicUsize_store_op(op, self, val, P, Q) &*& Q() &*& post();
+
+lem_type AtomicUsize_fetch_add_op(self: *AtomicUsize, val: usize, P: pred(), Q: pred(usize)) = lem();
+    req AtomicUsize(self, ?v0) &*& P();
+    ens AtomicUsize(self, (v0 + val) % (usize::MAX + 1)) &*& Q(v0);
+
+// Release/AcqRel/SeqCst fetch_add: may publish (release) resources from `pre()` into
+// the atomic invariant; newly acquired resources are immediate only if `has_acquire(order)`.
+lem_type AtomicUsize_fetch_add_ghop(self: *AtomicUsize, val: usize, pre: pred(), post_imm: pred(usize), post_acq: pred(usize)) = lem();
+    req atomic_mask(MaskTop) &*& is_AtomicUsize_fetch_add_op(?op, self, val, ?P, ?Q) &*& P() &*& pre();
+    ens atomic_mask(MaskTop) &*& is_AtomicUsize_fetch_add_op(op, self, val, P, Q) &*& Q(?result) &*& post_imm(result) &*& post_acq(result);
+
+// Relaxed fetch_add (for `Arc::clone`, `Weak::clone`, `UniqueArc::downgrade`):
+// requires `val > 0`, preserves `frame()` identically (cannot release physical
+// ownership into the invariant), and permits only ghost-ticket minting in
+// `ghost_post(result)` (see TRUSTED-MODEL.md §3.2).
+lem_type AtomicUsize_fetch_add_relaxed_ghop(self: *AtomicUsize, val: usize, frame: pred(), ghost_post: pred(usize)) = lem();
+    req atomic_mask(MaskTop) &*& is_AtomicUsize_fetch_add_op(?op, self, val, ?P, ?Q) &*& P() &*& frame();
+    ens atomic_mask(MaskTop) &*& is_AtomicUsize_fetch_add_op(op, self, val, P, Q) &*& Q(?result) &*& frame() &*& ghost_post(result);
+
+lem_type AtomicUsize_fetch_sub_op(self: *AtomicUsize, val: usize, P: pred(), Q: pred(usize)) = lem();
+    req AtomicUsize(self, ?v0) &*& P();
+    ens AtomicUsize(self, (v0 - val + usize::MAX + 1) % (usize::MAX + 1)) &*& Q(v0);
+
+lem_type AtomicUsize_fetch_sub_ghop(self: *AtomicUsize, val: usize, pre: pred(), post: pred(usize)) = lem();
+    req atomic_mask(MaskTop) &*& is_AtomicUsize_fetch_sub_op(?op, self, val, ?P, ?Q) &*& P() &*& pre();
+    ens atomic_mask(MaskTop) &*& is_AtomicUsize_fetch_sub_op(op, self, val, P, Q) &*& Q(?result) &*& post(result);
+
+pred_ctor app_usize(post: pred(usize), v: usize)() = post(v);
+
+@*/
+
+fn spin_loop();
+//@ req true;
+//@ ens true;
+//@ on_unwind_ens false;
+
+fn fence(order: Ordering);
+//@ req valid_fence_order(order) == true &*& if has_acquire(order) { pending_acquire(?P) &*& ens P() on_unwind_ens false } else { ens true on_unwind_ens false };
+//@ ens true;
+//@ on_unwind_ens false;
+
+impl Atomic<usize> {
+    fn new(v: usize) -> AtomicUsize;
+    //@ req true;
+    //@ ens result.inner() == v;
+    //@ on_unwind_ens false;
+
+    fn load<'a>(self: &'a AtomicUsize, order: Ordering) -> usize;
+    /*@
+    req valid_load_order(order) == true &*&
+        if has_acquire(order) {
+            is_AtomicUsize_load_ghop(?ghop, self, ?pre, ?post) &*& pre() &*& ens post(result) on_unwind_ens false
+        } else {
+            is_AtomicUsize_load_relaxed_ghop(?ghop, self, ?frame, ?pure_post, ?post_acq) &*& frame() &*&
+            ens frame() &*& pure_post(result) == true &*& pending_acquire(app_usize(post_acq, result)) on_unwind_ens false
+        };
+    @*/
+    //@ ens true;
+    //@ on_unwind_ens false;
+
+    fn store<'a>(self: &'a AtomicUsize, val: usize, order: Ordering);
+    //@ req valid_store_order(order) == true &*& has_release(order) == true &*& is_AtomicUsize_store_ghop(?ghop, self, val, ?pre, ?post) &*& pre();
+    //@ ens post();
+    //@ on_unwind_ens false;
+
+    fn fetch_add<'a>(self: &'a AtomicUsize, val: usize, order: Ordering) -> usize;
+    /*@
+    req if has_release(order) {
+            is_AtomicUsize_fetch_add_ghop(?ghop, self, val, ?pre, ?post_imm, ?post_acq) &*& pre() &*&
+            ens post_imm(result) &*& (if has_acquire(order) { post_acq(result) } else { pending_acquire(app_usize(post_acq, result)) }) on_unwind_ens false
+        } else {
+            order == Ordering::Relaxed &*& val > 0 &*&
+            is_AtomicUsize_fetch_add_relaxed_ghop(?ghop, self, val, ?frame, ?ghost_post) &*& frame() &*&
+            ens frame() &*& ghost_post(result) on_unwind_ens false
+        };
+    @*/
+    //@ ens true;
+    //@ on_unwind_ens false;
+
+    fn fetch_sub<'a>(self: &'a AtomicUsize, val: usize, order: Ordering) -> usize;
+    //@ req has_release(order) == true &*& is_AtomicUsize_fetch_sub_ghop(?ghop, self, val, ?pre, ?post) &*& pre();
+    //@ ens if has_acquire(order) { post(result) } else { pending_acquire(app_usize(post, result)) };
+    //@ on_unwind_ens false;
+}
