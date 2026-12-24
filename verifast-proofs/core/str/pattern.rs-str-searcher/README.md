@@ -182,10 +182,12 @@ trait methods, contracts of library functions, and repairs. It has not been revi
 - `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads (the Rust toolchain, VeriFast's package of OCaml and Z3, and
   one code generator) are pinned by SHA-256 or by Git commit.
-- The patched `src` and `bin` are those of commit `795c3f04ab714ec256599fa83863aba012afa375` of
-  https://github.com/tonygair/verifast (branch `ch21-oldx-2026-12-18`). Nothing is downloaded from there. That commit is
-  `bf0a80cd` (branch `ch21-minimal-2026-12-17`) plus a soundness repair of requires/ensures loops: a loop's `old_x` values
-  no longer reach past the loop, and the loop body may not assign them.
+- The patched `src` and `bin` are those of commit `7052af15b0a032246ed1b96a26c98e3bb825f16a` of
+  https://github.com/tonygair/verifast (branch `local-outlives-on-795c3f04-2026-12-24`). Nothing is downloaded from there.
+  That commit is `795c3f04` (branch `ch21-oldx-2026-12-18`) plus a soundness repair of the storage of locals: a local's
+  memory ends at its StorageDead (the end of its block) and begins anew at its StorageLive, so no pointer or reference
+  to it can be used after its block. `795c3f04` is `bf0a80cd` (branch `ch21-minimal-2026-12-17`) plus a soundness repair
+  of requires/ensures loops: a loop's `old_x` values no longer reach past the loop, and the loop body may not assign them.
 - This patch is cut down, for this proof, from our VeriFast with the changes for all our challenges (commit 43650984, branch
   `ch21-byteset-2026-12-17`, a patch of about 27,800 lines). Taken out: features that this proof does not use (with their
   repairs), and contracts of library functions that it does not call (their text is release 26.10's again). Kept: every
