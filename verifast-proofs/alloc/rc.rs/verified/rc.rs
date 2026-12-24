@@ -2160,8 +2160,8 @@ impl<T: ?Sized, A: Allocator> Rc<T, A> {
     #[inline]
     #[unstable(feature = "get_mut_unchecked", issue = "63292")]
     pub unsafe fn get_mut_unchecked(this: &mut Self) -> &mut T
-    //@ req [?q](*this).ptr |-> ?nnp &*& pointer_within_limits(&(*nnp.as_ptr()).value) == true;
-    //@ ens [q](*this).ptr |-> nnp &*& result == &(*nnp.as_ptr()).value;
+    //@ req [?q](*this).ptr |-> ?nnp &*& (*nnp.as_ptr()).value |-> ?v;
+    //@ ens [q](*this).ptr |-> nnp &*& result == &(*nnp.as_ptr()).value &*& *result |-> v;
     //@ on_unwind_ens false;
     {
         // We are careful to *not* create a reference covering the "count" fields, as
