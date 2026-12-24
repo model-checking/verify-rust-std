@@ -42,7 +42,7 @@ accepted Challenge 19 [`RawVec<T, A>` proof](../../raw_vec/mod.rs/):
 - At verification time, `verify.sh` stages `raw_vec.rs` into a temporary directory by
   applying `raw_vec_verified.patch` (`patch -F 0`) to accepted Ch. 19
   `../../raw_vec/mod.rs/verified/raw_vec.rs` (avoiding a checked-in 3,300-line duplicate).
-  The patch contains **zero executable edits** (checked by `refinement-checker` against
+  The patch contains **zero behavioral edits** to `raw_vec.rs` (checked by `refinement-checker` against
   `with-directives/raw_vec.rs`), differing only in ghost-comment module-path adjustments
   for `--crate-name alloc`, verified ghost contracts on `RawVec::new()` and
   `RawVec::non_null(&self)`, and a verified non-ZST postcondition strengthening on
@@ -165,8 +165,9 @@ can silently pass on `0 statements verified`):
   across the 14 zero-`assume` `Copy` shapes including polymorphic `*const U`/`*mut U`/`NonNull<U>`/`Option<*const U>`,
   `drop_elements`, `dealloc_only`, and `verify_into_iter_drop_composition`). Companion
   negative suite `../into_iter.rs-negative/` verifies all 14 negative mutants (5 core UB
-  mutants, 5 `IntoIter::drop` UB mutants covering double-drop/wrong-ptr/double-free/use-after-free/leak,
-  and 4 non-vacuity predicate mutants redefining `<IntoIter>.own`, `IntoIter_own_len`,
+  mutants, 4 `IntoIter::drop` UB mutants covering double-drop/wrong-ptr on shipped/inlined
+  helpers and double-free/use-after-free on the composition wrapper, 1 omitted-dealloc leak
+  mutant on the composition wrapper, and 4 non-vacuity predicate mutants redefining `<IntoIter>.own`, `IntoIter_own_len`,
   `IntoIter_raw_buf`, and `<IntoIter>.share` as `false`).
 
 ## Scope & Correspondence (Reproduced VeriFast 26.10 Tool Boundaries)

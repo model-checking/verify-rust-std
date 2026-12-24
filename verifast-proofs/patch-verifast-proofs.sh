@@ -25,6 +25,9 @@ popd
 pushd alloc/vec/extract_if.rs
   patch_proof
 popd
+pushd alloc/vec/extract_if.rs-negative
+  patch_proof
+popd
 pushd alloc/vec/into_iter.rs
   patch_proof
 popd

@@ -2,9 +2,11 @@
 
 Companion negative test suite to [`into_iter.rs`](../into_iter.rs/) (mirroring
 [`linked_list.rs-negative`](../../collections/linked_list.rs-negative/)). `verify.sh`
-stages the positive control, 10 single-line UB mutants (including 5 targeting
-`IntoIter::drop`'s element-drop, deallocation, and composition chain), and 4
-non-vacuity predicate mutants into a temporary directory directly from
+stages the positive control, 9 single-line UB mutants (5 core UB mutants plus
+4 `IntoIter::drop` UB mutants: 2 on shipped/inlined helpers and 2 on the
+composition proof wrapper), 1 allocation-leak mutant (`mutant14` on the
+composition proof wrapper), and 4 non-vacuity predicate mutants into a temporary
+directory directly from
 `../into_iter.rs/verified/into_iter.rs` plus zero-fuzz (`patch -F 0`) patches
 (avoiding multi-thousand-line duplicate source copies), runs a **known-good
 positive control** through both `verifast` (asserting `>= 3500` statements verified)

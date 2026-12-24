@@ -8,7 +8,7 @@
 //! bound (`MAX_ALLOCATION_BYTES = (1 << 51) - 1` under `--object-bits 12`;
 //! `usize::MAX` for ZST `Vec`/`SpecFromElem`, `MAX_ALLOCATION_BYTES` for ZST
 //! `IntoIter` because Kani encodes pointer offsets in 52 bits, plus a dedicated
-//! `check_into_iter_size_hint_zst_null_end` covering `0..=usize::MAX`). No
+//! `check_into_iter_size_hint_zst` covering `0..=usize::MAX`). No
 //! `#[kani::unwind]` is placed on any data loop.
 //!
 //! Across the 19 generic Challenge 24 targets and their `RawVec` callees, the
@@ -32,10 +32,12 @@
 //! Following Issue #734 Option A, every generic target instantiates all five
 //! required axes (ZST `()`/`AlignedZst`, small `Copy` `u8`, `> 1 KiB`
 //! `LargeElem`, `Drop` with side effects where bounds allow, and over-aligned
-//! `OverAligned`) plus niche/padded/non-pow2 shapes. In addition, 16/19
-//! generic targets are directly verified polymorphically for arbitrary
-//! `<T, I, A>` (Option B) and `refinement-checker`-verified in VeriFast under
-//! `verifast-proofs/alloc/vec/{into_iter.rs,extract_if.rs,spec_iter.rs}/`. The
+//! `OverAligned`) plus niche/padded shapes; non-power-of-two `NonPow2` (`[u8; 3]`)
+//! is verified in Kani for `size_hint` and `as_slice` (and omitted on Kani-only
+//! `try_fold` and `next_chunk` due to CBMC 6.11.0 52-bit `/3` SAT timeout). In
+//! addition, 16/19 generic targets are directly verified polymorphically for
+//! arbitrary `<T, I, A>` (Option B) and `refinement-checker`-verified in
+//! VeriFast under `verifast-proofs/alloc/vec/{into_iter.rs,extract_if.rs,spec_iter.rs}/`. The
 //! 3 remaining generic targets have documented VeriFast 26.10 limitations:
 //! `IntoIter::next_chunk<const N>` (`Todo: ConstKind::Param`, verified in Kani
 //! over `N in {0, 1, 2, 3, 4, 5, 8, 16}`), `IntoIter::try_fold` (skipped in
@@ -358,8 +360,9 @@ pub(super) struct AlignedZst;
 unsafe impl core::clone::TrivialClone for AlignedZst {}
 
 /// Non-power-of-two sized element: size 3, alignment 1. Exercises non-pow2
-/// `offset_from_unsigned` division across `size_hint`, `as_slice`,
-/// `as_mut_slice`, `next`, `next_back`, and `into_vecdeque`.
+/// `offset_from_unsigned` division in Kani across `size_hint` and `as_slice`
+/// (non-pow2 pointer arithmetic across the 16/19 VeriFast targets is verified
+/// polymorphically for all `<T>`).
 #[derive(Clone, Copy, Debug)]
 struct NonPow2([u8; 3]);
 
@@ -3188,14 +3191,14 @@ impl ChunkSpec for ChunkZero {
 /// smallest multi-element power-of-two, odd non-power-of-two, and multi-word
 /// power-of-two chunks) and all five Issue #734 Option A axes (`LargeElem`
 /// instantiated at `N = 0` only due to CBMC `[MaybeUninit<T>; N]` stack-array
-/// byte-width scaling). Every slot touched by `next_chunk` is validly
-/// initialized before calling `next_chunk::<N>()` (in `FullContents`, field-wise
-/// `Shape::init_uninit_slot` over `0..min(len, N + 1)` with zero `write_bytes`;
-/// in `SafetyOnly`, `write_bytes` over the exact touched prefix
-/// `0..min(len, N)` — at most `N * size_of::<T>()` bytes — avoiding both
-/// symbolic-length `memset` blowup and chained symbolic-offset array updates),
-/// so `copy_nonoverlapping`, `raw_ary.transpose().assume_init()`, and
-/// `Drop::drop` never read uninitialized memory.
+/// byte-width scaling; `NonPow2` is omitted on `next_chunk` for the same CBMC
+/// 6.11.0 52-bit `/3` SAT timeout disclosed on `try_fold`). `any_into_iter_opt`
+/// initializes the live range `[adv..adv + len]` via `write_bytes` (leaving
+/// consumed `[0..adv]` and spare `[adv + len..cap]` uninitialized), and
+/// `FullContents` overwrites slots `0..min(len, N + 1)` field-wise via
+/// `Shape::init_uninit_slot` with distinct symbolic markers, so
+/// `copy_nonoverlapping`, `raw_ary.transpose().assume_init()`, and `Drop::drop`
+/// never read uninitialized memory.
 ///
 /// For `size_of::<T>() > 1`, `Err(rem)` checks memory safety, length, and drop
 /// count but skips reading back copied bytes from `rem`: CBMC's `memcpy` model

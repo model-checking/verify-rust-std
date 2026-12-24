@@ -1,7 +1,8 @@
 /*@
 // RustBelt semantic witness for `unsafe trait core::clone::TrivialClone`
 // (`library/core/src/clone.rs:269-271`: "Clone::clone must be equivalent to copying
-// the value"). VeriFast 26.10 has built-in `is_Send` / `is_Sync` predicates and
+// the value", assuming `T` has no interior mutability whose shared borrow would
+// forbid bitwise duplication). VeriFast 26.10 has built-in `is_Send` / `is_Sync` predicates and
 // `Send::send` / `Sync::sync` axioms in `rust_belt/general.rsspec:285,331`, but
 // does not yet provide a built-in predicate/axiom for `Copy` / `TrivialClone`.
 //
