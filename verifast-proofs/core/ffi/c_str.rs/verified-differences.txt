@@ -78,7 +78,17 @@
      }
      #[inline]
      #[must_use = "this returns the result of the operation, \
-@@ -337,22 +343,16 @@
+@@ -239,7 +245,8 @@
+     #[ensures(|result: &&[u8]| result.len() >= 1)]
+     #[ensures(|result: &&[u8]| result[result.len() - 1] == 0)]
+     #[ensures(|result: &&[u8]| !result[..result.len() - 1].contains(&0))]
+-    pub const fn to_bytes_with_nul(&self) -> &[u8] {
++    pub const fn to_bytes_with_nul<'a>(&'a self) -> &'a [u8]
++    {
+         let bytes = unsafe { &*((&raw const self.inner) as *const [u8]) };
+         unsafe { crate::hint::assert_unchecked(!bytes.is_empty()) };
+         bytes
+@@ -337,22 +344,16 @@
          && unsafe { *ptr.add(len) } == 0
          && !(0..len).any(|i| unsafe { *ptr.add(i) } == 0)
  })]
@@ -106,12 +116,10 @@
  }
  #[must_use = "iterators are lazy and do nothing unless consumed"]
  #[unstable(feature = "cstr_bytes", issue = "112115")]
-@@ -415,8 +415,78 @@
- impl fmt::Display for Display<'_> {
-     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+@@ -417,6 +418,76 @@
          fmt::Display::fmt(crate::byte_str::ByteStr::from_bytes(self.c_str.to_bytes()), f)
-+    }
-+}
+     }
+ }
 +impl CStr {
 +    const unsafe fn from_bytes_with_nul_unchecked_compiletime__VeriFast_copy(bytes: &[u8]) -> &CStr
 +    {
@@ -156,7 +164,7 @@
 +            Some(position) => Err(FromBytesWithNulError::InteriorNul { position }),
 +            None => Err(FromBytesWithNulError::NotNulTerminated),
 +        }
-     }
++    }
 +    unsafe fn from_ptr_runtime__VeriFast_copy<'a>(ptr: *const c_char) -> &'a CStr
 +    {
 +        let len = unsafe { strlen_runtime__VeriFast_copy(ptr) };
@@ -167,7 +175,7 @@
 +            ))
 +        }
 +    }
- }
++}
 +unsafe fn c_strlen__VeriFast_trusted(s: *const c_char) -> usize
 +{
 +    unsafe extern "C" {

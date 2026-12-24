@@ -399,6 +399,7 @@ ffi::c_str::CStr::from_bytes_with_nul_unchecked_compiletime__VeriFast_copy
 ffi::c_str::CStr::as_ptr
 ffi::c_str::CStr::count_bytes
 ffi::c_str::CStr::is_empty
+ffi::c_str::CStr::to_bytes_with_nul
 ffi::c_str::CStr::to_bytes_with_nul__VeriFast_copy
 ffi::c_str::CStr::to_bytes__VeriFast_copy
 ffi::c_str::CStr::from_bytes_until_nul__VeriFast_copy
@@ -411,7 +412,7 @@ ffi::c_str::init_ref_CStr"
 
 OUT=$TMP/out
 for DEBUG in on off; do
-  case $DEBUG in on) STATEMENTS=537 ;; off) STATEMENTS=530 ;; esac
+  case $DEBUG in on) STATEMENTS=706 ;; off) STATEMENTS=699 ;; esac
   RUSTC_ARGS="--edition 2024 -C panic=unwind -C debug-assertions=$DEBUG --extern safety=$SAFETY --target $VFTARGET"
   # rustc's own list of the files of the crate, with the arguments VeriFast gives it (its MIR exporter adds
   # --crate-type=lib and -Coverflow_checks=off): exactly the two files the checks above read.

@@ -931,14 +931,54 @@ impl CStr {
     #[ensures(|result: &&[u8]| result.len() >= 1)]
     #[ensures(|result: &&[u8]| result[result.len() - 1] == 0)]
     #[ensures(|result: &&[u8]| !result[..result.len() - 1].contains(&0))]
-    pub const fn to_bytes_with_nul(&self) -> &[u8] {
+    pub const fn to_bytes_with_nul<'a>(&'a self) -> &'a [u8]
+    //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]CStr_share('a, t, self);
+    //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [_](<[u8]>.share)('a, t, result) &*& result.len() == ptr_len(self) &*& 1 <= ptr_len(self);
+    //@ on_unwind_ens false;
+    {
+        //@ let fp = cstr_open_share('a, t, self, q);
+        //@ assert [fp](cstr_bytes_ptr(self))[..ptr_len(self)] |-> ?bs;
+        //@ is_cstr_nonempty(bs);
+        //@ cstr_close_share(self, fp);
+        //@ let x = cstr_bytes_ptr(self);
+        //@ let n = ptr_len(self);
+        //@ open CStr_share('a, t, self);
+        //@ cstr_bytes_forget('a, self);
+        //@ bytes_any_share('a, t, x, bs);
+        //@ let p = precreate_slice_ref::<u8>(x, n);
+        //@ assert ptr_provenance_min_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_min_addr(ref_origin_provenance((x as pointer).provenance));
+        //@ assert ptr_provenance_max_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_max_addr(ref_origin_provenance((x as pointer).provenance));
+        //@ produce_type_interp::<u8>();
+        /*@
+        {
+            produce_lem_ptr_chunk atomic_block(init_slice_ref_shared_pre('a, t, p, x, bs, q), init_slice_ref_shared_post('a, t, p, bs, q))() {
+                open init_slice_ref_shared_pre('a, t, p, x, bs, q)();
+                init_slice_ref_shared('a, t, p, x, bs);
+                close init_slice_ref_shared_post('a, t, p, bs, q)();
+            } {
+                close init_slice_ref_shared_pre('a, t, p, x, bs, q)();
+                perform_atomically();
+                open init_slice_ref_shared_post('a, t, p, bs, q)();
+            }
+        }
+        @*/
+        //@ leak type_interp::<u8>();
+        //@ let fr = open_frac_borrow('a, slice_ref_initialized_u8_(p, n), q);
+        //@ open [fr]slice_ref_initialized_u8_(p, n)();
         // SAFETY: Transmuting a slice of `c_char`s to a slice of `u8`s
         // is safe on all supported targets.
         let bytes = unsafe { &*((&raw const self.inner) as *const [u8]) };
+        //@ close [fr]slice_ref_initialized_u8_(p, n)();
+        //@ close_frac_borrow(fr, slice_ref_initialized_u8_(p, n));
+        //@ assert [?fs]array_share::<u8>('a, t, p, n);
+        //@ close [fs]slice_share::<u8>()('a, t, bytes);
+        //@ leak [fs]slice_share::<u8>()('a, t, bytes);
+        //@ close std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), std::slice::SliceShared('a, t, q));
 
         // SAFETY: A valid `CStr` always contains at least its trailing nul byte.
         unsafe { crate::hint::assert_unchecked(!bytes.is_empty()) };
 
+        //@ open std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), _);
         bytes
     }
 
@@ -1459,6 +1499,248 @@ lem cstr_close_share(l: *CStr, fp: real)
     close [fp]cstr_bytes_(l)();
     close_frac_borrow(fp, cstr_bytes_(l));
 }
+
+// ---- The bytes of a CStr, shared one by one ----
+// A `&'a [u8]` is a share of each byte with any value (`<[u8]>.share`); a `&'a CStr` is a share of the bytes with the invariant.
+// Both ways are proved here from the lifetime logic, with no new rule (see README.md, "Sharing the bytes one by one").
+
+// Bytes with any values, as a precise predicate, for borrows.
+pred_ctor bytes_any_(p: *u8, n: i32)(;) = p[..n] |-> ?_;
+
+// From the CStr to its bytes with any values. frac_borrow_implies needs a bi-implication, and there is one: the bytes with the
+// invariant are half of them with the invariant and half with any values; back, the two halves are fractions of the same bytes,
+// so they have the same values (fractions of a points-to agree), and the invariant holds of all of them.
+lem cstr_bytes_forget(k: lifetime_t, l: *CStr)
+    req [_]frac_borrow(k, cstr_bytes_(l));
+    ens [_]frac_borrow(k, bytes_any_(cstr_bytes_ptr(l), ptr_len(l)));
+{
+    let x = cstr_bytes_ptr(l);
+    let n = ptr_len(l);
+    let H = sep_(scaledp(1/2, cstr_bytes_(l)), scaledp(1/2, bytes_any_(x, n)));
+    produce_lem_ptr_chunk implies_frac(cstr_bytes_(l), H)() {
+        open [?f]cstr_bytes_(l)();
+        close [f/2]cstr_bytes_(l)();
+        close [f]scaledp(1/2, cstr_bytes_(l))();
+        close [f/2]bytes_any_(x, n)();
+        close [f]scaledp(1/2, bytes_any_(x, n))();
+        close [f]sep_(scaledp(1/2, cstr_bytes_(l)), scaledp(1/2, bytes_any_(x, n)))();
+    } {
+        produce_lem_ptr_chunk implies_frac(H, cstr_bytes_(l))() {
+            open [?f]sep_(scaledp(1/2, cstr_bytes_(l)), scaledp(1/2, bytes_any_(x, n)))();
+            open [f]scaledp(1/2, cstr_bytes_(l))();
+            open [f/2]cstr_bytes_(l)();
+            open [f]scaledp(1/2, bytes_any_(x, n))();
+            open [f/2]bytes_any_(x, n)();
+            close [f]cstr_bytes_(l)();
+        } {
+            frac_borrow_implies(k, cstr_bytes_(l), H);
+        }
+    }
+    frac_borrow_split(k, scaledp(1/2, cstr_bytes_(l)), scaledp(1/2, bytes_any_(x, n)));
+    frac_borrow_implies_scaled(k, 1/2, bytes_any_(x, n));
+}
+
+// Bytes with any values, byte by byte: each byte's share. (vs is any list of the length; recursion on it ends.)
+lem bytes_any_share(k: lifetime_t, t: thread_id_t, p: *u8, vs: list<u8>)
+    req [_]frac_borrow(k, bytes_any_(p, length(vs)));
+    ens [_]array_share::<u8>(k, t, p, length(vs));
+{
+    match vs {
+      nil => {
+        close array_share::<u8>(k, t, p, 0);
+        leak array_share::<u8>(k, t, p, 0);
+      }
+      cons(v, vs0) => {
+        let n = length(vs);
+        let H = sep_(u8_full_borrow_content(t, p), bytes_any_(p + 1, n - 1));
+        produce_lem_ptr_chunk implies_frac(bytes_any_(p, n), H)() {
+            open [?f]bytes_any_(p, n)();
+            open [f]array::<u8>(p, n, _);
+            close [f]u8_full_borrow_content(t, p)();
+            close [f]bytes_any_(p + 1, n - 1)();
+            close [f]sep_(u8_full_borrow_content(t, p), bytes_any_(p + 1, n - 1))();
+        } {
+            produce_lem_ptr_chunk implies_frac(H, bytes_any_(p, n))() {
+                open [?f]sep_(u8_full_borrow_content(t, p), bytes_any_(p + 1, n - 1))();
+                open [f]u8_full_borrow_content(t, p)();
+                open [f]bytes_any_(p + 1, n - 1)();
+                points_to_limits(p);
+                close [f]array::<u8>(p, n, _);
+                close [f]bytes_any_(p, n)();
+            } {
+                frac_borrow_implies(k, bytes_any_(p, n), H);
+            }
+        }
+        frac_borrow_split(k, u8_full_borrow_content(t, p), bytes_any_(p + 1, n - 1));
+        close u8_share(k, t, p);
+        leak u8_share(k, t, p);
+        bytes_any_share(k, t, p + 1, vs0);
+        close array_share::<u8>(k, t, p, n);
+        leak array_share::<u8>(k, t, p, n);
+      }
+    }
+}
+
+// The other way: the shares of n >= 1 bytes, together, are a fractured borrow of the bytes with any values.
+lem array_share_bytes_any(k: lifetime_t, t: thread_id_t, p: *u8, vs: list<u8>)
+    req [_]array_share::<u8>(k, t, p, length(vs)) &*& 1 <= length(vs);
+    ens [_]frac_borrow(k, bytes_any_(p, length(vs)));
+{
+    match vs {
+      nil => {}
+      cons(v, vs0) => {
+        let n = length(vs);
+        open array_share::<u8>(k, t, p, n);
+        open u8_share(k, t, p);
+        if n == 1 {
+            produce_lem_ptr_chunk implies_frac(u8_full_borrow_content(t, p), bytes_any_(p, 1))() {
+                open [?f]u8_full_borrow_content(t, p)();
+                points_to_limits(p);
+                close [f]array::<u8>(p + 1, 0, nil);
+                close [f]array::<u8>(p, 1, _);
+                close [f]bytes_any_(p, 1)();
+            } {
+                produce_lem_ptr_chunk implies_frac(bytes_any_(p, 1), u8_full_borrow_content(t, p))() {
+                    open [?f]bytes_any_(p, 1)();
+                    open [f]array::<u8>(p, 1, _);
+                    open [f]array::<u8>(p + 1, 0, _);
+                    close [f]u8_full_borrow_content(t, p)();
+                } {
+                    frac_borrow_implies(k, u8_full_borrow_content(t, p), bytes_any_(p, 1));
+                }
+            }
+        } else {
+            array_share_bytes_any(k, t, p + 1, vs0);
+            frac_borrow_sep(k, u8_full_borrow_content(t, p), bytes_any_(p + 1, n - 1));
+            let H = sep_(u8_full_borrow_content(t, p), bytes_any_(p + 1, n - 1));
+            produce_lem_ptr_chunk implies_frac(H, bytes_any_(p, n))() {
+                open [?f]sep_(u8_full_borrow_content(t, p), bytes_any_(p + 1, n - 1))();
+                open [f]u8_full_borrow_content(t, p)();
+                open [f]bytes_any_(p + 1, n - 1)();
+                points_to_limits(p);
+                close [f]array::<u8>(p, n, _);
+                close [f]bytes_any_(p, n)();
+            } {
+                produce_lem_ptr_chunk implies_frac(bytes_any_(p, n), H)() {
+                    open [?f]bytes_any_(p, n)();
+                    open [f]array::<u8>(p, n, _);
+                    close [f]u8_full_borrow_content(t, p)();
+                    close [f]bytes_any_(p + 1, n - 1)();
+                    close [f]sep_(u8_full_borrow_content(t, p), bytes_any_(p + 1, n - 1))();
+                } {
+                    frac_borrow_implies(k, H, bytes_any_(p, n));
+                }
+            }
+        }
+      }
+    }
+}
+
+
+// The shares of the first m of n bytes.
+lem array_share_take(k: lifetime_t, t: thread_id_t, p: *u8, vs: list<u8>, m: i32)
+    req [_]array_share::<u8>(k, t, p, length(vs)) &*& 0 <= m &*& m <= length(vs);
+    ens [_]array_share::<u8>(k, t, p, m);
+{
+    match vs {
+      nil => {}
+      cons(v, vs0) => {
+        if m > 0 {
+            open array_share::<u8>(k, t, p, length(vs));
+            array_share_take(k, t, p + 1, vs0, m - 1);
+            close array_share::<u8>(k, t, p, m);
+            leak array_share::<u8>(k, t, p, m);
+        } else {
+            close array_share::<u8>(k, t, p, 0);
+            leak array_share::<u8>(k, t, p, 0);
+        }
+      }
+    }
+}
+
+// Some list of the length of n shared bytes (for the recursions above).
+lem array_share_list(k: lifetime_t, t: thread_id_t, p: *u8, n: i32) -> list<u8>
+    req [_]array_share::<u8>(k, t, p, n);
+    ens [_]array_share::<u8>(k, t, p, n) &*& length(result) == n;
+{
+    open array_share::<u8>(k, t, p, n);
+    if n == 0 {
+        return nil;
+    } else {
+        let r = array_share_list(k, t, p + 1, n - 1);
+        return cons(0, r);
+    }
+}
+pred_ctor slice_ref_initialized_u8_(p: *u8, n: i32)(;) = slice_ref_initialized::<u8>(p, n);
+
+// A new shared slice p of n >= 1 shared bytes at x (a reborrow, byte by byte, with init_ref_share): its bytes are shared too, and
+// it is set up for the lifetime.
+lem init_slice_ref_shared(k: lifetime_t, t: thread_id_t, p: *u8, x: *u8, vs: list<u8>)
+    req atomic_mask(MaskTop) &*& type_interp::<u8>() &*& slice_ref_init_perm::<u8>(p, x, length(vs)) &*&
+        [_]array_share::<u8>(k, t, x, length(vs)) &*& [?q]lifetime_token(k) &*& 1 <= length(vs);
+    ens atomic_mask(MaskTop) &*& type_interp::<u8>() &*& [q]lifetime_token(k) &*&
+        [_]array_share::<u8>(k, t, p, length(vs)) &*& [_]frac_borrow(k, slice_ref_initialized_u8_(p, length(vs)));
+{
+    match vs {
+      nil => {}
+      cons(v, vs0) => {
+        let n = length(vs);
+        open slice_ref_init_perm::<u8>(p, x, n);
+        open array_share::<u8>(k, t, x, n);
+        init_ref_share_m::<u8>(k, t, p);
+        if n == 1 {
+            open slice_ref_init_perm::<u8>(p + 1, x + 1, 0);
+            close array_share::<u8>(k, t, p + 1, 0);
+            leak array_share::<u8>(k, t, p + 1, 0);
+            produce_lem_ptr_chunk implies_frac(ref_initialized_::<u8>(p), slice_ref_initialized_u8_(p, 1))() {
+                open [?f]ref_initialized_::<u8>(p)();
+                close [f]slice_ref_initialized::<u8>(p + 1, 0);
+                close [f]slice_ref_initialized::<u8>(p, 1);
+                close [f]slice_ref_initialized_u8_(p, 1)();
+            } {
+                produce_lem_ptr_chunk implies_frac(slice_ref_initialized_u8_(p, 1), ref_initialized_::<u8>(p))() {
+                    open [?f]slice_ref_initialized_u8_(p, 1)();
+                    open [f]slice_ref_initialized::<u8>(p, 1);
+                    open [f]slice_ref_initialized::<u8>(p + 1, 0);
+                    close [f]ref_initialized_::<u8>(p)();
+                } {
+                    frac_borrow_implies(k, ref_initialized_::<u8>(p), slice_ref_initialized_u8_(p, 1));
+                }
+            }
+        } else {
+            init_slice_ref_shared(k, t, p + 1, x + 1, vs0);
+            frac_borrow_sep(k, ref_initialized_::<u8>(p), slice_ref_initialized_u8_(p + 1, n - 1));
+            let H = sep_(ref_initialized_::<u8>(p), slice_ref_initialized_u8_(p + 1, n - 1));
+            produce_lem_ptr_chunk implies_frac(H, slice_ref_initialized_u8_(p, n))() {
+                open [?f]sep_(ref_initialized_::<u8>(p), slice_ref_initialized_u8_(p + 1, n - 1))();
+                open [f]ref_initialized_::<u8>(p)();
+                open [f]slice_ref_initialized_u8_(p + 1, n - 1)();
+                close [f]slice_ref_initialized::<u8>(p, n);
+                close [f]slice_ref_initialized_u8_(p, n)();
+            } {
+                produce_lem_ptr_chunk implies_frac(slice_ref_initialized_u8_(p, n), H)() {
+                    open [?f]slice_ref_initialized_u8_(p, n)();
+                    open [f]slice_ref_initialized::<u8>(p, n);
+                    close [f]ref_initialized_::<u8>(p)();
+                    close [f]slice_ref_initialized_u8_(p + 1, n - 1)();
+                    close [f]sep_(ref_initialized_::<u8>(p), slice_ref_initialized_u8_(p + 1, n - 1))();
+                } {
+                    frac_borrow_implies(k, H, slice_ref_initialized_u8_(p, n));
+                }
+            }
+        }
+        close array_share::<u8>(k, t, p, n);
+        leak array_share::<u8>(k, t, p, n);
+      }
+    }
+}
+
+pred_ctor init_slice_ref_shared_pre(k: lifetime_t, t: thread_id_t, p: *u8, x: *u8, vs: list<u8>, q: real)() =
+    type_interp::<u8>() &*& slice_ref_init_perm::<u8>(p, x, length(vs)) &*&
+    [_]array_share::<u8>(k, t, x, length(vs)) &*& [q]lifetime_token(k) &*& 1 <= length(vs);
+pred_ctor init_slice_ref_shared_post(k: lifetime_t, t: thread_id_t, p: *u8, vs: list<u8>, q: real)() =
+    type_interp::<u8>() &*& [q]lifetime_token(k) &*&
+    [_]array_share::<u8>(k, t, p, length(vs)) &*& [_]frac_borrow(k, slice_ref_initialized_u8_(p, length(vs)));
 
 @*/
 

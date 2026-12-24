@@ -39,8 +39,8 @@ core-private `const_eval_select!`, `UsizeNoHighBitMinusOne`, `ByteStr` and `ub_c
   - that rustc's list of the crate's files is `verified/lib.rs` and `verified/ffi/c_str.rs`;
   - that the copies have the library's bodies.
 
-  Then it runs VeriFast with debug assertions on (537 statements) and off (530).
-- `../c_str.rs-negative/verify.sh`: 31 mutants, a false postcondition and at least one code bug for each proved function, all
+  Then it runs VeriFast with debug assertions on (706 statements) and off (699).
+- `../c_str.rs-negative/verify.sh`: 33 mutants, a false postcondition and at least one code bug for each proved function, all
   refused.
 - `.github/workflows/verifast-challenge-13.yml` runs the three.
 
@@ -65,8 +65,8 @@ safe code can hold has bytes that satisfy the invariant.
 | `from_bytes_with_nul_unchecked` | unsafe | proved: bytes with the invariant in, a set-up `&CStr` with those bytes out. The run-time (`else`) branch is proved in place; the `if const` branch, which the stand-in macro leaves out, is proved on a copy with the same contract |
 | `from_ptr` | unsafe | proved, but see below: it is not proved for any real execution end to end |
 | `strlen` | unsafe | the loop of its `if const` branch is proved; its run-time branch (C's `strlen`) is not |
-| `to_bytes_with_nul` | safe | its body proved on an unsafe copy, with a contract on the bytes; not against its type |
-| `to_bytes` | safe | the same |
+| `to_bytes_with_nul` | safe | checked against its type: the result is shared byte by byte for `'a` (`<[u8]>.share`), and its length is the CStr's; see "Sharing the bytes one by one" |
+| `to_bytes` | safe | its body proved on an unsafe copy, with a contract on the bytes; not against its type (see "Not done", 3) |
 | `from_bytes_until_nul` | safe | its body proved on a verbatim copy (`from_bytes_until_nul__VeriFast_copy`, unsafe; `verify.sh` checks the body is the library's text): `Ok` iff there is a nul, and then the CStr is the bytes up to and including the FIRST nul; `Err` iff no byte is nul. Uses the std spec of `memchr` (trusted item 1). NOT checked against its safe type |
 | `from_bytes_with_nul` | safe | its body proved on a verbatim copy, match guard included (`from_bytes_with_nul__VeriFast_copy`, unsafe, not const; `verify.sh` checks the body is the library's text): `Ok` iff the only nul is the last byte, a set-up `&CStr` with those bytes; `InteriorNul { position }` with the first nul and `position + 1 < len`; `NotNulTerminated` iff no nul. Uses `memchr` (trusted item 1) and the match-guard change (below). NOT checked against its safe type |
 | run-time `strlen` and `from_ptr` | unsafe | `strlen_runtime__VeriFast_copy` (strlen's `else` block) and `from_ptr_runtime__VeriFast_copy` (from_ptr's body calling it) are proved, on a TRUSTED contract for C's `strlen` (below) |
@@ -184,7 +184,7 @@ error, stay. It adds no trusted text. It was tested in that VeriFast's `tests/ru
 - `Default for &CStr`: `c""` is a value of core's CStr, so the body makes one of this crate's. Not in scope.
 - `strlen`: the body is the loop of its `if const` branch. The stand-in `const_eval_select!` runs only the `else` block, and
   that block (a call of C's `strlen`) cannot be compiled in a const fn without the real intrinsic.
-- `as_ptr`, `count_bytes`, `is_empty`: the elided lifetime of `&self` is named `'a` (the same type; a contract has to name it),
+- `as_ptr`, `count_bytes`, `is_empty`, `to_bytes_with_nul`: the elided lifetime of `&self` is named `'a` (the same type; a contract has to name it),
   and the result is put in a local `r` that is then returned, so that ghost code can close the share after the last step.
 - The opening `{` of some functions is on its own line, after the contract.
 - Unsafe functions with the library's code: `to_bytes_with_nul__VeriFast_copy` and `to_bytes__VeriFast_copy` (to_bytes's
@@ -199,12 +199,25 @@ error, stay. It adds no trusted text. It was tested in that VeriFast's `tests/ru
 ## Not done, and why
 
 1. **`from_bytes_until_nul`, `from_bytes_with_nul` against their types**: only their verbatim copies are proved (above).
-   The same obstacle as 3 (a `&[u8]`'s share is per byte; the CStr's share fixes the values).
+   The step from the bytes' shares to the CStr's needs no new rule either (the bytes are read with the borrow open
+   strongly, and the fraction read is closed as a full borrow of the bytes with the invariant). What is left: memchr's contract asks for the bytes also when the slice is
+   empty (an empty `&[u8]` need not point into an allocation); `from_bytes_with_nul_unchecked`'s contract keeps the ends of
+   the new reference; and the borrow has to be closed after the call of `from_bytes_with_nul_unchecked`, which is the end of
+   the `Ok` arm.
 2. **strlen and from_ptr in place**: the stand-in `const_eval_select!` runs only the `else` block, and that block (a call of
    C's `strlen`) cannot be compiled in a const fn. So the run-time branch is proved on the non-const copies above, not in
    `strlen` itself.
-3. **`to_bytes_with_nul`, `to_bytes` against their types.** Their result, a `&[u8]`, has to be shared per byte with any value
-   (`<[u8]>.share`), and the share of a CStr fixes the values (it needs them for the invariant). The lifetime logic turns one
-   fractured borrow into another only both ways, so the per-byte shares can't be had from it. Needed: a borrow rule (a share
-   that carries both views, or a one-way weakening of a fractured borrow of points-to values). Until then their bodies are
-   proved on the copies.
+3. **`to_bytes` against its type.** Its body calls `self.to_bytes_with_nul()`, which reborrows `self`; for a `&CStr` VeriFast
+   asks then that `self` is set up for the lifetime (`[_]frac_borrow('a, ref_initialized_(self))`), which the type of a
+   `&'a CStr` argument does not give. Until then its body is proved on the copy.
+
+## Sharing the bytes one by one
+
+`to_bytes_with_nul` returns the CStr's bytes as a `&'a [u8]`, whose share is a share of each byte with any value, while the
+share of a CStr is a fractured borrow of its bytes with their invariant. No new rule of the lifetime logic is needed:
+`cstr_bytes_forget` uses `frac_borrow_implies` with the bi-implication "the bytes with the invariant are half of them with the
+invariant and half of them with any values" (back, the two halves are fractions of the same bytes, so their values agree), then
+`frac_borrow_split` and `frac_borrow_implies_scaled` keep the half with any values; `bytes_any_share` splits that byte by byte.
+The new slice is set up byte by byte from those shares (`init_slice_ref_shared`, with `init_ref_share_m::<u8>`). The lemmas
+`frac_borrow_split`, `frac_borrow_sep` and `frac_borrow_implies_scaled` are VeriFast's, in its lifetime logic, where they are
+marked as not in RustBelt.
