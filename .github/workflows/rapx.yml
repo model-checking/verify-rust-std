@@ -9,7 +9,7 @@ on:
     branches: [main]
 
 env:
-  RAPX_VERSION: "0.8.5"
+  RAPX_VERSION: "0.8.81"
   Z3_VERSION: "5.5.0"
 
 jobs:

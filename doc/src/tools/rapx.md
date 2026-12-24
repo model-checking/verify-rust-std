@@ -44,7 +44,7 @@ toolchains, `RUSTC_BOOTSTRAP=1` lets RAPx use rustc internals and `-Z` flags.
 ```bash
 rustup toolchain install --profile minimal
 export RUSTC_BOOTSTRAP=1
-cargo install rapx --version 0.8.5 --locked
+cargo install rapx --version 0.8.81 --locked
 ```
 
 For other installation options, see the
