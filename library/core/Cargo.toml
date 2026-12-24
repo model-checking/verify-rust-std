@@ -44,6 +44,7 @@ check-cfg = [
     'cfg(target_has_reliable_f128_math)',
     'cfg(llvm_enzyme)',
     'cfg(kani)',
+    'cfg(ch10_proofs)',
     'cfg(flux)',
     'cfg(rapx)',
     # Prevents use of a static variable for providing platform specific RawOsError

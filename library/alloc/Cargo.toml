@@ -29,6 +29,7 @@ optimize_for_size = ["core/optimize_for_size"]
 level = "warn"
 check-cfg = [
     'cfg(no_global_oom_handling)',
+    'cfg(ch10_proofs)',
     'cfg(no_rc)',
     'cfg(no_sync)',
 ]
