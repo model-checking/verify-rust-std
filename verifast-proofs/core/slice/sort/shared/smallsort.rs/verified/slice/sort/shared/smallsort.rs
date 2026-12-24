@@ -798,7 +798,7 @@ safety_proof {
         // In the loop spec, iter_1 is the inner loop's iterator (VeriFast keeps every local's storage for the whole fn).
         for offset in [0, len_div_2] {
             /*@
-            req iter |-> ?it &*& iter_1 |-?-> _ &*& <std::array::IntoIter<usize, 2>>.own(t, it) &*&
+            req iter |-> ?it &*& <std::array::IntoIter<usize, 2>>.own(t, it) &*&
                 thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fi &*& <F>.own(t, fi) &*&
                 // The calls so far; if they fit rel and rel is an order, each half is sorted as far as it is done.
                 exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, fi) == true &*&
@@ -818,7 +818,7 @@ safety_proof {
                                 sorted_if::<F, T>(rel, ok, cs, s1)
                         }
                 };
-            ens iter |-> _ &*& iter_1 |-?-> _ &*& thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fe &*& <F>.own(t, fe) &*&
+            ens iter |-> _ &*& thread_token(t) &*& type_interp::<T>() &*& *is_less |-> ?fe &*& <F>.own(t, fe) &*&
                 exists::<list<answer<F, T>>>(?cs2) &*& calls::<F, T>(f0, cs2, fe) == true &*&
                 half_state::<T>(t, v_base, scratch_base, half, half, u1, rel, ?s1e) &*& sorted_if::<F, T>(rel, ok, cs2, s1e) &*&
                 half_state::<T>(t, v_base + half, scratch_base + half, len - half, len - half, u2, rel, ?s2e) &*&
