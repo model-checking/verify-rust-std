@@ -1,0 +1,29 @@
+mod slice {
+
+    impl<T> [T] {
+
+        unsafe fn split_at_unchecked<'a>(self: &'a [T], mid: usize) -> (&'a [T], &'a [T]);
+        //@ req [_](<[T]>.share)(?k, ?t, self) &*& [?q]lifetime_token(k) &*& mid <= self.len();
+        /*@
+        ens [q]lifetime_token(k) &*& [_](<[T]>.share)(k, t, result.0) &*& [_](<[T]>.share)(k, t, result.1) &*&
+            result.0.len() == mid &*& result.1.len() == self.len() - mid &*&
+            (result.0 as *T as pointer).address == (self as *T as pointer).address &*&
+            (result.1 as *T as pointer).address == ((self as *T + mid) as pointer).address;
+        @*/
+        //@ on_unwind_ens false;
+
+        unsafe fn split_at_mut_unchecked<'a>(self: &'a mut [T], mid: usize) -> (&'a mut [T], &'a mut [T]);
+        //@ req (self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*& mid <= self.len();
+        /*@
+        ens (result.0 as *T)[..mid] |-> take(mid, vs) &*& result.0.len() == mid &*&
+            slice_mut_ends::<T>(result.0 as *T, self as *T, mid) &*&
+            (result.0 as *T as pointer).address == (self as *T as pointer).address &*&
+            (result.1 as *T)[..self.len() - mid] |-> drop(mid, vs) &*& result.1.len() == self.len() - mid &*&
+            slice_mut_ends::<T>(result.1 as *T, self as *T + mid, self.len() - mid) &*&
+            (result.1 as *T as pointer).address == ((self as *T + mid) as pointer).address;
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
+}

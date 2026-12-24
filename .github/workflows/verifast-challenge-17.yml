@@ -15,6 +15,8 @@ on:
       - 'library/core/src/ptr/mut_ptr.rs'
       - 'verifast-proofs/core/slice/mod.rs/**'
       - 'verifast-proofs/core/slice/mod.rs-negative/**'
+      - 'verifast-proofs/core/slice/mod.rs-callers/**'
+      - 'verifast-proofs/core/slice/mod.rs-callers-negative/**'
       - '.github/workflows/verifast-challenge-17.yml'
   push:
     paths:
@@ -23,6 +25,8 @@ on:
       - 'library/core/src/ptr/mut_ptr.rs'
       - 'verifast-proofs/core/slice/mod.rs/**'
       - 'verifast-proofs/core/slice/mod.rs-negative/**'
+      - 'verifast-proofs/core/slice/mod.rs-callers/**'
+      - 'verifast-proofs/core/slice/mod.rs-callers-negative/**'
       - '.github/workflows/verifast-challenge-17.yml'
 
 permissions:
@@ -52,4 +56,12 @@ jobs:
 
       - name: Check that every mutant is refused
         working-directory: verifast-proofs/core/slice/mod.rs-negative
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh
+
+      - name: Check the proof of the callers (it runs the proof above again first)
+        working-directory: verifast-proofs/core/slice/mod.rs-callers
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh
+
+      - name: Check that every mutant of the callers is refused
+        working-directory: verifast-proofs/core/slice/mod.rs-callers-negative
         run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh

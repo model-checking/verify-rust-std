@@ -1,0 +1,17 @@
+16c16,17
+<     pub const fn split_at_checked(&self, mid: usize) -> Option<(&[T], &[T])> {
+---
+>     pub const fn split_at_checked(&self, mid: usize) -> Option<(&[T], &[T])>
+>     {
+28c29,30
+<     pub const fn split_at_mut_checked(&mut self, mid: usize) -> Option<(&mut [T], &mut [T])> {
+---
+>     pub const fn split_at_mut_checked(&mut self, mid: usize) -> Option<(&mut [T], &mut [T])>
+>     {
+30c32,35
+<             Some(unsafe { self.split_at_mut_unchecked(mid) })
+---
+>             Some(unsafe {
+>                 let r = self.split_at_mut_unchecked(mid);
+>                 r
+>             })

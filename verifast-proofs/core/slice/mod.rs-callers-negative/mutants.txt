@@ -1,0 +1,14 @@
+# Mutants of ../mod.rs-callers/verified/lib.rs. One per line: NAME|FUNCTION|LINE|OLD|NEW|WHAT IT BREAKS
+# verify.sh replaces the first OLD on line LINE of verified/lib.rs by NEW (it stops if OLD is not there), and VeriFast has to refuse
+# the result while it verifies FUNCTION (VeriFast's name of it). P = a postcondition that also says something false, so a proof that
+# still passed would prove nothing. M = a bug planted in the code.
+P-split_at_checked-none|slice::<impl [T]>::split_at_checked|216|Option::None => self.len() < mid,|Option::None => self.len() < mid &*& 1 == 2,|The postcondition of split_at_checked also says 1 == 2 when it returns None.
+P-split_at_checked-some|slice::<impl [T]>::split_at_checked|218|r.0.len() == mid &*&|r.0.len() == mid + 1 &*&|The postcondition of split_at_checked says the first part is one element longer than it is.
+M-split_at_checked-bound|slice::<impl [T]>::split_at_checked|231|if mid <= self.len() {|if mid / 2 <= self.len() {|split_at_checked calls split_at_unchecked for mid up to 2 * len + 1, past the end.
+M-split_at_checked-strict|slice::<impl [T]>::split_at_checked|231|if mid <= self.len() {|if mid < self.len() {|split_at_checked returns None for mid == len, which is a valid split.
+M-split_at_checked-zero|slice::<impl [T]>::split_at_checked|234|self.split_at_unchecked(mid)|self.split_at_unchecked(0)|split_at_checked splits at 0 instead of mid.
+P-split_at_mut_checked-none|slice::<impl [T]>::split_at_mut_checked|250|Option::None => self.len() < mid,|Option::None => self.len() < mid &*& 1 == 2,|The postcondition of split_at_mut_checked also says 1 == 2 when it returns None.
+P-split_at_mut_checked-some|slice::<impl [T]>::split_at_mut_checked|253|r.0.len() == mid &*&|r.0.len() == mid + 1 &*&|The postcondition of split_at_mut_checked says the first part is one element longer than it is.
+M-split_at_mut_checked-bound|slice::<impl [T]>::split_at_mut_checked|269|if mid <= self.len() {|if mid / 2 <= self.len() {|split_at_mut_checked calls split_at_mut_unchecked for mid up to 2 * len + 1, past the end.
+M-split_at_mut_checked-strict|slice::<impl [T]>::split_at_mut_checked|269|if mid <= self.len() {|if mid < self.len() {|split_at_mut_checked returns None for mid == len, which is a valid split.
+M-split_at_mut_checked-zero|slice::<impl [T]>::split_at_mut_checked|277|self.split_at_mut_unchecked(mid)|self.split_at_mut_unchecked(0)|split_at_mut_checked splits at 0 instead of mid.
