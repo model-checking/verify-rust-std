@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="620" viewBox="0 0 680 620" role="img" aria-labelledby="title desc">
+  <title id="title">How the Update library workflow works</title>
+  <desc id="desc">Every 4 hours the workflow reads the pin, checks the beta and stable channels, and stops if there is no newer allowed build. Otherwise it fetches both upstream commits, applies the upstream library change to main as a three-way merge, updates the pin and the VeriFast proof copies, and opens or updates the PR from update-library/next.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328; }
+      .t { font-size: 13.5px; font-weight: 600; }
+      .s { font-size: 12px; fill: #57606a; }
+      .n { font-size: 12px; fill: #57606a; }
+      .lbl { font-size: 12px; font-weight: 600; fill: #57606a; }
+      .box { fill: #f6f8fa; stroke: #8c959f; stroke-width: 1.25; }
+      .flow { stroke: #57606a; stroke-width: 1.5; fill: none; }
+    </style>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="679" height="619" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+
+  <!-- 1. Trigger -->
+  <rect x="100" y="24" width="300" height="40" rx="20" fill="#ddf4ff" stroke="#0969da" stroke-width="1.25"/>
+  <text class="t" x="250" y="49" text-anchor="middle">Every 4 hours, or run by hand</text>
+  <line class="flow" x1="250" y1="64" x2="250" y2="86" marker-end="url(#arrow)"/>
+
+  <!-- 2. Read the pin -->
+  <rect class="box" x="80" y="88" width="340" height="48" rx="8"/>
+  <text class="t" x="250" y="108" text-anchor="middle">Read the pin from rust-toolchain.toml</text>
+  <text class="s" x="250" y="126" text-anchor="middle">nightly-DATE, beta-DATE or 1.N.P</text>
+  <line class="flow" x1="250" y1="136" x2="250" y2="158" marker-end="url(#arrow)"/>
+
+  <!-- 3. Check channels -->
+  <rect class="box" x="80" y="160" width="340" height="48" rx="8"/>
+  <text class="t" x="250" y="180" text-anchor="middle">Check the beta and stable channels</text>
+  <text class="s" x="250" y="198" text-anchor="middle">on static.rust-lang.org</text>
+  <line class="flow" x1="250" y1="208" x2="250" y2="230" marker-end="url(#arrow)"/>
+
+  <!-- 4. Decision -->
+  <path d="M250,232 L360,268 L250,304 L140,268 z" fill="#fff8c5" stroke="#9a6700" stroke-width="1.25"/>
+  <text class="t" x="250" y="273" text-anchor="middle">Newer allowed build?</text>
+  <line class="flow" x1="360" y1="268" x2="468" y2="268" marker-end="url(#arrow)"/>
+  <text class="lbl" x="414" y="261" text-anchor="middle">no</text>
+  <rect x="470" y="248" width="180" height="40" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.25" stroke-dasharray="4 3"/>
+  <text class="t" x="560" y="273" text-anchor="middle">Nothing to do</text>
+  <text class="n" x="470" y="310">Pin is a 1.N nightly or beta:</text>
+  <text class="n" x="470" y="326">a newer 1.N beta or a newer stable.</text>
+  <text class="n" x="470" y="346">Pin is stable: newer stable only.</text>
+  <text class="n" x="470" y="366">Never goes backwards.</text>
+  <line class="flow" x1="250" y1="304" x2="250" y2="328" marker-end="url(#arrow)"/>
+  <text class="lbl" x="260" y="321">yes</text>
+
+  <!-- 5. Fetch -->
+  <rect class="box" x="80" y="330" width="340" height="48" rx="8"/>
+  <text class="t" x="250" y="350" text-anchor="middle">Fetch both upstream commits</text>
+  <text class="s" x="250" y="368" text-anchor="middle">the pinned build and the new build</text>
+  <line class="flow" x1="250" y1="378" x2="250" y2="400" marker-end="url(#arrow)"/>
+
+  <!-- 6. Apply -->
+  <rect class="box" x="80" y="402" width="340" height="48" rx="8"/>
+  <text class="t" x="250" y="422" text-anchor="middle">Apply upstream's library/ change to main</text>
+  <text class="s" x="250" y="440" text-anchor="middle">three-way merge that keeps our contracts</text>
+  <line class="flow" x1="420" y1="426" x2="468" y2="426" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+  <rect x="470" y="402" width="180" height="48" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.25" stroke-dasharray="4 3"/>
+  <text class="n" x="560" y="422" text-anchor="middle">Conflicts are committed</text>
+  <text class="n" x="560" y="438" text-anchor="middle">with markers and flagged</text>
+  <line class="flow" x1="250" y1="450" x2="250" y2="472" marker-end="url(#arrow)"/>
+
+  <!-- 7. Pin and proofs -->
+  <rect class="box" x="80" y="474" width="340" height="48" rx="8"/>
+  <text class="t" x="250" y="494" text-anchor="middle">Update the pin</text>
+  <text class="s" x="250" y="512" text-anchor="middle">and the VeriFast proof copies</text>
+  <line class="flow" x1="250" y1="522" x2="250" y2="544" marker-end="url(#arrow)"/>
+
+  <!-- 8. PR -->
+  <rect x="80" y="546" width="340" height="48" rx="8" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.25"/>
+  <text class="t" x="250" y="566" text-anchor="middle">Open or update the PR from update-library/next</text>
+  <text class="s" x="250" y="584" text-anchor="middle">merges once every tool's CI job passes</text>
+</svg>

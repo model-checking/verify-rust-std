@@ -35,4 +35,4 @@ _Also include mechanisms for the committee to audit the implementation and corre
 _Please describe how you version the tool._
 
 ## CI
-_If your tool is approved, you will be responsible merging a workflow into this repository that runs your tool against the standard library. For an example, see the Kani workflow (.github/workflows/kani.yml). Describe, at a high level, how your workflow will operate. (E.g., how will you package the tool to run in CI, how will you identify which proofs to run?)._
+_If your tool is approved, you will be responsible merging a workflow into this repository that runs your tool against the standard library. For an example, see the Kani workflow (.github/workflows/kani.yml). Describe, at a high level, how your workflow will operate. (E.g., how will you package the tool to run in CI, how will you identify which proofs to run?) Your workflow must also support each new Rust stable release within the deadlines in [Toolchain Updates](toolchain-updates.md)._
