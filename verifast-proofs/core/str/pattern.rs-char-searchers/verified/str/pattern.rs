@@ -5048,8 +5048,6 @@ impl TwoWaySearcher {
                 (*self).memory |-> ?m &*& (*self).memory_back |-> mb0 &*& struct_TwoWaySearcher_padding(self) &*&
                 [fh]bytes(haystack as *u8, h, hb) &*& [fd]bytes(needle as *u8, n, nb) &*&
                 1 <= n &*& needle_last == n - 1 &*& old_pos == p0 &*&
-                // The two `for` loops' iterators (rustc names them `iter` and `iter_1`).
-                iter |-?-> _ &*& iter_1.iter |-?-> _ &*&
                 tw_fwd_ok(c, per, p, m, long_period, hb, nb) == true &*& p0 <= p;
             @*/
             // Check that we have room to search in
@@ -5298,8 +5296,6 @@ impl TwoWaySearcher {
                 (*self).memory |-> m0 &*& (*self).memory_back |-> ?mb &*& struct_TwoWaySearcher_padding(self) &*&
                 [fh]bytes(haystack as *u8, h, hb) &*& [fd]bytes(needle as *u8, n, nb) &*&
                 old_end == e0 &*&
-                // The two `for` loops' iterators (rustc names them `iter` and `iter_1`).
-                iter.iter |-?-> _ &*& iter_1 |-?-> _ &*&
                 tw_bwd_ok(cb, per, e, mb, long_period, hb, nb) == true &*& e <= e0;
             @*/
             // Check that we have room to search in
