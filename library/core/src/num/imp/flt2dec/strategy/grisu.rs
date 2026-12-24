@@ -7,12 +7,11 @@
 
 use flt2dec::{Decoded, MAX_SIG_DIGITS, round_up};
 
+#[cfg(kani)]
+use crate::kani;
 use crate::mem::MaybeUninit;
 use crate::num::imp::diy_float::Fp;
 use crate::num::imp::flt2dec;
-
-#[cfg(kani)]
-use crate::kani;
 #[cfg(kani)]
 mod prefix;
 

@@ -6,6 +6,24 @@ Run them individually from the repository root.
     scripts/run-kani.sh --kani-args --harness 'flt2dec::part_proofs::' --jobs 2 --output-format terse
     scripts/run-kani.sh --kani-args --harness 'grisu::reborrow::' --jobs 2 --output-format terse
 
+## Storage model
+
+[The allocation helper](../../library/core/src/num/imp/flt2dec/scratch.rs)
+uses a symbolic length and a fresh C allocation in verification builds.
+The project passes `--object-bits 12` to CBMC. Reserving the sign bit of
+the remaining pointer offset gives a one-past offset of at most 2^51 − 1
+on a 64-bit machine. A zero-length slice has a non-null backing pointer.
+The bound applies to physical objects in these checks. It is smaller than
+Rust's isize::MAX. The length and frontier lemmas use full usize values.
+The symbolic heap technique was inspired by
+[PR 819](https://github.com/model-checking/verify-rust-std/pull/819).
+
+The backing bytes start with an arbitrary repeated value. Initialization
+is proved by the independent count of stores starting from zero. Reading
+a byte successfully in this model would not prove it was written.
+The strategy code only inspects digit bytes after checking the prefix.
+The Part checks instead use an impossible output as a sentinel.
+
 ## Constructing parts
 
 [part_proofs.rs](../../library/core/src/num/imp/flt2dec/part_proofs.rs)
@@ -13,7 +31,7 @@ checks both digit-layout routines directly and all four public formatting
 wrappers on every bit pattern of f32 and f64, plus f16 where supported.
 Precision, case, sign mode, callback exponent and ordered display bounds are
 symbolic. For finite inputs the actual generic callback supplies a nonempty
-slice of length 1 through 828, except where the fixed callback must return
+slice of length 1 through the heap bound, except where the fixed callback must return
 empty. Layout only inspects the first byte in an assertion. The other bytes
 are copied by reference. The slice may come from a different allocation
 than the scratch space, as the callback type permits.
@@ -23,8 +41,12 @@ variant with an empty payload. A symbolic in-range index checks for holes
 and reads the endpoints of each possible Copy. This argument depends on
 the source using the incoming slots only as assignment destinations
 before the return. It avoids interpreting uninitialized enum bytes.
-The input bound is 21 + floor(12 × 1076 / 16) = 828, the maximum scratch
-length for the built-in formats. The actual assertions about sufficient
+The stack scratch size is 21 + floor(12 × 1076 / 16) = 828, the maximum scratch
+length for the built-in formats. Callback returns are independent of it.
+Invalid display bounds, insufficient space and illegal leading bytes
+fail safe assertions before the affected unsafe operations. In the
+fixed zero branch the callback result is discarded, so only its empty
+representative is needed. Extra Part slots are never accessed. The actual assertions about sufficient
 scratch space execute. The two lengths harnesses also reduce an arbitrary
 positive usize to a representative of one or two bytes with the same
 write decisions. For decimal notation those are the three exponent
@@ -32,15 +54,15 @@ regions and the padding decision. For exponential notation the decisions
 are whether to emit a decimal point, a suffix and padding. The harnesses
 check the resulting count and the actual Part writes on representatives.
 This reduction relies on the correspondence of those branch predicates
-to the source. It does not allocate arbitrarily long callback results.
+to the source. The two heap checks also execute the layout routines directly up to the object bound.
 
 ## Reborrowing the scratch space
 
 [reborrow.rs](../../library/core/src/num/imp/flt2dec/strategy/grisu/reborrow.rs)
 executes the two Grisu wrappers including the unsafe cast and both arms of
 each match. The strategy callees are modeled only here. A symbolic flag
-selects success or failure independently of the length. Both calls may
-write any prefix from empty through the entire buffer. The marker bytes
+selects success or failure independently of the length. Both callees write the full buffer and return an independently chosen
+prefix from empty through the entire buffer on success. The marker bytes
 and exponent tags identify which call supplied the result. The proof
 checks address, length, tag and an arbitrary returned byte. The formatters
 do not branch on the bytes in either wrapper. A single-threaded phase variable checks
@@ -59,8 +81,7 @@ requires an independent argument.
 ## Local verify-std results
 
 On x86-64 Linux with the [project pin](../../tool_config/kani-version.toml),
-all 16 layout harnesses passed, including both length reductions. The two
-wrapper harnesses passed with 167 checks and four satisfied covers each.
+the two wrapper harnesses passed with 177 checks and four satisfied covers each.
 These are local group runs, separate from any hosted CI run.
 
 ## Emission and initialization
@@ -115,12 +136,11 @@ many times rescaling may happen. It proves no arithmetic postcondition.
 The [capacity tests](CI.md) run with induction off and no arithmetic
 models. The carry model permits None or any byte. Only the last bit of
 a previously written digit is used to decide the exact tie branch.
-The zero-fill model writes the requested ASCII zeroes using a slice
-copy. The helper is checked separately.
+The zero-fill model writes the requested ASCII zeroes using write_bytes. The helper is checked separately.
 
 The original zero-filling for-loop is in an inline helper. zero_suffix
 checks the loop directly for lengths 0 through 32. zero_step checks
-the IterMut transition for lengths 0 through 828. The empty input must
+the IterMut transition for lengths 0 through the heap bound. The empty input must
 yield None. Otherwise the first item is at the start of the slice, the
 store on that cell writes ASCII zero, and the remaining slice is adjacent
 with length one less. Applying that step successively to the entire suffix
@@ -141,7 +161,7 @@ freedom, termination or the numerical accuracy of the strategies.
 For negative controls in temporary copies, skipping the first digit
 store in Dragon shortest and Grisu exact made both proofs fail with
 "Rust intrinsic assumption failed". Grisu also failed the loop invariant.
-The controls were run before factoring out the common counter update.
+The same controls were repeated on symbolic heap buffers.
 
 The loop-frame technique and distinction between panics and UB draw
 on [PR 760](https://github.com/model-checking/verify-rust-std/pull/760).
@@ -180,3 +200,21 @@ include panics. The two Dragon harnesses reported 10 and 8 ordinary
 failures and the two Grisu harnesses reported 40 and 23, respectively
 (shortest then exact). The remaining three reported zero failures.
 All 13 reachability checks were satisfied.
+
+### Symbolic heap results
+
+On the same Linux runner the two Dragon steps and the two Grisu optional
+formatters each satisfied all three covers, including a result longer
+than 828 bytes for Dragon and success with a buffer longer than 828 for
+Grisu. Kani reported 10 and 9 ordinary panic checks for Dragon and 40
+and 24 for Grisu (shortest then exact). The checks involved assertions,
+checked arithmetic or safe indexing. The iterator step reached the
+maximum modeled allocation. All 18 Part harnesses passed, with 22
+satisfied covers. The two heap layout checks reached that maximum too.
+
+Three changes tested separately from the submitted code were rejected.
+Skipping the first store in Dragon shortest or Grisu exact caused an
+intrinsic failure. The Grisu change also broke a loop invariant. Marking
+the speculative borrow as still returned on the None edge failed the
+fallback phase assertion. This last test checks the phase protocol,
+not a general implementation of Rust aliasing rules.

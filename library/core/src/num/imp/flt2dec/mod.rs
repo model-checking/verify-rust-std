@@ -689,3 +689,6 @@ mod part_proofs;
 
 #[cfg(kani)]
 mod initialized;
+
+#[cfg(kani)]
+mod scratch;

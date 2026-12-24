@@ -44,11 +44,7 @@ fn exponential() {
 }
 
 fn sign() -> Sign {
-    if kani::any() {
-        Sign::Minus
-    } else {
-        Sign::MinusPlus
-    }
+    if kani::any() { Sign::Minus } else { Sign::MinusPlus }
 }
 
 macro_rules! layouts {
@@ -62,70 +58,86 @@ macro_rules! layouts {
 
             #[kani::proof]
             fn shortest() {
-                let mut buf = [MaybeUninit::uninit(); MAX_SIG_DIGITS];
-                let mut parts = [EMPTY; 4];
-                let out = to_shortest_str(
-                    |_, _| digits(),
-                    value(),
-                    sign(),
-                    kani::any(),
-                    &mut buf,
-                    &mut parts,
-                );
-                inspect(out.parts, 4);
+                scratch::with_buffer(|storage| {
+                    kani::assume(!storage.is_empty());
+                    let d = scratch::paint(storage, b'1');
+                    let mut buf = [MaybeUninit::uninit(); MAX_SIG_DIGITS];
+                    let mut parts = [EMPTY; 4];
+                    let out = to_shortest_str(
+                        |_, _| (d, kani::any()),
+                        value(),
+                        sign(),
+                        kani::any(),
+                        &mut buf,
+                        &mut parts,
+                    );
+                    inspect(out.parts, 4);
+                });
             }
 
             #[kani::proof]
             fn shortest_exp() {
-                let mut buf = [MaybeUninit::uninit(); MAX_SIG_DIGITS];
-                let mut parts = [EMPTY; 6];
-                let bounds: (i16, i16) = kani::any();
-                kani::assume(bounds.0 <= bounds.1);
-                let out = to_shortest_exp_str(
-                    |_, _| digits(),
-                    value(),
-                    sign(),
-                    bounds,
-                    kani::any(),
-                    &mut buf,
-                    &mut parts,
-                );
-                // Zero requested fractional digits exclude trailing zero padding.
-                inspect(out.parts, 5);
+                scratch::with_buffer(|storage| {
+                    kani::assume(!storage.is_empty());
+                    let d = scratch::paint(storage, b'1');
+                    let mut buf = [MaybeUninit::uninit(); MAX_SIG_DIGITS];
+                    let mut parts = [EMPTY; 6];
+                    let bounds: (i16, i16) = kani::any();
+                    kani::assume(bounds.0 <= bounds.1);
+                    let out = to_shortest_exp_str(
+                        |_, _| (d, kani::any()),
+                        value(),
+                        sign(),
+                        bounds,
+                        kani::any(),
+                        &mut buf,
+                        &mut parts,
+                    );
+                    // Zero requested fractional digits exclude trailing zero padding.
+                    inspect(out.parts, 5);
+                });
             }
 
             #[kani::proof]
             fn exact_exp() {
-                let mut buf = [MaybeUninit::uninit(); MAX];
-                let mut parts = [EMPTY; 6];
-                let out = to_exact_exp_str(
-                    |_, _, _| digits(),
-                    value(),
-                    sign(),
-                    kani::any(),
-                    kani::any(),
-                    &mut buf,
-                    &mut parts,
-                );
-                inspect(out.parts, 6);
+                scratch::with_buffer(|storage| {
+                    kani::assume(!storage.is_empty());
+                    let d = scratch::paint(storage, b'1');
+                    let mut buf = [MaybeUninit::uninit(); MAX];
+                    let mut parts = [EMPTY; 6];
+                    let out = to_exact_exp_str(
+                        |_, _, _| (d, kani::any()),
+                        value(),
+                        sign(),
+                        kani::any(),
+                        kani::any(),
+                        &mut buf,
+                        &mut parts,
+                    );
+                    inspect(out.parts, 6);
+                });
             }
 
             #[kani::proof]
             fn exact_fixed() {
-                let mut buf = [MaybeUninit::uninit(); MAX];
-                let mut parts = [EMPTY; 4];
-                let out = to_exact_fixed_str(
-                    |_, _, limit| {
-                        let (d, e) = digits();
-                        (if e <= limit { &[] } else { d }, e)
-                    },
-                    value(),
-                    sign(),
-                    kani::any(),
-                    &mut buf,
-                    &mut parts,
-                );
-                inspect(out.parts, 4);
+                scratch::with_buffer(|storage| {
+                    kani::assume(!storage.is_empty());
+                    let d = scratch::paint(storage, b'1');
+                    let mut buf = [MaybeUninit::uninit(); MAX];
+                    let mut parts = [EMPTY; 4];
+                    let out = to_exact_fixed_str(
+                        |_, _, limit| {
+                            let e: i16 = kani::any();
+                            (if e <= limit { &[] } else { d }, e)
+                        },
+                        value(),
+                        sign(),
+                        kani::any(),
+                        &mut buf,
+                        &mut parts,
+                    );
+                    inspect(out.parts, 4);
+                });
             }
         }
     };
@@ -190,4 +202,28 @@ fn exponential_lengths() {
     assert!(out.len() == count);
     inspect(out, 6);
     kani::cover(n > MAX && f >= n, "long padded exponential");
+}
+
+#[kani::proof]
+fn heap_decimal() {
+    scratch::with_buffer(|buf| {
+        kani::assume(!buf.is_empty());
+        let d = scratch::paint(buf, b'1');
+        let mut parts = [EMPTY; 4];
+        let out = digits_to_dec_str(d, kani::any(), kani::any(), &mut parts);
+        inspect(out, 4);
+        kani::cover(d.len() == scratch::MAX, "longest allocation");
+    });
+}
+
+#[kani::proof]
+fn heap_exponential() {
+    scratch::with_buffer(|buf| {
+        kani::assume(!buf.is_empty());
+        let d = scratch::paint(buf, b'1');
+        let mut parts = [EMPTY; 6];
+        let out = digits_to_exp_str(d, kani::any(), kani::any(), kani::any(), &mut parts);
+        inspect(out, 6);
+        kani::cover(d.len() == scratch::MAX, "longest allocation");
+    });
 }

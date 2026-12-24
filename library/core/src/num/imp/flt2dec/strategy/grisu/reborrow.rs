@@ -1,11 +1,12 @@
 //! Isolate the wrappers' raw reborrow from numeric computation. A formatter
-//! may initialize a prefix even when returning None. Exercise the subsequent
+//! may write the full region even when returning None. Exercise the subsequent
 //! fallback write through the original reference in that case.
 use super::{Decoded, MaybeUninit};
 use crate::kani;
+use crate::num::imp::flt2dec::scratch::{self, MAX};
 use crate::num::imp::flt2dec::strategy::{dragon, grisu};
-
-use crate::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use crate::sync::atomic::AtomicU8;
+use crate::sync::atomic::Ordering::Relaxed;
 
 // One independent, single-threaded invocation per proof. No state
 // transition restricts a model choice. A wrong order fails an assertion.
@@ -16,18 +17,14 @@ const RELEASED: u8 = 3;
 const FALLBACK: u8 = 4;
 static PHASE: AtomicU8 = AtomicU8::new(READY);
 
-const MAX: usize = 828;
 type Slot = MaybeUninit<u8>;
 
 fn write(buf: &mut [Slot], fallback: bool) -> &[u8] {
     let n: usize = kani::any();
     kani::assume(n <= buf.len());
-    let dst = &mut buf[..n];
-    if fallback {
-        dst.write_copy_of_slice(&[b'2'; MAX][..n])
-    } else {
-        dst.write_copy_of_slice(&[b'1'; MAX][..n])
-    }
+    // Model exclusive access to the full region. Only the returned
+    // prefix is observed. Keep its length independent of the write.
+    &scratch::paint(buf, if fallback { b'2' } else { b'1' })[..n]
 }
 
 fn attempt<'a>(d: &Decoded, buf: &'a mut [Slot]) -> Option<(&'a [u8], i16)> {
@@ -37,10 +34,7 @@ fn attempt<'a>(d: &Decoded, buf: &'a mut [Slot]) -> Option<(&'a [u8], i16)> {
         PHASE.store(RETURNED, Relaxed);
         Some((digits, d.exp))
     } else {
-        kani::cover(
-            digits.len() == MAX,
-            "full speculative write before fallback",
-        );
+        kani::cover(digits.len() == MAX, "full speculative write before fallback");
         PHASE.store(RELEASED, Relaxed);
         None
     }
@@ -92,11 +86,11 @@ fn check(d: &Decoded, start: *const u8, len: usize, (digits, e): (&[u8], i16)) {
 #[kani::stub(dragon::format_shortest, fallback)]
 fn shortest() {
     let d = input();
-    let mut buf = [Slot::uninit(); MAX];
-    let n: usize = kani::any();
-    kani::assume(n <= MAX);
-    let p = buf.as_ptr().cast();
-    check(&d, p, n, grisu::format_shortest(&d, &mut buf[..n]));
+    scratch::with_buffer(|buf| {
+        let n = buf.len();
+        let p = buf.as_ptr().cast();
+        check(&d, p, n, grisu::format_shortest(&d, buf));
+    });
 }
 
 #[kani::proof]
@@ -104,14 +98,9 @@ fn shortest() {
 #[kani::stub(dragon::format_exact, fallback_exact)]
 fn exact() {
     let d = input();
-    let mut buf = [Slot::uninit(); MAX];
-    let n: usize = kani::any();
-    kani::assume(n <= MAX);
-    let p = buf.as_ptr().cast();
-    check(
-        &d,
-        p,
-        n,
-        grisu::format_exact(&d, &mut buf[..n], kani::any()),
-    );
+    scratch::with_buffer(|buf| {
+        let n = buf.len();
+        let p = buf.as_ptr().cast();
+        check(&d, p, n, grisu::format_exact(&d, buf, kani::any()));
+    });
 }

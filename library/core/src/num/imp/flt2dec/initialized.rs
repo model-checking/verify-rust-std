@@ -5,11 +5,7 @@ use crate::kani;
 /// Only an adjacent write extends the known prefix. Calls follow a
 /// successful index or subslice operation, so the end is representable.
 pub(super) fn after(written: usize, at: usize, count: usize) -> usize {
-    if at == written {
-        written + count
-    } else {
-        written
-    }
+    if at == written { written + count } else { written }
 }
 
 pub(super) fn require(written: usize, requested: usize) {

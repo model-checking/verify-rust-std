@@ -54,7 +54,7 @@ fn carry(_: &mut [u8]) -> Option<u8> {
 }
 // The zero_suffix harness checks the iterator implementation separately.
 fn fill(buf: &mut [MaybeUninit<u8>]) {
-    buf.write_copy_of_slice(&[b'0'; 828][..buf.len()]);
+    flt2dec::scratch::paint(buf, b'0');
 }
 
 fn input() -> Decoded {
@@ -84,12 +84,12 @@ macro_rules! step {
         #[kani::stub(flt2dec::round_up, carry)]
         #[kani::stub(super::fill_zeroes, fill)]
         fn $name() {
-            let mut buf = [MaybeUninit::new(kani::any::<u8>()); 828];
-            let n: usize = kani::any();
-            kani::assume(n <= buf.len());
-            let (digits, _) = super::$target(&input(), &mut buf[..n] $(, $arg)?);
-            kani::cover(digits.len() == 828, "full prefix");
-            kani::cover(digits.len() == 1, "one digit");
+            flt2dec::scratch::with_buffer(|buf| {
+                let (digits, _) = super::$target(&input(), buf $(, $arg)?);
+                kani::cover(digits.len() == 828, "full scratch prefix");
+                kani::cover(digits.len() > 828, "long direct call");
+                kani::cover(digits.len() == 1, "one digit");
+            });
         }
     };
 }
@@ -118,25 +118,26 @@ fn zero_suffix() {
 #[kani::proof]
 #[kani::unwind(3)]
 fn zero_step() {
-    let mut buf = [MaybeUninit::new(0u8); 828];
-    let n: usize = kani::any();
-    kani::assume(n <= buf.len());
-    let start = buf.as_mut_ptr();
-    let mut iter = (&mut buf[..n]).into_iter();
-    match iter.next() {
-        None => {
-            assert!(n == 0);
-            kani::cover(n == 0, "empty suffix");
+    flt2dec::scratch::with_buffer(|buf| {
+        let n = buf.len();
+        flt2dec::scratch::paint(buf, 0);
+        let start = buf.as_mut_ptr();
+        let mut iter = (&mut buf[..n]).into_iter();
+        match iter.next() {
+            None => {
+                assert!(n == 0);
+                kani::cover(n == 0, "empty suffix");
+            }
+            Some(c) => {
+                assert!(n > 0 && crate::ptr::eq(c, start));
+                super::fill_zeroes(crate::slice::from_mut(c));
+                // SAFETY: the array was initialized before the store.
+                assert!(unsafe { c.assume_init() } == b'0');
+                let tail = iter.into_slice();
+                assert!(tail.len() == n - 1);
+                assert!(tail.as_ptr() == start.wrapping_add(1));
+                kani::cover(n == flt2dec::scratch::MAX, "largest allocation");
+            }
         }
-        Some(c) => {
-            assert!(n > 0 && crate::ptr::eq(c, start));
-            super::fill_zeroes(crate::slice::from_mut(c));
-            // SAFETY: the array was initialized before the store.
-            assert!(unsafe { c.assume_init() } == b'0');
-            let tail = iter.into_slice();
-            assert!(tail.len() == n - 1);
-            assert!(tail.as_ptr() == start.wrapping_add(1));
-            kani::cover(n == 828, "largest scratch buffer");
-        }
-    }
+    });
 }

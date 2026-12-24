@@ -9,10 +9,7 @@ const CUT: usize = 1074 % WIDTH;
 fn operand() -> Big {
     let size = usize::from(kani::any::<u8>());
     kani::assume(size <= LIMIT);
-    let mut value = Big {
-        size,
-        base: kani::any(),
-    };
+    let mut value = Big { size, base: kani::any() };
     for i in 0..value.base.len() {
         if i >= size {
             value.base[i] = 0;

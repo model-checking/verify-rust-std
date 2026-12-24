@@ -1,8 +1,37 @@
-# Dragon addition capacity for Challenge 28
+# Challenge 28 verification guide
 
-See [layout and reborrow checks](FORMATTING.md) for additional Challenge 28 harnesses.
+The proposed safety proof uses Kani in core. The arithmetic study below
+is supplementary. The safety argument does not require arbitrary Decoded
+records to fit the bounds for primitive floats.
 
-See [the in-tree Kani checks](CI.md) for the current Rust verification scope and reproduction command.
+| Challenge targets | What the harnesses check |
+|---|---|
+| digits_to_dec_str, digits_to_exp_str | Every returned Part differs from an untouched slot. Copy payloads are nonempty and accessible. |
+| to_shortest_str, to_shortest_exp_str, to_exact_exp_str, to_exact_fixed_str | The same obligations for every primitive decoder and symbolic callback lengths, including special-value branches. |
+| Grisu format_shortest_opt and format_exact_opt | Loop invariants relate completed stores to every unsafe prefix conversion. |
+| Grisu format_shortest and format_exact | Pointer identity, call order and exclusive reuse on the fallback edge. |
+| Dragon format_shortest and format_exact | Induction over digit writes, including exits, rounding, carry and a separate suffix-fill step. |
+
+Run all groups from the repository root with the project toolchain.
+
+    scripts/run-kani.sh --kani-args --harness 'num::imp::flt2dec::' \
+      --harness 'num::imp::bignum::dragon_add::' --jobs 1 --output-format terse
+
+Local Linux x86-64 group runs with the project pin verified 41 distinct
+harnesses and satisfied 67 of 67 covers. Four harnesses expect ordinary
+Rust panics on some inputs. They reported 83 panic checks in aggregate.
+The other 37 passed without any failed checks. These totals combine
+the latest successful targeted runs for each harness. No hosted result
+is implied.
+
+Read [the safety argument](FORMATTING.md) for the object-size limit,
+the induction and iteration arguments, the reborrow model and negative
+controls. [The arithmetic checks](CI.md) exercise all three Dragon
+addition sites and include a concrete 1280-bit witness. The safety checks
+allow arbitrary arithmetic observations where documented. They do not
+prove numerical correctness, termination or panic freedom.
+
+## Dragon addition capacity
 
 For finite nonzero values decoded by the built-in implementations, **17 of 20** 64-bit limbs or **34 of 40** 32-bit limbs suffice at all three additions, including the returned sums. These limb counts are attained by the smallest positive f64 subnormal. Direct calls with arbitrary Decoded records can require all 1280 bits.
 

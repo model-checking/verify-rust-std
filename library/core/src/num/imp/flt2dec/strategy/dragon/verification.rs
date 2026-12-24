@@ -35,13 +35,7 @@ pub(super) fn check_sum(sum: &Big, d: &Decoded, site: Site) {
 // Keep k constant for the CI solver. The first call straddles the
 // tie at 15 + 1 == 16. The second requires a loop rescale.
 fn small_input() -> Decoded {
-    Decoded {
-        mant: 15,
-        minus: 1,
-        plus: 1,
-        exp: -4,
-        inclusive: true,
-    }
+    Decoded { mant: 15, minus: 1, plus: 1, exp: -4, inclusive: true }
 }
 
 #[kani::proof]
@@ -51,38 +45,25 @@ fn shortest_sites() {
     // Split on both tie modes before scaling to keep the loop tractable.
     match kani::any::<u8>() {
         0 => {
-            let d = Decoded {
-                inclusive: false,
-                ..small_input()
-            };
+            let d = Decoded { inclusive: false, ..small_input() };
             let (digits, k) = format_shortest(&d, &mut buf);
             assert!(digits.len() == 1 && digits[0] == b'9' && k == 0);
             kani::cover(k == 0, "initial fixup rescales");
         }
         1 => {
-            let d = Decoded {
-                inclusive: true,
-                ..small_input()
-            };
+            let d = Decoded { inclusive: true, ..small_input() };
             let (digits, k) = format_shortest(&d, &mut buf);
             assert!(digits.len() == 1 && digits[0] == b'1' && k == 1);
             kani::cover(k == 1, "initial fixup increments exponent");
         }
         2 => {
-            let d = Decoded {
-                mant: 19,
-                inclusive: false,
-                ..small_input()
-            };
+            let d = Decoded { mant: 19, inclusive: false, ..small_input() };
             let (digits, k) = format_shortest(&d, &mut buf);
             assert!(digits.len() == 2 && digits[0] == b'1' && digits[1] == b'2' && k == 1);
             kani::cover(digits.len() == 2, "exclusive second iteration");
         }
         _ => {
-            let d = Decoded {
-                mant: 19,
-                ..small_input()
-            };
+            let d = Decoded { mant: 19, ..small_input() };
             let (digits, k) = format_shortest(&d, &mut buf);
             assert!(digits.len() == 2 && digits[0] == b'1' && digits[1] == b'2' && k == 1);
             kani::cover(digits.len() == 2, "inclusive second iteration");
@@ -122,11 +103,7 @@ fn exact_site() {
 #[kani::proof]
 #[kani::unwind(4)]
 fn exact_long() {
-    let d = Decoded {
-        mant: (1u64 << 35) - 1,
-        exp: -35,
-        ..small_input()
-    };
+    let d = Decoded { mant: (1u64 << 35) - 1, exp: -35, ..small_input() };
     let mut buf = [MaybeUninit::uninit(); 10];
     let (digits, k) = format_exact(&d, &mut buf, 2);
     assert!(digits.is_empty() && k == 1);
@@ -144,13 +121,7 @@ pub(super) fn last_bit_input(d: &Decoded) -> bool {
 #[cfg_attr(not(target_pointer_width = "64"), kani::unwind(42))]
 fn last_bit() {
     let mut buf = [MaybeUninit::uninit(); 32];
-    let d = Decoded {
-        mant: 15,
-        minus: 1,
-        plus: 11,
-        exp: -1276,
-        inclusive: true,
-    };
+    let d = Decoded { mant: 15, minus: 1, plus: 11, exp: -1276, inclusive: true };
     assert!(last_bit_input(&d));
     let (digits, _) = format_shortest(&d, &mut buf);
     assert!(digits.len() == 2);
