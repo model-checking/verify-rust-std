@@ -1483,26 +1483,8 @@ impl<T: ?Sized> Box<T> {
     #[requires(!raw.is_null() && box_ptr_fits_box_layout(raw))]
     #[ensures(|result| (&**result) as *const T == raw as *const T)]
     pub unsafe fn from_raw(raw: *mut T) -> Self
-    /*@
-    req std::alloc::Allocator::<alloc::Global>(?t, alloc::Global {}, ?alloc_id) &*&
-        raw as *u8 as usize != 0 &*&
-        points_to_at_lft(alloc_id.lft, raw, ?value) &*&
-        if std::mem::size_of_val(raw) == 0 {
-            true
-        } else {
-            std::alloc::alloc_block_in(alloc_id, raw as *u8, std::alloc::Layout::for_value(raw))
-        };
-    @*/
-    /*@
-    ens result.0.pointer.as_ptr() == raw &*&
-        std::alloc::Allocator::<alloc::Global>(t, alloc::Global {}, alloc_id) &*&
-        points_to_at_lft(alloc_id.lft, raw, value) &*&
-        if std::mem::size_of_val(raw) == 0 {
-            true
-        } else {
-            std::alloc::alloc_block_in(alloc_id, raw as *u8, std::alloc::Layout::for_value(raw))
-        };
-    @*/
+    //@ req raw as *u8 as usize != 0;
+    //@ ens result.0.pointer.as_ptr() == raw;
     //@ on_unwind_ens false;
     {
         // SAFETY: Upheld by caller.
@@ -1567,25 +1549,8 @@ impl<T: ?Sized> Box<T> {
     #[requires(box_ptr_fits_box_layout(ptr.as_ptr()))]
     #[ensures(|result| (&**result) as *const T == ptr.as_ptr() as *const T)]
     pub unsafe fn from_non_null(ptr: NonNull<T>) -> Self
-    /*@
-    req std::alloc::Allocator::<alloc::Global>(?t, alloc::Global {}, ?alloc_id) &*&
-        points_to_at_lft(alloc_id.lft, ptr.as_ptr(), ?value) &*&
-        if std::mem::size_of_val(ptr.as_ptr()) == 0 {
-            true
-        } else {
-            std::alloc::alloc_block_in(alloc_id, ptr.as_ptr() as *u8, std::alloc::Layout::for_value(ptr.as_ptr()))
-        };
-    @*/
-    /*@
-    ens result.0.pointer.as_ptr() == ptr.as_ptr() &*&
-        std::alloc::Allocator::<alloc::Global>(t, alloc::Global {}, alloc_id) &*&
-        points_to_at_lft(alloc_id.lft, ptr.as_ptr(), value) &*&
-        if std::mem::size_of_val(ptr.as_ptr()) == 0 {
-            true
-        } else {
-            std::alloc::alloc_block_in(alloc_id, ptr.as_ptr() as *u8, std::alloc::Layout::for_value(ptr.as_ptr()))
-        };
-    @*/
+    //@ req true;
+    //@ ens result.0.pointer.as_ptr() == ptr.as_ptr();
     //@ on_unwind_ens false;
     {
         // SAFETY: Upheld by caller.
@@ -1786,26 +1751,8 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     #[requires(!raw.is_null() && box_ptr_fits_box_layout(raw))]
     #[ensures(|result| (&**result) as *const T == raw as *const T)]
     pub unsafe fn from_raw_in(raw: *mut T, alloc: A) -> Self
-    /*@
-    req std::alloc::Allocator::<A>(?t, alloc, ?alloc_id) &*&
-        raw as *u8 as usize != 0 &*&
-        points_to_at_lft(alloc_id.lft, raw, ?value) &*&
-        if std::mem::size_of_val(raw) == 0 {
-            true
-        } else {
-            std::alloc::alloc_block_in(alloc_id, raw as *u8, std::alloc::Layout::for_value(raw))
-        };
-    @*/
-    /*@
-    ens result.0.pointer.as_ptr() == raw &*& result.1 == alloc &*&
-        std::alloc::Allocator::<A>(t, alloc, alloc_id) &*&
-        points_to_at_lft(alloc_id.lft, raw, value) &*&
-        if std::mem::size_of_val(raw) == 0 {
-            true
-        } else {
-            std::alloc::alloc_block_in(alloc_id, raw as *u8, std::alloc::Layout::for_value(raw))
-        };
-    @*/
+    //@ req raw as *u8 as usize != 0;
+    //@ ens result.0.pointer.as_ptr() == raw &*& result.1 == alloc;
     //@ on_unwind_ens false;
     {
         // SAFETY: Upheld by caller.
@@ -1869,25 +1816,8 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     #[requires(box_ptr_fits_box_layout(raw.as_ptr()))]
     #[ensures(|result| (&**result) as *const T == raw.as_ptr() as *const T)]
     pub unsafe fn from_non_null_in(raw: NonNull<T>, alloc: A) -> Self
-    /*@
-    req std::alloc::Allocator::<A>(?t, alloc, ?alloc_id) &*&
-        points_to_at_lft(alloc_id.lft, raw.as_ptr(), ?value) &*&
-        if std::mem::size_of_val(raw.as_ptr()) == 0 {
-            true
-        } else {
-            std::alloc::alloc_block_in(alloc_id, raw.as_ptr() as *u8, std::alloc::Layout::for_value(raw.as_ptr()))
-        };
-    @*/
-    /*@
-    ens result.0.pointer.as_ptr() == raw.as_ptr() &*& result.1 == alloc &*&
-        std::alloc::Allocator::<A>(t, alloc, alloc_id) &*&
-        points_to_at_lft(alloc_id.lft, raw.as_ptr(), value) &*&
-        if std::mem::size_of_val(raw.as_ptr()) == 0 {
-            true
-        } else {
-            std::alloc::alloc_block_in(alloc_id, raw.as_ptr() as *u8, std::alloc::Layout::for_value(raw.as_ptr()))
-        };
-    @*/
+    //@ req true;
+    //@ ens result.0.pointer.as_ptr() == raw.as_ptr() &*& result.1 == alloc;
     //@ on_unwind_ens false;
     {
         // SAFETY: guaranteed by the caller.

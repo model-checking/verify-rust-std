@@ -207,7 +207,24 @@ awk '!d && /^ *\/\/@ ens / { print "    //@ assume\t(false);"; d = 1 } { print }
 [ "$(assume_lines "$TMP/assume-selftest")" != "$EXPECTED_ASSUME" ] || stop "Self-test: an assume with a tab before ( was not noticed."
 echo "ok: nothing assumed (self-test: an assume with a tab before ( is noticed)"
 
-# The stand-in for the crate `safety`, whose attributes `requires` and `ensures` the library's boxed.rs uses (for Kani).
+# The stand-in for the crate `safety`, whose attributes `requires` and `ensures` the library's boxed.rs uses (for Kani). Each returns
+# the item unchanged, as the real crate does without Kani; it is checked here, byte for byte, as it could change the code.
+cat > "$TMP/safety.rs" <<'STUB'
+//! No-op `safety` attribute macros: same behaviour as verify-rust-std
+//! library/contracts/safety/src/runtime.rs (non-Kani build), without its crates.io dependencies.
+extern crate proc_macro;
+use proc_macro::TokenStream;
+
+/// `#[requires(..)]`: returns the item unchanged.
+#[proc_macro_attribute]
+pub fn requires(_attr: TokenStream, item: TokenStream) -> TokenStream { item }
+/// `#[ensures(..)]`: returns the item unchanged.
+#[proc_macro_attribute]
+pub fn ensures(_attr: TokenStream, item: TokenStream) -> TokenStream { item }
+STUB
+cmp -s "$TMP/safety.rs" safety-stub/safety.rs || stop "safety-stub/safety.rs is not the stand-in that returns each item unchanged."
+[ "$(ls safety-stub)" = safety.rs ] || stop "safety-stub has other files."
+echo "ok: safety-stub/safety.rs returns each item unchanged"
 RUSTUP_TOOLCHAIN=$TOOLCHAIN rustc --crate-type proc-macro --edition 2024 --out-dir "$TMP" safety-stub/safety.rs
 SAFETY=$(ls "$TMP"/libsafety.*)
 
@@ -222,11 +239,11 @@ HELPERS="boxed::BoxRaw::<T>::new_unchecked"
 # `alloc` if a call in them panics; no call in them can panic). A proof whose precondition could not hold would make all of a
 # function's code unreachable, so this list is checked exactly, by a run without -allow_dead_code; the run that counts then
 # allows it.
-EXPECTED_DEAD='boxed.rs(1788,5-1813,6): dead code
-boxed.rs(1813,5-6): dead code
-boxed.rs(1871,5-1895,6): dead code
-boxed.rs(1895,5-6): dead code
-boxed.rs(1895,5-6): dead code'
+EXPECTED_DEAD='boxed.rs(1753,5-1760,6): dead code
+boxed.rs(1760,5-6): dead code
+boxed.rs(1818,5-1825,6): dead code
+boxed.rs(1825,5-6): dead code
+boxed.rs(1825,5-6): dead code'
 
 OUT=$TMP/out
 for DEBUG in on off; do

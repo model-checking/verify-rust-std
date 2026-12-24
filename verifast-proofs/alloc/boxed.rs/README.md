@@ -37,23 +37,21 @@ compiles it, as `Box.0.0.0` is still the pointer.
 
 ## What is proved
 
-For each function: if the caller meets the precondition, the function has no undefined behavior that VeriFast checks, never panics,
-and the postcondition holds. The precondition is the safety condition of the library's documentation: `raw` is not null (for the two
-`NonNull` versions this is not asked, as VeriFast knows that a `NonNull` is not null), it points to a valid `T` (`points_to_at_lft`, valid while the allocator's lifetime lasts), and, unless the value is zero-sized, it is the start of a
-block that the allocator `alloc` (for `from_raw` and `from_non_null`: the instance `Global` of the global allocator) gave, of the
-layout `Layout::for_value(raw)`. The postcondition says the box points to `raw` and holds `alloc`, and hands back what the box now
-owns: the allocator, the value and the block. With them a caller can show what the box owns (none of the claimed functions needs
-more).
+For each function: if the caller meets the precondition, the function has no undefined behavior that VeriFast checks and never
+panics, and the postcondition holds. The contracts say what the bodies need and do, and nothing more:
 
-The only undefined behavior in these bodies is `NonNull::new_unchecked` of a null pointer. The negative suite in
-`../boxed.rs-negative` (13 mutants, each refused while VeriFast verifies the function it changes) shows that the non-null condition
-is needed (`R-...`), that each postcondition is checked (`P-...`), that the memory is not lost (`L-...`, VeriFast's leak check), and
-that the whole value has to be handed on (`V-...`).
+- `from_raw_in` and `from_raw` ask that `raw` is not null; `from_non_null_in` and `from_non_null` ask nothing (VeriFast knows that a
+  `NonNull` is not null). The only undefined behavior in these bodies is `NonNull::new_unchecked` of a null pointer.
+- Each says that the box it makes points to `raw` (or `ptr`), and `from_raw_in` and `from_non_null_in` that it holds `alloc`.
 
-The contracts ask what the library's documentation asks, no more. The calls of these functions in library/alloc (in boxed.rs and
-boxed/convert.rs, str.rs, byte_str.rs, raw_vec, io/error.rs and Arc) were read, not proved: each passes a pointer that it took from a
-box (`into_raw`, `into_raw_with_allocator`, `into_non_null`) or from an allocation of its own allocator, as these contracts ask; some
-of them for a `MaybeUninit` or a slice type, which the contracts cover.
+These bodies only build the box; they do not touch the memory, so they are safe for any non-null pointer, also a dangling one or one
+to a zero-sized or unsized value. The rest of the documented safety condition (the pointer owns a valid `T` in a block of `alloc`)
+is what a `Box` later needs, when it is used or dropped: it is not part of these contracts, and nothing here proves it. The library's
+calls of these functions (in boxed.rs, boxed/convert.rs, str.rs, byte_str.rs, raw_vec, io/error.rs and Arc) all pass a non-null
+pointer, so these contracts are wide enough for them.
+
+The negative suite in `../boxed.rs-negative` (11 mutants, each refused while VeriFast verifies the function it changes) shows that the
+non-null condition is needed (`R-...`) and that each postcondition is checked (`P-...`, `E-...`).
 
 ## Scope: what is not covered
 
@@ -65,7 +63,8 @@ of them for a `MaybeUninit` or a slice type, which the contracts cover.
 - **The safe functions.** VeriFast checks a safe function against the meaning of its types, which for `Box` takes a definition of
   what a valid box owns (`<Box<T, A>>.own`), and with it two facts that this VeriFast cannot prove for an unsized `T`: that `Box` is
   covariant, and that it is `Send` when `T` and `A` are.
-- **Zero-sized values:** covered (no block is asked for), as are slices and other unsized `T`.
+- **What a box owns.** These contracts do not say that the new box owns the value and the block (see above). That takes a
+  definition of what a valid `Box` owns, which is what the safe functions need too.
 
 ## Assumptions
 
@@ -75,8 +74,7 @@ reached; `verify.sh` first runs VeriFast without it and checks that these are th
 trusted parts of the VeriFast named below (std/lib.rsspec and the MIR translator):
 
 1. The contract of `NonNull::new_unchecked` (it asks for a non-null pointer; the result's `as_ptr()` is that pointer).
-2. The predicates `Allocator`, `alloc_block_in` and `points_to_at_lft`, which are abstract.
-3. The translation of the crate's MIR, and of the Box layout above, by VeriFast's MIR exporter and translator.
+2. The translation of the crate's MIR, and of the Box layout above, by VeriFast's MIR exporter and translator.
 
 ## VeriFast
 
