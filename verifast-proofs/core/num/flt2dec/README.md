@@ -286,7 +286,7 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   `slice_alive_unlend` in `bignum.rs`).
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `7eb1a2620ccff5b48f0e593b9849dbf3f553c1c6` of
+- **Where it comes from.** The patched `src` and `bin` are those of commit `aca17058281836091aebdd16847b5c834e9a4441` of
   https://github.com/tonygair/verifast (branch `ch28-release-2026-12-24`), which has the history and the tests. Nothing is downloaded from there.
   That commit is `cfc70522b68a5155a90811ee84c145078d2c7eb1` (branch `merged-oldx-2026-12-18`) plus the 24 Dec changes approved for Ch28:
   the contracts for `>=`, `zip` and `carrying_add` (H2-H4) with the reader change, `enumerate` and `carrying_mul_add` (H5, H6), and f16, f32

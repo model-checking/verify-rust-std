@@ -19,10 +19,10 @@ out=$(cd "$1" && pwd)
 
 # The commit of VeriFast release 26.10, and the Git tree of the source once the patch is applied. A Git tree hash
 # covers the name, the mode and the content of every file. After the patch, the folders src and bin are those of
-# commit 7eb1a2620ccff5b48f0e593b9849dbf3f553c1c6 of https://github.com/tonygair/verifast (branch ch28-release-2026-12-24).
+# commit aca17058281836091aebdd16847b5c834e9a4441 of https://github.com/tonygair/verifast (branch ch28-release-2026-12-24).
 VF_REPO=https://github.com/verifast/verifast
 VF_COMMIT=f76012fb518703b1d98e243ac4f487f16877cfcb
-VF_PATCHED_TREE=e6e4e455210df7e7173bf713338a9600c25a9930
+VF_PATCHED_TREE=b15021066c6972f707f6d387a9f856ca12742f64
 
 # The Rust toolchain of VeriFast 26.10. The SHA-256 is that of its manifest, which in turn has the SHA-256 of every
 # component; rustup checks those.

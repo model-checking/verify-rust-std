@@ -1229,7 +1229,7 @@ index a1e9a160..087c20b0 100644
  lem close_points_to_slice_at_lft<T>(p: *[T]);
      req [?f]array_at_lft(?k, p as *T, p.len(), ?vs);
 diff --git a/bin/rust/std/lib.rsspec b/bin/rust/std/lib.rsspec
-index a5d925d6..c37f0b44 100644
+index a5d925d6..44ddd3a6 100644
 --- a/bin/rust/std/lib.rsspec
 +++ b/bin/rust/std/lib.rsspec
 @@ -12,10 +12,37 @@ mod verifast {
@@ -3313,7 +3313,7 @@ index a5d925d6..c37f0b44 100644
 +                SharedPart(k, t, q) => thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share)(k, t, result)
 +            };
 +        @*/
-+        // MERGED 2026-12-17, needs Tony's approval of the combination: the two cases of 03cb6de2 (approved 2026-12-11) with the
++        // MERGED 2026-12-17, combination approved by Tony 2026-12-24 17:39 (combined slice index rule): the two cases of 03cb6de2 (approved 2026-12-11) with the
 +        // condition of 156ffe53 (it panics only when the range is out of bounds) on both.
 +        /*@
 +        on_unwind_ens
@@ -3344,7 +3344,7 @@ index a5d925d6..c37f0b44 100644
 +                SharedPart(k, t, q) => thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share)(k, t, result)
 +            };
 +        @*/
-+        // MERGED 2026-12-17, needs Tony's approval of the combination: the two cases of 03cb6de2 (approved 2026-12-11) with the
++        // MERGED 2026-12-17, combination approved by Tony 2026-12-24 17:39 (combined slice index rule): the two cases of 03cb6de2 (approved 2026-12-11) with the
 +        // condition of 156ffe53 (it panics only when the range is out of bounds) on both.
 +        /*@
 +        on_unwind_ens
