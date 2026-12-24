@@ -22,7 +22,7 @@ refused. `.github/workflows/verifast-challenge-10.yml` runs all three.
 
 Each is verified against the contract that its Rust type gives a safe function (ownership of the `String` or the slice in, ownership of the
 result out). So the `String` stays valid UTF-8, and no call reads or writes memory it does not own. `verify.sh` checks that VeriFast verifies
-each of them, with debug assertions on (1726 statements) and off (1715 statements).
+each of them, with debug assertions on (1844 statements) and off (1833 statements).
 
 Not proved: **`remove_matches`**. Its searcher is reached through `Pattern::into_searcher`, a safe trait, and `iter::from_fn` with a closure that
 captures the searcher by `&mut`, which this VeriFast does not support. (That is also the one implementation that VeriFast reports as unchecked,
@@ -88,7 +88,9 @@ captures the searcher by `&mut`, which this VeriFast does not support. (That is 
 
 ## The VeriFast version
 `build-verifast.sh` builds VeriFast 26.10 (`f76012fb`) with `verifast-26.10.patch`. The patched `src` and `bin` are those of commit
-`102e8858cefc7b8b88c9c1dd8b9ed749bddc5477` of https://github.com/tonygair/verifast (branch `ch10-on-oldx-2026-12-19`); the script checks the Git
+`8cfe7aa1fe8a90d717644e292cd0be64ae6b1563` of https://github.com/tonygair/verifast (branch `vrs-ch10-fixes-2026-12-24`: `ch10-on-oldx-2026-12-19`
+plus three soundness fixes: `&mut *p` through a raw pointer needs the memory; a shared slice's evidence of being alive also borrows each element's
+memory; a closure call's lifetimes are held per calling body); the script checks the Git
 tree hash of the result. The changes this proof needs, besides the specifications above:
 - `--sysroot` in `-rustc_args` replaces the toolchain's sysroot (also in the refinement checker);
 - a call of a trait method whose impl rustc resolves to one in the crate is verified against that impl's contract (also with late-bound lifetimes
@@ -101,7 +103,7 @@ tree hash of the result. The changes this proof needs, besides the specification
 - a struct local or parameter whose storage is one whole chunk is freed as such;
 - a type predicate of a struct declared inside a function.
 `verifast-26.10.patch` carries only the folders `src` and `bin`. The tests of these changes are not in it: they are in `tests/rust` of the
-branch `ch10-on-oldx-2026-12-19` of https://github.com/tonygair/verifast, which passed all 1580 of its `tests/rust` tests when it was published.
+branch `vrs-ch10-fixes-2026-12-24` of https://github.com/tonygair/verifast.
 
 The elided lifetimes of the `from_utf16*` functions are named by VeriFast after rustc's item index (`'__669` to `'__674`). A change elsewhere in
 `string.rs` may renumber them; the proof then needs the new names.

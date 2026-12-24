@@ -46,7 +46,7 @@ string::String::from_utf16le_lossy
 string::String::from_utf16be_lossy"
 
 for DEBUG in on off; do
-  case $DEBUG in on) STATEMENTS=1726 ;; off) STATEMENTS=1715 ;; esac
+  case $DEBUG in on) STATEMENTS=1844 ;; off) STATEMENTS=1833 ;; esac
   RUSTC_ARGS="--edition 2021 --cfg test --sysroot $TMP/sysroot -C debug-assertions=$DEBUG${VFTARGET:+ --target $VFTARGET}"
   verifast -verbose 1 -rustc_args "$RUSTC_ARGS" $OPTIONS verified/lib.rs > "$OUT" 2>&1 || { tail -n 20 "$OUT"; stop "VeriFast refuses the proof (debug assertions $DEBUG)."; }
   grep -q "^0 errors found ($STATEMENTS statements verified)" "$OUT" || { tail -n 3 "$OUT"; stop "Not 0 errors and $STATEMENTS statements (debug assertions $DEBUG)."; }

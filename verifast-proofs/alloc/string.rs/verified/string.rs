@@ -1145,6 +1145,7 @@ impl String {
     }
     @*/
     {
+        //@ efb_from_share_u16('__669, t, v);
         //@ close std::slice::slice_alive::<u16>(v as *u16, v.len(), std::slice::SliceShared('__669, t, q/2));
         Self::from_utf16_units/*@::<std::iter::Cloned<std::slice::Iter<'__669, u16>>>@*/(v.iter/*@::<u16, '__669>@*/() /*@ |it| {
             open std::slice::slice_alive::<u16>(_, _, _);
@@ -1226,6 +1227,7 @@ impl String {
     //@ req thread_token(?t) &*& [?q]lifetime_token('__670) &*& [_](<[u16]>.share('__670, t, v));
     //@ ens thread_token(t) &*& [q]lifetime_token('__670) &*& <String>.own(t, result);
     {
+        //@ efb_from_share_u16('__670, t, v);
         //@ close std::slice::slice_alive::<u16>(v as *u16, v.len(), std::slice::SliceShared('__670, t, q/2));
         //@ close_closure_own::<{closure 0}>(t);
         //@ std::iter::closure_is_verified::<{closure 0}>();
@@ -1284,8 +1286,12 @@ impl String {
             //@ end_lend_bytes(p);
             return Err(FromUtf16Error { kind: FromUtf16ErrorKind::OddBytes });
         };
+        //@ chunks_size_fact(p, v.len(), chunks.len());
         //@ end_lend_bytes(p);
         //@ std::slice::share_u8_as_chunks2('__671, t, v, chunks);
+        //@ std::slice::elems_frac_borrowed_from_array_share_u8('__671, t, p, v.len());
+        //@ efb_take::<u8>('__671, p, v.len(), 2 * chunks.len());
+        //@ efb_pairs('__671, chunks as *[u8; 2], chunks.len());
         //@ lend_bytes('__671, t, p, v.len(), q/2);
         // SAFETY: The aligned part of `v` can be transmuted into a valid u16 slice.
         match (cfg!(target_endian = "little"), unsafe { v.align_to::<u16>() /*@ |r| {
@@ -1399,8 +1405,12 @@ impl String {
             _ => {
                 //@ lend_bytes('__672, t, p, v.len(), q/2);
                 let (chunks, remainder) = v.as_chunks::<2>();
+                //@ chunks_size_fact(p, v.len(), chunks.len());
                 //@ end_lend_bytes(p);
                 //@ std::slice::share_u8_as_chunks2('__672, t, v, chunks);
+                //@ std::slice::elems_frac_borrowed_from_array_share_u8('__672, t, p, v.len());
+                //@ efb_take::<u8>('__672, p, v.len(), 2 * chunks.len());
+                //@ efb_pairs('__672, chunks as *[u8; 2], chunks.len());
                 //@ close std::slice::slice_alive::<[u8; 2]>(chunks as *[u8; 2], chunks.len(), std::slice::SliceShared('__672, t, q/2));
                 //@ close_closure_own::<{closure 0}>(t);
                 //@ std::iter::closure_is_verified::<{closure 0}>();
@@ -1484,8 +1494,12 @@ impl String {
             //@ end_lend_bytes(p);
             return Err(FromUtf16Error { kind: FromUtf16ErrorKind::OddBytes });
         };
+        //@ chunks_size_fact(p, v.len(), chunks.len());
         //@ end_lend_bytes(p);
         //@ std::slice::share_u8_as_chunks2('__673, t, v, chunks);
+        //@ std::slice::elems_frac_borrowed_from_array_share_u8('__673, t, p, v.len());
+        //@ efb_take::<u8>('__673, p, v.len(), 2 * chunks.len());
+        //@ efb_pairs('__673, chunks as *[u8; 2], chunks.len());
         //@ lend_bytes('__673, t, p, v.len(), q/2);
         // SAFETY: The aligned part of `v` can be transmuted into a valid u16 slice.
         match (cfg!(target_endian = "big"), unsafe { v.align_to::<u16>() /*@ |r| {
@@ -1585,8 +1599,12 @@ impl String {
             _ => {
                 //@ lend_bytes('__674, t, p, v.len(), q/2);
                 let (chunks, remainder) = v.as_chunks::<2>();
+                //@ chunks_size_fact(p, v.len(), chunks.len());
                 //@ end_lend_bytes(p);
                 //@ std::slice::share_u8_as_chunks2('__674, t, v, chunks);
+                //@ std::slice::elems_frac_borrowed_from_array_share_u8('__674, t, p, v.len());
+                //@ efb_take::<u8>('__674, p, v.len(), 2 * chunks.len());
+                //@ efb_pairs('__674, chunks as *[u8; 2], chunks.len());
                 //@ close std::slice::slice_alive::<[u8; 2]>(chunks as *[u8; 2], chunks.len(), std::slice::SliceShared('__674, t, q/2));
                 //@ close_closure_own::<{closure 0}>(t);
                 //@ std::iter::closure_is_verified::<{closure 0}>();
@@ -5475,6 +5493,7 @@ lem lend_shared_alive(k: lifetime_t, t: thread_id_t, s: *[u8], q: real)
     req [_]array_share::<u8>(k, t, s as *u8, s.len()) &*& slice_ptr_valid::<u8>(s as *u8, s.len()) == true &*& [q]lifetime_token(k) &*& 0 < q;
     ens std::slice::slice_alive::<u8>(s as *u8, s.len(), std::slice::SliceShared(k, t, q));
 {
+    std::slice::elems_frac_borrowed_from_array_share_u8(k, t, s as *u8, s.len());
     assert [?f]array_share::<u8>(k, t, s as *u8, s.len());
     close [f]slice_share::<u8>()(k, t, s);
     leak [f]slice_share::<u8>()(k, t, s);
@@ -5488,6 +5507,150 @@ lem return_shared_alive(k: lifetime_t, t: thread_id_t, s: *[u8], q: real)
     open std::slice::slice_alive::<u8>(s as *u8, s.len(), _);
     assert [_]slice_share::<u8>()(k, t, ?l);
     open [?g]slice_share::<u8>()(k, t, l);
+}
+
+// The alive-evidence fix (VeriFast, 2026-12-24): SliceShared also asks for a borrow of the memory of each element
+// (std::slice::elems_frac_borrowed). For u8 std/lib.rsspec proves it from the share; for u16 and [u8; 2] these lemmas do.
+
+lem efb_from_array_share_u16(k: lifetime_t, t: thread_id_t, p: *u16, n: usize)
+    req [_]array_share::<u16>(k, t, p, n);
+    ens [_]std::slice::elems_frac_borrowed::<u16>(k, p, n);
+{
+    open array_share::<u16>(k, t, p, n);
+    if n <= 0 {
+        close std::slice::elems_frac_borrowed::<u16>(k, p, n);
+        leak std::slice::elems_frac_borrowed::<u16>(k, p, n);
+    } else {
+        efb_from_array_share_u16(k, t, p + 1, n - 1);
+        open u16_share(k, t, p);
+        produce_lem_ptr_chunk implies_frac(u16_full_borrow_content(t, p), std::slice::elem_memory::<u16>(p))() {
+            open [?f]u16_full_borrow_content(t, p)();
+            close [f]std::slice::elem_memory::<u16>(p)();
+        } {
+            produce_lem_ptr_chunk implies_frac(std::slice::elem_memory::<u16>(p), u16_full_borrow_content(t, p))() {
+                open [?f]std::slice::elem_memory::<u16>(p)();
+                close [f]u16_full_borrow_content(t, p)();
+            } {
+                frac_borrow_implies(k, u16_full_borrow_content(t, p), std::slice::elem_memory::<u16>(p));
+            }
+        }
+        close std::slice::elems_frac_borrowed::<u16>(k, p, n);
+        leak std::slice::elems_frac_borrowed::<u16>(k, p, n);
+    }
+}
+
+lem efb_from_share_u16(k: lifetime_t, t: thread_id_t, s: *[u16])
+    req [_](<[u16]>.share)(k, t, s);
+    ens [_]std::slice::elems_frac_borrowed::<u16>(k, s as *u16, s.len());
+{
+    open slice_share::<u16>()(k, t, s);
+    efb_from_array_share_u16(k, t, s as *u16, s.len());
+}
+
+// The first m of n elements.
+lem efb_take<T>(k: lifetime_t, p: *T, n: usize, m: usize)
+    req [_]std::slice::elems_frac_borrowed::<T>(k, p, n) &*& 0 <= m &*& m <= n;
+    ens [_]std::slice::elems_frac_borrowed::<T>(k, p, m);
+{
+    if m <= 0 {
+        close std::slice::elems_frac_borrowed::<T>(k, p, m);
+        leak std::slice::elems_frac_borrowed::<T>(k, p, m);
+    } else {
+        open std::slice::elems_frac_borrowed::<T>(k, p, n);
+        efb_take::<T>(k, p + 1, n - 1, m - 1);
+        close std::slice::elems_frac_borrowed::<T>(k, p, m);
+        leak std::slice::elems_frac_borrowed::<T>(k, p, m);
+    }
+}
+
+// The memory of one [u8; 2] at c, from that of its two bytes.
+lem efb_pair(k: lifetime_t, c: *[u8; 2])
+    req [_]frac_borrow(k, std::slice::elem_memory::<u8>(c as *u8)) &*& [_]frac_borrow(k, std::slice::elem_memory::<u8>(c as *u8 + 1));
+    ens [_]frac_borrow(k, std::slice::elem_memory::<[u8; 2]>(c));
+{
+    let p = c as *u8;
+    frac_borrow_sep(k, std::slice::elem_memory::<u8>(p), std::slice::elem_memory::<u8>(p + 1));
+    produce_lem_ptr_chunk implies_frac(sep_(std::slice::elem_memory::<u8>(p), std::slice::elem_memory::<u8>(p + 1)), std::slice::elem_memory::<[u8; 2]>(c))() {
+        open [?f]sep_(std::slice::elem_memory::<u8>(p), std::slice::elem_memory::<u8>(p + 1))();
+        open [f]std::slice::elem_memory::<u8>(p)();
+        open [f]std::slice::elem_memory::<u8>(p + 1)();
+        assert [f](*p |-> ?a) &*& [f](*(p + 1) |-> ?b);
+        points_to_limits(p);
+        points_to_limits(p + 1);
+        close [f]array::<u8>(p + 2, 0, nil);
+        close [f]array::<u8>(p + 1, 1, cons(b, nil));
+        close [f]array::<u8>(p, 2, cons(a, cons(b, nil)));
+        array_to_Array(c);
+        close [f]std::slice::elem_memory::<[u8; 2]>(c)();
+    } {
+        produce_lem_ptr_chunk implies_frac(std::slice::elem_memory::<[u8; 2]>(c), sep_(std::slice::elem_memory::<u8>(p), std::slice::elem_memory::<u8>(p + 1)))() {
+            open [?f]std::slice::elem_memory::<[u8; 2]>(c)();
+            Array_to_array(c);
+            open [f]array::<u8>(p, _, _);
+            open [f]array::<u8>(p + 1, _, _);
+            open [f]array::<u8>(p + 2, _, _);
+            close [f]std::slice::elem_memory::<u8>(p)();
+            close [f]std::slice::elem_memory::<u8>(p + 1)();
+            close [f]sep_(std::slice::elem_memory::<u8>(p), std::slice::elem_memory::<u8>(p + 1))();
+        } {
+            frac_borrow_implies(k, sep_(std::slice::elem_memory::<u8>(p), std::slice::elem_memory::<u8>(p + 1)), std::slice::elem_memory::<[u8; 2]>(c));
+        }
+    }
+}
+
+// The pointer to the next element, computed as std/lib.rsspec computes it for a T (`p + 1`).
+fix efb_next_ptr<T>(p: *T) -> *T { p + 1 }
+
+lem efb_cons<T>(k: lifetime_t, p: *T, n: usize)
+    req [_]frac_borrow(k, std::slice::elem_memory::<T>(p)) &*& [_]std::slice::elems_frac_borrowed::<T>(k, efb_next_ptr::<T>(p), n - 1) &*& 0 < n;
+    ens [_]std::slice::elems_frac_borrowed::<T>(k, p, n);
+{
+    close std::slice::elems_frac_borrowed::<T>(k, p, n);
+    leak std::slice::elems_frac_borrowed::<T>(k, p, n);
+}
+
+// The size of [u8; 2] as a type parameter (size_of_tparam), from two bytes in memory (G83: size_of_array_in_memory).
+lem size_of_u8_2(p: *u8)
+    req [?f]p[..2] |-> ?vs;
+    ens [f]p[..2] |-> vs &*& size_of_tparam::<[u8; 2]>() == 2;
+{
+    array_to_Array(p as *[u8; 2]);
+    size_of_array_in_memory::<u8, 2>(p as *[u8; 2]);
+    Array_to_array(p as *[u8; 2]);
+}
+
+// n elements of [u8; 2] at c, from the memory of the 2 * n bytes there.
+lem efb_pairs(k: lifetime_t, c: *[u8; 2], n: usize)
+    req [_]std::slice::elems_frac_borrowed::<u8>(k, c as *u8, 2 * n) &*& 0 <= n &*& (n <= 0 || size_of_tparam::<[u8; 2]>() == 2);
+    ens [_]std::slice::elems_frac_borrowed::<[u8; 2]>(k, c, n);
+{
+    if n <= 0 {
+        close std::slice::elems_frac_borrowed::<[u8; 2]>(k, c, n);
+        leak std::slice::elems_frac_borrowed::<[u8; 2]>(k, c, n);
+    } else {
+        open std::slice::elems_frac_borrowed::<u8>(k, c as *u8, 2 * n);
+        assert [_]std::slice::elems_frac_borrowed::<u8>(k, ?p1, ?m1);
+        assert m1 == 2 * n - 1 &*& 0 < m1;
+        open std::slice::elems_frac_borrowed::<u8>(k, p1, m1);
+        assert [_]std::slice::elems_frac_borrowed::<u8>(k, ?p2, 2 * n - 2);
+        assert p2 == efb_next_ptr::<[u8; 2]>(c) as *u8;
+        efb_pairs(k, efb_next_ptr::<[u8; 2]>(c), n - 1);
+        efb_pair(k, c);
+        efb_cons::<[u8; 2]>(k, c, n);
+    }
+}
+
+// At a site that has made `chunks` from the bytes p of v (as_chunks::<2>) and holds a part of the bytes (lend_bytes): the
+// size of [u8; 2], if there is a chunk.
+lem chunks_size_fact(p: *u8, n: usize, c: usize)
+    req [?f]p[..n] |-> ?vs &*& 2 * c <= n &*& 0 <= c;
+    ens [f]p[..n] |-> vs &*& (c <= 0 || size_of_tparam::<[u8; 2]>() == 2);
+{
+    if 0 < c {
+        array_split(p, 2);
+        size_of_u8_2(p);
+        array_join(p);
+    }
 }
 
 // Before `&s[..i]` or `&s[i..]`: the index asks for the read permission as whole_slice, on the element pointer and length.
@@ -5570,10 +5733,12 @@ impl Drop for Drain<'_> {
         //@ let l = d.string;
         //@ assert (*l).vec |-> ?v0 &*& std::vec::Vec_minus_buffer::<u8, std::alloc::Global>(v0, ?cap, ?len, buf) &*& buf[..len] |-> ?bs;
         //@ std::vec::Vec_unseparate_buffer(v0);
+        //@ close_points_to(l);
         // Use Vec::drain. "Reaffirm" the bounds checks to avoid
         // panic code being inserted again.
         // SAFETY: We only use the returned Vec to call drain.
         let self_vec = unsafe { &mut *(*self.string).as_mut_vec() };
+        //@ open_points_to(l);
         //@ let vr = precreate_ref(self_vec);
         //@ std::vec::init_ref_Vec(vr);
         if self.start <= self.end && self.end <= self_vec.len() { //~allow_dead_code // The `else` is unreachable: Drain_held keeps start <= end <= len.
