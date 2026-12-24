@@ -1528,6 +1528,22 @@ unsafe fn swap_nonoverlapping_bytes(x: *mut u8, y: *mut u8, bytes: NonZero<usize
         chunks: NonZero<usize>,
     ) {
         let chunks = chunks.get();
+        #[cfg(kani)]
+        if chunks == 1 {
+            // SAFETY: chunks == 1, so x and y point to one valid chunk each.
+            // Fast-path preserves exact value equality for single-chunk swaps (e.g., mem::swap::<u64>)
+            // without over-approximating via the unbounded loop invariant below.
+            unsafe { swap_chunk(&mut *x, &mut *y) };
+            return;
+        }
+        #[safety::loop_invariant(kani::index <= chunks)]
+        #[cfg_attr(
+            kani,
+            kani::loop_modifies(
+                slice_from_raw_parts_mut(x, chunks),
+                slice_from_raw_parts_mut(y, chunks)
+            )
+        )]
         for i in 0..chunks {
             // SAFETY: i is in [0, chunks) so the adds and dereferences are in-bounds.
             unsafe { swap_chunk(&mut *x.add(i), &mut *y.add(i)) };
