@@ -48,7 +48,7 @@ jobs:
   challenge-28:
     name: Verify float to decimal conversion (flt2dec)
     runs-on: ubuntu-24.04
-    timeout-minutes: 120  # VeriFast alone takes about 53 minutes on this runner
+    timeout-minutes: 300  # VeriFast alone took about 53 minutes on this runner; Dragon format_exact on the paths after a panic adds more
     steps:
       - name: Checkout Repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -67,7 +67,7 @@ jobs:
   challenge-28-negative:
     name: Check that every mutant of the flt2dec proof is refused (${{ matrix.group }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
