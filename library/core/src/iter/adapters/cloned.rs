@@ -33,6 +33,12 @@ impl<I> Cloned<I> {
     pub(crate) const fn kani_inner(&self) -> &I {
         &self.it
     }
+
+    #[cfg(kani)]
+    #[inline(always)]
+    pub(crate) const fn kani_inv_inner(&self) -> &I {
+        &self.it
+    }
 }
 
 #[inline]
@@ -274,6 +280,5 @@ mod verify {
         kani::cover(idx < iter.it.size_hint().0, "valid in-bounds panicking-drop index");
         let val = unsafe { iter.__iterator_get_unchecked(idx) };
         drop(val);
-        kani::assert(false, "dropping cloned PanickingDrop must panic");
     }
 }

@@ -1,7 +1,9 @@
 use crate::array;
 use crate::iter::adapters::SourceIter;
 #[cfg(kani)]
-use crate::iter::adapters::verify_common::KaniIterInv;
+use crate::iter::adapters::verify_common::{
+    KaniIterInv, kani_iter_rem_or_default, kani_iter_valid_or_default,
+};
 use crate::iter::{FusedIterator, InPlaceIterable, TrustedFused, TrustedRandomAccessNoCoerce};
 #[cfg(kani)]
 use crate::kani;
@@ -230,8 +232,8 @@ where
         // Use a while loop because (0..len).step_by(N) doesn't optimize well.
         #[safety::loop_invariant(
             i <= inner_len
-            && self.iter.kani_iter_valid(on_entry(self.iter.kani_backing_token()))
-            && self.iter.kani_rem_u128() >= inner_len as u128
+            && kani_iter_valid_or_default(&self.iter, on_entry(self.iter.kani_backing_token()))
+            && kani_iter_rem_or_default(&self.iter) >= inner_len as u128
         )]
         #[cfg_attr(
             kani,
@@ -396,7 +398,6 @@ mod verify {
         let backing = SymbolicSlice::<u8>::any();
         kani::cover(true, "N == 0 rejected at ArrayChunks::new");
         let _ = ArrayChunks::<_, 0>::new(backing.iter());
-        kani::assert(false, "ArrayChunks::new must panic when N == 0");
     }
 
     fn verify_array_chunks_next_back_remainder_n1<T: ValidFill>() {
@@ -546,6 +547,10 @@ mod verify {
         kani::cover(end - start >= 4, "Range full chunk");
         kani::cover(end - start < 4, "Range partial chunk");
         let mut r = start..end;
+        kani::assert(
+            crate::iter::KaniWriteIter::kani_write_is_specialized_outside(&r),
+            "Range<usize> uses specialized KaniWriteIter",
+        );
         let res = r.next_chunk::<4>();
         match res {
             Ok(chunk) => {
@@ -554,6 +559,157 @@ mod verify {
             }
             Err(rem) => {
                 kani::assert(rem.len() == end - start, "range remainder matches len");
+            }
+        }
+    }
+
+    // Repo-wide non-regression proofs for `core::array::write`: verifies that unrelated
+    // stdlib `TrustedLen` iterators (`slice::Iter`, `slice::IterMut`, `array::IntoIter`,
+    // `iter::Empty`) AND arbitrary unlisted `TrustedLen` iterators (`Range<u32>`, custom
+    // `UnlistedCounterIter` hitting the non-breaking `size_hint()` default) all pass cleanly.
+    #[kani::proof]
+    fn check_array_write_slice_iter_u8() {
+        let backing = SymbolicSlice::<u8>::any();
+        let orig_len = backing.len();
+        kani::cover(orig_len < 4, "slice::Iter partial next_chunk via array::write");
+        kani::cover(orig_len >= 4, "slice::Iter full next_chunk");
+        let mut it = backing.iter();
+        match it.next_chunk::<4>() {
+            Ok(chunk) => {
+                let _ = chunk[0];
+                kani::assert(it.len() == orig_len - 4, "slice::Iter advanced by 4");
+            }
+            Err(rem) => {
+                kani::assert(rem.len() == orig_len, "slice::Iter partial len matches");
+                kani::assert(it.len() == 0, "slice::Iter exhausted");
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn check_array_write_slice_iter_unit() {
+        let backing = SymbolicSlice::<()>::any();
+        let orig_len = backing.len();
+        kani::cover(orig_len < 4, "ZST slice::Iter partial next_chunk via array::write");
+        kani::cover(orig_len >= 4, "ZST slice::Iter full next_chunk via array::write");
+        let mut it = backing.iter();
+        match it.next_chunk::<4>() {
+            Ok(_) => kani::assert(it.len() == orig_len - 4, "ZST slice::Iter advanced by 4"),
+            Err(rem) => kani::assert(rem.len() == orig_len && it.len() == 0, "ZST remainder"),
+        }
+    }
+
+    #[kani::proof]
+    fn check_array_write_slice_iter_mut_u8() {
+        let mut arr: [u8; 6] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= 6);
+        kani::cover(len < 4, "IterMut partial next_chunk via array::write");
+        kani::cover(len >= 4, "IterMut full next_chunk");
+        let mut it = arr[..len].iter_mut();
+        match it.next_chunk::<4>() {
+            Ok(chunk) => {
+                *chunk[0] = 1;
+                kani::assert(it.len() == len - 4, "IterMut advanced by 4");
+            }
+            Err(rem) => {
+                kani::assert(rem.len() == len && it.len() == 0, "IterMut partial remainder");
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn check_array_write_array_into_iter_u8() {
+        let arr: [u8; 5] = kani::any();
+        let mut it = arr.into_iter();
+        if kani::any() {
+            let _ = it.next();
+        }
+        if kani::any() {
+            let _ = it.next();
+        }
+        let rem_before = it.len();
+        kani::cover(rem_before < 4, "array::IntoIter partial next_chunk");
+        kani::cover(rem_before >= 4, "array::IntoIter full next_chunk");
+        match it.next_chunk::<4>() {
+            Ok(chunk) => {
+                let _ = chunk[0];
+                kani::assert(it.len() == rem_before - 4, "array::IntoIter advanced by 4");
+            }
+            Err(rem) => {
+                kani::assert(rem.len() == rem_before && it.len() == 0, "array::IntoIter remainder");
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn check_array_write_empty_u8() {
+        let mut it = crate::iter::empty::<u8>();
+        kani::cover(true, "Empty::next_chunk");
+        let rem = it.next_chunk::<4>().unwrap_err();
+        kani::assert(rem.len() == 0, "Empty remainder is empty");
+    }
+
+    #[kani::proof]
+    fn check_array_write_range_u32_default() {
+        let start: u32 = kani::any();
+        let end: u32 = kani::any();
+        kani::assume(start <= end);
+        let len = (end - start) as usize;
+        kani::cover(len >= 4, "Range<u32> full chunk via default KaniWriteIter");
+        kani::cover(len < 4, "Range<u32> partial chunk via default KaniWriteIter");
+        let mut r = start..end;
+        kani::assert(
+            !crate::iter::KaniWriteIter::kani_write_is_specialized_outside(&r),
+            "Range<u32> exercises generic non-breaking default KaniWriteIter",
+        );
+        match r.next_chunk::<4>() {
+            Ok(chunk) => {
+                let _ = chunk[0];
+                kani::assert(len >= 4, "Range<u32> Ok only when len >= 4");
+            }
+            Err(rem) => {
+                kani::assert(rem.len() == len, "Range<u32> remainder matches len");
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn check_array_write_unlisted_custom_trusted_len() {
+        struct UnlistedCounterIter {
+            rem: usize,
+        }
+        impl Iterator for UnlistedCounterIter {
+            type Item = u8;
+            fn next(&mut self) -> Option<u8> {
+                if self.rem > 0 {
+                    self.rem -= 1;
+                    Some(kani::any())
+                } else {
+                    None
+                }
+            }
+            fn size_hint(&self) -> (usize, Option<usize>) {
+                (self.rem, Some(self.rem))
+            }
+        }
+        unsafe impl crate::iter::TrustedLen for UnlistedCounterIter {}
+
+        let orig: usize = kani::any();
+        kani::cover(orig >= 4, "unlisted custom TrustedLen full chunk");
+        kani::cover(orig < 4, "unlisted custom TrustedLen partial chunk");
+        let mut it = UnlistedCounterIter { rem: orig };
+        kani::assert(
+            !crate::iter::KaniWriteIter::kani_write_is_specialized_outside(&it),
+            "unlisted custom iter exercises generic non-breaking default KaniWriteIter",
+        );
+        match it.next_chunk::<4>() {
+            Ok(chunk) => {
+                let _ = chunk[0];
+                kani::assert(orig >= 4, "unlisted custom Ok only when orig >= 4");
+            }
+            Err(rem) => {
+                kani::assert(rem.len() == orig, "unlisted custom remainder len matches orig");
             }
         }
     }

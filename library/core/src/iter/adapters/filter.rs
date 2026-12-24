@@ -468,4 +468,50 @@ mod verify {
             }
         }
     }
+
+    // Direct, unstubbed, zero-`#[kani::unwind]` verification over real `core::slice::Iter`
+    // executing unmodified `slice::Iter -> Iterator::try_for_each -> Iterator::try_fold`.
+    // (Unbounded verification over real `slice::Iter` directly is blocked because annotating
+    // `Iterator::try_fold` triggers CBMC #9164 and kani#4893/#5147; the unbounded harnesses
+    // above iterate arbitrary-length `&[T]` slices via `UnboundedChunkSliceIter`, while these
+    // harnesses tie `Filter::next_chunk_dropless` directly to `slice::Iter`'s default `try_for_each`.)
+    #[kani::proof]
+    fn check_filter_next_chunk_dropless_real_slice_iter_u8_n4() {
+        let arr: [u8; 5] = kani::any();
+        let mut filter = Filter::new(arr.iter().copied(), |_: &u8| kani::any());
+        match filter.next_chunk_dropless::<4>() {
+            Ok(chunk) => {
+                kani::cover(true, "real slice::Iter Ok chunk");
+                let _ = chunk[0];
+            }
+            Err(rem) => {
+                kani::cover(rem.len() == 0, "real slice::Iter Err empty");
+                kani::cover(rem.len() > 0 && rem.len() < 4, "real slice::Iter Err partial");
+                kani::assert(rem.len() < 4, "remainder len < 4");
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn check_filter_next_chunk_dropless_real_slice_iter_nonzero_n3() {
+        let arr: [NonZero<u8>; 4] = [
+            crate::iter::adapters::verify_common::any_nonzero_u8(),
+            crate::iter::adapters::verify_common::any_nonzero_u8(),
+            crate::iter::adapters::verify_common::any_nonzero_u8(),
+            crate::iter::adapters::verify_common::any_nonzero_u8(),
+        ];
+        let mut filter = Filter::new(arr.iter().copied(), |_: &NonZero<u8>| kani::any());
+        match filter.next_chunk_dropless::<3>() {
+            Ok(chunk) => {
+                kani::cover(true, "real slice::Iter NonZero Ok");
+                kani::assert(chunk[0].get() != 0 && chunk[2].get() != 0, "valid NonZero chunk");
+            }
+            Err(mut rem) => {
+                kani::cover(rem.len() < 3, "real slice::Iter NonZero Err");
+                if let Some(v) = rem.next() {
+                    kani::assert(v.get() != 0, "valid NonZero remainder");
+                }
+            }
+        }
+    }
 }

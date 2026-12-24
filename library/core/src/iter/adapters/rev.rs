@@ -45,6 +45,12 @@ impl<T> Rev<T> {
     pub(crate) const fn kani_inner(&self) -> &T {
         &self.iter
     }
+
+    #[cfg(kani)]
+    #[inline(always)]
+    pub(crate) const fn kani_inv_inner(&self) -> &T {
+        &self.iter
+    }
 }
 
 #[stable(feature = "rust1", since = "1.0.0")]

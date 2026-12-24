@@ -976,29 +976,104 @@ pub(crate) mod verify_common {
         const MAY_HAVE_SIDE_EFFECT: bool = false;
     }
 
-    /// Invariant-only helper trait for `Zip::fold`, `Zip::nth`, `Zip::next_back`,
-    /// `Skip::__iterator_get_unchecked`, and `ArrayChunks::fold` loop contracts.
+    /// `TrustedLen` iterator whose remaining count `rem: u128` may exceed `usize::MAX`,
+    /// returning `size_hint() == (usize::MAX, None)` while `rem > usize::MAX` so
+    /// `Zip::spec_fold` exercises both `more == true` (multiple outer-loop iterations)
+    /// and `more == false` (final chunk) unboundedly.
+    pub(crate) struct WideTrustedLenIter<T> {
+        pub(crate) rem: u128,
+        _marker: PhantomData<T>,
+    }
+
+    impl<T> WideTrustedLenIter<T> {
+        pub(crate) fn new(rem: u128) -> Self {
+            Self { rem, _marker: PhantomData }
+        }
+    }
+
+    impl<T: ValidFill> Iterator for WideTrustedLenIter<T> {
+        type Item = T;
+
+        fn next(&mut self) -> Option<T> {
+            if self.rem > 0 {
+                self.rem -= 1;
+                Some(T::any_valid())
+            } else {
+                None
+            }
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            if self.rem <= usize::MAX as u128 {
+                let r = self.rem as usize;
+                (r, Some(r))
+            } else {
+                (usize::MAX, None)
+            }
+        }
+    }
+
+    unsafe impl<T: ValidFill> TrustedLen for WideTrustedLenIter<T> {}
+
+    /// Invariant-only helper trait for `Zip::fold`, `Zip::spec_fold`, `Zip::nth`,
+    /// `Zip::super_nth`, `Zip::next_back`, `Skip::__iterator_get_unchecked`, and
+    /// `ArrayChunks::fold` loop contracts.
     /// `kani_backing_token` is called strictly outside loops, while `kani_rem_u128`
     /// and `kani_iter_valid` are called strictly inside `#[safety::loop_invariant]`
-    /// with zero shared callees (avoiding kani#4796).
+    /// with zero shared callees on specialized impls (avoiding kani#4796).
     ///
-    /// The blanket default impl is fail-closed (`kani_iter_valid` returns `false`),
-    /// guaranteeing no loop invariant can silently degrade to `true`.
+    /// The blanket default impl checks the real `Iterator::size_hint` well-formedness
+    /// invariant (`lo <= hi` when `hi = Some(h)`) and lower bound `lo` rather than
+    /// returning `false` (which would break unrelated harnesses across `core`) or a
+    /// trivial `true`. Every specialized Challenge 16 harness asserts
+    /// `kani_iter_is_specialized_outside() == true` (a separate outside-loop method
+    /// to avoid DFCC arity mismatch `kani#4796`) so none can silently fall back.
     pub(crate) trait KaniIterInv {
-        fn kani_backing_token(&self) -> (*const (), *const (), usize);
+        fn kani_iter_is_specialized(&self) -> bool;
+        fn kani_iter_is_specialized_outside(&self) -> bool;
+        fn kani_backing_token(&self) -> (*const (), *const (), usize, usize);
         fn kani_rem_u128(&self) -> u128;
-        fn kani_iter_valid(&self, tok: (*const (), *const (), usize)) -> bool;
+        fn kani_iter_valid(&self, tok: (*const (), *const (), usize, usize)) -> bool;
         fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>];
     }
 
+    #[inline(always)]
+    pub(crate) fn kani_iter_valid_or_default<I: Iterator>(
+        it: &I,
+        tok: (*const (), *const (), usize, usize),
+    ) -> bool {
+        if it.kani_iter_is_specialized() {
+            it.kani_iter_valid(tok)
+        } else {
+            let (lo, hi) = it.size_hint();
+            match hi {
+                Some(h) => lo <= h,
+                None => true,
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn kani_iter_rem_or_default<I: Iterator>(it: &I) -> u128 {
+        if it.kani_iter_is_specialized() { it.kani_rem_u128() } else { it.size_hint().0 as u128 }
+    }
+
     impl<I> KaniIterInv for I {
-        default fn kani_backing_token(&self) -> (*const (), *const (), usize) {
-            (ptr::null(), ptr::null(), 0)
+        #[inline(always)]
+        default fn kani_iter_is_specialized(&self) -> bool {
+            false
+        }
+        #[inline(always)]
+        default fn kani_iter_is_specialized_outside(&self) -> bool {
+            false
+        }
+        default fn kani_backing_token(&self) -> (*const (), *const (), usize, usize) {
+            (ptr::null(), ptr::null(), 0, 0)
         }
         default fn kani_rem_u128(&self) -> u128 {
             0
         }
-        default fn kani_iter_valid(&self, _tok: (*const (), *const (), usize)) -> bool {
+        default fn kani_iter_valid(&self, _tok: (*const (), *const (), usize, usize)) -> bool {
             false
         }
         default fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
@@ -1010,62 +1085,346 @@ pub(crate) mod verify_common {
     }
 
     impl<T> KaniIterInv for slice::Iter<'_, T> {
-        fn kani_backing_token(&self) -> (*const (), *const (), usize) {
+        #[inline(always)]
+        fn kani_iter_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_iter_is_specialized_outside(&self) -> bool {
+            true
+        }
+        fn kani_backing_token(&self) -> (*const (), *const (), usize, usize) {
             let (p, e) = self.kani_raw_parts();
-            (p, e, 0)
+            (p, e, 0, 0)
         }
         fn kani_rem_u128(&self) -> u128 {
             self.kani_rem_elems() as u128
         }
-        fn kani_iter_valid(&self, tok: (*const (), *const (), usize)) -> bool {
-            self.kani_matches_raw_parts(tok.0, tok.1)
+        fn kani_iter_valid(&self, tok: (*const (), *const (), usize, usize)) -> bool {
+            self.kani_matches_forward_range(tok.0, tok.1)
         }
         fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
-            ptr::slice_from_raw_parts(NonNull::<MaybeUninit<u8>>::dangling().as_ptr(), 0)
+            ptr::slice_from_raw_parts(
+                (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
+                0,
+            )
+        }
+    }
+
+    impl<T> KaniIterInv for slice::IterMut<'_, T> {
+        #[inline(always)]
+        fn kani_iter_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_iter_is_specialized_outside(&self) -> bool {
+            true
+        }
+        fn kani_backing_token(&self) -> (*const (), *const (), usize, usize) {
+            let (p, e) = self.kani_raw_parts();
+            (p, e, 0, 0)
+        }
+        fn kani_rem_u128(&self) -> u128 {
+            self.kani_rem_elems() as u128
+        }
+        fn kani_iter_valid(&self, tok: (*const (), *const (), usize, usize)) -> bool {
+            self.kani_matches_forward_range(tok.0, tok.1)
+        }
+        fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
+            ptr::slice_from_raw_parts(
+                (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
+                0,
+            )
+        }
+    }
+
+    impl<T, const N: usize> KaniIterInv for crate::array::IntoIter<T, N> {
+        #[inline(always)]
+        fn kani_iter_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_iter_is_specialized_outside(&self) -> bool {
+            true
+        }
+        fn kani_backing_token(&self) -> (*const (), *const (), usize, usize) {
+            let (s, e) = self.kani_alive_bounds();
+            (ptr::null(), ptr::null(), s, e)
+        }
+        fn kani_rem_u128(&self) -> u128 {
+            let (s, e) = self.kani_inv_alive_bounds();
+            (e - s) as u128
+        }
+        fn kani_iter_valid(&self, tok: (*const (), *const (), usize, usize)) -> bool {
+            let (s, e) = self.kani_inv_alive_bounds();
+            s >= tok.2 && s <= e && e <= tok.3 && tok.3 <= N
+        }
+        fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
+            ptr::slice_from_raw_parts(
+                (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
+                0,
+            )
+        }
+    }
+
+    macro_rules! impl_kani_iter_inv_range_unsigned {
+        ($($ty:ty),*) => {
+            $(
+                impl KaniIterInv for crate::ops::Range<$ty> {
+                    #[inline(always)]
+                    fn kani_iter_is_specialized(&self) -> bool {
+                        true
+                    }
+                    #[inline(always)]
+                    fn kani_iter_is_specialized_outside(&self) -> bool {
+                        true
+                    }
+                    fn kani_backing_token(&self) -> (*const (), *const (), usize, usize) {
+                        (ptr::null(), ptr::null(), self.start as usize, self.end as usize)
+                    }
+                    fn kani_rem_u128(&self) -> u128 {
+                        if self.start <= self.end {
+                            (self.end - self.start) as u128
+                        } else {
+                            0
+                        }
+                    }
+                    fn kani_iter_valid(&self, tok: (*const (), *const (), usize, usize)) -> bool {
+                        let init_s = tok.2 as $ty;
+                        let init_e = tok.3 as $ty;
+                        self.end == init_e && self.start >= init_s && (init_s > init_e || self.start <= init_e)
+                    }
+                    fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
+                        ptr::slice_from_raw_parts(
+                (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
+                0,
+            )
+                    }
+                }
+            )*
+        };
+    }
+
+    macro_rules! impl_kani_iter_inv_range_signed {
+        ($(($ty:ty, $u:ty)),*) => {
+            $(
+                impl KaniIterInv for crate::ops::Range<$ty> {
+                    #[inline(always)]
+                    fn kani_iter_is_specialized(&self) -> bool {
+                        true
+                    }
+                    #[inline(always)]
+                    fn kani_iter_is_specialized_outside(&self) -> bool {
+                        true
+                    }
+                    fn kani_backing_token(&self) -> (*const (), *const (), usize, usize) {
+                        (ptr::null(), ptr::null(), self.start as usize, self.end as usize)
+                    }
+                    fn kani_rem_u128(&self) -> u128 {
+                        if self.start <= self.end {
+                            crate::intrinsics::wrapping_sub(self.end as $u, self.start as $u) as u128
+                        } else {
+                            0
+                        }
+                    }
+                    fn kani_iter_valid(&self, tok: (*const (), *const (), usize, usize)) -> bool {
+                        let init_s = tok.2 as $ty;
+                        let init_e = tok.3 as $ty;
+                        self.end == init_e && self.start >= init_s && (init_s > init_e || self.start <= init_e)
+                    }
+                    fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
+                        ptr::slice_from_raw_parts(
+                (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
+                0,
+            )
+                    }
+                }
+            )*
+        };
+    }
+
+    impl_kani_iter_inv_range_unsigned!(usize, u8, u16, u32, u64);
+    impl_kani_iter_inv_range_signed!((isize, usize), (i8, u8), (i16, u16), (i32, u32), (i64, u64));
+
+    impl<T> KaniIterInv for crate::iter::Empty<T> {
+        #[inline(always)]
+        fn kani_iter_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_iter_is_specialized_outside(&self) -> bool {
+            true
+        }
+        fn kani_backing_token(&self) -> (*const (), *const (), usize, usize) {
+            (ptr::null(), ptr::null(), 0, 0)
+        }
+        fn kani_rem_u128(&self) -> u128 {
+            0
+        }
+        fn kani_iter_valid(&self, _tok: (*const (), *const (), usize, usize)) -> bool {
+            true
+        }
+        fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
+            ptr::slice_from_raw_parts(
+                (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
+                0,
+            )
+        }
+    }
+
+    impl<I> KaniIterInv for super::Take<I> {
+        #[inline(always)]
+        fn kani_iter_is_specialized(&self) -> bool {
+            self.kani_inv_parts().0.kani_iter_is_specialized()
+        }
+        #[inline(always)]
+        fn kani_iter_is_specialized_outside(&self) -> bool {
+            self.kani_parts().0.kani_iter_is_specialized_outside()
+        }
+        fn kani_backing_token(&self) -> (*const (), *const (), usize, usize) {
+            self.kani_parts().0.kani_backing_token()
+        }
+        fn kani_rem_u128(&self) -> u128 {
+            let (inner, n) = self.kani_inv_parts();
+            let inner_rem = inner.kani_rem_u128();
+            let n_u128 = n as u128;
+            if inner_rem < n_u128 { inner_rem } else { n_u128 }
+        }
+        fn kani_iter_valid(&self, tok: (*const (), *const (), usize, usize)) -> bool {
+            self.kani_inv_parts().0.kani_iter_valid(tok)
+        }
+        fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
+            ptr::slice_from_raw_parts(
+                (self as *const Self).cast::<MaybeUninit<u8>>(),
+                size_of::<Self>(),
+            )
+        }
+    }
+
+    impl<T> KaniIterInv for WideTrustedLenIter<T> {
+        #[inline(always)]
+        fn kani_iter_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_iter_is_specialized_outside(&self) -> bool {
+            true
+        }
+        fn kani_backing_token(&self) -> (*const (), *const (), usize, usize) {
+            (ptr::null(), ptr::null(), 0, 0)
+        }
+        fn kani_rem_u128(&self) -> u128 {
+            self.rem
+        }
+        fn kani_iter_valid(&self, _tok: (*const (), *const (), usize, usize)) -> bool {
+            self.rem <= u128::MAX
+        }
+        fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
+            ptr::slice_from_raw_parts(
+                (&raw const self.rem).cast::<MaybeUninit<u8>>(),
+                size_of::<u128>(),
+            )
         }
     }
 
     impl<T> KaniIterInv for OnlyTraNoCoerceIter<'_, T> {
-        fn kani_backing_token(&self) -> (*const (), *const (), usize) {
+        #[inline(always)]
+        fn kani_iter_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_iter_is_specialized_outside(&self) -> bool {
+            true
+        }
+        fn kani_backing_token(&self) -> (*const (), *const (), usize, usize) {
             let (p, e) = self.inner.kani_raw_parts();
-            (p, e, 0)
+            (p, e, 0, 0)
         }
         fn kani_rem_u128(&self) -> u128 {
             self.inner.kani_rem_elems() as u128
         }
-        fn kani_iter_valid(&self, tok: (*const (), *const (), usize)) -> bool {
+        fn kani_iter_valid(&self, tok: (*const (), *const (), usize, usize)) -> bool {
             self.inner.kani_matches_raw_parts(tok.0, tok.1)
         }
         fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
-            ptr::slice_from_raw_parts(NonNull::<MaybeUninit<u8>>::dangling().as_ptr(), 0)
+            ptr::slice_from_raw_parts(
+                (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
+                0,
+            )
+        }
+    }
+
+    impl<T> KaniIterInv for super::Copied<slice::Iter<'_, T>> {
+        #[inline(always)]
+        fn kani_iter_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_iter_is_specialized_outside(&self) -> bool {
+            true
+        }
+        fn kani_backing_token(&self) -> (*const (), *const (), usize, usize) {
+            let (p, e) = self.kani_inner().kani_raw_parts();
+            (p, e, 0, 0)
+        }
+        fn kani_rem_u128(&self) -> u128 {
+            self.kani_inv_inner().kani_rem_elems() as u128
+        }
+        fn kani_iter_valid(&self, tok: (*const (), *const (), usize, usize)) -> bool {
+            self.kani_inv_inner().kani_matches_forward_range(tok.0, tok.1)
+        }
+        fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
+            ptr::slice_from_raw_parts(
+                (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
+                0,
+            )
         }
     }
 
     impl<T> KaniIterInv for super::Cloned<slice::Iter<'_, T>> {
-        fn kani_backing_token(&self) -> (*const (), *const (), usize) {
+        #[inline(always)]
+        fn kani_iter_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_iter_is_specialized_outside(&self) -> bool {
+            true
+        }
+        fn kani_backing_token(&self) -> (*const (), *const (), usize, usize) {
             let (p, e) = self.kani_inner().kani_raw_parts();
-            (p, e, 0)
+            (p, e, 0, 0)
         }
         fn kani_rem_u128(&self) -> u128 {
-            self.kani_inner().kani_rem_elems() as u128
+            self.kani_inv_inner().kani_rem_elems() as u128
         }
-        fn kani_iter_valid(&self, tok: (*const (), *const (), usize)) -> bool {
-            self.kani_inner().kani_matches_raw_parts(tok.0, tok.1)
+        fn kani_iter_valid(&self, tok: (*const (), *const (), usize, usize)) -> bool {
+            self.kani_inv_inner().kani_matches_forward_range(tok.0, tok.1)
         }
         fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
-            ptr::slice_from_raw_parts(NonNull::<MaybeUninit<u8>>::dangling().as_ptr(), 0)
+            ptr::slice_from_raw_parts(
+                (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
+                0,
+            )
         }
     }
 
     impl<T> KaniIterInv for super::Cloned<SideEffectSliceIter<'_, T>> {
-        fn kani_backing_token(&self) -> (*const (), *const (), usize) {
+        #[inline(always)]
+        fn kani_iter_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_iter_is_specialized_outside(&self) -> bool {
+            true
+        }
+        fn kani_backing_token(&self) -> (*const (), *const (), usize, usize) {
             self.kani_inner().kani_backing_token()
         }
         fn kani_rem_u128(&self) -> u128 {
-            self.kani_inner().kani_rem_u128()
+            self.kani_inv_inner().kani_rem_u128()
         }
-        fn kani_iter_valid(&self, tok: (*const (), *const (), usize)) -> bool {
-            self.kani_inner().kani_iter_valid(tok)
+        fn kani_iter_valid(&self, tok: (*const (), *const (), usize, usize)) -> bool {
+            self.kani_inv_inner().kani_iter_valid(tok)
         }
         fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
             self.kani_inner().kani_get_unchecked_mod_bytes()
@@ -1073,15 +1432,24 @@ pub(crate) mod verify_common {
     }
 
     impl<T> KaniIterInv for SideEffectSliceIter<'_, T> {
-        fn kani_backing_token(&self) -> (*const (), *const (), usize) {
-            (self.slice as *const [T] as *const (), ptr::null(), self.slice.len())
+        #[inline(always)]
+        fn kani_iter_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_iter_is_specialized_outside(&self) -> bool {
+            true
+        }
+        fn kani_backing_token(&self) -> (*const (), *const (), usize, usize) {
+            (self.slice as *const [T] as *const (), ptr::null(), self.slice.len(), 0)
         }
         fn kani_rem_u128(&self) -> u128 {
             (self.end - self.start) as u128
         }
-        fn kani_iter_valid(&self, tok: (*const (), *const (), usize)) -> bool {
-            let expected = ptr::from_raw_parts::<[T]>(tok.0, tok.2);
-            (self.slice as *const [T]) == expected && self.start <= self.end && self.end <= tok.2
+        fn kani_iter_valid(&self, tok: (*const (), *const (), usize, usize)) -> bool {
+            let cur_ptr = self.slice as *const [T] as *const ();
+            let cur_len = crate::intrinsics::ptr_metadata(self.slice as *const [T]);
+            cur_ptr == tok.0 && cur_len == tok.2 && self.start <= self.end && self.end <= tok.2
         }
         fn kani_get_unchecked_mod_bytes(&self) -> *const [MaybeUninit<u8>] {
             ptr::slice_from_raw_parts(
@@ -1103,6 +1471,27 @@ pub(crate) mod verify_common {
             a == b
         }
         crate::intrinsics::const_eval_select((a, b), at_const, at_runtime)
+    }
+
+    /// Const-callable invariant-only byte-span check (`ie >= ip && ie - ip >= min_bytes`)
+    /// avoiding `ptr_offset_from_unsigned` (`same_allocation` + `wrapping_sub`, `kani#4796`).
+    #[inline(always)]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_ptr_byte_span_ge(
+        ie: *const (),
+        ip: *const (),
+        min_bytes: usize,
+    ) -> bool {
+        const fn at_const(_ie: *const (), _ip: *const (), _min_bytes: usize) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn at_runtime(ie: *const (), ip: *const (), min_bytes: usize) -> bool {
+            let ie_u = ie as usize;
+            let ip_u = ip as usize;
+            ie_u >= ip_u && (ie_u - ip_u) >= min_bytes
+        }
+        crate::intrinsics::const_eval_select((ie, ip, min_bytes), at_const, at_runtime)
     }
 
     /// Copy/const-cloneable token returned by `KaniWriteIter::kani_write_token` so
@@ -1127,11 +1516,18 @@ pub(crate) mod verify_common {
     /// `kani_write_token` and `kani_write_mod_ptr_{0,1,2}` are called strictly outside the loop
     /// (via `on_entry(...)` and `kani::loop_modifies(...)`) while `kani_write_inv` is called
     /// strictly inside `#[safety::loop_invariant]` (avoiding kani#4796).
-    /// The blanket impl is fail-closed (`kani_write_inv` returns `false`), guaranteeing no
-    /// iterator silently falls back to a trivial `true` invariant; concrete impls (`Range<usize>`,
-    /// `Take<Rev<&mut slice::Iter>>`) narrow writes and enforce exact step relations.
+    ///
+    /// For concrete stdlib iterators (`Take<Rev<&mut slice::Iter>>`, `slice::Iter`,
+    /// `slice::IterMut`, `array::IntoIter`, `Range<usize>`, `Empty`), `kani_write_is_specialized`
+    /// returns `true` and `kani_write_inv` checks exact structural step relations while narrowing
+    /// the write set. For any other `TrustedLen` iterator across `core` or user harnesses,
+    /// `kani_write_is_specialized` returns `false`, causing `core::array::write` to enforce the
+    /// real generic `TrustedLen` progress invariant `from.size_hint().0 >= len - guard.initialized`
+    /// (sound, non-vacuous, and non-breaking for unrelated callers).
     #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
     pub(crate) const trait KaniWriteIter {
+        fn kani_write_is_specialized(&self) -> bool;
+        fn kani_write_is_specialized_outside(&self) -> bool;
         fn kani_write_token(&self) -> KaniWriteToken;
         fn kani_write_mod_ptr_0(&self) -> *const usize;
         fn kani_write_mod_ptr_1(&self) -> *const *const ();
@@ -1143,6 +1539,14 @@ pub(crate) mod verify_common {
 
     #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
     const impl<I> KaniWriteIter for I {
+        #[inline(always)]
+        default fn kani_write_is_specialized(&self) -> bool {
+            false
+        }
+        #[inline(always)]
+        default fn kani_write_is_specialized_outside(&self) -> bool {
+            false
+        }
         default fn kani_write_token(&self) -> KaniWriteToken {
             KaniWriteToken(ptr::null(), ptr::null(), ptr::null(), 0)
         }
@@ -1156,12 +1560,22 @@ pub(crate) mod verify_common {
             ptr::slice_from_raw_parts((self as *const I).cast::<MaybeUninit<u8>>(), size_of::<I>())
         }
         default fn kani_write_inv(&self, _tok: KaniWriteToken, _k: usize, _len: usize) -> bool {
+            // Unreachable when `kani_write_is_specialized` is `false`: `core::array::write`
+            // takes the `else` branch checking `from.size_hint().0 >= len - guard.initialized`.
             false
         }
     }
 
     #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
     const impl KaniWriteIter for crate::ops::Range<usize> {
+        #[inline(always)]
+        fn kani_write_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_write_is_specialized_outside(&self) -> bool {
+            true
+        }
         fn kani_write_token(&self) -> KaniWriteToken {
             KaniWriteToken(
                 ptr::null(),
@@ -1198,7 +1612,158 @@ pub(crate) mod verify_common {
     }
 
     #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    const impl<'a, T> KaniWriteIter for slice::Iter<'a, T> {
+        #[inline(always)]
+        fn kani_write_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_write_is_specialized_outside(&self) -> bool {
+            true
+        }
+        fn kani_write_token(&self) -> KaniWriteToken {
+            let (p, e) = self.kani_raw_parts();
+            KaniWriteToken(ptr::null(), p, e, 0)
+        }
+
+        fn kani_write_mod_ptr_0(&self) -> *const usize {
+            &raw const KANI_WRITE_DUMMY_SLOT
+        }
+
+        fn kani_write_mod_ptr_1(&self) -> *const *const () {
+            if const { size_of::<T>() == 0 } { self.kani_end_ptr() } else { self.kani_ptr_ptr() }
+        }
+
+        fn kani_write_mod_ptr_2(&self) -> *const [MaybeUninit<u8>] {
+            ptr::slice_from_raw_parts(
+                (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
+                0,
+            )
+        }
+
+        fn kani_write_inv(&self, tok: KaniWriteToken, k: usize, len: usize) -> bool {
+            self.kani_matches_forward_step(tok.1, tok.2, k, len)
+        }
+    }
+
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    const impl<'a, T> KaniWriteIter for slice::IterMut<'a, T> {
+        #[inline(always)]
+        fn kani_write_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_write_is_specialized_outside(&self) -> bool {
+            true
+        }
+        fn kani_write_token(&self) -> KaniWriteToken {
+            let (p, e) = self.kani_raw_parts();
+            KaniWriteToken(ptr::null(), p, e, 0)
+        }
+
+        fn kani_write_mod_ptr_0(&self) -> *const usize {
+            &raw const KANI_WRITE_DUMMY_SLOT
+        }
+
+        fn kani_write_mod_ptr_1(&self) -> *const *const () {
+            if const { size_of::<T>() == 0 } { self.kani_end_ptr() } else { self.kani_ptr_ptr() }
+        }
+
+        fn kani_write_mod_ptr_2(&self) -> *const [MaybeUninit<u8>] {
+            ptr::slice_from_raw_parts(
+                (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
+                0,
+            )
+        }
+
+        fn kani_write_inv(&self, tok: KaniWriteToken, k: usize, len: usize) -> bool {
+            self.kani_matches_forward_step(tok.1, tok.2, k, len)
+        }
+    }
+
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    const impl<T, const N: usize> KaniWriteIter for crate::array::IntoIter<T, N> {
+        #[inline(always)]
+        fn kani_write_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_write_is_specialized_outside(&self) -> bool {
+            true
+        }
+        fn kani_write_token(&self) -> KaniWriteToken {
+            let (s, e) = self.kani_alive_bounds();
+            KaniWriteToken(ptr::null(), ptr::without_provenance(s), ptr::without_provenance(e), N)
+        }
+
+        fn kani_write_mod_ptr_0(&self) -> *const usize {
+            &raw const KANI_WRITE_DUMMY_SLOT
+        }
+
+        fn kani_write_mod_ptr_1(&self) -> *const *const () {
+            &raw const KANI_WRITE_DUMMY_SLOT as *const *const ()
+        }
+
+        fn kani_write_mod_ptr_2(&self) -> *const [MaybeUninit<u8>] {
+            self.kani_alive_bytes()
+        }
+
+        fn kani_write_inv(&self, tok: KaniWriteToken, k: usize, len: usize) -> bool {
+            let init_s = unsafe { *(&raw const tok.1 as *const usize) };
+            let init_e = unsafe { *(&raw const tok.2 as *const usize) };
+            let (cur_s, cur_e) = self.kani_inv_alive_bounds();
+            init_s <= init_e
+                && init_e <= N
+                && init_e - init_s >= len
+                && cur_e == init_e
+                && cur_s == init_s + k
+        }
+    }
+
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    const impl<T> KaniWriteIter for crate::iter::Empty<T> {
+        #[inline(always)]
+        fn kani_write_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_write_is_specialized_outside(&self) -> bool {
+            true
+        }
+        fn kani_write_token(&self) -> KaniWriteToken {
+            KaniWriteToken(ptr::null(), ptr::null(), ptr::null(), 0)
+        }
+
+        fn kani_write_mod_ptr_0(&self) -> *const usize {
+            &raw const KANI_WRITE_DUMMY_SLOT
+        }
+
+        fn kani_write_mod_ptr_1(&self) -> *const *const () {
+            &raw const KANI_WRITE_DUMMY_SLOT as *const *const ()
+        }
+
+        fn kani_write_mod_ptr_2(&self) -> *const [MaybeUninit<u8>] {
+            ptr::slice_from_raw_parts(
+                (&raw const KANI_WRITE_DUMMY_SLOT).cast::<MaybeUninit<u8>>(),
+                0,
+            )
+        }
+
+        fn kani_write_inv(&self, _tok: KaniWriteToken, k: usize, len: usize) -> bool {
+            k == 0 && len == 0
+        }
+    }
+
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
     const impl<'a, T> KaniWriteIter for super::Take<super::Rev<&mut slice::Iter<'a, T>>> {
+        #[inline(always)]
+        fn kani_write_is_specialized(&self) -> bool {
+            true
+        }
+        #[inline(always)]
+        fn kani_write_is_specialized_outside(&self) -> bool {
+            true
+        }
         fn kani_write_token(&self) -> KaniWriteToken {
             let (rev, init_n) = self.kani_parts();
             let inner: &slice::Iter<'a, T> = *rev.kani_inner();
@@ -1223,8 +1788,8 @@ pub(crate) mod verify_common {
         }
 
         fn kani_write_inv(&self, tok: KaniWriteToken, k: usize, len: usize) -> bool {
-            let (rev, n) = self.kani_parts();
-            let inner: &slice::Iter<'a, T> = *rev.kani_inner();
+            let (rev, n) = self.kani_inv_parts();
+            let inner: &slice::Iter<'a, T> = *rev.kani_inv_inner();
             kani_ptr_eq(&raw const *inner as *const (), tok.0)
                 && tok.3 >= len
                 && n == tok.3 - k
@@ -1326,9 +1891,10 @@ pub(crate) mod verify_common {
         }
     }
 
-    /// Unbounded slice iterator whose `try_for_each` executes the exact standard
-    /// `Iterator::try_for_each` loop over an arbitrary-length `&[T]` slice, carrying
-    /// a Kani loop contract over the registered chunk ghost state (`Out`, `N`).
+    /// Unbounded slice iterator over an arbitrary-length `&[T]` slice whose `try_for_each`
+    /// carries a Kani loop contract over the registered chunk ghost state (`Out`, `N`).
+    /// Direct unstubbed verification over `core::slice::Iter`'s default `try_for_each`
+    /// (zero `#[kani::unwind]`) is covered separately by the `*_real_slice_iter_*` harnesses.
     pub(crate) struct UnboundedChunkSliceIter<'a, T, Out: ValidFill, const N: usize> {
         pub(crate) slice: &'a [T],
         pub(crate) pos: usize,
@@ -1360,9 +1926,9 @@ pub(crate) mod verify_common {
 
         fn next(&mut self) -> Option<T> {
             if self.pos < self.slice.len() {
-                let elem = self.slice[self.pos];
+                let v = self.slice[self.pos];
                 self.pos += 1;
-                Some(elem)
+                Some(v)
             } else {
                 None
             }
@@ -1379,13 +1945,14 @@ pub(crate) mod verify_common {
             F: FnMut(Self::Item) -> R,
             R: Try<Output = ()>,
         {
+            let slice_len = self.slice.len();
             let kani_init_ptr = unsafe { CHUNK_GHOST_INIT_PTR };
             let kani_arr_ptr = unsafe { CHUNK_GHOST_ARR_PTR };
             let kani_arr_bytes = unsafe { CHUNK_GHOST_ARR_BYTES };
             let expected_tag = self.expected_tag;
             let require_eq = self.require_eq;
             #[kani::loop_invariant(
-                self.pos <= self.slice.len()
+                self.pos <= slice_len
                 && unsafe {
                     CHUNK_GHOST_INIT_PTR == kani_init_ptr
                     && CHUNK_GHOST_LIMIT == N
@@ -1409,7 +1976,7 @@ pub(crate) mod verify_common {
                 &raw mut CHUNK_GHOST_ARR_PTR,
                 &raw mut CHUNK_GHOST_ARR_BYTES
             )]
-            while self.pos < self.slice.len() {
+            while self.pos < slice_len {
                 let elem = self.slice[self.pos];
                 self.pos += 1;
                 match f(elem).branch() {

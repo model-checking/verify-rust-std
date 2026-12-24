@@ -426,6 +426,8 @@ mod verify {
     // Panicking-drop coverage for `FilterMap::next_chunk` output `PanickingDrop` (B2/B15).
     // Note: Kani compiles with `-C panic=abort` and does not model stack unwinding, so
     // `Guard::drop` unwind paths when `self.f` panics mid-loop are not modeled by Kani.
+    // No trailing `kani::assert(false)` is placed after `drop(...)` so `#[kani::should_panic]`
+    // can only be satisfied by `PanickingDrop::drop` panicking.
     #[kani::proof]
     #[kani::should_panic]
     fn check_filter_map_next_chunk_panicking_drop_n4() {
@@ -440,14 +442,67 @@ mod verify {
             Ok(chunk) => {
                 kani::cover(true, "Ok PanickingDrop chunk dropped");
                 drop(chunk);
-                kani::assert(false, "dropping Ok([PanickingDrop; 4]) must panic");
             }
             Err(rem) => {
                 let rem_len = rem.len();
                 kani::assume(rem_len > 0);
                 kani::cover(true, "Err non-empty PanickingDrop remainder dropped");
                 drop(rem);
-                kani::assert(false, "dropping Err remainder PanickingDrop must panic");
+            }
+        }
+    }
+
+    // Direct, unstubbed, zero-`#[kani::unwind]` verification over real `core::slice::Iter`
+    // executing unmodified `slice::Iter -> Iterator::try_for_each -> Iterator::try_fold`.
+    #[kani::proof]
+    fn check_filter_map_next_chunk_real_slice_iter_u8_n4() {
+        let arr: [u8; 5] = kani::any();
+        let mut fm = FilterMap::new(arr.iter().copied(), |x: u8| -> Option<u8> {
+            if kani::any() { Some(x) } else { None }
+        });
+        match fm.next_chunk::<4>() {
+            Ok(chunk) => {
+                kani::cover(true, "real slice::Iter FilterMap Ok chunk");
+                let _ = chunk[0];
+            }
+            Err(rem) => {
+                kani::cover(rem.len() == 0, "real slice::Iter FilterMap Err empty");
+                kani::cover(
+                    rem.len() > 0 && rem.len() < 4,
+                    "real slice::Iter FilterMap Err partial",
+                );
+                kani::assert(rem.len() < 4, "remainder len < 4");
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn check_filter_map_next_chunk_real_slice_iter_counted_drop_n3() {
+        reset_drop_counter();
+        let arr: [u8; 4] = kani::any();
+        let tag = CountedDrop::valid_fill_byte();
+        let mut fm = FilterMap::new(arr.iter().copied(), |_x: u8| -> Option<CountedDrop> {
+            if kani::any() { Some(CountedDrop::any_valid_with_tag(tag)) } else { None }
+        });
+        let res = fm.next_chunk::<3>();
+        kani::assert(drop_counter() == 0, "no drops during next_chunk");
+        match res {
+            Ok(chunk) => {
+                kani::cover(true, "real slice::Iter CountedDrop Ok");
+                drop(chunk);
+                kani::assert(drop_counter() == 3, "Ok drops all 3 elements");
+            }
+            Err(mut rem) => {
+                let rem_len = rem.len();
+                kani::cover(rem_len == 0, "real slice::Iter CountedDrop Err 0");
+                kani::cover(rem_len > 0 && rem_len < 3, "real slice::Iter CountedDrop Err partial");
+                for _ in 0..3 {
+                    if let Some(v) = rem.next() {
+                        drop(v);
+                    }
+                }
+                crate::mem::forget(rem);
+                kani::assert(drop_counter() == rem_len, "Err drops exact rem_len elements");
             }
         }
     }

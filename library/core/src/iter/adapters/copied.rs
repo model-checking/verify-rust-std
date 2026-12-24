@@ -34,6 +34,18 @@ impl<I> Copied<I> {
     pub fn into_inner(self) -> I {
         self.it
     }
+
+    #[cfg(kani)]
+    #[inline(always)]
+    pub(crate) const fn kani_inner(&self) -> &I {
+        &self.it
+    }
+
+    #[cfg(kani)]
+    #[inline(always)]
+    pub(crate) const fn kani_inv_inner(&self) -> &I {
+        &self.it
+    }
 }
 
 fn copy_fold<T: Copy, Acc>(mut f: impl FnMut(Acc, T) -> Acc) -> impl FnMut(Acc, &T) -> Acc {

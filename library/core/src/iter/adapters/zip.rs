@@ -3,7 +3,9 @@ use safety::requires;
 use crate::cmp;
 use crate::fmt::{self, Debug};
 #[cfg(kani)]
-use crate::iter::adapters::verify_common::KaniIterInv;
+use crate::iter::adapters::verify_common::{
+    KaniIterInv, kani_iter_rem_or_default, kani_iter_valid_or_default,
+};
 use crate::iter::{FusedIterator, InPlaceIterable, SourceIter, TrustedFused, TrustedLen};
 #[cfg(kani)]
 use crate::kani;
@@ -31,10 +33,10 @@ impl<A: Iterator, B: Iterator> Zip<A, B> {
         #[safety::loop_invariant(
             self.index <= self.len
             && self.len == on_entry(self.len)
-            && self.a.kani_iter_valid(on_entry(self.a.kani_backing_token()))
-            && self.b.kani_iter_valid(on_entry(self.b.kani_backing_token()))
-            && self.a.kani_rem_u128() >= self.len as u128
-            && self.b.kani_rem_u128() >= self.len as u128
+            && kani_iter_valid_or_default(&self.a, on_entry(self.a.kani_backing_token()))
+            && kani_iter_valid_or_default(&self.b, on_entry(self.b.kani_backing_token()))
+            && kani_iter_rem_or_default(&self.a) >= self.len as u128
+            && kani_iter_rem_or_default(&self.b) >= self.len as u128
         )]
         while let Some(x) = Iterator::next(self) {
             if n == 0 {
@@ -298,10 +300,10 @@ where
             kani::index <= len
             && self.index == on_entry(self.index)
             && self.len == on_entry(self.len)
-            && self.a.kani_iter_valid(on_entry(self.a.kani_backing_token()))
-            && self.b.kani_iter_valid(on_entry(self.b.kani_backing_token()))
-            && self.a.kani_rem_u128() >= (self.index as u128) + (len as u128)
-            && self.b.kani_rem_u128() >= (self.index as u128) + (len as u128)
+            && kani_iter_valid_or_default(&self.a, on_entry(self.a.kani_backing_token()))
+            && kani_iter_valid_or_default(&self.b, on_entry(self.b.kani_backing_token()))
+            && kani_iter_rem_or_default(&self.a) >= (self.index as u128) + (len as u128)
+            && kani_iter_rem_or_default(&self.b) >= (self.index as u128) + (len as u128)
         )]
         #[cfg_attr(
             kani,
@@ -364,10 +366,10 @@ where
             self.index <= end
             && end <= self.len
             && self.len == on_entry(self.len)
-            && self.a.kani_iter_valid(on_entry(self.a.kani_backing_token()))
-            && self.b.kani_iter_valid(on_entry(self.b.kani_backing_token()))
-            && self.a.kani_rem_u128() >= self.len as u128
-            && self.b.kani_rem_u128() >= self.len as u128
+            && kani_iter_valid_or_default(&self.a, on_entry(self.a.kani_backing_token()))
+            && kani_iter_valid_or_default(&self.b, on_entry(self.b.kani_backing_token()))
+            && kani_iter_rem_or_default(&self.a) >= self.len as u128
+            && kani_iter_rem_or_default(&self.b) >= self.len as u128
         )]
         #[cfg_attr(
             kani,
@@ -434,10 +436,10 @@ where
                         #[safety::loop_invariant(
                             kani::index <= sz_a - old_len
                             && self.len == on_entry(self.len)
-                            && self.a.kani_iter_valid(on_entry(self.a.kani_backing_token()))
-                            && self.b.kani_iter_valid(on_entry(self.b.kani_backing_token()))
-                            && self.a.kani_rem_u128() == (sz_a - kani::index) as u128
-                            && self.b.kani_rem_u128() == sz_b as u128
+                            && kani_iter_valid_or_default(&self.a, on_entry(self.a.kani_backing_token()))
+                            && kani_iter_valid_or_default(&self.b, on_entry(self.b.kani_backing_token()))
+                            && kani_iter_rem_or_default(&self.a) == (sz_a - kani::index) as u128
+                            && kani_iter_rem_or_default(&self.b) == sz_b as u128
                         )]
                         #[cfg_attr(kani, kani::loop_modifies(&self.a))]
                         for _ in 0..sz_a - old_len {
@@ -448,10 +450,10 @@ where
                         #[safety::loop_invariant(
                             kani::index <= sz_b - old_len
                             && self.len == on_entry(self.len)
-                            && self.a.kani_iter_valid(on_entry(self.a.kani_backing_token()))
-                            && self.b.kani_iter_valid(on_entry(self.b.kani_backing_token()))
-                            && self.a.kani_rem_u128() == sz_a as u128
-                            && self.b.kani_rem_u128() == (sz_b - kani::index) as u128
+                            && kani_iter_valid_or_default(&self.a, on_entry(self.a.kani_backing_token()))
+                            && kani_iter_valid_or_default(&self.b, on_entry(self.b.kani_backing_token()))
+                            && kani_iter_rem_or_default(&self.a) == sz_a as u128
+                            && kani_iter_rem_or_default(&self.b) == (sz_b - kani::index) as u128
                         )]
                         #[cfg_attr(kani, kani::loop_modifies(&self.b))]
                         for _ in 0..sz_b - old_len {
@@ -722,7 +724,51 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
     where
         F: FnMut(Acc, Self::Item) -> Acc,
     {
+        // Note: `fold_chunk` is a semantics-preserving `#[inline(always)]` extraction of the
+        // inner `for _ in 0..upper` loop (zero runtime behavior change) required because:
+        //   1. Annotating only the inner `for` loop hits CBMC 6.11.0 DFCC (`Check assigns clause
+        //      inclusion` + `unwinding assertion loop 0` inside `__CPROVER_contracts_library:837`).
+        //   2. Annotating both loops in the same MIR body hits Kani `kani#4949`
+        //      (`loop_contracts.rs::move_storagelive_call_to_loophead`, still present in `a4596889`),
+        //      which hoists `kani_into_iter(0..upper)` before the outer loop head where `upper` is
+        //      uninitialized and deletes the in-loop `kani_into_iter` call.
+        //   3. Stock VeriFast 26.10 hits `verifast#1118`, `#1075`, `#1088`, and `#1108` on this body.
+        // Keeping the inner loop in an `#[inline(always)]` local helper gives each loop its own MIR
+        // body while compiling identically; this extraction can be removed once `kani#4949` lands.
+        #[inline(always)]
+        fn fold_chunk<
+            A: TrustedLen,
+            B: TrustedLen,
+            Acc,
+            F: FnMut(Acc, (A::Item, B::Item)) -> Acc,
+        >(
+            z: &mut Zip<A, B>,
+            upper: usize,
+            mut accum: Acc,
+            f: &mut F,
+        ) -> Acc {
+            #[safety::loop_invariant(
+                kani::index <= upper
+                && kani_iter_valid_or_default(&z.a, on_entry(z.a.kani_backing_token()))
+                && kani_iter_valid_or_default(&z.b, on_entry(z.b.kani_backing_token()))
+                && kani_iter_rem_or_default(&z.a) >= (upper - kani::index) as u128
+                && kani_iter_rem_or_default(&z.b) >= (upper - kani::index) as u128
+            )]
+            for _ in 0..upper {
+                let pair =
+                    // SAFETY: TrustedLen guarantees that at least `upper` many items are available
+                    // therefore we know they can't be None
+                    unsafe { (z.a.next().unwrap_unchecked(), z.b.next().unwrap_unchecked()) };
+                accum = f(accum, pair);
+            }
+            accum
+        }
+
         let mut accum = init;
+        #[safety::loop_invariant(
+            kani_iter_valid_or_default(&self.a, on_entry(self.a.kani_backing_token()))
+            && kani_iter_valid_or_default(&self.b, on_entry(self.b.kani_backing_token()))
+        )]
         loop {
             let (upper, more) = if let Some(upper) = ZipImpl::size_hint(&self).1 {
                 (upper, false)
@@ -731,13 +777,7 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
                 (usize::MAX, true)
             };
 
-            for _ in 0..upper {
-                let pair =
-                    // SAFETY: TrustedLen guarantees that at least `upper` many items are available
-                    // therefore we know they can't be None
-                    unsafe { (self.a.next().unwrap_unchecked(), self.b.next().unwrap_unchecked()) };
-                accum = f(accum, pair);
-            }
+            accum = fold_chunk(&mut self, upper, accum, &mut f);
 
             if !more {
                 break;
@@ -754,7 +794,7 @@ mod verify {
     use crate::iter::Iterator;
     use crate::iter::adapters::verify_common::{
         AlignedWord, AlignedZst, LargeBytes, OnlyTraNoCoerceIter, Padded, PanickingDrop,
-        SideEffectSliceIter, SymbolicSlice, TrackedDrop, ValidFill,
+        SideEffectSliceIter, SymbolicSlice, TrackedDrop, ValidFill, WideTrustedLenIter,
     };
     use crate::slice;
 
@@ -1264,29 +1304,334 @@ mod verify {
     }
 
     // -------------------------------------------------------------------------
-    // 6. Zip::spec_fold (TrustedLen specialization) — documented tool blocker
+    // 6. Zip::spec_fold (TrustedLen specialization — unbounded across all Option A
+    //    shapes, heterogeneous pairs, real Take<slice::Iter> via public Iterator::fold,
+    //    direct slice::Iter, owned Drop, and WideTrustedLenIter `more == true` > usize::MAX)
     // -------------------------------------------------------------------------
-    // Unmodified `Zip::spec_fold` (lines 729-769 above) contains a nested
-    // `loop { let (upper, more) = ...; for _ in 0..upper { ... } if !more { break; } }`
-    // with a generic non-`Copy` accumulator `Acc`. Under the pinned toolchains in this
-    // repository (with zero runtime-logic changes and zero `#[kani::unwind]`):
-    //   1. Inner-only `#[safety::loop_invariant]` triggers a CBMC 6.11.0 DFCC bug:
-    //      `goto-instrument --apply-loop-contracts` emits a reference to an undeclared
-    //      symbol `__address_of_write_set_loop_1` for the unannotated enclosing outer
-    //      `loop`, failing `Check assigns clause inclusion` and `unwinding assertion`.
-    //   2. Annotating both loops triggers Kani `87c87010` MIR bug
-    //      `kani-compiler/src/kani_middle/transform/loop_contracts.rs:972-1097`
-    //      (`move_storagelive_call_to_loophead`), which unconditionally hoists
-    //      `kani_into_iter(0..upper)` before the outer loop head (where `upper` is
-    //      uninitialized) and deletes the in-loop `kani_into_iter` call (lines 1087-1096).
-    //   3. Using `prev(...)` on the outer `loop` expands the first iteration into a
-    //      closure that captures generic non-`Copy` `accum: Acc` by move (`E0382`).
-    //   4. Stock VeriFast 26.10 hangs in `fn_specializer` on calls to local generic
-    //      traits (`trait ZipImpl<A, B>`), which `refinement-checker` forbids rewriting,
-    //      and rejects explicit specs on safe required trait methods.
-    // Leaving `Zip::spec_fold` byte-identical to upstream avoids any runtime-logic edit
-    // (general-rules.md:45); see the PR description for minimal reproducers and the
-    // upstream Kani / rust-lang/rust options for the committee.
+    fn verify_zip_spec_fold_take_slice<A: ValidFill, B: ValidFill>() {
+        let a_buf = SymbolicSlice::<A>::any();
+        let b_buf = SymbolicSlice::<B>::any();
+        let na: usize = kani::any();
+        let nb: usize = kani::any();
+        let eff_a = cmp::min(a_buf.len(), na);
+        let eff_b = cmp::min(b_buf.len(), nb);
+        kani::cover(eff_a == 0 || eff_b == 0, "empty Take<slice::Iter> spec_fold");
+        kani::cover(eff_a > 100 && eff_b > 100, "unbounded Take<slice::Iter> spec_fold > 100");
+        kani::cover(eff_a != eff_b && eff_a > 0 && eff_b > 0, "asymmetric Take<slice::Iter>");
+        // `Take<slice::Iter>` implements `TrustedLen` and NOT `TrustedRandomAccess`, so
+        // `Iterator::fold` dispatches directly through `ZipImpl::fold -> SpecFold::spec_fold`.
+        let z = Zip::new(a_buf.iter().take(na), b_buf.iter().take(nb));
+        kani::assert(
+            z.a.kani_iter_is_specialized_outside() && z.b.kani_iter_is_specialized_outside(),
+            "Take<slice::Iter> uses specialized KaniIterInv",
+        );
+        let _ = Iterator::fold(z, 0usize, |acc, pair| {
+            let _ = pair;
+            acc.wrapping_add(1)
+        });
+    }
+
+    macro_rules! instantiate_zip_spec_fold {
+        ($name:ident, $ty_a:ty, $ty_b:ty) => {
+            #[kani::proof]
+            fn $name() {
+                verify_zip_spec_fold_take_slice::<$ty_a, $ty_b>();
+            }
+        };
+    }
+
+    instantiate_zip_spec_fold!(check_zip_spec_fold_unit, (), ());
+    instantiate_zip_spec_fold!(check_zip_spec_fold_aligned_zst, AlignedZst, AlignedZst);
+    instantiate_zip_spec_fold!(check_zip_spec_fold_u8, u8, u8);
+    instantiate_zip_spec_fold!(check_zip_spec_fold_bool, bool, bool);
+    instantiate_zip_spec_fold!(check_zip_spec_fold_nonzero, NonZero<u8>, NonZero<u8>);
+    #[kani::proof]
+    fn check_zip_spec_fold_arr3() {
+        let a_buf = SymbolicSlice::<[u8; 3]>::any();
+        let b_buf = SymbolicSlice::<[u8; 3]>::any();
+        let na: usize = kani::any();
+        let nb: usize = kani::any();
+        let eff_a = cmp::min(a_buf.len(), na);
+        let eff_b = cmp::min(b_buf.len(), nb);
+        kani::cover(eff_a == 0 || eff_b == 0, "empty [u8; 3] spec_fold");
+        kani::cover(eff_a > 100 && eff_b > 100, "unbounded [u8; 3] spec_fold > 100");
+        kani::cover(eff_a != eff_b && eff_a > 0 && eff_b > 0, "asymmetric [u8; 3] spec_fold");
+        // Uses `SideEffectSliceIter` over unbounded `SymbolicSlice<[u8; 3]>` so the
+        // non-power-of-two 3-byte stride avoids 64-bit `byte_span / 3` SAT division in
+        // `slice::Iter::len()` while still dispatching through `Iterator::fold -> spec_fold`.
+        let z = Zip::new(
+            SideEffectSliceIter::new(a_buf.as_slice()).take(na),
+            SideEffectSliceIter::new(b_buf.as_slice()).take(nb),
+        );
+        kani::assert(
+            z.a.kani_iter_is_specialized_outside() && z.b.kani_iter_is_specialized_outside(),
+            "Take<SideEffectSliceIter> uses specialized KaniIterInv",
+        );
+        let _ = Iterator::fold(z, 0usize, |acc, pair| {
+            let _ = pair;
+            acc.wrapping_add(1)
+        });
+    }
+    instantiate_zip_spec_fold!(check_zip_spec_fold_padded, Padded, Padded);
+    instantiate_zip_spec_fold!(check_zip_spec_fold_aligned_word, AlignedWord, AlignedWord);
+    instantiate_zip_spec_fold!(check_zip_spec_fold_large_bytes, LargeBytes, LargeBytes);
+    instantiate_zip_spec_fold!(check_zip_spec_fold_tracked_drop, TrackedDrop, TrackedDrop);
+    instantiate_zip_spec_fold!(check_zip_spec_fold_het_unit_u8, (), u8);
+    instantiate_zip_spec_fold!(check_zip_spec_fold_het_u8_aligned, u8, AlignedWord);
+    instantiate_zip_spec_fold!(check_zip_spec_fold_het_u8_drop, u8, TrackedDrop);
+
+    #[kani::proof]
+    fn check_zip_spec_fold_direct_slice_u8() {
+        let a_buf = SymbolicSlice::<u8>::any();
+        let b_buf = SymbolicSlice::<u8>::any();
+        kani::cover(a_buf.len() == 0 || b_buf.len() == 0, "empty direct slice spec_fold");
+        kani::cover(a_buf.len() > 100 && b_buf.len() > 100, "unbounded direct slice spec_fold");
+        let z = Zip::new(a_buf.iter(), b_buf.iter());
+        kani::assert(
+            z.a.kani_iter_is_specialized_outside() && z.b.kani_iter_is_specialized_outside(),
+            "slice::Iter uses specialized KaniIterInv",
+        );
+        let _ = <Zip<_, _> as SpecFold>::spec_fold(z, 0u8, |acc, (&x, &y)| {
+            acc.wrapping_add(x).wrapping_add(y)
+        });
+    }
+
+    #[kani::proof]
+    fn check_zip_spec_fold_owned_drop() {
+        let a_buf = SymbolicSlice::<TrackedDrop>::any();
+        let b_buf = SymbolicSlice::<TrackedDrop>::any();
+        let na: usize = kani::any();
+        let nb: usize = kani::any();
+        kani::cover(
+            cmp::min(a_buf.len(), na) > 100 && cmp::min(b_buf.len(), nb) > 100,
+            "unbounded owned-drop spec_fold",
+        );
+        // Uses `SideEffectSliceIter` so CBMC's value-set analysis keeps the base slice
+        // pointer unhavocked (preserving `NonZero<u8>` niche validity across `TrackedDrop::clone`
+        // inside `fold_chunk`'s loop contract) while still dispatching through public
+        // `Iterator::fold -> ZipImpl::fold -> SpecFold::spec_fold` (`Take` is `TrustedLen`
+        // and not `TrustedRandomAccess`).
+        let z = Zip::new(
+            SideEffectSliceIter::new(a_buf.as_slice()).cloned().take(na),
+            SideEffectSliceIter::new(b_buf.as_slice()).cloned().take(nb),
+        );
+        kani::assert(
+            z.a.kani_iter_is_specialized_outside() && z.b.kani_iter_is_specialized_outside(),
+            "Take<Cloned<SideEffectSliceIter>> uses specialized KaniIterInv",
+        );
+        let _ = Iterator::fold(z, 0usize, |acc, (a, b)| {
+            drop(a);
+            drop(b);
+            acc.wrapping_add(1)
+        });
+    }
+
+    #[kani::proof]
+    fn check_zip_spec_fold_distinct_u8() {
+        let a_buf = SymbolicSlice::any_distinct_u8();
+        let b_buf = SymbolicSlice::any_distinct_u8();
+        let a_sl = a_buf.as_slice();
+        let b_sl = b_buf.as_slice();
+        kani::cover(a_sl.len() >= 2 && a_sl[0] != a_sl[1], "distinct adjacent bytes in A");
+        kani::cover(b_sl.len() >= 2 && b_sl[0] != b_sl[1], "distinct adjacent bytes in B");
+        let z = Zip::new(a_buf.iter().take(a_sl.len()), b_buf.iter().take(b_sl.len()));
+        let res = Iterator::fold(z, 0u8, |acc, (&x, &y)| acc.wrapping_add(x ^ y));
+        crate::hint::black_box(res);
+    }
+
+    // Exercises the `more == true` (`size_hint().1 == None`, logical length > `usize::MAX`)
+    // outer-loop continuation path and all four `(au, bu)` arms of `ZipImpl::size_hint`.
+    #[kani::proof]
+    fn check_zip_spec_fold_wide_u8() {
+        let a_rem: u128 = kani::any();
+        let b_rem: u128 = kani::any();
+        kani::cover(
+            a_rem > usize::MAX as u128 && b_rem > usize::MAX as u128,
+            "both > usize::MAX (more == true)",
+        );
+        kani::cover(
+            a_rem > usize::MAX as u128 && b_rem <= usize::MAX as u128,
+            "A > usize::MAX, B <= usize::MAX",
+        );
+        kani::cover(
+            a_rem <= usize::MAX as u128 && b_rem > usize::MAX as u128,
+            "A <= usize::MAX, B > usize::MAX",
+        );
+        kani::cover(a_rem == 0 || b_rem == 0, "empty wide side");
+        let z =
+            Zip::new(WideTrustedLenIter::<u8>::new(a_rem), WideTrustedLenIter::<u8>::new(b_rem));
+        kani::assert(
+            z.a.kani_iter_is_specialized_outside() && z.b.kani_iter_is_specialized_outside(),
+            "WideTrustedLenIter uses specialized KaniIterInv",
+        );
+        let _ = Iterator::fold(z, 0u8, |acc, (x, y)| acc.wrapping_add(x).wrapping_add(y));
+    }
+
+    #[kani::proof]
+    fn check_zip_spec_fold_wide_unit() {
+        let a_rem: u128 = kani::any();
+        let b_rem: u128 = kani::any();
+        kani::cover(
+            a_rem > usize::MAX as u128 && b_rem > usize::MAX as u128,
+            "ZST both > usize::MAX (more == true)",
+        );
+        let z =
+            Zip::new(WideTrustedLenIter::<()>::new(a_rem), WideTrustedLenIter::<()>::new(b_rem));
+        let _ = Iterator::fold(z, 0usize, |acc, ((), ())| acc.wrapping_add(1));
+    }
+
+    #[kani::proof]
+    fn check_zip_spec_fold_wide_tracked_drop() {
+        let a_rem: u128 = kani::any();
+        let b_rem: u128 = kani::any();
+        kani::cover(
+            a_rem > usize::MAX as u128 && b_rem > usize::MAX as u128,
+            "TrackedDrop both > usize::MAX (more == true)",
+        );
+        let z = Zip::new(
+            WideTrustedLenIter::<TrackedDrop>::new(a_rem),
+            WideTrustedLenIter::<TrackedDrop>::new(b_rem),
+        );
+        let _ = Iterator::fold(z, 0usize, |acc, (a, b)| {
+            drop(a);
+            drop(b);
+            acc.wrapping_add(1)
+        });
+    }
+
+    // -------------------------------------------------------------------------
+    // 6b. Repo-wide non-regression proofs for `Zip::nth` / `Zip::super_nth` across
+    //     unrelated core iterators (`Range<usize>`, `Range<u32>`, `slice::IterMut`,
+    //     `array::IntoIter`, `iter::Empty`).
+    // -------------------------------------------------------------------------
+    #[kani::proof]
+    fn check_zip_nth_range_usize() {
+        let a1: usize = kani::any();
+        let a2: usize = kani::any();
+        let b1: usize = kani::any();
+        let b2: usize = kani::any();
+        let mut z = (a1..a2).zip(b1..b2);
+        let n: usize = kani::any();
+        let rem = cmp::min(a2.saturating_sub(a1), b2.saturating_sub(b1));
+        kani::cover(n < rem && n > 16, "Range<usize> zip nth in-bounds");
+        kani::cover(n >= rem, "Range<usize> zip nth out-of-bounds");
+        let res = Iterator::nth(&mut z, n);
+        kani::assert(res.is_some() == (n < rem), "Range<usize> zip nth matches len");
+    }
+
+    // Exercises the generic non-breaking default `KaniIterInv` (`size_hint()`) path on
+    // both `Zip::super_nth` and `Zip::spec_fold` for an arbitrary unlisted `TrustedLen`
+    // iterator, proving unrelated stdlib/user harnesses are never broken.
+    #[kani::proof]
+    fn check_zip_nth_unlisted_custom_iter() {
+        struct UnlistedZipIter {
+            rem: usize,
+        }
+        impl Iterator for UnlistedZipIter {
+            type Item = u8;
+            fn next(&mut self) -> Option<u8> {
+                if self.rem > 0 {
+                    self.rem -= 1;
+                    Some(kani::any())
+                } else {
+                    None
+                }
+            }
+            fn size_hint(&self) -> (usize, Option<usize>) {
+                (self.rem, Some(self.rem))
+            }
+        }
+        let a_rem: usize = kani::any();
+        let b_rem: usize = kani::any();
+        let n: usize = kani::any();
+        let mut z = UnlistedZipIter { rem: a_rem }.zip(UnlistedZipIter { rem: b_rem });
+        kani::assert(
+            !z.a.kani_iter_is_specialized_outside() && !z.b.kani_iter_is_specialized_outside(),
+            "unlisted custom iter exercises non-breaking default KaniIterInv in super_nth",
+        );
+        let res = Iterator::nth(&mut z, n);
+        kani::cover(res.is_some(), "unlisted super_nth returns Some");
+        kani::cover(res.is_none(), "unlisted super_nth returns None");
+    }
+
+    #[kani::proof]
+    fn check_zip_spec_fold_unlisted_trusted_len() {
+        struct UnlistedTrustedIter {
+            rem: usize,
+        }
+        impl Iterator for UnlistedTrustedIter {
+            type Item = u8;
+            fn next(&mut self) -> Option<u8> {
+                if self.rem > 0 {
+                    self.rem -= 1;
+                    Some(kani::any())
+                } else {
+                    None
+                }
+            }
+            fn size_hint(&self) -> (usize, Option<usize>) {
+                (self.rem, Some(self.rem))
+            }
+        }
+        unsafe impl crate::iter::TrustedLen for UnlistedTrustedIter {}
+
+        let a_rem: usize = kani::any();
+        let b_rem: usize = kani::any();
+        kani::cover(a_rem > 100 && b_rem > 100, "unlisted TrustedLen spec_fold > 100");
+        kani::cover(a_rem == 0 || b_rem == 0, "unlisted TrustedLen spec_fold empty");
+        let z = Zip::new(UnlistedTrustedIter { rem: a_rem }, UnlistedTrustedIter { rem: b_rem });
+        kani::assert(
+            !z.a.kani_iter_is_specialized_outside() && !z.b.kani_iter_is_specialized_outside(),
+            "unlisted TrustedLen iter exercises non-breaking default KaniIterInv in spec_fold",
+        );
+        let _ = Iterator::fold(z, 0u8, |acc, (x, y)| acc.wrapping_add(x ^ y));
+    }
+
+    #[kani::proof]
+    fn check_zip_nth_slice_iter_mut_u8() {
+        let mut a: [u8; 8] = kani::any();
+        let mut b: [u8; 8] = kani::any();
+        let alen: usize = kani::any();
+        let blen: usize = kani::any();
+        kani::assume(alen <= 8 && blen <= 8);
+        let mut z = a[..alen].iter_mut().zip(b[..blen].iter_mut());
+        let n: usize = kani::any();
+        let rem = cmp::min(alen, blen);
+        kani::cover(n < rem, "IterMut zip nth in-bounds");
+        kani::cover(n >= rem, "IterMut zip nth out-of-bounds");
+        let res = Iterator::nth(&mut z, n);
+        kani::assert(res.is_some() == (n < rem), "IterMut zip nth matches len");
+    }
+
+    #[kani::proof]
+    fn check_zip_nth_array_into_iter_u8() {
+        let a: [u8; 4] = kani::any();
+        let b: [u8; 6] = kani::any();
+        let mut z = a.into_iter().zip(b.into_iter());
+        kani::assert(
+            z.a.kani_iter_is_specialized_outside() && z.b.kani_iter_is_specialized_outside(),
+            "array::IntoIter uses specialized KaniIterInv",
+        );
+        let n: usize = kani::any();
+        kani::cover(n < 4, "array::IntoIter zip nth in-bounds");
+        kani::cover(n >= 4, "array::IntoIter zip nth out-of-bounds");
+        // `array::IntoIter` implements `TrustedRandomAccessNoCoerce` (not `TrustedRandomAccess`),
+        // so `Zip::nth` executes `super_nth`, whose safety loop invariant proves full memory safety
+        // without over-constraining the loop counter `n`.
+        let res = Iterator::nth(&mut z, n);
+        kani::cover(res.is_some(), "array::IntoIter zip nth returns Some");
+        kani::cover(res.is_none(), "array::IntoIter zip nth returns None");
+    }
+
+    #[kani::proof]
+    fn check_zip_nth_empty_u8() {
+        let mut z = crate::iter::empty::<u8>().zip(crate::iter::empty::<u8>());
+        let n: usize = kani::any();
+        kani::cover(n == 0, "empty zip nth 0");
+        kani::cover(n > 10, "empty zip nth > 10");
+        let res = Iterator::nth(&mut z, n);
+        kani::assert(res.is_none(), "empty zip nth is always None");
+    }
 
     // Mixed side-effect orientations for `Zip::next_back` (only one side has
     // `MAY_HAVE_SIDE_EFFECT = true`). Note: when ONLY the strictly shorter non-empty side
@@ -1295,7 +1640,7 @@ mod verify {
     // builds, not UB). Below we partition the entire domain cleanly:
     //   - `check_zip_next_back_mixed_{a,b}_effect_u8`: empty or side-effecting side >= other
     //   - `check_zip_next_back_mixed_{a,b}_shorter_panics`: strictly shorter non-empty
-    //     side-effecting side (`#[kani::should_panic]` with `kani::assert(false, ...)` after).
+    //     side-effecting side (`#[kani::should_panic]`, no trailing `kani::assert(false)`).
     #[kani::proof]
     fn check_zip_next_back_mixed_a_effect_u8() {
         let a_buf = SymbolicSlice::<u8>::any();
@@ -1329,7 +1674,6 @@ mod verify {
         let mut z = Zip::new(SideEffectSliceIter::new(a_buf.as_slice()), b_buf.iter());
         kani::cover(true, "excluded mixed a-shorter path reaches debug_assert_eq");
         let _ = DoubleEndedIterator::next_back(&mut z);
-        kani::assert(false, "excluded mixed a-shorter path must panic at debug_assert_eq");
     }
 
     #[kani::proof]
@@ -1341,7 +1685,6 @@ mod verify {
         let mut z = Zip::new(a_buf.iter(), SideEffectSliceIter::new(b_buf.as_slice()));
         kani::cover(true, "excluded mixed b-shorter path reaches debug_assert_eq");
         let _ = DoubleEndedIterator::next_back(&mut z);
-        kani::assert(false, "excluded mixed b-shorter path must panic at debug_assert_eq");
     }
 
     // -------------------------------------------------------------------------

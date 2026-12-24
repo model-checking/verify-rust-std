@@ -1100,21 +1100,25 @@ const unsafe fn write<T, const N: usize>(
     #[safety::loop_invariant(
         guard.initialized <= len
         && len <= N
-        && crate::iter::KaniWriteIter::kani_write_inv(
-            from,
-            on_entry(crate::iter::KaniWriteIter::kani_write_token(from)),
-            guard.initialized,
-            len,
-        )
+        && if crate::iter::KaniWriteIter::kani_write_is_specialized(&*from) {
+            crate::iter::KaniWriteIter::kani_write_inv(
+                &*from,
+                on_entry(crate::iter::KaniWriteIter::kani_write_token(&*from)),
+                guard.initialized,
+                len,
+            )
+        } else {
+            from.size_hint().0 >= len - guard.initialized
+        }
     )]
     #[cfg_attr(
         kani,
         kani::loop_modifies(
             &guard.initialized,
             &*guard.array_mut,
-            crate::iter::KaniWriteIter::kani_write_mod_ptr_0(from),
-            crate::iter::KaniWriteIter::kani_write_mod_ptr_1(from),
-            crate::iter::KaniWriteIter::kani_write_mod_ptr_2(from)
+            crate::iter::KaniWriteIter::kani_write_mod_ptr_0(&*from),
+            crate::iter::KaniWriteIter::kani_write_mod_ptr_1(&*from),
+            crate::iter::KaniWriteIter::kani_write_mod_ptr_2(&*from)
         )
     )]
     while guard.initialized < len {

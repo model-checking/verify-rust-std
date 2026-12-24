@@ -3,7 +3,9 @@ use safety::requires;
 use crate::intrinsics::unlikely;
 use crate::iter::adapters::SourceIter;
 #[cfg(kani)]
-use crate::iter::adapters::verify_common::KaniIterInv;
+use crate::iter::adapters::verify_common::{
+    KaniIterInv, kani_iter_rem_or_default, kani_iter_valid_or_default,
+};
 use crate::iter::adapters::zip::try_get_unchecked;
 use crate::iter::{
     FusedIterator, InPlaceIterable, TrustedFused, TrustedLen, TrustedRandomAccess,
@@ -194,8 +196,11 @@ where
                 #[safety::loop_invariant(
                     kani::index <= self.n
                     && self.n == on_entry(self.n)
-                    && self.iter.kani_iter_valid(on_entry(self.iter.kani_backing_token()))
-                    && self.iter.kani_rem_u128() > self.n as u128
+                    && kani_iter_valid_or_default(
+                        &self.iter,
+                        on_entry(self.iter.kani_backing_token()),
+                    )
+                    && kani_iter_rem_or_default(&self.iter) > self.n as u128
                 )]
                 for skipped_idx in 0..self.n {
                     drop(try_get_unchecked(&mut self.iter, skipped_idx));

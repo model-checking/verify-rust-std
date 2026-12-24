@@ -33,6 +33,12 @@ impl<I> Take<I> {
     }
 
     #[cfg(kani)]
+    #[inline(always)]
+    pub(crate) const fn kani_inv_parts(&self) -> (&I, usize) {
+        (&self.iter, self.n)
+    }
+
+    #[cfg(kani)]
     #[inline]
     pub(crate) const fn kani_n_ptr(&self) -> *const usize {
         &raw const self.n

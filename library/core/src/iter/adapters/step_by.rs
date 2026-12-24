@@ -695,6 +695,5 @@ mod verify {
         let backing = SymbolicSlice::<u8>::any();
         kani::cover(true, "step == 0 excluded domain reaches assert!(step != 0)");
         let _ = StepBy::new(backing.iter(), 0);
-        kani::assert(false, "StepBy::new must panic when step == 0");
     }
 }

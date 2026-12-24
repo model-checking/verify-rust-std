@@ -665,7 +665,6 @@ mod verify {
         kani::cover(buf.start < 4, "panicking-drop advance branch");
         kani::cover(buf.start == 4, "panicking-drop shift branch");
         buf.push(kani::any());
-        kani::assert(false, "Buffer::push must panic when dropping evicted PanickingDrop");
     }
 
     #[kani::proof]
@@ -675,7 +674,6 @@ mod verify {
         kani::cover(buf.start == 0, "panicking-drop at start == 0");
         kani::cover(buf.start == 4, "panicking-drop at start == 4");
         drop(buf);
-        kani::assert(false, "Buffer::drop must panic when dropping PanickingDrop");
     }
 
     // Const-generic `N == 0` rejection proof (B3) + full `MapWindows::new` / `next` reachability.
@@ -685,7 +683,6 @@ mod verify {
         let backing = SymbolicSlice::<u8>::any();
         kani::cover(true, "N == 0 rejected at MapWindows::new");
         let _ = MapWindows::<_, _, 0>::new(backing.iter(), |_: &[&u8; 0]| ());
-        kani::assert(false, "MapWindows::new must panic when N == 0");
     }
 
     #[kani::proof]
@@ -697,7 +694,6 @@ mod verify {
             backing.iter().copied(),
             |_: &[(); usize::MAX / 2 + 1]| (),
         );
-        kani::assert(false, "MapWindows::new must panic when 2 * N overflows for ZST");
     }
 
     // Minimal non-`TrustedLen` slice iterator so `Buffer::try_from_iter` -> `array::iter_next_chunk`
