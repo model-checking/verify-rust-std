@@ -1,0 +1,52 @@
+38c38,39
+<     pub const fn cast_array<const N: usize>(self) -> *const [T; N] {
+---
+>     pub const fn cast_array<const N: usize>(self) -> *const [T; N]
+>     {
+45c46,47
+<     pub const fn cast_array<const N: usize>(self) -> *mut [T; N] {
+---
+>     pub const fn cast_array<const N: usize>(self) -> *mut [T; N]
+>     {
+59c61,62
+<     pub const fn first_chunk<const N: usize>(&self) -> Option<&[T; N]> {
+---
+>     pub const fn first_chunk<const N: usize>(&self) -> Option<&[T; N]>
+>     {
+63c66,69
+<             Some(unsafe { &*(self.as_ptr().cast_array()) })
+---
+>             Some(unsafe {
+>                 let r = &*(self.as_ptr().cast_array());
+>                 r
+>             })
+70c76,77
+<     pub const fn first_chunk_mut<const N: usize>(&mut self) -> Option<&mut [T; N]> {
+---
+>     pub const fn first_chunk_mut<const N: usize>(&mut self) -> Option<&mut [T; N]>
+>     {
+74c81,84
+<             Some(unsafe { &mut *(self.as_mut_ptr().cast_array()) })
+---
+>             Some(unsafe {
+>                 let p = self.as_mut_ptr();
+>                 &mut *(p.cast_array())
+>             })
+84c94,95
+<     pub const unsafe fn split_at_unchecked(&self, mid: usize) -> (&[T], &[T]) {
+---
+>     pub const unsafe fn split_at_unchecked(&self, mid: usize) -> (&[T], &[T])
+>     {
+92c103,107
+<         unsafe { (from_raw_parts(ptr, mid), from_raw_parts(ptr.add(mid), unchecked_sub(len, mid))) }
+---
+>         unsafe {
+>             let r0: &[T] = &*from_raw_parts(ptr, mid);
+>             let r1: &[T] = &*from_raw_parts(ptr.add(mid), unchecked_sub(len, mid));
+>             (r0, r1)
+>         }
+101c116,117
+<     pub const unsafe fn split_at_mut_unchecked(&mut self, mid: usize) -> (&mut [T], &mut [T]) {
+---
+>     pub const unsafe fn split_at_mut_unchecked(&mut self, mid: usize) -> (&mut [T], &mut [T])
+>     {

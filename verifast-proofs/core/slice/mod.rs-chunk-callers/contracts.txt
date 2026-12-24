@@ -1,0 +1,55 @@
+    pub const fn cast_array<const N: usize>(self) -> *const [T; N]
+    //@ req true;
+    //@ ens result == self as *[T; N];
+    //@ on_unwind_ens false;
+    //@ safety_proof { call(); }
+    {
+    pub const fn cast_array<const N: usize>(self) -> *mut [T; N]
+    //@ req true;
+    //@ ens result == self as *[T; N];
+    //@ on_unwind_ens false;
+    //@ safety_proof { call(); }
+    {
+    pub const fn split_first_chunk<const N: usize>(&self) -> Option<(&[T; N], &[T])>
+    //@ req [_](<[T]>.share)(?k, ?t, self) &*& [?q]lifetime_token(k);
+    /*@
+    ens [q]lifetime_token(k) &*&
+        match result {
+            Option::None => self.len() < int_of_const(typeid(N)),
+            Option::Some(r) => int_of_const(typeid(N)) <= self.len() &*&
+                [_](<[T; N]>.share)(k, t, r.0) &*& [_](<[T]>.share)(k, t, r.1) &*& r.1.len() == self.len() - int_of_const(typeid(N)) &*&
+                (r.0 as *T as pointer).address == (self as *T as pointer).address &*&
+                (r.1 as *T as pointer).address == ((self as *T + int_of_const(typeid(N))) as pointer).address
+        };
+    @*/
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        let result = call();
+        close_array_slice_pair_option_own(_t, result);
+    }
+    @*/
+    {
+    pub const fn split_first_chunk_mut<const N: usize>(
+        &mut self,
+    ) -> Option<(&mut [T; N], &mut [T])>
+    //@ req thread_token(?t) &*& full_borrow(?k, <[T]>.full_borrow_content(t, self)) &*& [?q]lifetime_token(k);
+    /*@
+    ens thread_token(t) &*& [q]lifetime_token(k) &*&
+        match result {
+            Option::None => self.len() < int_of_const(typeid(N)),
+            Option::Some(r) => int_of_const(typeid(N)) <= self.len() &*&
+                full_borrow(k, <[T; N]>.full_borrow_content(t, r.0)) &*& full_borrow(k, <[T]>.full_borrow_content(t, r.1)) &*&
+                r.1.len() == self.len() - int_of_const(typeid(N)) &*&
+                (r.0 as *T as pointer).address == (self as *T as pointer).address &*&
+                (r.1 as *T as pointer).address == ((self as *T + int_of_const(typeid(N))) as pointer).address
+        };
+    @*/
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        let result = call();
+        close_array_slice_pair_mut_option_own(_t, result);
+    }
+    @*/
+    {

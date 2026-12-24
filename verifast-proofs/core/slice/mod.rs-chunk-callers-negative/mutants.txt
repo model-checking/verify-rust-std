@@ -1,0 +1,16 @@
+# Mutants of ../mod.rs-chunk-callers/verified/lib.rs. One per line: NAME|FUNCTION|LINE|OLD|NEW|WHAT IT BREAKS
+# verify.sh replaces the first OLD on line LINE of verified/lib.rs by NEW (it stops if OLD is not there), and VeriFast has to refuse
+# the result while it verifies FUNCTION (VeriFast's name of it). P = a postcondition that also says something false, so a proof that
+# still passed would prove nothing. M = a bug planted in the code.
+P-split_first_chunk-none|slice::<impl [T]>::split_first_chunk|275|Option::None => self.len() < int_of_const(typeid(N)),|Option::None => self.len() < int_of_const(typeid(N)) &*& 1 == 2,|The postcondition of split_first_chunk also says 1 == 2 when it returns None.
+P-split_first_chunk-tail|slice::<impl [T]>::split_first_chunk|277|r.1.len() == self.len() - int_of_const(typeid(N))|r.1.len() == self.len() - int_of_const(typeid(N)) + 1|The postcondition of split_first_chunk says the tail is one element longer than it is.
+P-split_first_chunk-address|slice::<impl [T]>::split_first_chunk|278|(r.0 as *T as pointer).address == (self as *T as pointer).address|(r.0 as *T as pointer).address == (self as *T as pointer).address + 1|The postcondition of split_first_chunk says the array is one byte past the start of the slice.
+M-split_first_chunk-half|slice::<impl [T]>::split_first_chunk|290|self.split_at_checked(N)|self.split_at_checked(N / 2)|split_first_chunk makes a [T; N] of the first N / 2 elements only, past the end of the first part.
+M-split_first_chunk-zero|slice::<impl [T]>::split_first_chunk|290|self.split_at_checked(N)|self.split_at_checked(0)|split_first_chunk splits at 0 instead of N.
+M-split_first_chunk-first|slice::<impl [T]>::split_first_chunk|302|}, tail))|}, first))|split_first_chunk returns the first part as the tail.
+P-split_first_chunk_mut-none|slice::<impl [T]>::split_first_chunk_mut|316|Option::None => self.len() < int_of_const(typeid(N)),|Option::None => self.len() < int_of_const(typeid(N)) &*& 1 == 2,|The postcondition of split_first_chunk_mut also says 1 == 2 when it returns None.
+P-split_first_chunk_mut-tail|slice::<impl [T]>::split_first_chunk_mut|319|r.1.len() == self.len() - int_of_const(typeid(N))|r.1.len() == self.len() - int_of_const(typeid(N)) + 1|The postcondition of split_first_chunk_mut says the tail is one element longer than it is.
+P-split_first_chunk_mut-address|slice::<impl [T]>::split_first_chunk_mut|320|(r.0 as *T as pointer).address == (self as *T as pointer).address|(r.0 as *T as pointer).address == (self as *T as pointer).address + 1|The postcondition of split_first_chunk_mut says the array is one byte past the start of the slice.
+M-split_first_chunk_mut-half|slice::<impl [T]>::split_first_chunk_mut|332|self.split_at_mut_checked(N)|self.split_at_mut_checked(N / 2)|split_first_chunk_mut makes a [T; N] of the first N / 2 elements only, past the end of the first part.
+M-split_first_chunk_mut-zero|slice::<impl [T]>::split_first_chunk_mut|332|self.split_at_mut_checked(N)|self.split_at_mut_checked(0)|split_first_chunk_mut splits at 0 instead of N.
+M-split_first_chunk_mut-first|slice::<impl [T]>::split_first_chunk_mut|347|}, tail))|}, first))|split_first_chunk_mut returns the first part as the tail too, so the array and the tail alias.
