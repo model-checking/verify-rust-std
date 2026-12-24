@@ -234,9 +234,9 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   struct's own `drop` contract is used also when the paths after a panic are checked; and (a soundness repair) the generic drop of a value now
   returns or unwinds, so a function that drops a value whose drop can panic can no longer claim `on_unwind_ens false`. They add no specification.
   With `-ignore_unwind_paths` (the first run) nothing changes.
-- **The share of a plain enum (enum-share, TRIAL: VeriFast commit `7f6f80f622343cc32bc0ccdc0b3cf12b9eec39cd`, local, not yet in the patch or
+- **The share of a plain enum (enum-share, TRIAL: VeriFast commit `b5de52af86b7062f6fd330cdccbd24c816ad7ca3`, local, not yet in the patch or
   the pin below).** For an enum of the crate without parameters, `Freeze`, whose fields are bool, char, integers, raw pointers or structs of the
-  crate with only public fields of these kinds, VeriFast defines the share, which was abstract:
+  crate that have fields, only public ones of these kinds, and no own or share defined by the program, VeriFast defines the share, which was abstract:
   `pred E_share(k, t, l) = exists::<E>(?v) &*& [_]frac_borrow(k, mk_points_to::<E>(l, v)) &*& [_](<E>.own)(t, v);`. This is trusted text (a
   definition: that it is what the general lemmas that make shares give for such an enum). `determine_sign`'s safety proof needs it.
 - **`-wrapping_arithmetic` with the paths after a panic checked,** only when the last `-C overflow-checks` setting in the rustc arguments is `off`
