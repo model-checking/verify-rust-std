@@ -1,0 +1,17 @@
+Mutant: P-ascend-closure
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:1808
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -1815,7 +1815,7 @@
+         [?g](*leaf).parent_idx |-> ?parent_idx &*& parent_idx.inner() == some(?idx);
+     @*/
+     /*@
+-    ens [a](*height |-> h) &*& [b](*leaf_ptr |-> leaf) &*& [c](*parent |-> p) &*& [g](*leaf).parent_idx |-> parent_idx &*&
++    ens 1 == 2 &*& [a](*height |-> h) &*& [b](*leaf_ptr |-> leaf) &*& [c](*parent |-> p) &*& [g](*leaf).parent_idx |-> parent_idx &*&
+         result.node.node.as_ptr() == p.as_ptr() as *LeafNode<K, V> &*& result.node.height == h + 1 &*& result.idx == idx;
+     @*/
+     {

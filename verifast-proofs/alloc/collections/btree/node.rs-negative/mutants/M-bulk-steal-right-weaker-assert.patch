@@ -1,0 +1,17 @@
+Mutant: M-bulk-steal-right-weaker-assert
+Breaks: bulk_steal_right lets count be one more than the right child has, so its new length is below zero.
+Focus: btree/node.rs:5595
+Refused-by: verifast
+Expect: Potential arithmetic underflow. (Cannot prove 0 <= (old_right_len - count).)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -5645,7 +5645,7 @@
+ 
+             // Make sure that we may steal safely.
+             assert!(old_left_len + count <= CAPACITY);
+-            assert!(old_right_len >= count);
++            assert!(old_right_len + 1 >= count);
+ 
+             let new_left_len = old_left_len + count;
+             let new_right_len = old_right_len - count;

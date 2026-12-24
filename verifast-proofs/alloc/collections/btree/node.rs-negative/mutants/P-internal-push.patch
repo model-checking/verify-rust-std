@@ -1,0 +1,17 @@
+Mutant: P-internal-push
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:3642
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3645,7 +3645,7 @@
+         subtree(?alloc_id, edge.node.as_ptr(), edge.height, _, _) &*& [?q]lifetime_token(alloc_id.lft);
+     @*/
+     /*@
+-    ens *self |-> r &*& *(r.node.as_ptr() as *InternalNode<K, V>) |-> ?n1 &*& LeafNode_wf(n1.data) == true &*&
++    ens 1 == 2 &*& *self |-> r &*& *(r.node.as_ptr() as *InternalNode<K, V>) |-> ?n1 &*& LeafNode_wf(n1.data) == true &*&
+         n.data.len < 11 &*& n1.data.len == n.data.len + 1 &*& edge.height == r.height - 1 &*&
+         n1.data.parent == n.data.parent &*& n1.data.parent_idx == n.data.parent_idx &*&
+         Array_elems(n1.data.keys) == put(Array_elems(n.data.keys), n.data.len, MaybeUninit::new(key)) &*&

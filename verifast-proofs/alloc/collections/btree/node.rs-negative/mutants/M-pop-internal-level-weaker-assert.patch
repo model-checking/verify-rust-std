@@ -1,0 +1,17 @@
+Mutant: M-pop-internal-level-weaker-assert
+Breaks: the check that the root is internal is dropped: a leaf root would be cast to an internal node and its edge read past the leaf.
+Focus: btree/node.rs:3467
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 0 < get_btree::node::NodeRef_height(
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3478,7 +3478,7 @@
+ 
+     {
+         //@ open_points_to(self);
+-        assert!(self.height > 0);
++        assert!(self.height >= 0);
+ 
+         let top = self.node;
+         //@ let p = top.as_ptr() as *InternalNode<K, V>;

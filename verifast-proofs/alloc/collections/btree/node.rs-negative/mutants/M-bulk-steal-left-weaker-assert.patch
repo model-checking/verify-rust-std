@@ -1,0 +1,17 @@
+Mutant: M-bulk-steal-left-weaker-assert
+Breaks: bulk_steal_left lets the right child grow to CAPACITY + 1, so it writes past its key and value arrays.
+Focus: btree/node.rs:5376
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove get_std::ops::RangeTo_end(mk_std::ops::RangeTo((old_right_len + count))) <= 11.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -5425,7 +5425,7 @@
+             //@ close_points_to(rp);
+ 
+             // Make sure that we may steal safely.
+-            assert!(old_right_len + count <= CAPACITY);
++            assert!(old_right_len + count <= CAPACITY + 1);
+             assert!(old_left_len >= count);
+ 
+             let new_left_len = old_left_len - count;

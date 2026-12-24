@@ -1,0 +1,17 @@
+Mutant: P-correct-all-childrens-parent-links
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:3366
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3369,7 +3369,7 @@
+         orphans::<K, V>(?alloc_id, ?h, 0, n.data.len + 1, Array_elems(n.edges)) &*& [?q]lifetime_token(alloc_id.lft);
+     @*/
+     /*@
+-    ens *self |-> r &*& *(r.node.as_ptr() as *InternalNode<K, V>) |-> n &*&
++    ens 1 == 2 &*& *self |-> r &*& *(r.node.as_ptr() as *InternalNode<K, V>) |-> n &*&
+         children(alloc_id, r.node.as_ptr() as *InternalNode<K, V>, h, 0, n.data.len + 1, Array_elems(n.edges)) &*&
+         [q]lifetime_token(alloc_id.lft);
+     @*/

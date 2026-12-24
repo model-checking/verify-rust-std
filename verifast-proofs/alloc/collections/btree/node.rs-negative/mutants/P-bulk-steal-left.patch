@@ -1,0 +1,17 @@
+Mutant: P-bulk-steal-left
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:5376
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -5384,7 +5384,7 @@
+         [?q]lifetime_token(alloc_id.lft);
+     @*/
+     /*@
+-    ens *self |-> ctx &*&
++    ens 1 == 2 &*& *self |-> ctx &*&
+         *ctx.parent.node.node.as_ptr() |-> ?pn1 &*& LeafNode_wf(pn1) == true &*&
+         pn1.len == pn.len &*& pn1.parent == pn.parent &*& pn1.parent_idx == pn.parent_idx &*&
+         *ctx.left_child.node.as_ptr() |-> ?ln1 &*& LeafNode_wf(ln1) == true &*&

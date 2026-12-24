@@ -1,0 +1,17 @@
+Mutant: P-leafnode-new
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:97
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -96,7 +96,7 @@
+     /// Creates a new boxed `LeafNode`.
+     /*VF*/unsafe fn new<A: AllocatorClone>(alloc: A) -> Box<Self, A>
+     //@ req thread_token(?t) &*& Allocator(t, alloc, ?alloc_id) &*& [?q]lifetime_token(alloc_id.lft);
+-    //@ ens thread_token(t) &*& Box_in(t, result, alloc_id, ?node) &*& [q]lifetime_token(alloc_id.lft) &*& node.parent == Option::None &*& node.len == 0 &*& LeafNode_wf(node) == true;
++    //@ ens 1 == 2 &*& thread_token(t) &*& Box_in(t, result, alloc_id, ?node) &*& [q]lifetime_token(alloc_id.lft) &*& node.parent == Option::None &*& node.len == 0 &*& LeafNode_wf(node) == true;
+     {
+         let mut leaf = Box::new_uninit_in(alloc);
+         //@ let contents_ptr = std::boxed::Box_separate_contents(&leaf);

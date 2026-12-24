@@ -1,0 +1,17 @@
+Mutant: P-right-edge
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:3838
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3837,7 +3837,7 @@
+ 
+     pub(super) /*VF*/unsafe fn right_edge(self) -> Handle<NodeRef<BorrowType, K, V, NodeType>, marker::Edge>
+     //@ req [?g](*self.node.node.as_ptr()).len |-> ?n &*& 0 <= self.idx &*& self.idx < n;
+-    //@ ens [g](*self.node.node.as_ptr()).len |-> n &*& result.node == self.node &*& result.idx == self.idx + 1;
++    //@ ens 1 == 2 &*& [g](*self.node.node.as_ptr()).len |-> n &*& result.node == self.node &*& result.idx == self.idx + 1;
+     {
+         // ignore-tidy-undocumented-unsafe
+         unsafe { Handle::new_edge(self.node, self.idx + 1) }

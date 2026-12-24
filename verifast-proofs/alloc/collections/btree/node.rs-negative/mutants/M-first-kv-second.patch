@@ -1,0 +1,17 @@
+Mutant: M-first-kv-second
+Breaks: first_kv makes a handle to the second pair, which a node of one pair does not have.
+Focus: btree/node.rs:1854
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -1862,7 +1862,7 @@
+         assert!(len > 0);
+         // ignore-tidy-undocumented-unsafe
+         unsafe {
+-            Handle::new_kv(self, 0)
++            Handle::new_kv(self, 1)
+             //@ close_points_to(&self);
+         }
+     }
