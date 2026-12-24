@@ -52,6 +52,9 @@ functions have the contract of their type, so they are checked for every caller.
 
 - The UB checks of `assert_unsafe_precondition!`: VeriFast's spec of `ub_checks()` says that it is false (verifast#931), so they are
   dead code. `verify.sh` runs VeriFast with `-allow_dead_code` and checks that the only dead code is in that macro and its conditions.
+  The macro's inner function `precondition_check` has no contract, so `-skip_specless_fns` skips it; its body is
+  `if !cond { panic_nounwind(..) }`, with no unsafe code.
+- The contracts are pinned in `contracts.txt` (signature and every line up to the body's `{`); `verify.sh` refuses any difference.
 - Paths after a panic (`-ignore_unwind_paths`), so the `on_unwind_ens false` of the contracts is not checked. The bodies call nothing that panics outside the dead UB checks.
 - The creation of a `&mut` from a raw pointer is not checked by VeriFast: `first_chunk_mut`'s `&mut *p` and the two slices of
   `split_at_mut_unchecked` (through `slice::from_raw_parts_mut`, whose VeriFast spec moves the elements to the new slice).

@@ -206,6 +206,12 @@ echo "ok: nothing assumed"
 # only change with contracts.txt, which a reviewer reads. (A contract can be made vacuous in ways that no mutant shows, e.g. with a
 # precondition that a ghost function makes false.)
 contracts() {
+  # The block is found by its signature line, so that line has to be the code's: once in the code without comments and ghost
+  # code, and once in the file. No line ends in white space, and there is no comment /* */ other than ghost code /*@ @*/, so
+  # a copy of a signature cannot hide in a comment while the real one differs by a space.
+  if grep -nE '[[:space:]]$' "$1"; then echo "::error::a line of $1 ends in white space"; return 1; fi
+  if grep -nE '/\*([^@]|$)' "$1"; then echo "::error::$1 has a comment /* */ that is not ghost code"; return 1; fi
+  runtime_text "$1" > "$TMP/ctext" || return 1
   for S in "    pub const fn cast_array<const N: usize>(self) -> *const [T; N]" \
            "    pub const fn cast_array<const N: usize>(self) -> *mut [T; N]" \
            "    pub const fn first_chunk<const N: usize>(&self) -> Option<&[T; N]>" \
@@ -213,6 +219,7 @@ contracts() {
            "    pub const unsafe fn split_at_unchecked(&self, mid: usize) -> (&[T], &[T])" \
            "    pub const unsafe fn split_at_mut_unchecked(&mut self, mid: usize) -> (&mut [T], &mut [T])"; do
     [ "$(grep -cxF -- "$S" "$1")" = 1 ] || { echo "::error::not once in $1: $S"; return 1; }
+    [ "$(grep -cxF -- "$S" "$TMP/ctext")" = 1 ] || { echo "::error::not once in the code of $1: $S"; return 1; }
     awk -v s="$S" '$0 == s { p = 1 } p { print } p && $0 == "    {" { exit }' "$1"
   done
 }
