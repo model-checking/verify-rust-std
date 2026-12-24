@@ -1,0 +1,34 @@
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -2100,6 +2100,10 @@
+             // Encode traits (consumes annotations)
+             self.encode_traits(&mut req_adt_defs, vf_mir_cpn.reborrow());
+ 
++            // Assign annotations to the innermost containing body. A function's span also
++            // contains its nested closure/function bodies; draining all annotations of the
++            // parent would leave those bodies' ghost tags without their commands.
++            let body_spans: Vec<_> = self.bodies.iter().map(|(body, _)| body.span.data()).collect();
+             vf_mir_cpn.fill_bodies(&self.bodies, |mut body_cpn, (body, span)| {
+                 Self::encode_span_data(
+                     self.tcx,
+@@ -2107,13 +2111,14 @@
+                     body_cpn.reborrow().init_fn_sig_span(),
+                 );
+                 let body_span = body.span.data();
++                let nested_body_spans: Vec<_> = body_spans.iter().filter(|nested| {
++                    body_span.contains(**nested)
++                        && (body_span.lo != nested.lo || body_span.hi != nested.hi)
++                }).collect();
+                 let in_body = |annot: &Box<GhostRange>| {
+-                    body_span.contains(
+-                        annot
+-                            .span()
+-                            .expect("Dummy annot found during serialization")
+-                            .data(),
+-                    )
++                    let annot_span = annot.span().expect("Dummy annot found during serialization").data();
++                    body_span.contains(annot_span)
++                        && !nested_body_spans.iter().any(|nested| nested.contains(annot_span))
+                 };
+                 // Every instance of a function defined inside a macro has the same body span (inside
+                 // the macro definition), so each instance gets its own copy of the annotations there;

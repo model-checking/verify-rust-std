@@ -1,0 +1,10 @@
+{
+  "command": [
+    "make",
+    "../bin/verifast"
+  ],
+  "exit_code": 0,
+  "seconds": 2.7820398200001364,
+  "log_sha256": "65907af603ea61248735fca5b4cb21ce00a4e98dad443c570f72518a08f0ad81",
+  "modified_verifier_sha256": "ed1ab5d17cf9fabe7dd1a2ede369b72462084d51c34776a3cf6417618d3cca93"
+}
