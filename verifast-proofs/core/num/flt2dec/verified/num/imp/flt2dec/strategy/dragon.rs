@@ -1408,12 +1408,11 @@ safety_proof {
     //@ assert true; // starts a new basic block
     loop {
         /*@
-        req thread_token(t) &*& [qa]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& mant |-> ?_ &*& scale |-> ?_ &*& (*&sum).size |-?-> _ &*& (&(*&sum).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&sum);
-        ens thread_token(t) &*& [qa]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& mant |-> ?_ &*& scale |-> ?_ &*& (*&sum).size |-?-> _ &*& (&(*&sum).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&sum);
+        req thread_token(t) &*& [qa]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& mant |-> ?_ &*& scale |-> ?_;
+        ens thread_token(t) &*& [qa]lifetime_token('a) &*& full_borrow('a, (<[MaybeUninit<u8>]>.full_borrow_content)(t, buf)) &*& mant |-> ?_ &*& scale |-> ?_;
         on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*&
             (*&mant).size |-?-> _ &*& (&(*&mant).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&mant) &*&
-            (*&scale).size |-?-> _ &*& (&(*&scale).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale) &*&
-            (*&sum).size |-?-> _ &*& (&(*&sum).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&sum);
+            (*&scale).size |-?-> _ &*& (&(*&scale).base as *u64)[..20] |-?-> _ &*& num::imp::bignum::struct_Big64x20_padding(&scale);
         @*/
         // divide `mant` by `10^k`. now `scale / 10 < mant <= scale * 10`.
         if k >= 0 {
