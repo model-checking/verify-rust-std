@@ -1,8 +1,11 @@
 //! Client contract checks exercising Challenge 8 verification contracts with zero `assume`.
 //!
-//! 1. Constructs and closes `StrictWeakOrder::<i32>(i32_lt)` from scratch inside every `i32`
-//!    client function (proving irreflexivity, transitivity, and negative transitivity with zero
-//!    axioms and zero `StrictWeakOrder` preconditions in any client).
+//! 1. Constructs and closes `StrictWeakOrder::<i32>(i32_lt)` from scratch inside every
+//!    ordering-dependent `i32` client function (`client_prove_i32_lt_is_strict_weak_order`,
+//!    `client_insertion_sort_shift_left_i32`, `client_sort4_stable_i32`, and
+//!    `client_trait_preconditions_non_vacuous`), proving irreflexivity, transitivity, and
+//!    negative transitivity with zero axioms and zero `StrictWeakOrder` preconditions in any
+//!    client (`client_has_efficient_in_place_swap` tests the size heuristic and uses no ordering).
 //! 2. Calls the directly callable public / pub(crate) targets (`has_efficient_in_place_swap`,
 //!    `insertion_sort_shift_left`, `sort4_stable`) under `lt_opt = none` (non-unwinding
 //!    UB-freedom for arbitrary safe `FnMut`) and under `lt_opt = some(i32_lt)` parameterized

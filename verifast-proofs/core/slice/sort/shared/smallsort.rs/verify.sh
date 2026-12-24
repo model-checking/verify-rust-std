@@ -4,13 +4,19 @@ set -e -x
 
 export VFVERSION=26.10
 
-# Helper: run VeriFast and assert at least MIN_STMTS statements were verified (never pass silently on 0).
+# Helper: run VeriFast, always print output before returning on error, and assert at least
+# MIN_STMTS statements were verified (never pass silently on 0).
 run_vf_checked() {
   local min_stmts="$1"
   shift
   local out
-  out="$(verifast "$@" 2>&1)"
+  local rc=0
+  out="$(verifast "$@" 2>&1)" || rc=$?
   printf '%s\n' "$out"
+  if [ "$rc" -ne 0 ]; then
+    echo "ERROR: VeriFast exited with status $rc" >&2
+    return "$rc"
+  fi
   local stmts
   stmts="$(printf '%s\n' "$out" | sed -n 's/^0 errors found (\([0-9][0-9]*\) statements verified).*$/\1/p' | tail -n 1)"
   if [ -z "$stmts" ] || [ "$stmts" -lt "$min_stmts" ]; then
@@ -19,6 +25,41 @@ run_vf_checked() {
   fi
 }
 
+# Helper: find the 1-based line number of a line starting with FN_PREFIX (optionally inside
+# the impl block whose header starts with IMPL_PREFIX). Anchored at column 1 so comments cannot
+# shadow declarations.
+find_item_line() {
+  local file="$1"
+  local impl_prefix="$2"
+  local fn_prefix="$3"
+  awk -v imp="$impl_prefix" -v fn="$fn_prefix" '
+    BEGIN { in_blk = (imp == ""); found = 0 }
+    !in_blk && index($0, imp) == 1 { in_blk = 1; next }
+    in_blk && index($0, fn) == 1 { print NR; found = 1; exit }
+    END { if (!found) exit 1 }
+  ' "$file"
+}
+
+check_focused_target() {
+  local lib="$1"
+  local file="$2"
+  local impl_prefix="$3"
+  local fn_prefix="$4"
+  local min_stmts="$5"
+  local line
+  line="$(find_item_line "$file" "$impl_prefix" "$fn_prefix")" || {
+    echo "ERROR: target not found in $file: impl='$impl_prefix' fn='$fn_prefix'" >&2
+    exit 1
+  }
+  run_vf_checked "$min_stmts" -rustc_args "--edition 2024" -skip_specless_fns -ignore_unwind_paths -allow_assume -allow_dead_code -focus "$file:$line" "$lib"
+}
+
+# Ensure the two mathematical library copies never silently drift apart.
+if ! diff -u verified/lib.rs verified_default/lib.rs; then
+  echo "ERROR: verified/lib.rs and verified_default/lib.rs differ" >&2
+  exit 1
+fi
+
 # Pass 1: all core algorithms, sorting networks, dispatchers, and specialized trait impls.
 run_vf_checked 3000 -rustc_args "--edition 2024" -skip_specless_fns -ignore_unwind_paths -allow_assume verified/lib.rs
 
@@ -26,9 +67,31 @@ run_vf_checked 3000 -rustc_args "--edition 2024" -skip_specless_fns -ignore_unwi
 # stock VeriFast 26.10 rejects duplicate prototypes across overlapping specialization impls).
 run_vf_checked 3000 -rustc_args "--edition 2024" -skip_specless_fns -ignore_unwind_paths -allow_assume verified_default/lib.rs
 
+# Per-target non-zero statement enforcement for EVERY required Challenge 8 target across both
+# passes (including all 6 trait impls + thresholds), so deleting any target spec fails CI.
+PASS1_SS="verified/slice/sort/shared/smallsort.rs"
+check_focused_target verified/lib.rs "$PASS1_SS" "impl<T: FreezeMarker> StableSmallSortTypeImpl for T" "    fn small_sort_threshold(" 1
+check_focused_target verified/lib.rs "$PASS1_SS" "impl<T: FreezeMarker> StableSmallSortTypeImpl for T" "    fn small_sort<" 1
+check_focused_target verified/lib.rs "$PASS1_SS" "impl<T: FreezeMarker> UnstableSmallSortTypeImpl for T" "    fn small_sort_threshold(" 1
+check_focused_target verified/lib.rs "$PASS1_SS" "impl<T: FreezeMarker> UnstableSmallSortTypeImpl for T" "    fn small_sort<" 1
+check_focused_target verified/lib.rs "$PASS1_SS" "impl<T: FreezeMarker + CopyMarker> UnstableSmallSortFreezeTypeImpl for T" "    fn small_sort_threshold(" 1
+check_focused_target verified/lib.rs "$PASS1_SS" "impl<T: FreezeMarker + CopyMarker> UnstableSmallSortFreezeTypeImpl for T" "    fn small_sort<" 1
+check_focused_target verified/lib.rs "$PASS1_SS" "" "unsafe fn swap_if_less<" 1
+check_focused_target verified/lib.rs "$PASS1_SS" "" "pub fn insertion_sort_shift_left<" 1
+check_focused_target verified/lib.rs "$PASS1_SS" "" "pub unsafe fn sort4_stable<" 1
+check_focused_target verified/lib.rs "$PASS1_SS" "" "pub(crate) const fn has_efficient_in_place_swap<" 1
+
+PASS2_SS="verified_default/slice/sort/shared/smallsort.rs"
+check_focused_target verified_default/lib.rs "$PASS2_SS" "impl<T> StableSmallSortTypeImpl for T" "    default fn small_sort_threshold(" 1
+check_focused_target verified_default/lib.rs "$PASS2_SS" "impl<T> StableSmallSortTypeImpl for T" "    default fn small_sort<" 1
+check_focused_target verified_default/lib.rs "$PASS2_SS" "impl<T> UnstableSmallSortTypeImpl for T" "    default fn small_sort_threshold(" 1
+check_focused_target verified_default/lib.rs "$PASS2_SS" "impl<T> UnstableSmallSortTypeImpl for T" "    default fn small_sort<" 1
+check_focused_target verified_default/lib.rs "$PASS2_SS" "impl<T: FreezeMarker> UnstableSmallSortFreezeTypeImpl for T" "    default fn small_sort_threshold(" 1
+check_focused_target verified_default/lib.rs "$PASS2_SS" "impl<T: FreezeMarker> UnstableSmallSortFreezeTypeImpl for T" "    default fn small_sort<" 1
+
 # Non-vacuity client: constructs StrictWeakOrder<i32>(i32_lt) from scratch and exercises public
-# contracts with zero `assume` statements. Resolve item line numbers dynamically by name and
-# assert every non-empty item actually verifies >= 1 statement (preventing silent 0-statement drift).
+# contracts with zero `assume` statements. Resolve item line numbers dynamically by name (anchored
+# at column 1) and assert every non-empty item actually verifies >= 1 statement.
 TMP_CLIENT="$(mktemp -d)"
 trap 'rm -rf "$TMP_CLIENT"' EXIT
 cp -r verified/* "$TMP_CLIENT/"
@@ -36,12 +99,7 @@ cp non_vacuity_client.rs "$TMP_CLIENT/non_vacuity_client.rs"
 printf '\npub mod non_vacuity_client;\n' >> "$TMP_CLIENT/lib.rs"
 # Pure empty-body arithmetic lemmas (verified with 0 errors; 0 body statements):
 for ITEM in "lem i32_lt_irrefl" "lem i32_lt_trans" "lem i32_lt_neg_trans"; do
-  LINE="$(grep -n -F "$ITEM" "$TMP_CLIENT/non_vacuity_client.rs" | head -n 1 | cut -d: -f1)"
-  if [ -z "$LINE" ]; then
-    echo "ERROR: client lemma not found: $ITEM" >&2
-    exit 1
-  fi
-  run_vf_checked 0 -rustc_args "--edition 2024" -skip_specless_fns -ignore_unwind_paths -allow_assume -allow_dead_code -focus "$TMP_CLIENT/non_vacuity_client.rs:$LINE" "$TMP_CLIENT/lib.rs"
+  check_focused_target "$TMP_CLIENT/lib.rs" "$TMP_CLIENT/non_vacuity_client.rs" "" "$ITEM" 0
 done
 # Non-empty client functions (each MUST verify >= 1 statement):
 CLIENT_ITEMS=(
@@ -54,12 +112,7 @@ CLIENT_ITEMS=(
   "pub unsafe fn client_trait_preconditions_non_vacuous"
 )
 for ITEM in "${CLIENT_ITEMS[@]}"; do
-  LINE="$(grep -n -F "$ITEM" "$TMP_CLIENT/non_vacuity_client.rs" | head -n 1 | cut -d: -f1)"
-  if [ -z "$LINE" ]; then
-    echo "ERROR: client item not found: $ITEM" >&2
-    exit 1
-  fi
-  run_vf_checked 1 -rustc_args "--edition 2024" -skip_specless_fns -ignore_unwind_paths -allow_assume -allow_dead_code -focus "$TMP_CLIENT/non_vacuity_client.rs:$LINE" "$TMP_CLIENT/lib.rs"
+  check_focused_target "$TMP_CLIENT/lib.rs" "$TMP_CLIENT/non_vacuity_client.rs" "" "$ITEM" 1
 done
 
 # Refinement checks: original -> with-directives -> verified (Pass 1) and verified_default (Pass 2).

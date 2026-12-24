@@ -2,11 +2,14 @@
 """Negative mutation & refinement-rejection test suite for Challenge 8 (smallsort.rs).
 
 Verifies:
-1. Positive control (unmutated code passes VeriFast with `0 errors found`).
-2. 15 targeted 1-line UB and functional-sorting mutations are genuinely rejected
-   by unmodified stock VeriFast 26.10 (explicitly rejecting parse/compile errors).
-3. 1 refinement-checker tamper test is rejected when verified/ diverges from
-   with-directives/.
+1. Positive controls (unmutated Pass 1 `verified/` and Pass 2 `verified_default/` code
+   both pass VeriFast with `0 errors found` and >= 1 verified statement).
+2. 18 targeted 1-line UB and functional-sorting mutations across Pass 1 (`verified/`),
+   Pass 2 (`verified_default/`), and trait `small_sort` impls are genuinely rejected by
+   unmodified stock VeriFast 26.10 (requiring specific verification-failure diagnostics
+   and explicitly rejecting parse/syntax/type/compile errors).
+3. 2 refinement-checker tamper tests (Pass 1 `verified/` and Pass 2 `verified_default/`)
+   are rejected when verified trees diverge from `with-directives/`.
 """
 
 import os
@@ -22,33 +25,38 @@ HERE = pathlib.Path(__file__).resolve().parent
 PROOF_DIR = HERE.parent / "smallsort.rs"
 VF_ROOT = HERE.parents[4]  # verifast-proofs/
 
-# Reject compile/parse errors as mutant kills.
+# Reject compile/parse/type errors as mutant kills.
 INVALID_KILL_PATTERNS = (
     "Parse error",
-    "No such function",
-    "No such variable",
-    "No such inductive",
-    "No such struct",
+    "Syntax error",
+    "Type error",
+    "Unexpected token",
+    "Cannot resolve",
+    "No such ",
     "Incorrect number of arguments",
     "error[E",
     "aborting due to",
     "rustc failed",
 )
 
-# Require a genuine VeriFast verification error.
+# Require an explicit VeriFast verification-failure diagnostic (no generic `error:` catch-all).
 GENUINE_VF_ERROR_PATTERNS = (
     "Cannot prove",
     "No matching heap chunks",
+    "Pointer may be out of bounds",
     "Potential arithmetic overflow",
+    "Assertion might not hold",
+    "Heap chunks leaked",
+    "Leakage of heap chunks",
     "Cannot refine",
-    "dead code",
-    "error:",
 )
 
-# (id, fn_marker, target_snippet, mutant_snippet, category, description)
+# (id, tree, impl_marker, fn_marker, target_snippet, mutant_snippet, category, description)
 MUTANTS = [
     (
         "M01",
+        "verified",
+        "",
         "pub fn insertion_sort_shift_left<",
         "                tail = tail.add(1);",
         "                tail = tail.add(2);",
@@ -57,6 +65,8 @@ MUTANTS = [
     ),
     (
         "M02",
+        "verified",
+        "",
         "pub fn insertion_sort_shift_left<",
         "    if offset == 0 || offset > len {",
         "    if offset > len {",
@@ -65,6 +75,8 @@ MUTANTS = [
     ),
     (
         "M03",
+        "verified",
+        "",
         "unsafe fn insert_tail<",
         "        let mut sift = tail.sub(1);",
         "        let mut sift = tail.sub(2);",
@@ -73,14 +85,18 @@ MUTANTS = [
     ),
     (
         "M04",
+        "verified",
+        "",
         "    fn drop(&mut self)",
         "            ptr::copy_nonoverlapping(self.src, self.dst, self.len);",
-        "            ptr::copy_nonoverlapping(self.src, self.dst, self.len + 1);",
+        "            ptr::copy_nonoverlapping(self.src, self.dst, 2);",
         "UB (OOB copy in Drop)",
-        "CopyOnDrop::drop copies len + 1 elements instead of len",
+        "CopyOnDrop::drop copies 2 elements instead of self.len (OOB when len < 2)",
     ),
     (
         "M05",
+        "verified",
+        "",
         "unsafe fn swap_if_less<",
         "        let should_swap = call_is_less__VeriFast_wrapper(is_less, &*v_b, &*v_a);",
         "        let should_swap = !call_is_less__VeriFast_wrapper(is_less, &*v_b, &*v_a);",
@@ -89,6 +105,8 @@ MUTANTS = [
     ),
     (
         "M06",
+        "verified",
+        "",
         "unsafe fn swap_if_less<",
         "        ptr::copy(v_a_swap, v_a, 1);",
         "        ptr::copy(v_b_swap, v_a, 1);",
@@ -97,6 +115,8 @@ MUTANTS = [
     ),
     (
         "M07",
+        "verified",
+        "",
         "pub unsafe fn sort4_stable<",
         "        let a = v_base.add(c1 as usize);",
         "        let a = v_base.add(!c1 as usize);",
@@ -105,6 +125,8 @@ MUTANTS = [
     ),
     (
         "M08",
+        "verified",
+        "",
         "pub unsafe fn sort4_stable<",
         "        let c2 = call_is_less__VeriFast_wrapper(is_less, &*v_base.add(3), &*v_base.add(2));",
         "        let c2 = call_is_less__VeriFast_wrapper(is_less, &*v_base.add(4), &*v_base.add(2));",
@@ -113,6 +135,8 @@ MUTANTS = [
     ),
     (
         "M09",
+        "verified",
+        "",
         "unsafe fn merge_up<",
         "        left_src = left_src.add(is_l as usize);",
         "        left_src = left_src.add(!is_l as usize);",
@@ -121,6 +145,8 @@ MUTANTS = [
     ),
     (
         "M10",
+        "verified",
+        "",
         "unsafe fn merge_down<",
         "        dst = dst.sub(1);",
         "        dst = dst.sub(2);",
@@ -129,6 +155,8 @@ MUTANTS = [
     ),
     (
         "M11",
+        "verified",
+        "",
         "fn sort9_optimal<",
         "        swap_if_less(v_base, 3, 4, is_less);\n        //@ assert v_base[..9] |-> ?s24;",
         "        swap_if_less(v_base, 4, 3, is_less);\n        //@ assert v_base[..9] |-> ?s24;",
@@ -137,6 +165,8 @@ MUTANTS = [
     ),
     (
         "M12",
+        "verified",
+        "",
         "fn sort13_optimal<",
         "        swap_if_less(v_base, 5, 6, is_less);\n        //@ assert v_base[..13] |-> ?s45;",
         "        swap_if_less(v_base, 6, 5, is_less);\n        //@ assert v_base[..13] |-> ?s45;",
@@ -145,6 +175,8 @@ MUTANTS = [
     ),
     (
         "M13",
+        "verified",
+        "",
         "fn small_sort_general_with_scratch<",
         "    if scratch.len() < len + 16 {",
         "    if scratch.len() < len + 8 {",
@@ -153,6 +185,8 @@ MUTANTS = [
     ),
     (
         "M14",
+        "verified",
+        "",
         "fn small_sort_network<",
         "    if len > SMALL_SORT_NETWORK_SCRATCH_LEN {",
         "    if len > SMALL_SORT_NETWORK_SCRATCH_LEN + 8 {",
@@ -161,20 +195,57 @@ MUTANTS = [
     ),
     (
         "M15",
+        "verified",
+        "",
         "unsafe fn bidirectional_merge<",
         "        let mut right = src.add(len_div_2);",
         "        let mut right = src.add(len_div_2 + 1);",
         "UB/Functional (wrong bimerge start)",
         "bidirectional_merge starts right pointer at len_div_2 + 1",
     ),
+    (
+        "M16",
+        "verified",
+        "impl<T: FreezeMarker + CopyMarker> UnstableSmallSortFreezeTypeImpl for T",
+        "    fn small_sort<",
+        "        } else if (size_of::<T>() * SMALL_SORT_GENERAL_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE {\n            small_sort_general(v, is_less);\n        } else {\n            small_sort_fallback(v, is_less);\n        }",
+        "        } else if (size_of::<T>() * SMALL_SORT_GENERAL_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE {\n            small_sort_general(v, is_less);\n        } else {\n            let _ = (v, is_less);\n        }",
+        "Functional (Pass 1 trait impl)",
+        "specialized UnstableSmallSortFreezeTypeImpl::small_sort omits fallback sort",
+    ),
+    (
+        "M17",
+        "verified_default",
+        "impl<T> StableSmallSortTypeImpl for T",
+        "    default fn small_sort<",
+        "        if v.len() >= 2 {\n            /*@ {\n                match lt_opt {\n                    none => {}\n                    some(lt) => {\n                        length_take(1, vs0);\n                        sorted_by_len_le_1(lt, take(1, vs0));\n                    }\n                }\n            } @*/\n            insertion_sort_shift_left(v, 1, is_less);",
+        "        if v.len() >= 3 {\n            /*@ {\n                match lt_opt {\n                    none => {}\n                    some(lt) => {\n                        length_take(1, vs0);\n                        sorted_by_len_le_1(lt, take(1, vs0));\n                    }\n                }\n            } @*/\n            insertion_sort_shift_left(v, 1, is_less);",
+        "Functional (Pass 2 default trait impl)",
+        "default StableSmallSortTypeImpl::small_sort checks v.len() >= 3 (skips len == 2)",
+    ),
+    (
+        "M18",
+        "verified_default",
+        "impl<T: FreezeMarker> UnstableSmallSortFreezeTypeImpl for T",
+        "    default fn small_sort<",
+        "        if (size_of::<T>() * SMALL_SORT_GENERAL_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE {\n            small_sort_general(v, is_less);\n        } else {\n            small_sort_fallback(v, is_less);\n        }",
+        "        if (size_of::<T>() * SMALL_SORT_GENERAL_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE {\n            let _ = (v, is_less);\n        } else {\n            small_sort_fallback(v, is_less);\n        }",
+        "Functional (Pass 2 default trait impl)",
+        "default UnstableSmallSortFreezeTypeImpl::small_sort omits small_sort_general",
+    ),
 ]
 
 
-def find_fn_line(src: str, marker: str) -> int:
+def find_fn_line(src: str, impl_marker: str, fn_marker: str) -> int:
+    in_blk = impl_marker == ""
     for idx, line in enumerate(src.splitlines(), 1):
-        if line.startswith(marker):
+        if not in_blk:
+            if line.startswith(impl_marker):
+                in_blk = True
+            continue
+        if line.startswith(fn_marker):
             return idx
-    raise RuntimeError(f"Could not find marker {marker!r}")
+    raise RuntimeError(f"Could not find impl={impl_marker!r} fn={fn_marker!r}")
 
 
 def run_vf_focus(lib_path: pathlib.Path, target_file: pathlib.Path, line_no: int) -> tuple[int, str, float]:
@@ -204,7 +275,15 @@ def run_vf_focus(lib_path: pathlib.Path, target_file: pathlib.Path, line_no: int
     return r.returncode, r.stdout + "\n" + r.stderr, dt
 
 
+def extract_stmts(output: str) -> int:
+    m = re.findall(r"0 errors found \((\d+) statements verified\)", output)
+    return int(m[-1]) if m else 0
+
+
 def extract_error_line(output: str) -> str:
+    for line in output.splitlines():
+        if any(pat in line for pat in GENUINE_VF_ERROR_PATTERNS):
+            return line.strip()
     for line in output.splitlines():
         if "error:" in line:
             return line.strip()
@@ -213,39 +292,55 @@ def extract_error_line(output: str) -> str:
 
 def main() -> int:
     src_verified = PROOF_DIR / "verified"
+    src_verified_def = PROOF_DIR / "verified_default"
     src_with_dir = PROOF_DIR / "with-directives"
-    orig_smallsort = src_verified / "slice/sort/shared/smallsort.rs"
-    base_text = orig_smallsort.read_text()
+    base_texts = {
+        "verified": (src_verified / "slice/sort/shared/smallsort.rs").read_text(),
+        "verified_default": (src_verified_def / "slice/sort/shared/smallsort.rs").read_text(),
+    }
 
     with tempfile.TemporaryDirectory(prefix="ch8_neg_") as tmp:
         tmp_dir = pathlib.Path(tmp)
-        work_verified = tmp_dir / "verified"
+        work_trees = {
+            "verified": tmp_dir / "verified",
+            "verified_default": tmp_dir / "verified_default",
+        }
         work_with_dir = tmp_dir / "with-directives"
-        shutil.copytree(src_verified, work_verified)
+        shutil.copytree(src_verified, work_trees["verified"])
+        shutil.copytree(src_verified_def, work_trees["verified_default"])
         shutil.copytree(src_with_dir, work_with_dir)
 
-        work_lib = work_verified / "lib.rs"
-        work_ss = work_verified / "slice/sort/shared/smallsort.rs"
+        # 1. Positive controls: unmutated Pass 1 and Pass 2 targets MUST pass with >= 1 stmt.
+        for label, tree, imp, fn_m in (
+            ("Pass 1 swap_if_less", "verified", "", "unsafe fn swap_if_less<"),
+            ("Pass 2 default StableSmallSortTypeImpl::small_sort", "verified_default", "impl<T> StableSmallSortTypeImpl for T", "    default fn small_sort<"),
+        ):
+            w_lib = work_trees[tree] / "lib.rs"
+            w_ss = work_trees[tree] / "slice/sort/shared/smallsort.rs"
+            ctrl_line = find_fn_line(base_texts[tree], imp, fn_m)
+            rc, out, dt = run_vf_focus(w_lib, w_ss, ctrl_line)
+            stmts = extract_stmts(out)
+            if rc != 0 or stmts < 1:
+                print(f"FAIL: Positive control {label} failed (rc={rc}, stmts={stmts}):\n{out[-1000:]}")
+                return 1
+            print(f"[PASS] Positive control ({label}): 0 errors found ({stmts} stmts, {dt:.2f}s)")
 
-        # 1. Positive control: unmutated code MUST pass.
-        ctrl_line = find_fn_line(base_text, "unsafe fn swap_if_less<")
-        rc, out, dt = run_vf_focus(work_lib, work_ss, ctrl_line)
-        if rc != 0 or "0 errors found" not in out:
-            print(f"FAIL: Positive control failed (rc={rc}):\n{out[-1000:]}")
-            return 1
-        print(f"[PASS] Positive control (unmutated swap_if_less): 0 errors found ({dt:.2f}s)")
-
-        # 2. Run all 15 VeriFast 1-line UB & functional mutants.
+        # 2. Run all 18 VeriFast 1-line UB & functional mutants across Pass 1 and Pass 2.
         killed = 0
-        for mid, marker, target, replacement, category, desc in MUTANTS:
+        for mid, tree, imp_marker, fn_marker, target, replacement, category, desc in MUTANTS:
+            base_text = base_texts[tree]
             count = base_text.count(target)
             if count != 1:
-                print(f"FAIL: {mid} target matched {count} times (expected 1): {target!r}")
+                print(f"FAIL: {mid} target matched {count} times in {tree} (expected 1): {target!r}")
                 return 1
             mutated = base_text.replace(target, replacement, 1)
-            work_ss.write_text(mutated)
-            line_no = find_fn_line(mutated, marker)
-            rc, out, dt = run_vf_focus(work_lib, work_ss, line_no)
+            w_lib = work_trees[tree] / "lib.rs"
+            w_ss = work_trees[tree] / "slice/sort/shared/smallsort.rs"
+            w_ss.write_text(mutated)
+            line_no = find_fn_line(mutated, imp_marker, fn_marker)
+            rc, out, dt = run_vf_focus(w_lib, w_ss, line_no)
+            # Restore immediately so trees stay clean.
+            w_ss.write_text(base_text)
             if rc == 0 or "0 errors found" in out:
                 print(f"[SURVIVED] {mid} ({category}): {desc} -- UNEXPECTED PASS!")
                 return 1
@@ -260,41 +355,49 @@ def main() -> int:
             print(f"[KILLED] {mid} ({dt:.2f}s) | {category} | {desc}\n         -> {err_line}")
             killed += 1
 
-        # Restore unmutated smallsort.rs before M16.
-        work_ss.write_text(base_text)
-
-        # 3. M16: refinement-checker tamper rejection test.
+        # 3. M19 & M20: refinement-checker tamper rejection tests (Pass 1 & Pass 2).
         tamper_target = "    size_of::<T>() <= 8 // size_of::<u64>()"
         tamper_mut = "    size_of::<T>() <= 16 // size_of::<u64>()"
-        if base_text.count(tamper_target) != 1:
-            print("FAIL: M16 tamper target not unique")
-            return 1
-        work_ss.write_text(base_text.replace(tamper_target, tamper_mut, 1))
         env = os.environ.copy()
         env["VFVERSION"] = "26.10"
-        t0 = time.monotonic()
-        r = subprocess.run(
-            [
-                str(VF_ROOT / "refinement-checker"),
-                "--rustc-args",
-                "--edition 2024",
-                str(work_with_dir / "lib.rs"),
-                str(work_lib),
-            ],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        dt = time.monotonic() - t0
-        out = r.stdout + "\n" + r.stderr
-        if r.returncode == 0 or "No refinement errors found" in out:
-            print(f"[SURVIVED] M16 (refinement tamper): refinement-checker unexpectedly passed!")
-            return 1
-        err_line = next((l.strip() for l in out.splitlines() if "Refinement" in l or "mismatch" in l.lower() or "error" in l.lower() or "Fatal" in l), out.splitlines()[-1].strip())
-        print(f"[KILLED] M16 ({dt:.2f}s) | Refinement tamper | verified/ diverges from with-directives/\n         -> {err_line}")
+        ref_killed = 0
+        for mid, tree in (("M19", "verified"), ("M20", "verified_default")):
+            base_text = base_texts[tree]
+            if base_text.count(tamper_target) != 1:
+                print(f"FAIL: {mid} tamper target not unique in {tree}")
+                return 1
+            w_lib = work_trees[tree] / "lib.rs"
+            w_ss = work_trees[tree] / "slice/sort/shared/smallsort.rs"
+            w_ss.write_text(base_text.replace(tamper_target, tamper_mut, 1))
+            t0 = time.monotonic()
+            r = subprocess.run(
+                [
+                    str(VF_ROOT / "refinement-checker"),
+                    "--rustc-args",
+                    "--edition 2024",
+                    str(work_with_dir / "lib.rs"),
+                    str(w_lib),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            dt = time.monotonic() - t0
+            w_ss.write_text(base_text)
+            out = r.stdout + "\n" + r.stderr
+            if r.returncode == 0 or "No refinement errors found" in out:
+                print(f"[SURVIVED] {mid} (refinement tamper {tree}): refinement-checker unexpectedly passed!")
+                return 1
+            err_line = next(
+                (l.strip() for l in out.splitlines() if "Refinement" in l or "not equal" in l or "mismatch" in l.lower() or "ERROR:" in l),
+                out.splitlines()[-1].strip(),
+            )
+            print(f"[KILLED] {mid} ({dt:.2f}s) | Refinement tamper ({tree}) | {tree}/ diverges from with-directives/\n         -> {err_line}")
+            ref_killed += 1
 
-    print(f"\nSUMMARY: Positive control PASSED; {killed}/{len(MUTANTS)} VeriFast mutants KILLED + M16 refinement tamper KILLED (16/16 total).")
+    total = killed + ref_killed
+    print(f"\nSUMMARY: 2/2 positive controls PASSED; {killed}/{len(MUTANTS)} VeriFast mutants KILLED + {ref_killed}/2 refinement tampers KILLED ({total}/{len(MUTANTS) + 2} total).")
     return 0
 
 

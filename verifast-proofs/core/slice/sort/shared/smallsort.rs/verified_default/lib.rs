@@ -187,13 +187,6 @@ fix mem_elem<t>(x: t, xs: list<t>) -> bool {
     }
 }
 
-fix count_elem<t>(x: t, xs: list<t>) -> i32 {
-    match xs {
-        nil => 0,
-        cons(h, tl) => (if h == x { 1 } else { 0 }) + count_elem(x, tl)
-    }
-}
-
 fix is_perm<t>(xs: list<t>, ys: list<t>) -> bool {
     match xs {
         nil => ys == nil,
@@ -221,22 +214,6 @@ lem length_list_update<t>(i: i32, v: t, xs: list<t>)
         cons(h, tl) => {
             if i != 0 {
                 length_list_update(i - 1, v, tl);
-            }
-        }
-    }
-}
-
-lem nth_list_update<T>(i: i32, j: i32, v: T, xs: list<T>)
-    req 0 <= i &*& i < length(xs) &*& 0 <= j &*& j < length(xs);
-    ens nth(j, list_update(i, v, xs)) == (if j == i { v } else { nth(j, xs) });
-{
-    match xs {
-        nil => {}
-        cons(h, t) => {
-            if i == 0 {
-            } else if j == 0 {
-            } else {
-                nth_list_update(i - 1, j - 1, v, t);
             }
         }
     }
@@ -298,21 +275,6 @@ lem take_list_update_before<T>(k: i32, i: i32, v: T, xs: list<T>)
     }
 }
 
-lem drop_list_update_after<T>(k: i32, i: i32, v: T, xs: list<T>)
-    req 0 <= i &*& i < k &*& k <= length(xs);
-    ens drop(k, list_update(i, v, xs)) == drop(k, xs);
-{
-    match xs {
-        nil => {}
-        cons(h, t) => {
-            if i == 0 {
-            } else {
-                drop_list_update_after(k - 1, i - 1, v, t);
-            }
-        }
-    }
-}
-
 lem take_take<T>(a: i32, b: i32, xs: list<T>)
     req 0 <= a &*& a <= b &*& b <= length(xs);
     ens take(a, take(b, xs)) == take(a, xs);
@@ -322,34 +284,6 @@ lem take_take<T>(a: i32, b: i32, xs: list<T>)
         cons(h, t) => {
             if a > 0 {
                 take_take(a - 1, b - 1, t);
-            }
-        }
-    }
-}
-
-lem drop_drop<T>(a: i32, b: i32, xs: list<T>)
-    req 0 <= a &*& 0 <= b &*& a + b <= length(xs);
-    ens drop(a, drop(b, xs)) == drop(a + b, xs);
-{
-    match xs {
-        nil => {}
-        cons(h, t) => {
-            if b > 0 {
-                drop_drop(a, b - 1, t);
-            }
-        }
-    }
-}
-
-lem take_drop<T>(a: i32, b: i32, xs: list<T>)
-    req 0 <= a &*& 0 <= b &*& a + b <= length(xs);
-    ens drop(b, take(a + b, xs)) == take(a, drop(b, xs));
-{
-    match xs {
-        nil => {}
-        cons(h, t) => {
-            if b > 0 {
-                take_drop(a, b - 1, t);
             }
         }
     }
@@ -368,11 +302,6 @@ lem take_snoc<T>(k: i32, xs: list<T>)
         }
     }
 }
-
-lem list_ext<T>(xs: list<T>, ys: list<T>)
-    req length(xs) == length(ys);
-    ens true;
-{}
 
 lem mem_remove_other<T>(x: T, y: T, xs: list<T>)
     req x != y;
@@ -443,18 +372,6 @@ lem remove_append_l<T>(x: T, xs: list<T>, ys: list<T>)
             if h != x {
                 remove_append_l(x, t, ys);
             }
-        }
-    }
-}
-
-lem remove_append_r<T>(x: T, xs: list<T>, ys: list<T>)
-    req mem_elem(x, xs) == false;
-    ens remove(x, append(xs, ys)) == append(xs, remove(x, ys));
-{
-    match xs {
-        nil => {}
-        cons(h, t) => {
-            remove_append_r(x, t, ys);
         }
     }
 }
@@ -573,10 +490,8 @@ lem is_perm_cons_append<T>(x: T, xs: list<T>, ys: list<T>)
                 // We need is_perm(append(t, ys), remove(x, append(t, cons(x, ys)))), which follows from IH!
                 is_perm_remove(x, cons(x, append(t, ys)), append(t, cons(x, ys)));
                 is_perm_refl(append(t, ys));
-                // Wait: IH gave is_perm(cons(x, append(t, ys)), append(t, cons(x, ys))), so
-                // by def of is_perm: is_perm(append(t, ys), remove(x, append(t, cons(x, ys))))!
-                // Now for cons(h, append(t, ys)) vs cons(h, remove(x, append(t, cons(x, ys)))):
-                // remove(h, cons(h, ...)) == remove(x, append(t, cons(x, ys)))!
+                // By the IH, `is_perm(append(t, ys), remove(x, append(t, cons(x, ys))))`,
+                // and stripping head `h` from both sides closes the step.
             }
         }
     }
@@ -649,11 +564,10 @@ lem is_perm_swap_lt<T>(xs: list<T>, i: i32, j: i32)
     append_assoc(a, cons(vi, b), cons(vi, suf));
     drop_append(i + 1, append(a, [vi]), append(b, cons(vi, suf)));
     append_assoc(a, [vi], b);
-    // Wait: let's prove drop(i + 1, xs1) == append(b, cons(vi, suf)) directly via take/drop!
+    // Reassociate to rewrite `drop(i + 1, xs1)` as `append(b, cons(vi, suf))`.
     append_assoc(a, [vi], append(b, cons(vi, suf)));
     drop_append(i + 1, append(a, [vi]), append(b, cons(vi, suf)));
-    // Wait: list_swap(xs, i, j) == append(a, cons(vj, append(b, cons(vi, suf))))
-    // And xs == append(a, cons(vi, append(b, cons(vj, suf))))
+    // Express `list_swap(xs, i, j)` and `xs` with shared prefix `a`.
     append_assoc(a, cons(vi, b), cons(vj, suf));
     append_assoc(a, [vi], b);
     append_assoc(a, [vi], append(b, cons(vj, suf)));
@@ -886,11 +800,6 @@ lem sorted_by_snoc<T>(lt: fix(T, T, bool), xs: list<T>, x: T)
     sorted_by_append(lt, xs, [x]);
 }
 
-lem sorted_by_from_adj<T>(lt: fix(T, T, bool), xs: list<T>)
-    req true;
-    ens true;
-{}
-
 // --- 5. Pointer & Array Separation-Logic Helpers ---
 
 lem array_nth_split<T>(p: *T, idx: usize)
@@ -924,16 +833,6 @@ lem array_snoc<T>(p: *T)
     close [f]array(p + n + 1, 0, nil);
     close [f]array(p + n, 1, [v]);
     array_join(p);
-}
-
-lem array__snoc<T>(p: *T)
-    req [?f]p[..?n] |-?-> ?xs &*& [f](*(p + n) |-?-> ?v);
-    ens [f]p[..n + 1] |-?-> append(xs, [v]);
-{
-    points_to__limits(p + n);
-    close [f]array_(p + n + 1, 0, nil);
-    close [f]array_(p + n, 1, [v]);
-    array__join(p);
 }
 
 lem array_unsnoc<T>(p: *T)
@@ -991,13 +890,6 @@ lem prep_ref<T>(x: *T) -> *T
     return p;
 }
 
-fix lt_of<t>(lt_opt: option<fix(t, t, bool)>, a: t, b: t) -> bool {
-    match lt_opt {
-        none => false,
-        some(lt) => lt(a, b)
-    }
-}
-
 lem ptr_to_arr1<T>(p: *T)
     req [?f](*p |-> ?v);
     ens [f]p[..1] |-> [v];
@@ -1032,24 +924,6 @@ lem ptr_init_to_arr1_<T>(p: *T)
     ptr_to_arr1_(p);
 }
 
-pred arr_split2_ctx<T>(p: *T, n: usize, i: usize, j: usize, t: thread_id_t, vs: list<T>) =
-    0 <= i &*& i < n &*& 0 <= j &*& j < n &*& i != j &*& length(vs) == n &*&
-    if i < j {
-        p[..i] |-> take(i, vs) &*&
-        (p + i + 1)[..j - i - 1] |-> drop(i + 1, take(j, vs)) &*&
-        (p + j + 1)[..n - j - 1] |-> drop(j + 1, vs) &*&
-        foreach(take(i, vs), own::<T>(t)) &*&
-        foreach(drop(i + 1, take(j, vs)), own::<T>(t)) &*&
-        foreach(drop(j + 1, vs), own::<T>(t))
-    } else {
-        p[..j] |-> take(j, vs) &*&
-        (p + j + 1)[..i - j - 1] |-> drop(j + 1, take(i, vs)) &*&
-        (p + i + 1)[..n - i - 1] |-> drop(i + 1, vs) &*&
-        foreach(take(j, vs), own::<T>(t)) &*&
-        foreach(drop(j + 1, take(i, vs)), own::<T>(t)) &*&
-        foreach(drop(i + 1, vs), own::<T>(t))
-    };
-
 lem foreach_nth_split<T>(xs: list<T>, p: pred(T), idx: usize)
     req foreach(xs, p) &*& 0 <= idx &*& idx < length(xs);
     ens foreach(take(idx, xs), p) &*& p(nth(idx, xs)) &*& foreach(drop(idx + 1, xs), p) &*&
@@ -1066,70 +940,6 @@ lem foreach_nth_join<T>(xs: list<T>, v: T, ys: list<T>, p: pred(T))
 {
     close foreach(cons(v, ys), p);
     foreach_append(xs, cons(v, ys));
-}
-
-lem arr_split2<T>(p: *T, i: usize, j: usize, t: thread_id_t)
-    req p[..?n] |-> ?vs &*& foreach(vs, own::<T>(t)) &*&
-        0 <= i &*& i < n &*& 0 <= j &*& j < n &*& i != j;
-    ens arr_split2_ctx::<T>(p, n, i, j, t, vs) &*&
-        *(p + i) |-> nth(i, vs) &*& own::<T>(t)(nth(i, vs)) &*&
-        *(p + j) |-> nth(j, vs) &*& own::<T>(t)(nth(j, vs));
-{
-    if i < j {
-        array_nth_split(p, j);
-        foreach_nth_split(vs, own::<T>(t), j);
-        array_nth_split(p, i);
-        foreach_nth_split(take(j, vs), own::<T>(t), i);
-        take_take(i, j, vs);
-        nth_take(i, j, vs);
-    } else {
-        array_nth_split(p, i);
-        foreach_nth_split(vs, own::<T>(t), i);
-        array_nth_split(p, j);
-        foreach_nth_split(take(i, vs), own::<T>(t), j);
-        take_take(j, i, vs);
-        nth_take(j, i, vs);
-    }
-    close arr_split2_ctx::<T>(p, n, i, j, t, vs);
-}
-
-lem arr_join2<T>(p: *T, i: usize, j: usize, t: thread_id_t)
-    req arr_split2_ctx::<T>(p, ?n, i, j, t, ?vs) &*&
-        *(p + i) |-> ?vi &*& own::<T>(t)(vi) &*&
-        *(p + j) |-> ?vj &*& own::<T>(t)(vj);
-    ens p[..n] |-> ?vs1 &*& foreach(vs1, own::<T>(t)) &*&
-        (!(vi == nth(i, vs) && vj == nth(j, vs)) || vs1 == vs);
-{
-    open arr_split2_ctx::<T>(p, n, i, j, t, vs);
-    if i < j {
-        array_nth_join(p, i);
-        array_nth_join(p, j);
-        let pre = take(i, vs);
-        let mid = drop(i + 1, take(j, vs));
-        let suf = drop(j + 1, vs);
-        foreach_nth_join(pre, vi, mid, own::<T>(t));
-        foreach_nth_join(append(pre, cons(vi, mid)), vj, suf, own::<T>(t));
-        if vi == nth(i, vs) && vj == nth(j, vs) {
-            list_split_at(i, take(j, vs));
-            take_take(i, j, vs);
-            nth_take(i, j, vs);
-            list_split_at(j, vs);
-        }
-    } else {
-        array_nth_join(p, j);
-        array_nth_join(p, i);
-        let pre = take(j, vs);
-        let mid = drop(j + 1, take(i, vs));
-        let suf = drop(i + 1, vs);
-        foreach_nth_join(pre, vj, mid, own::<T>(t));
-        foreach_nth_join(append(pre, cons(vj, mid)), vi, suf, own::<T>(t));
-        if vi == nth(i, vs) && vj == nth(j, vs) {
-            list_split_at(j, take(i, vs));
-            take_take(j, i, vs);
-            nth_take(j, i, vs);
-            list_split_at(i, vs);
-        }
-    }
 }
 
 // --- 6. Knuth's 0-1 Principle for `sort9_optimal` and `sort13_optimal` ---
@@ -1311,37 +1121,6 @@ lem not_sorted_witness<T>(lt: fix(T, T, bool), xs: list<T>) -> i32
             }
         }
     }
-}
-
-lem list_eq_4<T>(xs: list<T>)
-    req length(xs) == 4;
-    ens xs == [nth(0, xs), nth(1, xs), nth(2, xs), nth(3, xs)];
-{
-    match xs { nil => {} cons(x0, r0) => { match r0 { nil => {} cons(x1, r1) => { match r1 { nil => {} cons(x2, r2) => { match r2 { nil => {} cons(x3, r3) => { match r3 { nil => {} cons(x4, r4) => {} } } } } } } } } }
-}
-
-pred arr_hole<T>(f: real, p: *T, n: usize, idx: usize, vs: list<T>) =
-    0 <= idx &*& idx < n &*& length(vs) == n &*&
-    [f]p[..idx] |-> take(idx, vs) &*&
-    [f](p + idx + 1)[..n - idx - 1] |-> drop(idx + 1, vs);
-
-lem arr_borrow_elem1<T>(p: *T, idx: usize)
-    req [?f]p[..?n] |-> ?vs &*& 0 <= idx &*& idx < n;
-    ens arr_hole::<T>(f, p, n, idx, vs) &*& [f](p + idx)[..1] |-> [nth(idx, vs)];
-{
-    array_nth_split(p, idx);
-    ptr_to_arr1(p + idx);
-    close arr_hole::<T>(f, p, n, idx, vs);
-}
-
-lem arr_return_elem1<T>(p: *T, idx: usize)
-    req arr_hole::<T>(?f, p, ?n, idx, ?vs) &*& [f](p + idx)[..1] |-> [nth(idx, vs)];
-    ens [f]p[..n] |-> vs;
-{
-    open arr_hole::<T>(f, p, n, idx, vs);
-    arr1_to_ptr(p + idx);
-    array_nth_join(p, idx);
-    list_split_at(idx, vs);
 }
 
 lem drop_append_l<T>(n: i32, xs: list<T>, ys: list<T>)
@@ -2003,13 +1782,6 @@ lem selected_elim<T>(cond: bool, tv: T, fv: T, res: T)
     open Selected::<T>(cond, tv, fv, res);
 }
 
-lem selected_drop<T>(cond: bool)
-    req Selected::<T>(cond, ?tv, ?fv, ?res);
-    ens true;
-{
-    open Selected::<T>(cond, tv, fv, res);
-}
-
 lem selected_roundtrip<T>(c: bool, v0: T, v1: T, va: T, vb: T, u0: T, u1: T)
     req Selected::<T>(c, v1, v0, va) &*& Selected::<T>(c, v0, v1, vb) &*&
         Selected::<T>(c, u1, u0, va) &*& Selected::<T>(c, u0, u1, vb);
@@ -2422,20 +2194,6 @@ fix all_eq<t>(x: t, xs: list<t>) -> bool {
     }
 }
 
-lem all_eq_nth<T>(x: T, xs: list<T>, i: i32)
-    req all_eq(x, xs) == true &*& 0 <= i &*& i < length(xs);
-    ens nth(i, xs) == x;
-{
-    match xs {
-        nil => {}
-        cons(h, tl) => {
-            if i != 0 {
-                all_eq_nth(x, tl, i - 1);
-            }
-        }
-    }
-}
-
 lem all_eq_eq<T>(x: T, xs: list<T>, ys: list<T>)
     req all_eq(x, xs) == true &*& all_eq(x, ys) == true &*& length(xs) == length(ys);
     ens xs == ys;
@@ -2544,6 +2302,88 @@ lem zst_two_arrays_all_eq<T>(p1: *T, n1: usize, p2: *T, n2: usize, p0: *T)
     open HideZstArr::<T>(f1, p1, n1, xs1);
 }
 
+// --- Zero-sized `T`: 0-byte arrays carry no byte state, so chunks can be rebuilt and all elements coincide ---
+
+lem zst_val<T>(p: *T)
+    req [?f](*p |-> ?v) &*& std::mem::size_of::<T>() == 0;
+    ens [f](*p |-> v) &*& of_u8s_::<T>(nil) == some(v);
+{
+    open [f]points_to(p, v);
+    to_u8s_(p);
+    assert [f](p as *u8)[..0] |-?-> ?bs;
+    open [f]array_(p as *u8, 0, bs);
+    close [f]array_(p as *u8, 0, nil);
+    from_u8s_(p);
+    close [f]points_to(p, v);
+}
+
+lem zst_norm<T>(p: *T, n: usize, z: T)
+    req [?f]p[..n] |-> ?xs &*& std::mem::size_of::<T>() == 0 &*& of_u8s_::<T>(nil) == some(z);
+    ens [f]p[..n] |-> xs &*& all_eq(z, xs) == true;
+{
+    open [f]array(p, n, xs);
+    if n > 0 {
+        zst_val(p);
+        zst_norm(p + 1, n - 1, z);
+    }
+    close [f]array(p, n, xs);
+}
+
+lem zst_mint_<T, u>(p: *T, xs: list<u>)
+    req std::mem::size_of::<T>() == 0 &*& p != 0 &*& p as usize % std::mem::align_of::<T>() == 0 &*& pointer_within_limits(p) == true;
+    ens p[..length(xs)] |-?-> _;
+{
+    match xs {
+        nil => { close array_(p, 0, nil); }
+        cons(x, xs0) => {
+            close array_(p as *u8, 0, nil);
+            from_u8s_::<T>(p);
+            zst_mint_::<T, u>(p + 1, xs0);
+            close array_(p, length(xs), _);
+        }
+    }
+}
+
+lem zst_mint<T>(p: *T, xs: list<T>, z: T)
+    req std::mem::size_of::<T>() == 0 &*& of_u8s_::<T>(nil) == some(z) &*& all_eq(z, xs) == true &*& p != 0 &*& p as usize % std::mem::align_of::<T>() == 0 &*& pointer_within_limits(p) == true;
+    ens p[..length(xs)] |-> xs;
+{
+    match xs {
+        nil => { close array(p, 0, nil); }
+        cons(x, xs0) => {
+            close array_(p as *u8, 0, nil);
+            from_u8s_::<T>(p);
+            close points_to(p, x);
+            zst_mint(p + 1, xs0, z);
+            close array(p, length(xs), xs);
+        }
+    }
+}
+
+lem all_eq_take_drop<T>(z: T, k: i32, xs: list<T>)
+    req all_eq(z, xs) == true &*& 0 <= k &*& k <= length(xs);
+    ens all_eq(z, take(k, xs)) == true &*& all_eq(z, drop(k, xs)) == true;
+{
+    match xs {
+        nil => {}
+        cons(x, xs0) => { if k > 0 { all_eq_take_drop(z, k - 1, xs0); } }
+    }
+}
+
+lem zst_drop<T>(p: *T, n: i32)
+    req std::mem::size_of::<T>() == 0 &*& array::<T>(p, n, ?vs);
+    ens true;
+{
+    leak array::<T>(p, n, vs);
+}
+
+lem zst_drop_<T>(p: *T, n: i32)
+    req std::mem::size_of::<T>() == 0 &*& array_::<T>(p, n, ?vs);
+    ens true;
+{
+    leak array_::<T>(p, n, vs);
+}
+
 lem array_join_f<T>(f: real, p: *T, n1: usize, n2: usize)
     req [f]p[..n1] |-> ?xs1 &*& [f](p + n1)[..n2] |-> ?xs2;
     ens [f]p[..n1 + n2] |-> append(xs1, xs2);
@@ -2553,18 +2393,6 @@ lem array_join_f<T>(f: real, p: *T, n1: usize, n2: usize)
         array_join_f(f, p + 1, n1 - 1, n2);
         points_to_limits(p);
         close [f]array(p, n1 + n2, append(xs1, xs2));
-    }
-}
-
-lem mod2_cases(x: usize)
-    req 0 <= x;
-    ens x == (x / 2) * 2 + x % 2 &*& (x % 2 == 0 || x % 2 == 1);
-{
-    div_rem_nonneg(x, 2);
-    if x % 2 <= 0 {
-        assert x % 2 == 0;
-    } else {
-        assert x % 2 == 1;
     }
 }
 
@@ -3548,6 +3376,13 @@ lem ptr_add_aligned<T>(p: *T, k: usize)
     ens (p + k) != 0 &*& (p + k) as usize % std::mem::align_of::<T>() == 0;
 {
     ptr_add_aligned_list::<T>(repeat(nat_of_int(k), 0), p);
+}
+
+lem zst_offset_ok<T>(p: *T, k: usize)
+    req std::mem::size_of::<T>() == 0 &*& p != 0 &*& p as usize % std::mem::align_of::<T>() == 0 &*& pointer_within_limits(p) == true &*& 0 <= k &*& 0 <= p as usize &*& p as usize <= usize::MAX;
+    ens (p + k) != 0 &*& (p + k) as usize % std::mem::align_of::<T>() == 0 &*& pointer_within_limits(p + k) == true;
+{
+    ptr_add_aligned(p, k);
 }
 
 lem array__to_u8s_uninit<T>(p: *T, n: usize)

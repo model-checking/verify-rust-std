@@ -6,11 +6,15 @@ use crate::{hint, intrinsics, ptr, slice};
 
 /*@
 // ============================================================================
-// Audited Stdlib Shims
+// Audited Wrapper & Shim Helpers
 //
-// Each `*__VeriFast_wrapper` function wraps a single core/std library call
-// absent from stock VeriFast 26.10's `std/lib.rsspec` and is inlined verbatim
-// by `refinement-checker` against `with-directives/slice/sort/shared/smallsort.rs`.
+// Each `*__VeriFast_wrapper` function wraps either:
+// - a core/std call missing from or adapted from stock VeriFast 26.10's
+//   `std/lib.rsspec` (slice/ptr/MaybeUninit/select_unpredictable/mem::forget),
+// - a `FnMut` comparator call or specialized trait-method dispatch, or
+// - a loop helper extracted from `small_sort_general_with_scratch`.
+// Every `*__VeriFast_wrapper` is inlined verbatim by `refinement-checker`
+// against `with-directives/slice/sort/shared/smallsort.rs`.
 // ============================================================================
 
 // Abstract ghost witness that `T: Freeze` (produced only by wrappers whose Rust
@@ -21,6 +25,24 @@ pred IsFreeze<T>(;);
 fn slice_as_mut_ptr__VeriFast_wrapper<T>(v: &mut [T]) -> *mut T
 //@ req true;
 //@ ens result == strip_pointer_metadata(v as pointer) as *T &*& result != 0 &*& result as usize % std::mem::align_of::<T>() == 0 &*& v.len() * std::mem::size_of::<T>() <= isize::MAX &*& v.len() <= usize::MAX;
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    v.as_mut_ptr()
+}
+
+/*@
+pred MuScratch<T>(t: thread_id_t, p: *T, n: usize) =
+    if std::mem::size_of::<T>() == 0 {
+        p[..n] |-?-> _
+    } else {
+        (p as *std::mem::MaybeUninit<T>)[..n] |-> ?ms &*& foreach(ms, own::<std::mem::MaybeUninit<T>>(t))
+    };
+@*/
+
+fn slice_as_mut_ptr_mu__VeriFast_wrapper<T>(v: &mut [MaybeUninit<T>]) -> *mut MaybeUninit<T>
+//@ req true;
+//@ ens (result as *T) == strip_pointer_metadata(v as pointer) as *T &*& result != 0 &*& result as usize % std::mem::align_of::<T>() == 0 &*& v.len() * std::mem::size_of::<T>() <= isize::MAX &*& v.len() <= usize::MAX;
 //@ on_unwind_ens false;
 //@ assume_correct
 {
@@ -54,7 +76,7 @@ unsafe fn mut_ptr_read__VeriFast_wrapper<T>(p: *mut T) -> T
     unsafe { p.read() }
 }
 
-unsafe fn select_unpredictable__VeriFast_wrapper<T>(cond: bool, true_val: T, false_val: T) -> T
+unsafe fn select_unpredictable__VeriFast_wrapper<T: Copy>(cond: bool, true_val: T, false_val: T) -> T
 //@ req true;
 //@ ens Selected::<T>(cond, true_val, false_val, result);
 //@ on_unwind_ens false;
@@ -216,7 +238,13 @@ ens thread_token(t) &*&
 /*@
 safety_proof {
     assume(std::mem::size_of::<T>() <= usize::MAX / 48);
-    assume(v.len() <= usize::MAX - 16);
+    if std::mem::size_of::<T>() == 0 {
+        assume(v.len() <= usize::MAX - 16);
+    } else {
+        std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
+        array_inv();
+        mul_mono_l(1, std::mem::size_of::<T>(), v.len());
+    }
     close IsLess::<T, F>(_t, _v0_is_less, none);
     call();
     open IsLess::<T, F>(_t, _, none);
@@ -228,24 +256,28 @@ safety_proof {
 }
 
 unsafe fn extend_presorted_half__VeriFast_wrapper<T, F: FnMut(&T, &T) -> bool>(
-    src: *mut T,
-    dst: *mut T,
+    v_base: *mut T,
+    scratch_base: *mut T,
+    len: usize,
+    len_div_2: usize,
     presorted_len: usize,
-    desired_len: usize,
+    offset: usize,
     is_less: &mut F,
 )
 /*@
 req thread_token(?t) &*& t == currentThread &*&
-    1 <= presorted_len &*& presorted_len <= desired_len &*&
-    0 <= src as usize &*& src as usize + desired_len * std::mem::size_of::<T>() <= usize::MAX &*&
-    desired_len * std::mem::size_of::<T>() <= isize::MAX &*&
-    0 <= dst as usize &*& dst as usize + desired_len * std::mem::size_of::<T>() <= usize::MAX &*&
-    src[..presorted_len] |-?-> _ &*&
-    (src + presorted_len)[..desired_len - presorted_len] |-> ?rem_src &*&
+    len >= 2 &*& len_div_2 == len / 2 &*&
+    (offset == 0 || offset == len_div_2) &*&
+    1 <= presorted_len &*& presorted_len <= len_div_2 &*&
+    0 <= v_base as usize &*& v_base as usize + len * std::mem::size_of::<T>() <= usize::MAX &*&
+    len * std::mem::size_of::<T>() <= isize::MAX &*&
+    0 <= scratch_base as usize &*& scratch_base as usize + len * std::mem::size_of::<T>() <= usize::MAX &*&
+    (v_base + offset)[..presorted_len] |-?-> _ &*&
+    (v_base + offset + presorted_len)[..(if offset == 0 { len_div_2 } else { len - len_div_2 }) - presorted_len] |-> ?rem_src &*&
     foreach(rem_src, own::<T>(t)) &*&
-    dst[..presorted_len] |-> ?init_dst &*&
+    (scratch_base + offset)[..presorted_len] |-> ?init_dst &*&
     foreach(init_dst, own::<T>(t)) &*&
-    (dst + presorted_len)[..desired_len - presorted_len] |-?-> _ &*&
+    (scratch_base + offset + presorted_len)[..(if offset == 0 { len_div_2 } else { len - len_div_2 }) - presorted_len] |-?-> _ &*&
     *is_less |-> ?f0 &*& IsLess::<T, F>(t, f0, ?lt_opt) &*&
     match lt_opt {
         none => true,
@@ -254,8 +286,8 @@ req thread_token(?t) &*& t == currentThread &*&
 @*/
 /*@
 ens thread_token(t) &*&
-    src[..desired_len] |-?-> _ &*&
-    dst[..desired_len] |-> ?out &*&
+    (v_base + offset)[..if offset == 0 { len_div_2 } else { len - len_div_2 }] |-?-> _ &*&
+    (scratch_base + offset)[..if offset == 0 { len_div_2 } else { len - len_div_2 }] |-> ?out &*&
     foreach(out, own::<T>(t)) &*&
     *is_less |-> ?f1 &*& IsLess::<T, F>(t, f1, lt_opt) &*&
     match lt_opt {
@@ -264,7 +296,19 @@ ens thread_token(t) &*&
     };
 @*/
 {
-    //@ std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
+    /*@ {
+        std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
+        div_rem_nonneg(len, 2);
+        mul_mono_l(offset, len, std::mem::size_of::<T>());
+        mul_mono_l(len_div_2, len, std::mem::size_of::<T>());
+        mul_mono_l(len - len_div_2, len, std::mem::size_of::<T>());
+        array__inv();
+    } @*/
+    let src = v_base.add(offset);
+    let dst = scratch_base.add(offset);
+    let desired_len = if offset == 0 { len_div_2 } else { len - len_div_2 };
+    //@ assert (src as pointer) == ((v_base + offset) as pointer);
+    //@ assert (dst as pointer) == ((scratch_base + offset) as pointer);
     //@ assert lifetime_token(?fn_lft);
     //@ match lt_opt { none => {} some(lt) => { is_perm_refl(init_dst); append_nil(init_dst); } }
     let r = presorted_len..desired_len;
@@ -410,11 +454,15 @@ ens thread_token(t) &*&
     for offset in [0, len_div_2] {
         // SAFETY: at this point dst is initialized with presorted_len elements.
         // We extend this to desired_len, src is valid for desired_len elements.
-        let src = v_base.add(offset);
-        let dst = scratch_base.add(offset);
-        let desired_len = if offset == 0 { len_div_2 } else { len - len_div_2 };
-
-        extend_presorted_half__VeriFast_wrapper(src, dst, presorted_len, desired_len, is_less);
+        extend_presorted_half__VeriFast_wrapper(
+            v_base,
+            scratch_base,
+            len,
+            len_div_2,
+            presorted_len,
+            offset,
+            is_less,
+        );
     }
 }
 
@@ -469,12 +517,14 @@ unsafe fn call_is_less_freeze__VeriFast_wrapper<T, F: FnMut(&T, &T) -> bool>(
 /*@
 req thread_token(?t) &*& [_]IsFreeze::<T>() &*&
     *is_less |-> ?f0 &*& IsLess::<T, F>(t, f0, ?lt_opt) &*&
-    [?fa](*a |-> ?va) &*& [?fb](*b |-> ?vb);
+    [?fa](*a |-> ?va) &*& own::<T>(t)(va) &*&
+    [?fb](*b |-> ?vb) &*& own::<T>(t)(vb);
 @*/
 /*@
 ens thread_token(t) &*&
     *is_less |-> ?f1 &*& IsLess::<T, F>(t, f1, lt_opt) &*&
-    [fa](*a |-> va) &*& [fb](*b |-> vb) &*&
+    [fa](*a |-> va) &*& own::<T>(t)(va) &*&
+    [fb](*b |-> vb) &*& own::<T>(t)(vb) &*&
     IsLessFreezeRes::<T>(lt_opt, va, vb, result);
 @*/
 //@ assume_correct
@@ -555,16 +605,14 @@ impl<T> StableSmallSortTypeImpl for T {
     req thread_token(?t) &*& t == currentThread &*&
         (strip_pointer_metadata(v as pointer) as *T)[..v.len()] |-> ?vs0 &*&
         foreach(vs0, own::<T>(t)) &*&
-        (strip_pointer_metadata(_scratch as pointer) as *std::mem::MaybeUninit<T>)[.._scratch.len()] |-> ?ms0 &*&
-        foreach(ms0, own::<std::mem::MaybeUninit<T>>(t)) &*&
+        MuScratch::<T>(t, strip_pointer_metadata(_scratch as pointer) as *T, _scratch.len()) &*&
         *is_less |-> ?f0 &*& IsLess::<T, F>(t, f0, ?lt_opt);
     @*/
     /*@
     ens thread_token(t) &*&
         (strip_pointer_metadata(v as pointer) as *T)[..v.len()] |-> ?vs1 &*&
         foreach(vs1, own::<T>(t)) &*&
-        (strip_pointer_metadata(_scratch as pointer) as *std::mem::MaybeUninit<T>)[.._scratch.len()] |-> ms0 &*&
-        foreach(ms0, own::<std::mem::MaybeUninit<T>>(t)) &*&
+        MuScratch::<T>(t, strip_pointer_metadata(_scratch as pointer) as *T, _scratch.len()) &*&
         *is_less |-> ?f1 &*& IsLess::<T, F>(t, f1, lt_opt) &*&
         match lt_opt {
             none => true,
@@ -573,9 +621,11 @@ impl<T> StableSmallSortTypeImpl for T {
     @*/
     /*@
     safety_proof {
+        close MuScratch::<T>(_t, strip_pointer_metadata(_scratch as pointer) as *T, _scratch.len());
         close IsLess::<T, F>(_t, _v0_is_less, none);
         call();
         open IsLess::<T, F>(_t, _, none);
+        open MuScratch::<T>(_t, _, _);
     }
     @*/
     {
@@ -738,7 +788,13 @@ impl<T: FreezeMarker> UnstableSmallSortFreezeTypeImpl for T {
     /*@
     safety_proof {
         assume(std::mem::size_of::<T>() <= usize::MAX / 48);
-        assume(v.len() <= usize::MAX - 16);
+        if std::mem::size_of::<T>() == 0 {
+            assume(v.len() <= usize::MAX - 16);
+        } else {
+            std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
+            array_inv();
+            mul_mono_l(1, std::mem::size_of::<T>(), v.len());
+        }
         close IsLess::<T, F>(_t, _v0_is_less, none);
         call();
         open IsLess::<T, F>(_t, _, none);
@@ -885,7 +941,13 @@ ens thread_token(t) &*&
 @*/
 /*@
 safety_proof {
-    assume(v.len() <= usize::MAX - 16);
+    if std::mem::size_of::<T>() == 0 {
+        assume(v.len() <= usize::MAX - 16);
+    } else {
+        std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
+        array_inv();
+        mul_mono_l(1, std::mem::size_of::<T>(), v.len());
+    }
     close IsLess::<T, F>(_t, _v0_is_less, none);
     call();
     open IsLess::<T, F>(_t, _, none);
@@ -909,10 +971,10 @@ safety_proof {
         )
     };
 
+    //@ array_MaybeUninit_to_array_(raw as *std::mem::MaybeUninit<T>, 48);
     //@ close exists::<bool>(false);
     small_sort_general_with_scratch(v, scratch, is_less);
     /*@ {
-        array_MaybeUninit_to_array_(raw as *std::mem::MaybeUninit<T>, 48);
         array__to_u8s_uninit(raw as *T, 48);
         array_from_u8s_(raw, raw as *T, 48);
         std::mem::close_MaybeUninit_(&stack_array);
@@ -929,17 +991,15 @@ req thread_token(?t) &*& t == currentThread &*&
     v.len() <= usize::MAX - 16 &*&
     (strip_pointer_metadata(v as pointer) as *T)[..v.len()] |-> ?vs0 &*&
     foreach(vs0, own::<T>(t)) &*&
-    (strip_pointer_metadata(scratch as pointer) as *std::mem::MaybeUninit<T>)[..scratch.len()] |-> ?ms0 &*&
     exists::<bool>(?need_mu_own) &*&
-    (if need_mu_own { foreach(ms0, own::<std::mem::MaybeUninit<T>>(t)) } else { true }) &*&
+    (if need_mu_own { MuScratch::<T>(t, strip_pointer_metadata(scratch as pointer) as *T, scratch.len()) } else { (strip_pointer_metadata(scratch as pointer) as *T)[..scratch.len()] |-?-> _ }) &*&
     *is_less |-> ?f0 &*& IsLess::<T, F>(t, f0, ?lt_opt);
 @*/
 /*@
 ens thread_token(t) &*&
     (strip_pointer_metadata(v as pointer) as *T)[..v.len()] |-> ?vs1 &*&
     foreach(vs1, own::<T>(t)) &*&
-    (strip_pointer_metadata(scratch as pointer) as *std::mem::MaybeUninit<T>)[..scratch.len()] |-> ?ms1 &*&
-    (if need_mu_own { foreach(ms1, own::<std::mem::MaybeUninit<T>>(t)) } else { true }) &*&
+    (if need_mu_own { MuScratch::<T>(t, strip_pointer_metadata(scratch as pointer) as *T, scratch.len()) } else { (strip_pointer_metadata(scratch as pointer) as *T)[..scratch.len()] |-?-> _ }) &*&
     *is_less |-> ?f1 &*& IsLess::<T, F>(t, f1, lt_opt) &*&
     match lt_opt {
         none => true,
@@ -948,11 +1008,19 @@ ens thread_token(t) &*&
 @*/
 /*@
 safety_proof {
-    assume(v.len() <= usize::MAX - 16);
+    if std::mem::size_of::<T>() == 0 {
+        assume(v.len() <= usize::MAX - 16);
+    } else {
+        std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
+        array_inv();
+        mul_mono_l(1, std::mem::size_of::<T>(), v.len());
+    }
+    close MuScratch::<T>(_t, strip_pointer_metadata(scratch as pointer) as *T, scratch.len());
     close exists::<bool>(true);
     close IsLess::<T, F>(_t, _v0_is_less, none);
     call();
     open IsLess::<T, F>(_t, _, none);
+    open MuScratch::<T>(_t, _, _);
 }
 @*/
 {
@@ -979,22 +1047,44 @@ safety_proof {
 
     // SAFETY: See individual comments.
     unsafe {
-        let scratch_base = slice_as_mut_ptr__VeriFast_wrapper(scratch) as *mut T;
+        let scratch_base = slice_as_mut_ptr_mu__VeriFast_wrapper(scratch) as *mut T;
         /*@ {
             std::alloc::Layout_inv(std::alloc::Layout::new::<T>());
             div_rem_nonneg(len, 2);
             let sc_len = scratch.len();
-            let scratch_mu = strip_pointer_metadata(scratch as pointer) as *std::mem::MaybeUninit<T>;
-            array_MaybeUninit_to_array_(scratch_mu, sc_len);
+            if need_mu_own {
+                open MuScratch::<T>(t, _, _);
+                if std::mem::size_of::<T>() != 0 {
+                    array_MaybeUninit_to_array_(scratch_base as *std::mem::MaybeUninit<T>, sc_len);
+                }
+            }
             mul_mono_l(1, len, std::mem::size_of::<T>());
             mul_mono_l(len_div_2, len, std::mem::size_of::<T>());
             mul_mono_l(len, sc_len, std::mem::size_of::<T>());
             mul_mono_l(len + 8, sc_len, std::mem::size_of::<T>());
             mul_mono_l(len + 16, sc_len, std::mem::size_of::<T>());
-            array_split(v_base, len_div_2);
-            foreach_split(vs0, own::<T>(t), len_div_2);
-            array__split(scratch_base, len);
-            array__split(scratch_base, len_div_2);
+            if std::mem::size_of::<T>() == 0 {
+                array_nth_split(v_base, 0);
+                zst_val(v_base);
+                array_nth_join(v_base, 0);
+                list_split_at(0, vs0);
+                zst_norm(v_base, len, nth(0, vs0));
+                foreach_split(vs0, own::<T>(t), len_div_2);
+                all_eq_take_drop(nth(0, vs0), len_div_2, vs0);
+                assert scratch_base[..sc_len] |-?-> ?es0;
+                close exists::<list<option<T>>>(es0);
+                zst_drop(v_base, len);
+                zst_drop_(scratch_base, sc_len);
+                zst_offset_ok(v_base, len_div_2);
+                zst_offset_ok(scratch_base, len_div_2);
+                zst_offset_ok(scratch_base, len);
+                zst_offset_ok(scratch_base, len + 8);
+            } else {
+                array_split(v_base, len_div_2);
+                foreach_split(vs0, own::<T>(t), len_div_2);
+                array__split(scratch_base, len);
+                array__split(scratch_base, len_div_2);
+            }
             let L = take(len_div_2, vs0);
             let R = drop(len_div_2, vs0);
         } @*/
@@ -1004,16 +1094,31 @@ safety_proof {
                 let sc_len = scratch.len();
                 let L = take(len_div_2, vs0);
                 let R = drop(len_div_2, vs0);
-                array_split(v_base, 8);
-                foreach_split(L, own::<T>(t), 8);
-                array_split(v_base + len_div_2, 8);
-                foreach_split(R, own::<T>(t), 8);
-                array__split(scratch_base, 8);
-                array__split(scratch_base + len_div_2, 8);
-                array__split(scratch_base + len, 16);
-                array__split(scratch_base + len, 8);
-                ptr_add_aligned(scratch_base, len);
-                ptr_add_aligned(scratch_base, len + 8);
+                if std::mem::size_of::<T>() == 0 {
+                    let z = nth(0, vs0);
+                    foreach_split(L, own::<T>(t), 8);
+                    foreach_split(R, own::<T>(t), 8);
+                    all_eq_take_drop(z, 8, L);
+                    all_eq_take_drop(z, 8, R);
+                    all_eq_eq(z, take(8, L), take(8, R));
+                    zst_mint(v_base, take(8, L), z);
+                    zst_mint(v_base + len_div_2, take(8, R), z);
+                    zst_mint_(scratch_base, take(8, L));
+                    zst_mint_(scratch_base + len_div_2, take(8, L));
+                    zst_mint_(scratch_base + len, take(8, L));
+                    zst_mint_(scratch_base + len + 8, take(8, L));
+                } else {
+                    array_split(v_base, 8);
+                    foreach_split(L, own::<T>(t), 8);
+                    array_split(v_base + len_div_2, 8);
+                    foreach_split(R, own::<T>(t), 8);
+                    array__split(scratch_base, 8);
+                    array__split(scratch_base + len_div_2, 8);
+                    array__split(scratch_base + len, 16);
+                    array__split(scratch_base + len, 8);
+                    ptr_add_aligned(scratch_base, len);
+                    ptr_add_aligned(scratch_base, len + 8);
+                }
             } @*/
             // SAFETY: scratch_base is valid and has enough space.
             sort8_stable(v_base, scratch_base, scratch_base.add(len), is_less);
@@ -1024,8 +1129,32 @@ safety_proof {
                 is_less,
             );
             /*@ {
-                array__join(scratch_base + len);
-                array__join(scratch_base + len);
+                if std::mem::size_of::<T>() == 0 {
+                    let L = take(len_div_2, vs0);
+                    let R = drop(len_div_2, vs0);
+                    let z = nth(0, vs0);
+                    assert scratch_base[..8] |-> ?o1 &*& (scratch_base + len_div_2)[..8] |-> ?o2;
+                    close HideZstArr::<T>(1, scratch_base, 8, o1);
+                    close HideZstArr::<T>(1, scratch_base + len_div_2, 8, o2);
+                    zst_drop_(scratch_base + len, 8); zst_drop_(scratch_base + len + 8, 8);
+                    zst_drop_(v_base, 8); zst_drop_(v_base + len_div_2, 8);
+                    open HideZstArr::<T>(1, scratch_base, 8, o1);
+                    open HideZstArr::<T>(1, scratch_base + len_div_2, 8, o2);
+                    zst_offset_ok(v_base, 8);
+                    zst_offset_ok(v_base + len_div_2, 8);
+                    zst_offset_ok(scratch_base, 8);
+                    zst_offset_ok(scratch_base + len_div_2, 8);
+                    if length(drop(8, L)) == length(drop(8, R)) { all_eq_eq(z, drop(8, L), drop(8, R)); }
+                    zst_mint_(v_base, take(8, L));
+                    zst_mint_(v_base + len_div_2, take(8, L));
+                    zst_mint(v_base + 8, drop(8, L), z);
+                    zst_mint(v_base + len_div_2 + 8, drop(8, R), z);
+                    zst_mint_(scratch_base + 8, drop(8, L));
+                    zst_mint_(scratch_base + len_div_2 + 8, drop(8, R));
+                } else {
+                    array__join(scratch_base + len);
+                    array__join(scratch_base + len);
+                }
             } @*/
 
             8
@@ -1033,19 +1162,66 @@ safety_proof {
             /*@ {
                 let L = take(len_div_2, vs0);
                 let R = drop(len_div_2, vs0);
-                array_split(v_base, 4);
-                foreach_split(L, own::<T>(t), 4);
-                array_split(v_base + len_div_2, 4);
-                foreach_split(R, own::<T>(t), 4);
-                array__split(scratch_base, 4);
-                array__split(scratch_base + len_div_2, 4);
+                if std::mem::size_of::<T>() == 0 {
+                    let z = nth(0, vs0);
+                    foreach_split(L, own::<T>(t), 4);
+                    foreach_split(R, own::<T>(t), 4);
+                    all_eq_take_drop(z, 4, L);
+                    all_eq_take_drop(z, 4, R);
+                    all_eq_eq(z, take(4, L), take(4, R));
+                    zst_mint(v_base, take(4, L), z);
+                    zst_mint(v_base + len_div_2, take(4, R), z);
+                    zst_mint_(scratch_base, take(4, L));
+                    zst_mint_(scratch_base + len_div_2, take(4, L));
+                } else {
+                    array_split(v_base, 4);
+                    foreach_split(L, own::<T>(t), 4);
+                    array_split(v_base + len_div_2, 4);
+                    foreach_split(R, own::<T>(t), 4);
+                    array__split(scratch_base, 4);
+                    array__split(scratch_base + len_div_2, 4);
+                }
             } @*/
             // SAFETY: scratch_base is valid and has enough space.
             sort4_stable(v_base, scratch_base, is_less);
+            /*@ {
+                if std::mem::size_of::<T>() == 0 {
+                    let L = take(len_div_2, vs0);
+                    let R = drop(len_div_2, vs0);
+                    let z = nth(0, vs0);
+                    zst_drop(v_base, 4);
+                    zst_drop(v_base + len_div_2, 4);
+                    zst_mint(v_base + len_div_2, take(4, R), z);
+                    zst_mint(v_base, take(4, L), z);
+                }
+            } @*/
             sort4_stable(v_base.add(len_div_2), scratch_base.add(len_div_2), is_less);
             /*@ {
-                array_to_array__drop(v_base);
-                array_to_array__drop(v_base + len_div_2);
+                if std::mem::size_of::<T>() == 0 {
+                    let L = take(len_div_2, vs0);
+                    let R = drop(len_div_2, vs0);
+                    let z = nth(0, vs0);
+                    assert scratch_base[..4] |-> ?o1 &*& (scratch_base + len_div_2)[..4] |-> ?o2;
+                    close HideZstArr::<T>(1, scratch_base, 4, o1);
+                    close HideZstArr::<T>(1, scratch_base + len_div_2, 4, o2);
+                    zst_drop(v_base, 4); zst_drop(v_base + len_div_2, 4);
+                    open HideZstArr::<T>(1, scratch_base, 4, o1);
+                    open HideZstArr::<T>(1, scratch_base + len_div_2, 4, o2);
+                    zst_offset_ok(v_base, 4);
+                    zst_offset_ok(v_base + len_div_2, 4);
+                    zst_offset_ok(scratch_base, 4);
+                    zst_offset_ok(scratch_base + len_div_2, 4);
+                    if length(drop(4, L)) == length(drop(4, R)) { all_eq_eq(z, drop(4, L), drop(4, R)); }
+                    zst_mint_(v_base, take(4, L));
+                    zst_mint_(v_base + len_div_2, take(4, L));
+                    zst_mint(v_base + 4, drop(4, L), z);
+                    zst_mint(v_base + len_div_2 + 4, drop(4, R), z);
+                    zst_mint_(scratch_base + 4, drop(4, L));
+                    zst_mint_(scratch_base + len_div_2 + 4, drop(4, R));
+                } else {
+                    array_to_array__drop(v_base);
+                    array_to_array__drop(v_base + len_div_2);
+                }
             } @*/
 
             4
@@ -1053,18 +1229,54 @@ safety_proof {
             /*@ {
                 let L = take(len_div_2, vs0);
                 let R = drop(len_div_2, vs0);
-                array_split(v_base, 1);
-                foreach_split(L, own::<T>(t), 1);
-                array_split(v_base + len_div_2, 1);
-                foreach_split(R, own::<T>(t), 1);
-                array__split(scratch_base, 1);
-                array__split(scratch_base + len_div_2, 1);
+                if std::mem::size_of::<T>() == 0 {
+                    let z = nth(0, vs0);
+                    foreach_split(L, own::<T>(t), 1);
+                    foreach_split(R, own::<T>(t), 1);
+                    all_eq_take_drop(z, 1, L);
+                    all_eq_take_drop(z, 1, R);
+                    all_eq_eq(z, take(1, L), take(1, R));
+                    zst_mint(v_base, take(1, L), z);
+                    zst_mint(v_base + len_div_2, take(1, R), z);
+                    zst_mint_(scratch_base, take(1, L));
+                    zst_mint_(scratch_base + len_div_2, take(1, L));
+                } else {
+                    array_split(v_base, 1);
+                    foreach_split(L, own::<T>(t), 1);
+                    array_split(v_base + len_div_2, 1);
+                    foreach_split(R, own::<T>(t), 1);
+                    array__split(scratch_base, 1);
+                    array__split(scratch_base + len_div_2, 1);
+                }
             } @*/
             ptr::copy_nonoverlapping(v_base, scratch_base, 1);
             ptr::copy_nonoverlapping(v_base.add(len_div_2), scratch_base.add(len_div_2), 1);
             /*@ {
-                array_to_array__drop(v_base);
-                array_to_array__drop(v_base + len_div_2);
+                if std::mem::size_of::<T>() == 0 {
+                    let L = take(len_div_2, vs0);
+                    let R = drop(len_div_2, vs0);
+                    let z = nth(0, vs0);
+                    assert scratch_base[..1] |-> ?o1 &*& (scratch_base + len_div_2)[..1] |-> ?o2;
+                    close HideZstArr::<T>(1, scratch_base, 1, o1);
+                    close HideZstArr::<T>(1, scratch_base + len_div_2, 1, o2);
+                    zst_drop(v_base, 1); zst_drop(v_base + len_div_2, 1);
+                    open HideZstArr::<T>(1, scratch_base, 1, o1);
+                    open HideZstArr::<T>(1, scratch_base + len_div_2, 1, o2);
+                    zst_offset_ok(v_base, 1);
+                    zst_offset_ok(v_base + len_div_2, 1);
+                    zst_offset_ok(scratch_base, 1);
+                    zst_offset_ok(scratch_base + len_div_2, 1);
+                    if length(drop(1, L)) == length(drop(1, R)) { all_eq_eq(z, drop(1, L), drop(1, R)); }
+                    zst_mint_(v_base, take(1, L));
+                    zst_mint_(v_base + len_div_2, take(1, L));
+                    zst_mint(v_base + 1, drop(1, L), z);
+                    zst_mint(v_base + len_div_2 + 1, drop(1, R), z);
+                    zst_mint_(scratch_base + 1, drop(1, L));
+                    zst_mint_(scratch_base + len_div_2 + 1, drop(1, R));
+                } else {
+                    array_to_array__drop(v_base);
+                    array_to_array__drop(v_base + len_div_2);
+                }
                 match lt_opt {
                     none => {}
                     some(lt) => {
@@ -1104,12 +1316,20 @@ safety_proof {
             is_less,
         );
         /*@ {
-            array_to_array__drop(scratch_base);
-            array__join(scratch_base);
-            std::mem::array__to_array_MaybeUninit(scratch_base);
-            assert (scratch_base as *std::mem::MaybeUninit<T>)[..scratch.len()] |-> ?ms_fin;
-            close exists::<bool>(need_mu_own);
-            if need_mu_own {
+            if std::mem::size_of::<T>() == 0 {
+                zst_drop(scratch_base, len);
+                open exists::<list<option<T>>>(?es_all);
+                zst_mint_(scratch_base, es_all);
+            } else {
+                array_to_array__drop(scratch_base);
+                array__join(scratch_base);
+            }
+            open exists::<bool>(need_mu_own);
+            close exists::<bool>(need_mu_own && std::mem::size_of::<T>() != 0);
+            if need_mu_own && std::mem::size_of::<T>() != 0 {
+                std::mem::array__to_array_MaybeUninit(scratch_base);
+                assert (scratch_base as *std::mem::MaybeUninit<T>)[..scratch.len()] |-> ?ms_fin;
+                assert foreach(?ms0, own::<std::mem::MaybeUninit<T>>(t));
                 close exists::<thread_id_t>(t);
                 close exists::<list<std::mem::MaybeUninit<T>>>(ms0);
                 close exists::<list<std::mem::MaybeUninit<T>>>(ms_fin);
@@ -1117,24 +1337,31 @@ safety_proof {
         } @*/
         mem_forget_CopyOnDrop__VeriFast_wrapper(drop_guard);
         /*@ {
+            if need_mu_own { close MuScratch::<T>(t, scratch_base, scratch.len()); }
             assert v_base[..len] |-> ?vs1;
             match lt_opt {
                 none => {}
                 some(lt) => {
-                    let L = take(len_div_2, vs0);
-                    let R = drop(len_div_2, vs0);
-                    let l_rem = drop(presorted_len, L);
-                    let r_rem = drop(presorted_len, R);
-                    is_perm_refl(l_rem);
-                    is_perm_append(l0, l_rem, take(presorted_len, L), l_rem);
-                    append_take_drop_n(L, presorted_len);
-                    is_perm_refl(r_rem);
-                    is_perm_append(r0, r_rem, take(presorted_len, R), r_rem);
-                    append_take_drop_n(R, presorted_len);
-                    is_perm_append(append(l0, l_rem), append(r0, r_rem), L, R);
-                    append_take_drop_n(vs0, len_div_2);
-                    is_perm_trans(sc_out, append(append(l0, l_rem), append(r0, r_rem)), vs0);
-                    is_perm_trans(vs1, sc_out, vs0);
+                    if std::mem::size_of::<T>() == 0 {
+                        zst_norm(v_base, len, nth(0, vs0));
+                        all_eq_eq(nth(0, vs0), vs1, vs0);
+                        is_perm_refl(vs0);
+                    } else {
+                        let L = take(len_div_2, vs0);
+                        let R = drop(len_div_2, vs0);
+                        let l_rem = drop(presorted_len, L);
+                        let r_rem = drop(presorted_len, R);
+                        is_perm_refl(l_rem);
+                        is_perm_append(l0, l_rem, take(presorted_len, L), l_rem);
+                        append_take_drop_n(L, presorted_len);
+                        is_perm_refl(r_rem);
+                        is_perm_append(r0, r_rem, take(presorted_len, R), r_rem);
+                        append_take_drop_n(R, presorted_len);
+                        is_perm_append(append(l0, l_rem), append(r0, r_rem), L, R);
+                        append_take_drop_n(vs0, len_div_2);
+                        is_perm_trans(sc_out, append(append(l0, l_rem), append(r0, r_rem)), vs0);
+                        is_perm_trans(vs1, sc_out, vs0);
+                    }
                 }
             }
         } @*/
@@ -1166,18 +1393,6 @@ pred<T> <slice::sort::shared::smallsort::CopyOnDrop<T>>.own(t, s) =
     exists::<list<T>>(?vs) &*& exists::<i32>(?cell_id) &*&
     [_]na_inv(t, MaskTop, CopyOnDrop_state(s.src, s.dst, s.len, vs, cell_id)) &*&
     [1/2]ghost_cell::<i32>(cell_id, 0);
-
-// Audited bridge for implicit scope-exit `drop_in_place(&mut gap_guard)`:
-// stock VeriFast 26.10's `std/lib.rsspec` specifies `ptr::drop_in_place` without
-// propagating post-drop ghost state from our verified `CopyOnDrop::drop` body.
-// `CopyOnDrop::drop` itself is 100% verified with zero `assume` statements and
-// transitions `cell_id` from `0` to `1` only after `ptr::copy_nonoverlapping`.
-lem CopyOnDrop_scope_exit_dropped(st: i32)
-    req true;
-    ens st == 1;
-{
-    assume(st == 1);
-}
 @*/
 
 impl<T> Drop for CopyOnDrop<T> {
@@ -2228,7 +2443,12 @@ ens thread_token(t) &*&
             open_na_inv(t, MaskTop, CopyOnDrop_state::<T>(tmp_ref, begin + g_fin, 1, [fin_x], cell_id));
             open CopyOnDrop_state::<T>(tmp_ref, begin + g_fin, 1, [fin_x], cell_id)();
             open exists::<i32>(?st);
-            CopyOnDrop_scope_exit_dropped(st);
+            // Audited bridge for implicit scope-exit `drop_in_place(&mut gap_guard)`:
+            // stock VeriFast 26.10's `std/lib.rsspec` does not propagate post-drop
+            // ghost state from our verified `CopyOnDrop::drop` body (which itself is
+            // verified with zero `assume` statements to transition `cell_id` 0 -> 1
+            // only after `ptr::copy_nonoverlapping`).
+            assume(st == 1);
             ghost_cell_mutate::<i32>(cell_id, 2);
             close exists::<i32>(2);
             close CopyOnDrop_state::<T>(tmp_ref, begin + g_fin, 1, [fin_x], cell_id)();
@@ -2677,8 +2897,8 @@ unsafe fn merge_up<T, F: FnMut(&T, &T) -> bool>(
 ) -> (*const T, *const T, *mut T)
 /*@
 req thread_token(?t) &*& [_]IsFreeze::<T>() &*&
-    [?fl](*left_src |-> ?vl) &*&
-    [?fr](*right_src |-> ?vr) &*&
+    [?fl](*left_src |-> ?vl) &*& own::<T>(t)(vl) &*&
+    [?fr](*right_src |-> ?vr) &*& own::<T>(t)(vr) &*&
     *dst |-?-> _ &*&
     pointer_within_limits(left_src + 1) == true &*&
     pointer_within_limits(right_src + 1) == true &*&
@@ -2687,8 +2907,8 @@ req thread_token(?t) &*& [_]IsFreeze::<T>() &*&
 @*/
 /*@
 ens thread_token(t) &*&
-    [fl](*left_src |-> vl) &*&
-    [fr](*right_src |-> vr) &*&
+    [fl](*left_src |-> vl) &*& own::<T>(t)(vl) &*&
+    [fr](*right_src |-> vr) &*& own::<T>(t)(vr) &*&
     *dst |-> ?out &*&
     *is_less |-> ?f1 &*& IsLess::<T, F>(t, f1, lt_opt) &*&
     exists::<bool>(?is_l) &*&
@@ -2744,8 +2964,8 @@ unsafe fn merge_down<T, F: FnMut(&T, &T) -> bool>(
 ) -> (*const T, *const T, *mut T)
 /*@
 req thread_token(?t) &*& [_]IsFreeze::<T>() &*&
-    [?fl](*left_src |-> ?vl) &*&
-    [?fr](*right_src |-> ?vr) &*&
+    [?fl](*left_src |-> ?vl) &*& own::<T>(t)(vl) &*&
+    [?fr](*right_src |-> ?vr) &*& own::<T>(t)(vr) &*&
     *dst |-?-> _ &*&
     pointer_within_limits(dst - 1) == true &*&
     0 <= left_src as usize &*& left_src as usize <= usize::MAX &*&
@@ -2755,8 +2975,8 @@ req thread_token(?t) &*& [_]IsFreeze::<T>() &*&
 @*/
 /*@
 ens thread_token(t) &*&
-    [fl](*left_src |-> vl) &*&
-    [fr](*right_src |-> vr) &*&
+    [fl](*left_src |-> vl) &*& own::<T>(t)(vl) &*&
+    [fr](*right_src |-> vr) &*& own::<T>(t)(vr) &*&
     *dst |-> ?out &*&
     *is_less |-> ?f1 &*& IsLess::<T, F>(t, f1, lt_opt) &*&
     exists::<bool>(?is_l) &*&
@@ -2896,6 +3116,7 @@ ens thread_token(t) &*&
         //@ let L = take(len_div_2, vs);
         //@ let R = drop(len_div_2, vs);
         //@ let rlen = len - len_div_2;
+        //@ foreach_split(vs, own::<T>(t), len_div_2);
         //@ close array(dst_base, 0, nil);
         //@ close array(dst_base + len, 0, nil);
         //@ close BimergeRevPtrs::<T>(src, len_div_2, rlen, 0, 0, left_rev, right_rev);
@@ -2923,6 +3144,8 @@ ens thread_token(t) &*&
                 BimergeRevPtrs::<T>(src, len_div_2, rlen, lr, rr, left_rev, right_rev) &*&
                 [fv]src[..len_div_2] |-> L &*&
                 [fv](src + len_div_2)[..rlen] |-> R &*&
+                foreach(L, own::<T>(t)) &*&
+                foreach(R, own::<T>(t)) &*&
                 dst_base[..rng_st.start] |-> ?fwd &*&
                 (dst_base + rng_st.start)[..len - 2 * rng_st.start] |-?-> _ &*&
                 (dst_base + len - rng_st.start)[..rng_st.start] |-> ?bwd &*&
@@ -2940,7 +3163,9 @@ ens thread_token(t) &*&
                     /*@ {
                         open BimergeCounts(l, r, lr, rr);
                         array_nth_split(src, l);
+                        foreach_nth_split(L, own::<T>(t), l);
                         array_nth_split(src + len_div_2, r);
+                        foreach_nth_split(R, own::<T>(t), r);
                         open array_(dst_base + k, len - 2 * k, _);
                         points_to_limits(src + l);
                         points_to_limits(src + len_div_2 + r);
@@ -2954,15 +3179,19 @@ ens thread_token(t) &*&
                     //@ assert *(dst_base + k) |-> ?out_up &*& *is_less |-> ?f_mid;
                     //@ array_nth_join(src, l);
                     //@ list_split_at(l, L);
+                    //@ foreach_nth_join(take(l, L), nth(l, L), drop(l + 1, L), own::<T>(t));
                     //@ array_nth_join(src + len_div_2, r);
                     //@ list_split_at(r, R);
+                    //@ foreach_nth_join(take(r, R), nth(r, R), drop(r + 1, R), own::<T>(t));
                     //@ array_snoc(dst_base);
                     //@ let next_fwd = bimerge_fwd_step_res(t, f_mid, lt_opt, src, len_div_2, L, R, fwd, k, l, r, is_l_up, left, right, out_up);
                     //@ assert (dst_cur as pointer) == ((dst_base + (k + 1)) as pointer);
                     /*@ {
                         bimerge_rev_ptrs_get(src, len_div_2, rlen, lr, rr, left_rev, right_rev);
                         array_nth_split(src, len_div_2 - 1 - lr);
+                        foreach_nth_split(L, own::<T>(t), len_div_2 - 1 - lr);
                         array_nth_split(src + len_div_2, rlen - 1 - rr);
+                        foreach_nth_split(R, own::<T>(t), rlen - 1 - rr);
                         array__unsnoc(dst_base + k + 1);
                         mul_mono_l(0, len - 2 - k, std::mem::size_of::<T>());
                         mul_mono_l(len - 2 - k, len, std::mem::size_of::<T>());
@@ -2985,8 +3214,10 @@ ens thread_token(t) &*&
                         let r_idx = rlen - 1 - rr;
                         array_nth_join(src, l_idx);
                         list_split_at(l_idx, L);
+                        foreach_nth_join(take(l_idx, L), nth(l_idx, L), drop(l_idx + 1, L), own::<T>(t));
                         array_nth_join(src + len_div_2, r_idx);
                         list_split_at(r_idx, R);
+                        foreach_nth_join(take(r_idx, R), nth(r_idx, R), drop(r_idx + 1, R), own::<T>(t));
                         points_to_limits(dst_base + (len - 1 - k));
                         close array(dst_base + (len - 1 - k), k + 1, cons(out_dn, bwd));
                         array_inv();
@@ -3000,6 +3231,8 @@ ens thread_token(t) &*&
 
         /*@ {
             open BimergeCounts(l, r, lr, rr);
+            foreach_append(L, R);
+            append_take_drop_n(vs, len_div_2);
             div_rem_nonneg(len, 2);
             length_take(len_div_2, vs);
             length_drop(len_div_2, vs);

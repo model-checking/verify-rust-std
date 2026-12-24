@@ -4,7 +4,7 @@ set -e -x
 
 export VFVERSION=26.10
 
-# Run positive control + 15 VeriFast UB/functional mutants + 1 refinement-checker tamper test.
+# Run positive controls + 18 VeriFast UB/functional mutants (Pass 1 & Pass 2, including trait impls) + 2 refinement-checker tamper tests.
 # Note: explicitly avoids the `#857` `set -e` + standalone `! verifast` trap by checking
 # exit status AND diagnostic class inside `run_mutants.py`.
 python3 run_mutants.py
