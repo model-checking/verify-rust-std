@@ -6,7 +6,7 @@ Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -1956,7 +1956,7 @@
+@@ -1955,7 +1955,7 @@
 
      //@ begin_ref_prefix::<u8>(p, len);
      // SAFETY: we initialized that memory above.

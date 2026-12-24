@@ -82,8 +82,8 @@ trait fns they call for f16, f32, f64 and u16, u32, u64.
    - **`&mut` made from a raw pointer** (Grisu's two laundering places): the proof uses `-track_raw_ref_mut`, which makes VeriFast follow such a
      slice and ask the proof to end it before `buf` is used again.
    - **A reference to a local, made through a raw pointer.** The verified copy makes seven (`&*(o as *const Ordering)` in Dragon's
-     `format_shortest`, and `&*(decoded as *const Decoded)` in the four `to_*_str` functions). VeriFast doesn't check that the local outlives it.
-     Each is used only while its local exists, by reading.
+     `format_shortest`, and `&*(decoded as *const Decoded)` in the four `to_*_str` functions). This VeriFast takes a local's memory when its
+     storage ends (StorageDead), so each of them has to be ended before that, and VeriFast checks that they are.
    - **Skipped functions.** With `-skip_specless_fns`, VeriFast doesn't verify a function without a contract. `verify.sh` checks that each of the
      12 is verified. The trait calls of the 12 go only to std's own impls, to the closure parameter `F`, and to `Big64x20::clone`, which is
      verified (read in rustc's MIR).
@@ -286,12 +286,12 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   `slice_alive_unlend` in `bignum.rs`).
 - **What is checked.** `build-verifast.sh` fetches the commit of release 26.10 from VeriFast's own repository, applies the patch, and stops unless
   the result has the expected Git tree hash. The other downloads are pinned by SHA-256 or by Git commit.
-- **Where it comes from.** The patched `src` and `bin` are those of commit `aca17058281836091aebdd16847b5c834e9a4441` of
+- **Where it comes from.** The patched `src` and `bin` are those of commit `0a472c5e3d8fe9f2f1d7d325354e060e24c6fabb` of
   https://github.com/tonygair/verifast (branch `ch28-release-2026-12-24`), which has the history and the tests. Nothing is downloaded from there.
   That commit is `cfc70522b68a5155a90811ee84c145078d2c7eb1` (branch `merged-oldx-2026-12-18`) plus the 24 Dec changes approved for Ch28:
   the contracts for `>=`, `zip` and `carrying_add` (H2-H4) with the reader change, `enumerate` and `carrying_mul_add` (H5, H6), and f16, f32
   and f64 values with their specs (F1, D1, D2, C1, K1, RC1); the share of a plain enum (enum-share); the overflow checks of the build (cfg-overflow); and a repair: an enum with a
-  float field no longer crashes VeriFast. `cfc70522` is `3df56d8f` (branch `merged-2026-12-18`) plus a soundness repair of requires/ensures
+  float field no longer crashes VeriFast; and a soundness repair of the storage of locals (local-outlives): a local's memory ends at its StorageDead (the end of its block, also when a panic leaves a pass of a requires/ensures loop) and begins anew at its StorageLive, so no pointer or reference to it can be used after its block. Three loop annotations in `dragon.rs` lost the words that claimed the memory of a local of the loop's body. `cfc70522` is `3df56d8f` (branch `merged-2026-12-18`) plus a soundness repair of requires/ensures
   loops: a loop's `old_x` values no longer
   reach past the loop (normal exit, back edge, panic), and the loop body may not assign them. The proof passes unchanged on it.
   `3df56d8f` holds every change above, on top

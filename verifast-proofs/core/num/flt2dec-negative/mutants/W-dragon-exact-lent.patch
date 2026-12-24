@@ -7,7 +7,7 @@ Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -1653,7 +1653,7 @@
+@@ -1652,7 +1652,7 @@
                          //@ lend_Big(kg8, t, &scale8);
                          {
                              //@ let_lft 'b = kg8;

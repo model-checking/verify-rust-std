@@ -6,7 +6,7 @@ Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -1911,7 +1911,7 @@
+@@ -1910,7 +1910,7 @@
                  && len > 0
                  && unsafe {
                      //@ init_prefix_peek(p, len - 1);
