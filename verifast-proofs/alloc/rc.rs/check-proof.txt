@@ -1,0 +1,9 @@
+# What verifast-proofs/check-proof.sh checks for this proof (see the comment at the top of that file).
+# original/rc.rs is the library's file, byte for byte.
+library original/rc.rs library/alloc/src/rcs/rc.rs
+# Every .rs file of verified/: its code differs from original/ only as verified-differences.txt says. Those differences are
+# the six lines that the pinned toolchain (nightly-2026-09-25, older than the library's) cannot compile, and verified/lib.rs,
+# the crate root, which has no counterpart in original/, so all of its code is in verified-differences.txt.
+code verified original
+# The assume check reads every .rs and .rsspec file here but those of original/ (which VeriFast does not read).
+assume-skip original
