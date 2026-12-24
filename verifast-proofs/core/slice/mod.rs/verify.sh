@@ -213,6 +213,13 @@ diff "$TMP/ocode" "$TMP/pcode" | cmp -s - verified-code.diff && stop "The code c
 diff verified-code.diff "$TMP/codediff" || stop "The code of verified/lib.rs differs from original/lib.rs in other ways than verified-code.diff."
 echo "ok: the code of verified/lib.rs is that of original/lib.rs with exactly the differences of verified-code.diff"
 
+# Ghost declarations (predicates, fixpoints, inductives, lemmas, type predicates) are only in the ghost block before `mod ptr`, at the
+# top level, so none can shadow, inside a module, a name that a contract uses.
+if awk '/^mod ptr \{$/ { m = 1 } m && /^[[:space:]]*(\/\/@[[:space:]]*)?(inductive|fix|fix_auto|pred|pred_ctor|pred_fam|lem|lem_auto|lem_type|type_pred_decl|type_pred_def|abstract_type)[[:space:]]/ { print FILENAME ":" NR ": " $0; f = 1 } END { exit !f }' verified/lib.rs; then
+  stop "verified/lib.rs declares ghost items inside its modules."
+fi
+echo "ok: ghost declarations only before mod ptr"
+
 # The contracts are pinned: contracts.txt has, for each of the six functions, its signature line and every line after it up to the
 # `    {` that opens its body, as in verified/lib.rs (contract, safety proof and comments). They must be the same, so a contract can
 # only change with contracts.txt, which a reviewer reads. (A contract can be made vacuous in ways that no mutant shows, e.g. with a
