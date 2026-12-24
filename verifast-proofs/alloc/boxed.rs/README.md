@@ -153,6 +153,11 @@ only unreachable blocks. The proof relies on these trusted parts of the VeriFast
    (Before this change VeriFast read `*b` through the contract of std's own `Box`, a different type, and refused
    `into_raw_with_allocator`.) `into_raw_with_allocator`'s `&raw mut **b` uses it.
 
+VeriFast also reports 20 `Allocator` implementations in this crate as UNCHECKED: `allocate`, `allocate_zeroed`, `deallocate`, `grow`
+and `shrink` of `Global`, `Box<T, A>`, `Rc<T, A>` and `Arc<T, A>`. They have no contract of their own, so VeriFast does not check
+their bodies against the trait's contract, although generic code is still given that contract for them. None of the proved functions
+(the five in the table above and `BoxRaw::new_unchecked`) calls any of them.
+
 ## VeriFast
 
 Commit `136c553263ea157dbbbee721f57e67e452b954ca` of https://github.com/tonygair/verifast (branch `box-deref-in-alloc-2026-12-23`),
