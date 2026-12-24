@@ -169,3 +169,159 @@ define_signed_ilog10! {
 pub(in crate::num) const fn panic_for_nonpositive_argument() -> ! {
     panic!("argument of integer logarithm must be positive")
 }
+
+#[unstable(feature = "kani", issue = "none")]
+#[cfg(kani)]
+pub(in crate::num) mod verify {
+    use super::*;
+    use crate::kani;
+
+    pub(in crate::num) const POW10: [u128; 39] = [
+        1,
+        10,
+        100,
+        1_000,
+        10_000,
+        100_000,
+        1_000_000,
+        10_000_000,
+        100_000_000,
+        1_000_000_000,
+        10_000_000_000,
+        100_000_000_000,
+        1_000_000_000_000,
+        10_000_000_000_000,
+        100_000_000_000_000,
+        1_000_000_000_000_000,
+        10_000_000_000_000_000,
+        100_000_000_000_000_000,
+        1_000_000_000_000_000_000,
+        10_000_000_000_000_000_000,
+        100_000_000_000_000_000_000,
+        1_000_000_000_000_000_000_000,
+        10_000_000_000_000_000_000_000,
+        100_000_000_000_000_000_000_000,
+        1_000_000_000_000_000_000_000_000,
+        10_000_000_000_000_000_000_000_000,
+        100_000_000_000_000_000_000_000_000,
+        1_000_000_000_000_000_000_000_000_000,
+        10_000_000_000_000_000_000_000_000_000,
+        100_000_000_000_000_000_000_000_000_000,
+        1_000_000_000_000_000_000_000_000_000_000,
+        10_000_000_000_000_000_000_000_000_000_000,
+        100_000_000_000_000_000_000_000_000_000_000,
+        1_000_000_000_000_000_000_000_000_000_000_000,
+        10_000_000_000_000_000_000_000_000_000_000_000,
+        100_000_000_000_000_000_000_000_000_000_000_000,
+        1_000_000_000_000_000_000_000_000_000_000_000_000,
+        10_000_000_000_000_000_000_000_000_000_000_000_000,
+        100_000_000_000_000_000_000_000_000_000_000_000_000,
+    ];
+
+    #[inline]
+    pub(in crate::num) fn assert_ilog10_spec(val: u128, r: u32) {
+        assert!(val > 0);
+        let idx = r as usize;
+        assert!(idx < POW10.len());
+        assert!(POW10[idx] <= val);
+        if idx + 1 < POW10.len() {
+            assert!(val < POW10[idx + 1]);
+        }
+    }
+
+    #[kani::proof]
+    pub fn check_int_log10_u8_impl() {
+        let val: u8 = kani::any();
+        kani::assume(val > 0);
+        let r = u8_impl(val);
+        assert!(r <= const { u8_impl(u8::MAX) });
+        assert_ilog10_spec(val as u128, r);
+    }
+
+    #[kani::proof]
+    pub fn check_int_log10_less_than_5() {
+        let val: u32 = kani::any();
+        kani::assume(val > 0 && val < 100_000);
+        let r = less_than_5(val);
+        assert!(r <= 4);
+        assert_ilog10_spec(val as u128, r);
+    }
+
+    #[kani::proof]
+    pub fn check_int_log10_u16_impl() {
+        let val: u16 = kani::any();
+        kani::assume(val > 0);
+        let r = u16_impl(val);
+        assert!(r <= const { u16_impl(u16::MAX) });
+        assert_ilog10_spec(val as u128, r);
+    }
+
+    #[kani::proof]
+    pub fn check_int_log10_u32_impl() {
+        let val: u32 = kani::any();
+        kani::assume(val > 0);
+        let r = u32_impl(val);
+        assert!(r <= const { u32_impl(u32::MAX) });
+        assert_ilog10_spec(val as u128, r);
+    }
+
+    #[kani::proof]
+    pub fn check_int_log10_u64_impl() {
+        let val: u64 = kani::any();
+        kani::assume(val > 0);
+        let r = u64_impl(val);
+        assert!(r <= const { u64_impl(u64::MAX) });
+        assert_ilog10_spec(val as u128, r);
+    }
+
+    #[kani::proof]
+    pub fn check_int_log10_u128_impl() {
+        let val: u128 = kani::any();
+        kani::assume(val > 0);
+        let r = u128_impl(val);
+        assert!(r <= const { u128_impl(u128::MAX) });
+        assert_ilog10_spec(val, r);
+    }
+
+    macro_rules! verify_unsigned_wrapper {
+        ($ty:ident, $harness:ident) => {
+            #[kani::proof]
+            pub fn $harness() {
+                let raw: $ty = kani::any();
+                kani::assume(raw > 0);
+                let nz = NonZero::new(raw).unwrap();
+                let r = super::$ty(nz);
+                assert_ilog10_spec(raw as u128, r);
+            }
+        };
+    }
+
+    verify_unsigned_wrapper!(u8, check_int_log10_wrapper_u8);
+    verify_unsigned_wrapper!(u16, check_int_log10_wrapper_u16);
+    verify_unsigned_wrapper!(u32, check_int_log10_wrapper_u32);
+    verify_unsigned_wrapper!(u64, check_int_log10_wrapper_u64);
+    verify_unsigned_wrapper!(u128, check_int_log10_wrapper_u128);
+    verify_unsigned_wrapper!(usize, check_int_log10_wrapper_usize);
+
+    macro_rules! verify_signed_wrapper {
+        ($ty:ident, $harness:ident) => {
+            #[kani::proof]
+            pub fn $harness() {
+                let val: $ty = kani::any();
+                match super::$ty(val) {
+                    Some(r) => {
+                        assert!(val > 0);
+                        assert_ilog10_spec(val.cast_unsigned() as u128, r);
+                    }
+                    None => assert!(val <= 0),
+                }
+            }
+        };
+    }
+
+    verify_signed_wrapper!(i8, check_int_log10_wrapper_i8);
+    verify_signed_wrapper!(i16, check_int_log10_wrapper_i16);
+    verify_signed_wrapper!(i32, check_int_log10_wrapper_i32);
+    verify_signed_wrapper!(i64, check_int_log10_wrapper_i64);
+    verify_signed_wrapper!(i128, check_int_log10_wrapper_i128);
+}

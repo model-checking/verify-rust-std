@@ -2428,4 +2428,248 @@ mod verify {
 
         assert_eq!(result, num1 as i128);
     }
+
+    // Challenge 30: Safety and Correctness of Integer Logarithms (#728)
+    #[inline]
+    fn assert_ilog2_spec(val: u128, r: u32) {
+        assert!(val > 0);
+        assert!(r < 128);
+        assert!((1u128 << r) <= val);
+        if r < 127 {
+            assert!(val < (1u128 << (r + 1)));
+        }
+    }
+
+    #[inline]
+    fn assert_ilog10_spec(val: u128, r: u32) {
+        super::imp::int_log10::verify::assert_ilog10_spec(val, r);
+    }
+
+    macro_rules! verify_unsigned_ilog_harnesses {
+        ($ty:ty, $chk2:ident, $chk10:ident, $pos2:ident, $pan2:ident, $pos10:ident, $pan10:ident) => {
+            #[kani::proof]
+            pub fn $chk2() {
+                let n: $ty = kani::any();
+                match n.checked_ilog2() {
+                    Some(r) => {
+                        assert!(n > 0);
+                        assert_ilog2_spec(n as u128, r);
+                    }
+                    None => assert_eq!(n, 0),
+                }
+            }
+
+            #[kani::proof]
+            pub fn $chk10() {
+                let n: $ty = kani::any();
+                match n.checked_ilog10() {
+                    Some(r) => {
+                        assert!(n > 0);
+                        assert_ilog10_spec(n as u128, r);
+                    }
+                    None => assert_eq!(n, 0),
+                }
+            }
+
+            #[kani::proof]
+            pub fn $pos2() {
+                let n: $ty = kani::any();
+                kani::assume(n > 0);
+                let r = n.ilog2();
+                assert_ilog2_spec(n as u128, r);
+            }
+
+            #[kani::proof]
+            #[kani::should_panic]
+            pub fn $pan2() {
+                let n: $ty = 0;
+                let _ = n.ilog2();
+            }
+
+            #[kani::proof]
+            pub fn $pos10() {
+                let n: $ty = kani::any();
+                kani::assume(n > 0);
+                let r = n.ilog10();
+                assert_ilog10_spec(n as u128, r);
+            }
+
+            #[kani::proof]
+            #[kani::should_panic]
+            pub fn $pan10() {
+                let n: $ty = 0;
+                let _ = n.ilog10();
+            }
+        };
+    }
+
+    verify_unsigned_ilog_harnesses!(
+        u8,
+        check_u8_checked_ilog2,
+        check_u8_checked_ilog10,
+        check_u8_ilog2_positive,
+        check_u8_ilog2_zero_panics,
+        check_u8_ilog10_positive,
+        check_u8_ilog10_zero_panics
+    );
+    verify_unsigned_ilog_harnesses!(
+        u16,
+        check_u16_checked_ilog2,
+        check_u16_checked_ilog10,
+        check_u16_ilog2_positive,
+        check_u16_ilog2_zero_panics,
+        check_u16_ilog10_positive,
+        check_u16_ilog10_zero_panics
+    );
+    verify_unsigned_ilog_harnesses!(
+        u32,
+        check_u32_checked_ilog2,
+        check_u32_checked_ilog10,
+        check_u32_ilog2_positive,
+        check_u32_ilog2_zero_panics,
+        check_u32_ilog10_positive,
+        check_u32_ilog10_zero_panics
+    );
+    verify_unsigned_ilog_harnesses!(
+        u64,
+        check_u64_checked_ilog2,
+        check_u64_checked_ilog10,
+        check_u64_ilog2_positive,
+        check_u64_ilog2_zero_panics,
+        check_u64_ilog10_positive,
+        check_u64_ilog10_zero_panics
+    );
+    verify_unsigned_ilog_harnesses!(
+        u128,
+        check_u128_checked_ilog2,
+        check_u128_checked_ilog10,
+        check_u128_ilog2_positive,
+        check_u128_ilog2_zero_panics,
+        check_u128_ilog10_positive,
+        check_u128_ilog10_zero_panics
+    );
+    verify_unsigned_ilog_harnesses!(
+        usize,
+        check_usize_checked_ilog2,
+        check_usize_checked_ilog10,
+        check_usize_ilog2_positive,
+        check_usize_ilog2_zero_panics,
+        check_usize_ilog10_positive,
+        check_usize_ilog10_zero_panics
+    );
+
+    macro_rules! verify_signed_ilog_harnesses {
+        ($ty:ty, $chk2:ident, $chk10:ident, $pos2:ident, $pan2:ident, $pos10:ident, $pan10:ident) => {
+            #[kani::proof]
+            pub fn $chk2() {
+                let n: $ty = kani::any();
+                match n.checked_ilog2() {
+                    Some(r) => {
+                        assert!(n > 0);
+                        assert_ilog2_spec(n.cast_unsigned() as u128, r);
+                    }
+                    None => assert!(n <= 0),
+                }
+            }
+
+            #[kani::proof]
+            pub fn $chk10() {
+                let n: $ty = kani::any();
+                match n.checked_ilog10() {
+                    Some(r) => {
+                        assert!(n > 0);
+                        assert_ilog10_spec(n.cast_unsigned() as u128, r);
+                    }
+                    None => assert!(n <= 0),
+                }
+            }
+
+            #[kani::proof]
+            pub fn $pos2() {
+                let n: $ty = kani::any();
+                kani::assume(n > 0);
+                let r = n.ilog2();
+                assert_ilog2_spec(n.cast_unsigned() as u128, r);
+            }
+
+            #[kani::proof]
+            #[kani::should_panic]
+            pub fn $pan2() {
+                let n: $ty = kani::any();
+                kani::assume(n <= 0);
+                let _ = n.ilog2();
+            }
+
+            #[kani::proof]
+            pub fn $pos10() {
+                let n: $ty = kani::any();
+                kani::assume(n > 0);
+                let r = n.ilog10();
+                assert_ilog10_spec(n.cast_unsigned() as u128, r);
+            }
+
+            #[kani::proof]
+            #[kani::should_panic]
+            pub fn $pan10() {
+                let n: $ty = kani::any();
+                kani::assume(n <= 0);
+                let _ = n.ilog10();
+            }
+        };
+    }
+
+    verify_signed_ilog_harnesses!(
+        i8,
+        check_i8_checked_ilog2,
+        check_i8_checked_ilog10,
+        check_i8_ilog2_positive,
+        check_i8_ilog2_nonpositive_panics,
+        check_i8_ilog10_positive,
+        check_i8_ilog10_nonpositive_panics
+    );
+    verify_signed_ilog_harnesses!(
+        i16,
+        check_i16_checked_ilog2,
+        check_i16_checked_ilog10,
+        check_i16_ilog2_positive,
+        check_i16_ilog2_nonpositive_panics,
+        check_i16_ilog10_positive,
+        check_i16_ilog10_nonpositive_panics
+    );
+    verify_signed_ilog_harnesses!(
+        i32,
+        check_i32_checked_ilog2,
+        check_i32_checked_ilog10,
+        check_i32_ilog2_positive,
+        check_i32_ilog2_nonpositive_panics,
+        check_i32_ilog10_positive,
+        check_i32_ilog10_nonpositive_panics
+    );
+    verify_signed_ilog_harnesses!(
+        i64,
+        check_i64_checked_ilog2,
+        check_i64_checked_ilog10,
+        check_i64_ilog2_positive,
+        check_i64_ilog2_nonpositive_panics,
+        check_i64_ilog10_positive,
+        check_i64_ilog10_nonpositive_panics
+    );
+    verify_signed_ilog_harnesses!(
+        i128,
+        check_i128_checked_ilog2,
+        check_i128_checked_ilog10,
+        check_i128_ilog2_positive,
+        check_i128_ilog2_nonpositive_panics,
+        check_i128_ilog10_positive,
+        check_i128_ilog10_nonpositive_panics
+    );
+    verify_signed_ilog_harnesses!(
+        isize,
+        check_isize_checked_ilog2,
+        check_isize_checked_ilog10,
+        check_isize_ilog2_positive,
+        check_isize_ilog2_nonpositive_panics,
+        check_isize_ilog10_positive,
+        check_isize_ilog10_nonpositive_panics
+    );
 }
