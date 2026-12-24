@@ -983,7 +983,9 @@ mod verify {
     // Unwind: the digit loop runs at most 5 times (4 digits each), the
     // byte-level `ensures` scan up to `U64_MAX_DEC_N` times.
     #[cfg(not(feature = "optimize_for_size"))]
+    // The stub: see `str::pattern::verify::never_runs`.
     #[kani::proof_for_contract(u64_fmt_wrapper)]
+    #[kani::stub(<crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match, crate::str::pattern::verify::never_runs)]
     #[kani::unwind(21)]
     fn check_u64_fmt() {
         let n: u64 = kani::any();

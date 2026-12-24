@@ -69,6 +69,10 @@ impl<'a, T> IntoIterator for &'a mut [T] {
 #[stable(feature = "rust1", since = "1.0.0")]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 #[rustc_diagnostic_item = "SliceIter"]
+// Flux view: the iterator covers `len` elements starting at offset `o` of base buffer `b` (see `flux_info.rs`).
+#[cfg_attr(flux, flux::opaque)]
+#[cfg_attr(flux, flux::refined_by(b: str, o: int, len: int))]
+#[cfg_attr(flux, flux::invariant(0 <= len))]
 pub struct Iter<'a, T: 'a> {
     /// The pointer to the next element to return, or the past-the-end location
     /// if the iterator is empty.
@@ -155,6 +159,13 @@ iterator! {struct Iter -> *const T, &'a T, const, {/* no mut */}, as_ref, each_r
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<T> Clone for Iter<'_, T> {
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&Iter<T>[@it]) -> Iter<T>[it]))]
+    #[cfg_attr(
+        flux,
+        flux::trusted(
+            reason = "Challenge 20, assumption 1 (slice module): a cloned slice iterator covers the same elements"
+        )
+    )]
     fn clone(&self) -> Self {
         Iter { ptr: self.ptr, end_or_len: self.end_or_len, _marker: self._marker }
     }
@@ -220,6 +231,9 @@ impl<T> Invariant for Iter<'_, T> {
 /// [slices]: slice
 #[stable(feature = "rust1", since = "1.0.0")]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
+#[cfg_attr(flux, flux::opaque)]
+#[cfg_attr(flux, flux::refined_by(b: str, o: int, len: int))]
+#[cfg_attr(flux, flux::invariant(0 <= len))]
 pub struct IterMut<'a, T: 'a> {
     /// The pointer to the next element to return, or the past-the-end location
     /// if the iterator is empty.

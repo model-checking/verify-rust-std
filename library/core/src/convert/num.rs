@@ -743,11 +743,15 @@ mod verify {
     // Generates harnesses for `NonZero::<target>::try_from(NonZero<source>)`.
     // Since the function may be fallible or infallible depending on `source` and `target`,
     // this macro supports generating both cases.
+    //
+    // The stub keeps the loop contract of `CharSearcher::next_match` out of the harnesses that link it through the
+    // formatting of the panic message of `Result::unwrap`: with it, ESBMC needs twice as long for each of them.
     macro_rules! generate_nonzero_int_try_from_nonzero_int_harness {
         // Passing two identifiers - one for in-range values and one for out-of-range
         // values - generates harnesses for fallible cases.
         ($source:ty => $target:ty, $harness_pass:ident, $harness_out_of_range:ident $(,)?) => {
             #[kani::proof]
+            #[kani::stub(<crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match, crate::str::pattern::verify::never_runs)]
             pub fn $harness_pass() {
                 let x_inner: $source = kani::any_where(|&v| {
                     (v > 0 && (v as u128) <= (<$target>::MAX as u128))
@@ -779,6 +783,7 @@ mod verify {
         // Passing a single identifier generates a harness for infallible cases.
         ($source:ty => $target:ty, $harness_infallible:ident $(,)?) => {
             #[kani::proof]
+            #[kani::stub(<crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match, crate::str::pattern::verify::never_runs)]
             pub fn $harness_infallible() {
                 // Fail loudly if a fallible conversion is placed in the infallible list.
                 assert!(

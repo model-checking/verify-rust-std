@@ -119,6 +119,11 @@ impl<T> [T] {
     #[rustc_no_implicit_autorefs]
     #[inline]
     #[must_use]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@n]) -> usize[n]))]
+    #[cfg_attr(
+        flux,
+        flux::trusted(reason = "Challenge 20, assumption 1 (slice module): slice length")
+    )]
     pub const fn len(&self) -> usize {
         ptr::metadata(self)
     }

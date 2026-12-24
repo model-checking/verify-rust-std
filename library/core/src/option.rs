@@ -595,14 +595,17 @@ use crate::{cmp, hint, mem, slice};
 #[lang = "Option"]
 #[stable(feature = "rust1", since = "1.0.0")]
 #[allow(clippy::derived_hash_with_manual_eq)] // PartialEq is manually implemented equivalently
+#[cfg_attr(flux, flux::refined_by(is_some: bool))]
 pub enum Option<T> {
     /// No value.
     #[lang = "None"]
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::variant(Option<T>[false]))]
     None,
     /// Some value of type `T`.
     #[lang = "Some"]
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::variant((T) -> Option<T>[true]))]
     Some(#[stable(feature = "rust1", since = "1.0.0")] T),
 }
 
@@ -1157,6 +1160,7 @@ impl<T> Option<T> {
     #[inline]
     #[stable(feature = "rust1", since = "1.0.0")]
     #[rustc_const_unstable(feature = "const_option_ops", issue = "143956")]
+    #[cfg_attr(flux, flux::spec(fn(self: Option<T>[@b], f: F) -> Option<U>[b]))]
     pub const fn map<U, F>(self, f: F) -> Option<U>
     where
         F: [const] FnOnce(T) -> U + [const] Destruct,

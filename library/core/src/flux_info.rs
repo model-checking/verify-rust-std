@@ -1,8 +1,10 @@
 //! This file contains auxiliary definitions for Flux
 
 
+use crate::clone;
 use crate::hash;
 use crate::num;
+use crate::str;
 use crate::time;
 
 
@@ -58,6 +60,23 @@ use crate::time;
         (is_ascii_uppercase(x) && y == 32) => [|](x, y) == x + 32
     }
 
+    // ---- Byte-level model of `&str` ----
+    // Every `&str` is the window `[str_off(s), str_off(s) + str_len(s))` of a base buffer `str_base(s)`. Its bytes
+    // are an uninterpreted function of the base and the absolute index, so a sub-string shares the bytes of its parent.
+    // The index of a `&str` names that window, not the text: no spec of this crate derives `s == t` from equal contents
+    // (`flux-alloc`, which `core` does not use, reads the index of a `String` as its text: do not mix the two).
+    fn str_len(s: str) -> int;
+    fn str_base(s: str) -> str;
+    fn str_off(s: str) -> int;
+    fn base_byte(b: str, i: int) -> int;
+
+    fn is_cont_byte(b: int) -> bool { 128 <= b && b < 192 }
+
+    // `i` is a char boundary of the window `[o, o + l)` of `b`: the same definition as `str::is_char_boundary`.
+    fn win_bnd(b: str, o: int, l: int, i: int) -> bool {
+        0 <= i && i <= l && (i == 0 || i == l || !is_cont_byte(base_byte(b, o + i)))
+    }
+    fn str_is_char_boundary(s: str, i: int) -> bool { win_bnd(str_base(s), str_off(s), str_len(s), i) }
 }]
 #[flux::specs {
     mod hash {
@@ -96,6 +115,33 @@ use crate::time;
             // type Flux actually reasons about is declared here instead.
             impl Nanoseconds {
                 fn new_unchecked(val: u32{0 <= val && val <= 999999999}) -> Self[{val: val}];
+            }
+        }
+    }
+
+    mod clone {
+        impl clone::Clone for usize {
+            fn clone(self: &usize[@x]) -> usize[x];
+        }
+    }
+
+    mod str {
+        mod iter {
+            impl clone::Clone for Chars {
+                fn clone(self: &Chars[@x]) -> Chars[x];
+            }
+            impl clone::Clone for CharIndices {
+                fn clone(self: &CharIndices[@x]) -> CharIndices[x];
+            }
+        }
+        mod pattern {
+            impl clone::Clone for CharSearcher {
+                #[trusted(reason="opaque type; the Kani harness `str::pattern::verify::char_searcher::check_clone` proves this contract")]
+                fn clone(self: &CharSearcher[@x]) -> CharSearcher[x];
+            }
+            impl fmt::Debug for CharSearcher {
+                #[trusted(reason="opaque type; it only reads the fields to print them, and this spec claims nothing")]
+                fn fmt(self: &Self, f: &mut fmt::Formatter) -> fmt::Result;
             }
         }
     }

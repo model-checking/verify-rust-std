@@ -1088,7 +1088,10 @@ mod verify {
     //
     // The contract does the checking; the harness feeds arbitrary slices of
     // length 0..=16 and witnesses both result branches.
+    //
+    // The stub: see `str::pattern::verify::never_runs`.
     #[kani::proof_for_contract(CStr::from_bytes_until_nul)]
+    #[kani::stub(<crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match, crate::str::pattern::verify::never_runs)]
     #[kani::unwind(33)]
     fn check_from_bytes_until_nul() {
         const MAX_SIZE: usize = 16;
@@ -1280,7 +1283,10 @@ mod verify {
     // (Upstream reduced the sibling plain-proof harness to 8 for the same
     // reason: CBMC 6.10 needs ~10 GB at MAX_SIZE 16, exhausting the macOS
     // CI runners and exceeding the autoharness timeout.)
+    //
+    // The stub: see `str::pattern::verify::never_runs`.
     #[kani::proof_for_contract(CStr::from_bytes_with_nul)]
+    #[kani::stub(<crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match, crate::str::pattern::verify::never_runs)]
     #[kani::unwind(9)]
     fn check_from_bytes_with_nul() {
         const MAX_SIZE: usize = 8;
@@ -1428,7 +1434,10 @@ mod verify {
     // the 32-byte buffer) and verifies the `ensures` (`is_safe()`) plus the
     // UB checks for the internal `strlen` walk and the `from_raw_parts`
     // projection.
+    //
+    // The stub: see `str::pattern::verify::never_runs`.
     #[kani::proof_for_contract(CStr::from_ptr)]
+    #[kani::stub(<crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match, crate::str::pattern::verify::never_runs)]
     #[kani::unwind(33)]
     fn check_from_ptr_contract() {
         const MAX_SIZE: usize = 32;
