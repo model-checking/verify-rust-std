@@ -54,6 +54,8 @@ functions have the contract of their type, so they are checked for every caller.
   dead code. `verify.sh` runs VeriFast with `-allow_dead_code` and checks that the only dead code is in that macro and its conditions.
   The macro's inner function `precondition_check` has no contract, so `-skip_specless_fns` skips it; its body is
   `if !cond { panic_nounwind(..) }`, with no unsafe code.
+- The code of `verified/lib.rs` is pinned too: `verified-code.diff` is the exact `diff` of the code (without comments and ghost
+  code) of `original/lib.rs` and `verified/lib.rs`, and `verify.sh` refuses any other difference.
 - The contracts are pinned in `contracts.txt` (signature and every line up to the body's `{`); `verify.sh` refuses any difference.
 - Paths after a panic (`-ignore_unwind_paths`), so the `on_unwind_ens false` of the contracts is not checked. The bodies call nothing that panics outside the dead UB checks.
 - The creation of a `&mut` from a raw pointer is not checked by VeriFast: `first_chunk_mut`'s `&mut *p` and the two slices of

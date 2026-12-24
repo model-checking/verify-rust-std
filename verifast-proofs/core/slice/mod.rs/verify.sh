@@ -201,6 +201,18 @@ echo "ok: the whole code of original/lib.rs is the scaffolding and the library's
 if grep -nE 'assume_correct|(^|[^_[:alnum:]])assume[ (]|-trust_fn|lem_auto|^ *(//@ *)?lem [^{]*;[ ]*$' verified/lib.rs; then stop "Something is assumed in verified/lib.rs."; fi
 echo "ok: nothing assumed"
 
+# The whole code of verified/lib.rs (without comments and ghost code) is that of original/lib.rs, except for the differences in
+# verified-code.diff, which is the exact output of `diff` between the two: each `{` of a body on its own line after the contract,
+# and the three bindings that give ghost code a place to run (README.md). Any other code (an item, a string, a space) is refused.
+runtime_text verified/lib.rs > "$TMP/vcode" || stop "runtime_text refuses verified/lib.rs."
+runtime_text original/lib.rs > "$TMP/ocode" || stop "runtime_text refuses original/lib.rs."
+diff "$TMP/ocode" "$TMP/vcode" > "$TMP/codediff" && stop "The code of verified/lib.rs is that of original/lib.rs: verified-code.diff expects differences."
+awk '{ print } /^    pub const unsafe fn split_at_unchecked/ && !d { print "        let _ = \"x\";"; d = 1 }' verified/lib.rs > "$TMP/plant/lib.rs"
+runtime_text "$TMP/plant/lib.rs" > "$TMP/pcode" || stop "runtime_text refuses the plant."
+diff "$TMP/ocode" "$TMP/pcode" | cmp -s - verified-code.diff && stop "The code check accepts an extra string in verified/lib.rs."
+diff verified-code.diff "$TMP/codediff" || stop "The code of verified/lib.rs differs from original/lib.rs in other ways than verified-code.diff."
+echo "ok: the code of verified/lib.rs is that of original/lib.rs with exactly the differences of verified-code.diff"
+
 # The contracts are pinned: contracts.txt has, for each of the six functions, its signature line and every line after it up to the
 # `    {` that opens its body, as in verified/lib.rs (contract, safety proof and comments). They must be the same, so a contract can
 # only change with contracts.txt, which a reviewer reads. (A contract can be made vacuous in ways that no mutant shows, e.g. with a
