@@ -569,10 +569,31 @@ pub enum Sign {
 
 /// Returns the static byte string corresponding to the sign to be formatted.
 /// It can be either `""`, `"+"` or `"-"`.
-unsafe fn determine_sign(sign: Sign, decoded: &FullDecoded, negative: bool) -> &'static str
+fn determine_sign(sign: Sign, decoded: &FullDecoded, negative: bool) -> &'static str
 //@ req [?f](*decoded) |-> ?d;
 //@ ens [f](*decoded) |-> d &*& [_](result as *u8)[..result.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
 //@ on_unwind_ens false;
+/*@
+safety_proof {
+    // FullDecoded is plain-shared, so VeriFast defines its share as a read of the bytes for k (see README.md). The share's
+    // predicate is named here: `open (<FullDecoded>.share)(..)` does not find the definition from this module.
+    assert [_](<FullDecoded>.share)(?k, _t, decoded) &*& [?q]lifetime_token(k);
+    open num::imp::flt2dec::decoder::FullDecoded_share(k, _t, decoded);
+    assert [_]exists::<FullDecoded>(?v);
+    let r = open_frac_borrow(k, mk_points_to::<FullDecoded>(decoded, v), q);
+    open [r]mk_points_to::<FullDecoded>(decoded, v)();
+    leak <Sign>.own(_t, sign) &*& bool_own(_t, negative);
+    let outcome = call();
+    match outcome {
+        returning(result) => {
+            close [r]mk_points_to::<FullDecoded>(decoded, v)();
+            close_frac_borrow(r, mk_points_to::<FullDecoded>(decoded, v));
+            const_str_share('static, _t, result);
+        }
+        unwinding => {} // on_unwind_ens false: it cannot panic
+    }
+}
+@*/
 {
     match (*decoded, sign) {
         (FullDecoded::Nan, _) => "",
@@ -674,7 +695,7 @@ safety_proof {
     //@ let sign0 = sign;
     //@ let fp = precreate_ref(&full_decoded);
     //@ init_ref_readonly(fp, 1/2);
-    let sign = unsafe { determine_sign(sign, &full_decoded, negative) };
+    let sign = determine_sign(sign, &full_decoded, negative);
     //@ end_ref_readonly(fp);
     //@ leak <Sign>.own(t, sign0);
     //@ leak <(bool, FullDecoded)>.own(t, _);
@@ -889,7 +910,7 @@ safety_proof {
     //@ let sign0 = sign;
     //@ let fp = precreate_ref(&full_decoded);
     //@ init_ref_readonly(fp, 1/2);
-    let sign = unsafe { determine_sign(sign, &full_decoded, negative) };
+    let sign = determine_sign(sign, &full_decoded, negative);
     //@ end_ref_readonly(fp);
     //@ leak <Sign>.own(t, sign0);
     //@ leak <(bool, FullDecoded)>.own(t, _);
@@ -1120,7 +1141,7 @@ safety_proof {
     //@ let sign0 = sign;
     //@ let fp = precreate_ref(&full_decoded);
     //@ init_ref_readonly(fp, 1/2);
-    let sign = unsafe { determine_sign(sign, &full_decoded, negative) };
+    let sign = determine_sign(sign, &full_decoded, negative);
     //@ end_ref_readonly(fp);
     //@ leak <Sign>.own(t, sign0);
     //@ leak <(bool, FullDecoded)>.own(t, _);
@@ -1352,7 +1373,7 @@ safety_proof {
     //@ let sign0 = sign;
     //@ let fp = precreate_ref(&full_decoded);
     //@ init_ref_readonly(fp, 1/2);
-    let sign = unsafe { determine_sign(sign, &full_decoded, negative) };
+    let sign = determine_sign(sign, &full_decoded, negative);
     //@ end_ref_readonly(fp);
     //@ leak <Sign>.own(t, sign0);
     //@ leak <(bool, FullDecoded)>.own(t, _);

@@ -1,0 +1,17 @@
+Mutant: S-determine-sign-whole-token
+Breaks: the safety proof of determine_sign reads *decoded with the whole lifetime token, but its type gives only a part q of it.
+Function: num::imp::flt2dec::determine_sign
+Focus: num/imp/flt2dec/mod.rs:572
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -580,7 +580,7 @@
+     assert [_](<FullDecoded>.share)(?k, _t, decoded) &*& [?q]lifetime_token(k);
+     open num::imp::flt2dec::decoder::FullDecoded_share(k, _t, decoded);
+     assert [_]exists::<FullDecoded>(?v);
+-    let r = open_frac_borrow(k, mk_points_to::<FullDecoded>(decoded, v), q);
++    let r = open_frac_borrow(k, mk_points_to::<FullDecoded>(decoded, v), 1);
+     open [r]mk_points_to::<FullDecoded>(decoded, v)();
+     leak <Sign>.own(_t, sign) &*& bool_own(_t, negative);
+     let outcome = call();

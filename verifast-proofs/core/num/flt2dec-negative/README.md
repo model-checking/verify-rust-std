@@ -42,6 +42,12 @@ Dragon's `format_exact` and Grisu's `format_exact`, the functions added to `pani
 The `on_unwind_ens` clauses and `on_unwind` blocks of the functions added to `panic_fns.txt` before 23 Dec were checked by hand
 with planted faults (each refused by the second run); they have no mutants here yet.
 
+**`S-*` (3): a broken safety proof** (24 Dec) of `determine_sign`, which is safe again. VeriFast checks a safety proof before the body
+(its log says "Function prototype implementation check"); `verify.sh` counts that as verifying the function.
+- `S-determine-sign-keep-read`: it keeps the read of `*decoded` instead of closing the fractured borrow, so the lifetime token is not given back.
+- `S-determine-sign-variant`: it assumes that the shared `FullDecoded` is `Nan`, which the type does not promise.
+- `S-determine-sign-whole-token`: it reads `*decoded` with the whole lifetime token, where the type gives only a part.
+
 **`M-*` (18): a mutated body.**
 - `M-dec-str-uninit`: digits_to_dec_str hands out 4 parts where it wrote 3: the 4th is uninitialized. Refused by VeriFast.
 - `M-exp-str-uninit`: digits_to_exp_str hands out one part more than it wrote. Refused by VeriFast.

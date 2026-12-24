@@ -8,10 +8,10 @@ Refused-by: verifast
 +++ b/num/imp/flt2dec/mod.rs
 @@ -571,7 +571,7 @@
  /// It can be either `""`, `"+"` or `"-"`.
- unsafe fn determine_sign(sign: Sign, decoded: &FullDecoded, negative: bool) -> &'static str
+ fn determine_sign(sign: Sign, decoded: &FullDecoded, negative: bool) -> &'static str
  //@ req [?f](*decoded) |-> ?d;
 -//@ ens [f](*decoded) |-> d &*& [_](result as *u8)[..result.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
 +//@ ens 1 == 2 &*& [f](*decoded) |-> d &*& [_](result as *u8)[..result.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
  //@ on_unwind_ens false;
- {
-     match (*decoded, sign) {
+ /*@
+ safety_proof {

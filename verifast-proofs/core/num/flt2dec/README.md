@@ -112,8 +112,9 @@ trait fns they call for f16, f32, f64 and u16, u32, u64.
 - What happens while unwinding after a panic (`-ignore_unwind_paths`), except in the functions of the table under "Run"; termination; and the
   absence of panics.
 - The results beyond safety, such as that the digits are correct.
-- **Two functions that are safe in the original are `unsafe` in `verified/`:** `determine_sign` and `round_and_weed`. Their contracts are proved,
-  and so is every call to them in this crate. Not proved: that any safe code could call them. Both are private.
+- **One function that is safe in the original is `unsafe` in `verified/`:** `round_and_weed`. Its contract is proved, and so is every call
+  to it in this crate. Not proved: that any safe code could call it. It is private. (`determine_sign` was `unsafe` here too until 24 Dec;
+  it is safe again, see below.)
 
 ## How the verified version differs
 The refinement checker accepts all of these. They are:
@@ -127,7 +128,12 @@ The refinement checker accepts all of these. They are:
 - **Fresh references:** `&*(x as *const T)` makes a new shared reference from an existing one, so that the proof can give it its own lifetime: in
   `div_rem_upto_16` (eight), `cmp_mul_small__VeriFast_wrapper` (one), the two Grisu wrappers (two each), Dragon's `format_shortest` (three) and
   `format_exact` (two), and the four `to_*_str` functions (one each).
-- **`unsafe fn`:** `determine_sign` and `round_and_weed` (see "What is not proved").
+- **`unsafe fn`:** `round_and_weed` (see "What is not proved").
+- **`determine_sign` is safe, as in the original,** with a `safety_proof`. Its type gives it a share of a `FullDecoded` for the lifetime of
+  `decoded`. `FullDecoded` is an enum whose fields are integers, bool and the struct `Decoded` with only public integer and bool fields, so
+  VeriFast defines its share (VeriFast change "enum-share"): `exists v. [_]frac_borrow(k, *decoded |-> v) &*& [_]own(v)`. The proof opens
+  that read for the call (`open_frac_borrow` with the part of the lifetime token that the type gives) and closes it again after it. Its
+  four calls in the `to_*_str` functions have no `unsafe { }` any more, as in the original.
 - **`original-directives/`** is `original/` with six `/*@~mut@*/` directives in `mod.rs`. VeriFast then treats those immutable locals as `mut`, so
   their borrows are tracked. The refinement checker shows, ignoring directives, that it is the same program as `original/`.
 
@@ -195,13 +201,15 @@ digits' predicate before it shows that). The code is otherwise unchanged; the re
 `div_rem_small` (`bignum.rs`) takes the range of its digits in a binding first (`let digits = &mut self.base[..sz]; for a in
 digits.iter_mut().rev()`), so that the `on_unwind` block of the index is for that one call. The refinement checker accepts it.
 
-**Negative tests.** `../flt2dec-negative/` holds 101 planted faults, each a patch to `verified/`. Of these, 49 are for the helpers verified on 24 Dec (`mul_pow10` with `mul_digits`, `mul_inner`, `digits`, `full_mul_add`; `decode` with what it calls; `../flt2dec-negative/README.md` lists them). The others: 24 false postconditions (one for each of
+**Negative tests.** `../flt2dec-negative/` holds 104 planted faults, each a patch to `verified/`. Of these, 49 are for the helpers verified on 24 Dec (`mul_pow10` with `mul_digits`, `mul_inner`, `digits`, `full_mul_add`; `decode` with what it calls; `../flt2dec-negative/README.md` lists them). The others: 24 false postconditions (one for each of
 the 12 functions and for 12 verified helpers) and 18 changed bodies, checked with the options of the first run; and 10 for the second run
 (field `Run: panic`, checked without `-ignore_unwind_paths`): a false `on_unwind_ens` and a planted fault on the paths after a panic for
 each of `full_div_rem`, `div_rem_small`, `div_2pow10`, Dragon's `format_exact` and Grisu's `format_exact`. Of those five planted
 faults, one is in the code (`full_div_rem` divides by `rhs - 1`); the other four change only the proof steps on a panic path, so their
-refusal shows that the path is reached and its steps are checked, not that a code fault is caught. Its `verify.sh` checks that each
-one is refused: by VeriFast, or, for the four that change only what the code computes, by the refinement checker. All 101 are to be refused on
+refusal shows that the path is reached and its steps are checked, not that a code fault is caught. And 3 break the safety proof of
+`determine_sign`: it keeps the read of `*decoded` (no lifetime token back), it assumes the variant, and it reads with the whole lifetime
+token. Its `verify.sh` checks that each
+one is refused: by VeriFast, or, for the four that change only what the code computes, by the refinement checker. All 104 are to be refused on
 this VeriFast.
 
 ## The changed VeriFast
@@ -226,6 +234,11 @@ reviewed by VeriFast's maintainers; we offered the changes to them in verifast/v
   struct's own `drop` contract is used also when the paths after a panic are checked; and (a soundness repair) the generic drop of a value now
   returns or unwinds, so a function that drops a value whose drop can panic can no longer claim `on_unwind_ens false`. They add no specification.
   With `-ignore_unwind_paths` (the first run) nothing changes.
+- **The share of a plain enum (enum-share, TRIAL: VeriFast commit `7f6f80f622343cc32bc0ccdc0b3cf12b9eec39cd`, local, not yet in the patch or
+  the pin below).** For an enum of the crate without parameters, `Freeze`, whose fields are bool, char, integers, raw pointers or structs of the
+  crate with only public fields of these kinds, VeriFast defines the share, which was abstract:
+  `pred E_share(k, t, l) = exists::<E>(?v) &*& [_]frac_borrow(k, mk_points_to::<E>(l, v)) &*& [_](<E>.own)(t, v);`. This is trusted text (a
+  definition: that it is what the general lemmas that make shares give for such an enum). `determine_sign`'s safety proof needs it.
 - **`-wrapping_arithmetic` with the paths after a panic checked,** only when the last `-C overflow-checks` setting in the rustc arguments is `off`
   (assumption 3). It adds no specification. Before, VeriFast refused `-wrapping_arithmetic` without `-ignore_unwind_paths`.
 - **Reading a `static` (T1).** VeriFast 26.10 can't read a `static` table. Now, for a `static` that nothing can write (not `static mut`, not
