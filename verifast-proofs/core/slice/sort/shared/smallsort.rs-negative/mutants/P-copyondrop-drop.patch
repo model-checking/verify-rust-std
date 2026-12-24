@@ -1,0 +1,18 @@
+Mutant: P-copyondrop-drop
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: slice/sort/shared/smallsort.rs:1099
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -971,7 +971,7 @@
+         if comparing { [f]ref_initialized::<T>(r) } else { true };
+     @*/
+     /*@
+-    ens thread_token(t) &*& (*self).src |-> g.src &*& (*self).dst |-> g.dst &*& (*self).len |-> g.len &*&
++    ens 1 == 2 &*& thread_token(t) &*& (*self).src |-> g.src &*& (*self).dst |-> g.dst &*& (*self).len |-> g.len &*&
+         struct_CopyOnDrop_padding(self) &*&
+         *l |-> ?w &*& *g.dst |-> w &*& <T>.own(t, w) &*& (!is_Freeze(typeid(T)) || w == v);
+     @*/

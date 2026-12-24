@@ -1,0 +1,20 @@
+Mutant: M-stable-small-sort-skip-two
+Breaks: the default StableSmallSortTypeImpl::small_sort leaves a slice of two elements as it is. Memory-safe and the same elements, but not sorted: refused where the proof says that a slice it does not sort has at most one element (short_sorted).
+Focus: slice/sort/shared/smallsort.rs:42
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -83,8 +83,8 @@
+         //@ perm_refl(vs);
+         //@ array_length(v as *T);
+         //@ open exists::<fix(T, T, bool)>(rel);
+-        //@ if v.len() < 2 { short_sorted(rel, vs); close exists::<list<answer<F, T>>>(nil); } else { short_sorted(rel, take(1, vs)); close exists::<fix(T, T, bool)>(rel); }
+-        if v.len() >= 2 {
++        //@ if v.len() < 3 { short_sorted(rel, vs); close exists::<list<answer<F, T>>>(nil); } else { short_sorted(rel, take(1, vs)); close exists::<fix(T, T, bool)>(rel); }
++        if v.len() >= 3 {
+             insertion_sort_shift_left(v, 1, is_less);
+         }
+     }

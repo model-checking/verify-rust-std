@@ -1,0 +1,20 @@
+Mutant: M-general-no-sort
+Breaks: small_sort_general does not call small_sort_general_with_scratch, so nothing is sorted. Memory-safe and the same elements: refused at the sorted postcondition.
+Focus: slice/sort/shared/smallsort.rs:434
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -477,7 +477,9 @@
+         slice::from_raw_parts_mut(stack_ptr, SMALL_SORT_GENERAL_SCRATCH_LEN)
+     };
+ 
+-    small_sort_general_with_scratch(v, scratch, is_less);
++    //@ perm_refl(vs);
++    //@ open exists::<fix(T, T, bool)>(rel);
++    //@ close exists::<list<answer<F, T>>>(nil);
+     /*@
+     {
+         end_slice_mut::<std::mem::MaybeUninit<T>>(scratch as *std::mem::MaybeUninit<T>, &stack_array as *std::mem::MaybeUninit<T>, 48);

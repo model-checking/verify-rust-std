@@ -1,0 +1,24 @@
+Mutant: M-stable-small-sort-1-offset-two
+Breaks: the specialized StableSmallSortTypeImpl::small_sort calls insertion_sort_shift_left(v, 2, ...) instead of small_sort_general_with_scratch, which takes the first two elements as sorted. Memory-safe and the same elements, but not sorted if those two are not: refused at the sorted postcondition.
+Focus: slice/sort/shared/smallsort.rs:104
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -135,7 +135,13 @@
+     }
+     @*/
+     {
+-        small_sort_general_with_scratch(v, scratch, is_less);
++        //@ perm_refl(vs);
++        //@ array_length(v as *T);
++        //@ open exists::<fix(T, T, bool)>(rel);
++        //@ if v.len() < 2 { short_sorted(rel, vs); close exists::<list<answer<F, T>>>(nil); } else { close exists::<fix(T, T, bool)>(rel); }
++        if v.len() >= 2 {
++            insertion_sort_shift_left(v, 2, is_less);
++        }
+     }
+ }
+ 

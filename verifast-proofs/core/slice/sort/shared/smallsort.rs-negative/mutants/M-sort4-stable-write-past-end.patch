@@ -1,0 +1,18 @@
+Mutant: M-sort4-stable-write-past-end
+Breaks: sort4_stable writes the largest element one past the end of the four.
+Focus: slice/sort/shared/smallsort.rs:3028
+Run: first
+Refused-by: verifast
+Expect: No matching heap chunks: array_<T>(ptr_add_(dst, 4,
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -2798,7 +2798,7 @@
+             close array::<T>(max + 1, 0, nil);
+         }
+         @*/
+-        ptr::copy_nonoverlapping(max, dst.add(3), 1);
++        ptr::copy_nonoverlapping(max, dst.add(4), 1);
+         /*@
+         {
+             open array::<T>(max, 1, _);

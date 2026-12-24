@@ -1,0 +1,18 @@
+Mutant: P-stable-small-sort-threshold
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: slice/sort/shared/smallsort.rs:32
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -31,7 +31,7 @@
+     #[inline(always)]
+     default fn small_sort_threshold() -> usize
+     //@ req thread_token(?t);
+-    //@ ens thread_token(t) &*& result == 16;
++    //@ ens 1 == 2 &*& thread_token(t) &*& result == 16;
+     //@ on_unwind_ens false; // can't panic
+     {
+         // Optimal number of comparisons, and good perf.

@@ -1,0 +1,18 @@
+Mutant: M-insert-tail-no-move-when-less
+Breaks: insert_tail leaves the last element where it is when it is less than the one before it, and moves it when it is not. Memory-safe, but the result is not sorted.
+Focus: slice/sort/shared/smallsort.rs:2404
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -1940,7 +1940,7 @@
+         //@ cell_unshare::<T>(k0, t, tail);
+         //@ cell_unshare::<T>(k0, t, sift);
+         //@ assert *tail |-> ?z;
+-        if !c0 {
++        if c0 {
+             /*@
+             {
+                 insert_seg_close1(tail);

@@ -1,0 +1,21 @@
+Mutant: M-general-with-scratch-no-insert
+Breaks: small_sort_general_with_scratch copies each further element of a half into the scratch space without insert_tail. Memory-safe and the same elements, but a half is not sorted: refused where the half's state says that the part done so far is sorted (half_state).
+Focus: slice/sort/shared/smallsort.rs:589
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -888,9 +888,8 @@
+                     insert_order(rel, vs, uo, ds, rest);
+                 }
+                 @*/
+-                //@ close exists::<fix(T, T, bool)>(rel);
+-                insert_tail(dst, dst.add(i), is_less);
+-                //@ open exists::<list<answer<F, T>>>(?ci);
++                //@ let ci = take(0, csi);
++                //@ perm_refl(append(ds, take(1, rest)));
+                 /*@
+                 {
+                     assert foreach(?ds1, own::<T>(t));

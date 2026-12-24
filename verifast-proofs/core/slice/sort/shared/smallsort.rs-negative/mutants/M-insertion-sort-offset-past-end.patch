@@ -1,0 +1,18 @@
+Mutant: M-insertion-sort-offset-past-end
+Breaks: insertion_sort_shift_left lets offset be one past the length: it starts one element past the end.
+Focus: slice/sort/shared/smallsort.rs:2681
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove offset <= ptr_len(
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -2162,7 +2162,7 @@
+     //@ open exists::<fix(T, T, bool)>(rel);
+     //@ produce_type_interp::<T>();
+     let len = v.len();
+-    if offset == 0 || offset > len {
++    if offset == 0 || offset > len + 1 {
+         intrinsics::abort_immediate();
+     }
+ 

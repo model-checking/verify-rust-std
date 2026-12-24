@@ -1,0 +1,18 @@
+Mutant: S-sort13-no-order
+Breaks: sort13_optimal promises its first 13 elements sorted for any relation that fits the answers, also one that is not an order. That is false: the proof must not prove it.
+Focus: slice/sort/shared/smallsort.rs:1871
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -1884,7 +1884,7 @@
+     *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+     // cs: the comparator's calls. If rel fits their answers and is an order on these values: the first 13 are sorted (for a Freeze T).
+     exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+-    (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, vs) || sorted_by(rel, take(13, vs1)));
++    (!is_Freeze(typeid(T)) || !fits(rel, cs) || sorted_by(rel, take(13, vs1)));
+ @*/
+ // After a panic: as for sort9_optimal.
+ /*@

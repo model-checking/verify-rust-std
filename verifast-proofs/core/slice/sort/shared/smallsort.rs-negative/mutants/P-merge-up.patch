@@ -1,0 +1,18 @@
+Mutant: P-merge-up
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: slice/sort/shared/smallsort.rs:6110
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -4452,7 +4452,7 @@
+     *dst |-> _ &*& *is_less |-> ?f0 &*& <F>.own(t, f0);
+ @*/
+ /*@
+-ens thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
++ens 1 == 2 &*& thread_token(t) &*& type_interp::<T>() &*& [q]lifetime_token(k) &*& *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+     result.2 == dst + 1 &*& exists::<bool>(?is_l) &*&
+     if is_l {
+         result.0 == left_src + 1 &*& result.1 == right_src &*& *dst |-> lv

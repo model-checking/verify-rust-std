@@ -1,0 +1,18 @@
+Mutant: P-swap-if-less
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: slice/sort/shared/smallsort.rs:1423
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -1294,7 +1294,7 @@
+     *is_less |-> ?f0 &*& <F>.own(t, f0);
+ @*/
+ /*@
+-ens thread_token(t) &*& type_interp::<T>() &*&
++ens 1 == 2 &*& thread_token(t) &*& type_interp::<T>() &*&
+     *(v_base + a_pos) |-> ?va1 &*& *(v_base + b_pos) |-> ?vb1 &*&
+     <T>.own(t, va1) &*& <T>.own(t, vb1) &*&
+     // A comparator can change a T with interior mutability. For a Freeze T, the two have changed places, or not.

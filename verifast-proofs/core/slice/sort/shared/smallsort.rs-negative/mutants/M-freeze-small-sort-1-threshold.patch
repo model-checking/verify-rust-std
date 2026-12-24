@@ -1,0 +1,17 @@
+Mutant: M-freeze-small-sort-1-threshold
+Breaks: the specialized small_sort of UnstableSmallSortFreezeTypeImpl picks the sorting network for fewer types.
+Focus: slice/sort/shared/smallsort.rs:327
+Run: first
+Refused-by: refinement-checker
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -321,7 +321,7 @@
+     @*/
+     {
+         if has_efficient_in_place_swap::<T>()
+-            && (size_of::<T>() * SMALL_SORT_NETWORK_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE
++            && (size_of::<T>() * SMALL_SORT_NETWORK_SCRATCH_LEN) < MAX_STACK_ARRAY_SIZE
+         {
+             small_sort_network(v, is_less);
+         } else if (size_of::<T>() * SMALL_SORT_GENERAL_SCRATCH_LEN) <= MAX_STACK_ARRAY_SIZE {

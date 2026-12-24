@@ -1,0 +1,18 @@
+Mutant: M-sort9-optimal-reversed-cx
+Breaks: the last compare-exchange of sort9_optimal puts the greater element first (cells 6 and 5 instead of 5 and 6). Memory-safe; refused by VeriFast where the proof takes that exchange's comparison for cells 5 and 6.
+Focus: slice/sort/shared/smallsort.rs:1586
+Run: first
+Refused-by: verifast
+Expect: No matching heap chunks: slice::sort::shared::smallsort::cx_done
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -1847,7 +1847,7 @@
+         //@ fits_append(rel, acc23, cs24);
+         //@ let acc24 = append(acc23, cs24);
+         //@ net_open2(t, v_base, 5, 6);
+-        swap_if_less(v_base, 5, 6, is_less);
++        swap_if_less(v_base, 6, 5, is_less);
+         //@ net_step::<F, T>(t, v_base, 5, 6);
+         //@ open cx_last::<F, T>(?cs25, ?a25, ?b25);
+         //@ assert *is_less |-> ?g25;

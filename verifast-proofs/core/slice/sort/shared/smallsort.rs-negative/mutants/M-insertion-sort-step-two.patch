@@ -1,0 +1,18 @@
+Mutant: M-insertion-sort-step-two
+Breaks: insertion_sort_shift_left steps two elements at a time: it can step past the end.
+Focus: slice/sort/shared/smallsort.rs:2681
+Run: first
+Refused-by: verifast
+Expect: Pointer may be out of bounds (Cannot prove pointer_within_limits(ptr_add_(tail0, 2,
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -2232,7 +2232,7 @@
+             @*/
+ 
+             // SAFETY: we checked that tail is not yet the one-past-end pointer.
+-            tail = tail.add(1);
++            tail = tail.add(2);
+         }
+         /*@
+         {

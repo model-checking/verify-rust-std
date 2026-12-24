@@ -1,0 +1,18 @@
+Mutant: S-sort4-no-order
+Breaks: sort4_stable promises sorted elements for any relation that fits the answers, also one that is not an order. That is false: the proof must not prove it.
+Focus: slice/sort/shared/smallsort.rs:3028
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -2498,7 +2498,7 @@
+     *is_less |-> ?f1 &*& <F>.own(t, f1) &*&
+     // cs: the comparator's calls. If rel fits their answers and is an order on these four values: dst is sorted.
+     exists::<list<answer<F, T>>>(?cs) &*& calls::<F, T>(f0, cs, f1) == true &*&
+-    (!is_Freeze(typeid(T)) || !fits(rel, cs) || !order_on(rel, list4(v0, v1, v2, v3)) || sorted_by(rel, ds));
++    (!is_Freeze(typeid(T)) || !fits(rel, cs) || sorted_by(rel, ds));
+ @*/
+ // If the comparator panics, nothing has been written to dst, and sort4_panicked gives the four elements back in their own places. The same
+ // for `select_unpredictable`, whose contract doesn't rule out a panic (see panic_site).

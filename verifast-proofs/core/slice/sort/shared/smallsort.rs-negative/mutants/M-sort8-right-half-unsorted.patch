@@ -1,0 +1,18 @@
+Mutant: M-sort8-right-half-unsorted
+Breaks: sort8_stable copies its second four elements to the scratch space without sorting them, so the merge gets an unsorted right half. Refused where the proof looks for the calls of the second sort4_stable.
+Focus: slice/sort/shared/smallsort.rs:3503
+Run: first
+Refused-by: verifast
+Expect: No matching heap chunks: [_]exists0<list<slice::sort::shared::smallsort::answer<F, T>>>(_)
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -3000,7 +3000,7 @@
+         //@ one_value4(v_base + 4);
+         //@ cells4_open(t, v_base + 4);
+         //@ close exists::<fix(T, T, bool)>(rel);
+-        sort4_stable(v_base.add(4), scratch_base.add(4), is_less);
++        ptr::copy_nonoverlapping(v_base.add(4), scratch_base.add(4), 4);
+         //@ open exists::<list<answer<F, T>>>(?cs2);
+         //@ assert *is_less |-> ?g2;
+         //@ assert (scratch_base + 4)[..4] |-> ?ds2;

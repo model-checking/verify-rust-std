@@ -1,0 +1,18 @@
+Mutant: M-swap-if-less-compare-swapped
+Breaks: swap_if_less asks is_less(a, b) instead of is_less(b, a), so it puts the greater element first. Memory-safe; refused by VeriFast where the references for that call are passed.
+Focus: slice/sort/shared/smallsort.rs:1423
+Run: first
+Refused-by: verifast
+Expect: No matching heap chunks
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -1484,7 +1484,7 @@
+             //@ close_tuple_2_own::<&'a T, &'a T>(t, std_tuple_2_::<&'a T, &'a T> { 0: rb, 1: ra });
+             //@ close cmp_lent::<T>(k, t, v_b, v_a, vb, va, rb, ra, fb, fa);
+             //@ close panic_at(in_is_less);
+-            should_swap = is_less/*@::<F, (&'a T, &'a T), 'static>@*/(&*v_b, &*v_a);
++            should_swap = is_less/*@::<F, (&'a T, &'a T), 'static>@*/(&*v_a, &*v_b);
+             //@ open panic_at(in_is_less);
+             //@ open cmp_lent::<T>(k, t, v_b, v_a, vb, va, rb, ra, fb, fa);
+             //@ leak < <F as std::ops::FnOnce<(&'a T, &'a T)>>::Output>.own(_, _);

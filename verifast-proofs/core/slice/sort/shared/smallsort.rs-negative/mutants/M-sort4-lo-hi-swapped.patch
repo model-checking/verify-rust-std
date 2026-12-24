@@ -1,0 +1,36 @@
+Mutant: M-sort4-lo-hi-swapped
+Breaks: sort4_stable writes the larger of the two middle elements before the smaller one. Memory-safe, and still a permutation (the ghost call of sort4_out_perm is changed to match), but not sorted.
+Focus: slice/sort/shared/smallsort.rs:3028
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -2769,7 +2769,7 @@
+             close raw_ptr_own::<T>()(t, unknown_left);
+         }
+         @*/
+-        let lo = hint::select_unpredictable(c5, unknown_right, unknown_left);
++        let lo = hint::select_unpredictable(c5, unknown_left, unknown_right);
+         /*@
+         {
+             open raw_ptr_own::<T>()(t, lo);
+@@ -2777,7 +2777,7 @@
+             close raw_ptr_own::<T>()(t, unknown_right);
+         }
+         @*/
+-        let hi = hint::select_unpredictable(c5, unknown_left, unknown_right);
++        let hi = hint::select_unpredictable(c5, unknown_right, unknown_left);
+         //@ open raw_ptr_own::<T>()(t, hi);
+         //@ open raw_ptr_own::<T>()(t, v_base);
+         //@ sort4_all_take::<T>(t, v_base);
+@@ -2827,7 +2827,7 @@
+             array_join(dst + 1);
+             array_join(dst);
+             assert *v_base |-> ?w0 &*& *(v_base + 1) |-> ?w1 &*& *(v_base + 2) |-> ?w2 &*& *(v_base + 3) |-> ?w3;
+-            sort4_out_perm(c1, c2, c3, c4, c5, w0, w1, w2, w3);
++            sort4_out_perm(c1, c2, c3, c4, !c5, w0, w1, w2, w3);
+             let cs = sort4_calls(f0, g1, g2, g3, g4, g5, c1, c2, c3, c4, c5, v0, v1, v2, v3);
+             assert calls::<F, T>(f0, cs, g5) == true;
+             if is_Freeze(typeid(T)) && fits(rel, cs) && order_on(rel, list4(v0, v1, v2, v3)) {

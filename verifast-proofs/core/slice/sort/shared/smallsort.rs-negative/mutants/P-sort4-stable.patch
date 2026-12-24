@@ -1,0 +1,18 @@
+Mutant: P-sort4-stable
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: slice/sort/shared/smallsort.rs:3028
+Run: first
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -2482,7 +2482,7 @@
+     *is_less |-> ?f0 &*& <F>.own(t, f0);
+ @*/
+ /*@
+-ens thread_token(t) &*& type_interp::<T>() &*&
++ens 1 == 2 &*& thread_token(t) &*& type_interp::<T>() &*&
+     *v_base |-> ?w0 &*& *(v_base + 1) |-> ?w1 &*& *(v_base + 2) |-> ?w2 &*& *(v_base + 3) |-> ?w3 &*&
+     // A comparator can change a T with interior mutability through the references it is given, so `dst` is a
+     // permutation of what the sources hold at the end. For a Freeze T that is what they held at the start.

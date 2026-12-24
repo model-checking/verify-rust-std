@@ -1,0 +1,17 @@
+Mutant: M-general-with-scratch-more-scratch
+Breaks: small_sort_general_with_scratch asks for one more slot of scratch before it sorts.
+Focus: slice/sort/shared/smallsort.rs:589
+Run: first
+Refused-by: refinement-checker
+
+--- a/verified/slice/sort/shared/smallsort.rs
++++ b/verified/slice/sort/shared/smallsort.rs
+@@ -595,7 +595,7 @@
+     //@ size_nonneg(v as *T, len);
+     //@ if 0 < std::mem::size_of::<T>() { mul_mono_l(1, std::mem::size_of::<T>(), len); } else {}
+ 
+-    if scratch.len() < len + 16 {
++    if scratch.len() < len + 17 {
+         intrinsics::abort_immediate();
+     }
+ 
