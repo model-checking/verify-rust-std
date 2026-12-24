@@ -77,6 +77,21 @@ intrinsics::assume(len_div_2 != 0); // This can avoid useless code-gen.
 EOF
 ! grep -nE "$TRUST_PAT" std_extra.rsspec
 test "$(grep -cE '^[[:space:]]*lem[[:space:]]+' std_extra.rsspec)" -eq 1
+! grep -nE "$TRUST_PAT" non_vacuity_client.rs
+
+# Non-vacuity client: constructively proves `strict_weak_order` and exercises all targets
+# in both `ord == none` (UB-freedom) and `ord == some(lt)` (sorting) modes WITHOUT `-allow_assume`.
+TMP_CLIENT="$(mktemp -d)"
+trap 'rm -rf "$TMP_CLIENT"' EXIT
+cp -r verified/* std_extra.rsspec "$TMP_CLIENT/"
+mkdir -p "$TMP_CLIENT/smallsort"
+cp non_vacuity_client.rs "$TMP_CLIENT/smallsort/non_vacuity_client.rs"
+printf '\nmod non_vacuity_client;\n' >> "$TMP_CLIENT/smallsort.rs"
+CLIENT_LINES=$(grep -nE '^(lem sorted_take_1|(unsafe )?fn client_)' "$TMP_CLIENT/smallsort/non_vacuity_client.rs" | cut -d: -f1)
+test "$(printf '%s\n' "$CLIENT_LINES" | wc -l)" -eq 18
+for LINE in $CLIENT_LINES; do
+  verifast -rustc_args "--edition 2024" -skip_specless_fns -ignore_unwind_paths -allow_dead_code -extern_spec std="$TMP_CLIENT/std_extra.rsspec" -focus "$TMP_CLIENT/smallsort/non_vacuity_client.rs:$LINE" "$TMP_CLIENT/lib.rs"
+done
 
 diff -u with-directives/smallsort.rs rewritten/smallsort.rs | tail -n +3 | diff -u insert_tail_drop.diff -
 if ! diff original/smallsort.rs ../../../../../../library/core/src/slice/sort/shared/smallsort.rs; then

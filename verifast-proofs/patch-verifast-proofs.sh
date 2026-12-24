@@ -25,3 +25,6 @@ popd
 pushd core/slice/sort/shared/smallsort.rs
   patch_proof
 popd
+pushd core/slice/sort/shared/smallsort.rs-negative
+  patch_proof
+popd

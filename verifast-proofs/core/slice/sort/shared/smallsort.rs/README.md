@@ -50,7 +50,9 @@ With the [caveats and trust base](#caveats) documented below, this proof verifie
 - `verified/` — full VeriFast proof for all 6 specialized trait impl methods, 16 free functions, and `CopyOnDrop::drop`.
 - `verified-defaults/` — VeriFast proof placing contracts directly on all 6 `default fn` trait impl methods (plus `small_sort_fallback`).
 - `std_extra.rsspec` — 1 minimal `std::array` axiom (`array__to_Array_` with non-zero length / non-null / alignment guards) plus the abstract `std::array::IntoIter` type/model not yet shipped in VeriFast 26.10's built-in `std/lib.rsspec`.
-- `verify.sh` — runs VeriFast, `refinement-checker`, and all consistency/upstream `diff` checks.
+- `non_vacuity_client.rs` — caller-side contract checks (18 checks: 1 lemma + 17 client functions, verified in `verify.sh` **without** `-allow_assume`) constructively proving `strict_weak_order` via `produce_lem_ptr_chunk` and invoking the verified targets in both `ord == none` (UB-freedom, safe callers with zero abstract predicates) and `ord == some(lt)` (sorting) modes, including ZST `()`.
+- `../smallsort.rs-negative/` — negative mutation and tamper-resistance suite (2 positive controls + 6 UB mutants + 6 sorting mutants across `verified/` and `verified-defaults/` + 2 `refinement-checker` tamper tests, wired into `verifast-proofs/check-verifast-proofs-negative.sh`).
+- `verify.sh` — runs VeriFast, `refinement-checker`, all consistency/trust-base/upstream `diff` checks, and all 18 `non_vacuity_client.rs` checks.
 - `update.sh` — three-way merges upstream updates from `library/core/src/slice/sort/shared/smallsort.rs` into all derived copies.
 
 **What a passing `verify.sh` proves across the refinement chain:**
@@ -60,7 +62,8 @@ With the [caveats and trust base](#caveats) documented below, this proof verifie
 4. `rewritten/lib.rs` refines both `verified/lib.rs` and `verified-defaults/lib.rs` (both checked by `refinement-checker`).
 5. `verified/lib.rs` is identical to `verified-defaults/lib.rs`, and the shared specification definitions (`SHARED_SPEC_BEGIN..END`) plus all three cross-file callee contracts (`usize_checked_mul_48`, `small_sort_general`, `insertion_sort_shift_left`) are byte-for-byte identical between `verified/smallsort.rs` and `verified-defaults/smallsort.rs`.
 6. The `dispatch_unstable_freeze_{threshold,small_sort}__VeriFast_wrapper` contracts are byte-for-byte identical to **both** independently verified `UnstableSmallSortFreezeTypeImpl` impls (`verified/` and `verified-defaults/`).
-7. A mechanical trust-base audit enforces that no `assume_correct` or `assume(` appears anywhere outside the documented trusted sections (`TRUSTED_WRAPPERS`, `TRUSTED_FREEZE_DISPATCH`, the 3 diff-checked `CALLEE_SPEC` stubs in `verified-defaults/`, and `verified/lib.rs`), and that `std_extra.rsspec` contains only 1 axiom (`array__to_Array_`).
+7. A mechanical trust-base audit enforces that no `assume_correct` or `assume(` appears anywhere outside the documented trusted sections (`TRUSTED_WRAPPERS`, `TRUSTED_FREEZE_DISPATCH`, the 3 diff-checked `CALLEE_SPEC` stubs in `verified-defaults/`, and `verified/lib.rs`), that `std_extra.rsspec` contains only 1 axiom (`array__to_Array_`), and that `non_vacuity_client.rs` contains zero assumes.
+8. All 18 `non_vacuity_client.rs` checks pass under VeriFast **without** `-allow_assume`, confirming caller-side satisfiability of `strict_weak_order`, `comparator`, and all verified target contracts.
 
 ## Tour of the proof
 
@@ -233,5 +236,9 @@ From the `verify-rust-std` repository root (with VeriFast 26.10 on `PATH` or aut
 
 ```bash
 cd verifast-proofs/core/slice/sort/shared/smallsort.rs
+PATH="$PWD/../../../../..:$PATH" bash verify.sh
+
+# Optional: run the negative mutation and refinement-tamper suite (~17s)
+cd ../smallsort.rs-negative
 PATH="$PWD/../../../../..:$PATH" bash verify.sh
 ```
