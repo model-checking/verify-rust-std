@@ -31,7 +31,7 @@ COPY=$VERIFAST_SOURCE/tests/rust/safe_abstraction/vec/original
 
 # The files of this proof have no byte that is a control character other than the line feed (no NUL, no tab, no carriage
 # return): every check below reads them as lines of text.
-BAD=$( (find original verified -type f; ls library-edits.txt copy-edits.txt) | LC_ALL=C sort | while IFS= read -r F; do
+BAD=$( (find original verified -type f; ls library-edits.txt copy-edits.txt contracts.txt) | LC_ALL=C sort | while IFS= read -r F; do
   [ "$(LC_ALL=C tr -d '\012\040-\176\200-\377' < "$F" | wc -c | tr -d ' ')" = 0 ] || echo "$F"
 done)
 [ -z "$BAD" ] || stop "A file of this proof has a control character other than the line feed: $BAD"
@@ -170,6 +170,14 @@ runtime_text "$TMP/plant.rs" | join_braces > "$TMP/plant" || stop "runtime_text 
 if diff "$TMP/original" "$TMP/plant" > /dev/null; then stop "Self-test: a change of the code of verified/boxed.rs is not noticed."; fi
 echo "ok: the code of verified/boxed.rs is that of original/boxed.rs (self-test: a changed body is noticed)"
 
+# The whole ghost text of verified/boxed.rs (each line with //@, and each /*@ ... @*/ comment) is exactly contracts.txt: the contracts
+# of BoxRaw::new_unchecked, from_raw, from_non_null, from_raw_in and from_non_null_in, in that order. So a contract cannot be made
+# weaker, or another one added, without this file showing it.
+ghost_text() { awk '/\/\*@/ { g = 1 } g || /\/\/@/ { print } /@\*\// { g = 0 }' "$1"; }
+ghost_text verified/boxed.rs > "$TMP/ghost"
+diff contracts.txt "$TMP/ghost" || stop "The ghost text of verified/boxed.rs is not contracts.txt."
+echo "ok: the contracts of verified/boxed.rs are contracts.txt"
+
 # Nothing is assumed. VeriFast runs without -allow_assume, so it refuses every ghost `assume(e);` itself; and the files have no
 # `assume_correct`, no `-trust_fn` and no other options for VeriFast than `skip_specless_fns`. This looks for every whole-word
 # token `assume` in every file of verified/, wherever it is (code, ghost code or a comment) and whatever follows it: the list of
@@ -239,11 +247,11 @@ HELPERS="boxed::BoxRaw::<T>::new_unchecked"
 # `alloc` if a call in them panics; no call in them can panic). A proof whose precondition could not hold would make all of a
 # function's code unreachable, so this list is checked exactly, by a run without -allow_dead_code; the run that counts then
 # allows it.
-EXPECTED_DEAD='boxed.rs(1753,5-1760,6): dead code
-boxed.rs(1760,5-6): dead code
-boxed.rs(1818,5-1825,6): dead code
-boxed.rs(1825,5-6): dead code
-boxed.rs(1825,5-6): dead code'
+EXPECTED_DEAD='boxed.rs(1765,5-1778,6): dead code
+boxed.rs(1778,5-6): dead code
+boxed.rs(1836,5-1849,6): dead code
+boxed.rs(1849,5-6): dead code
+boxed.rs(1849,5-6): dead code'
 
 OUT=$TMP/out
 for DEBUG in on off; do

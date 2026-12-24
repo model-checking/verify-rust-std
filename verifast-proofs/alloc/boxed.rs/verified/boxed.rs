@@ -1483,8 +1483,14 @@ impl<T: ?Sized> Box<T> {
     #[requires(!raw.is_null() && box_ptr_fits_box_layout(raw))]
     #[ensures(|result| (&**result) as *const T == raw as *const T)]
     pub unsafe fn from_raw(raw: *mut T) -> Self
-    //@ req raw as *u8 as usize != 0;
-    //@ ens result.0.pointer.as_ptr() == raw;
+    /*@
+    req raw as *u8 as usize != 0 &*& points_to_at_lft(?k, raw, ?value) &*&
+        if std::mem::size_of_val(raw) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id, raw as *u8, std::alloc::Layout::for_value(raw)) };
+    @*/
+    /*@
+    ens result.0.pointer.as_ptr() == raw &*& points_to_at_lft(k, raw, value) &*&
+        if std::mem::size_of_val(raw) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id1, raw as *u8, std::alloc::Layout::for_value(raw)) };
+    @*/
     //@ on_unwind_ens false;
     {
         // SAFETY: Upheld by caller.
@@ -1549,8 +1555,14 @@ impl<T: ?Sized> Box<T> {
     #[requires(box_ptr_fits_box_layout(ptr.as_ptr()))]
     #[ensures(|result| (&**result) as *const T == ptr.as_ptr() as *const T)]
     pub unsafe fn from_non_null(ptr: NonNull<T>) -> Self
-    //@ req true;
-    //@ ens result.0.pointer.as_ptr() == ptr.as_ptr();
+    /*@
+    req points_to_at_lft(?k, ptr.as_ptr(), ?value) &*&
+        if std::mem::size_of_val(ptr.as_ptr()) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id, ptr.as_ptr() as *u8, std::alloc::Layout::for_value(ptr.as_ptr())) };
+    @*/
+    /*@
+    ens result.0.pointer.as_ptr() == ptr.as_ptr() &*& points_to_at_lft(k, ptr.as_ptr(), value) &*&
+        if std::mem::size_of_val(ptr.as_ptr()) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id1, ptr.as_ptr() as *u8, std::alloc::Layout::for_value(ptr.as_ptr())) };
+    @*/
     //@ on_unwind_ens false;
     {
         // SAFETY: Upheld by caller.
@@ -1751,8 +1763,14 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     #[requires(!raw.is_null() && box_ptr_fits_box_layout(raw))]
     #[ensures(|result| (&**result) as *const T == raw as *const T)]
     pub unsafe fn from_raw_in(raw: *mut T, alloc: A) -> Self
-    //@ req raw as *u8 as usize != 0;
-    //@ ens result.0.pointer.as_ptr() == raw &*& result.1 == alloc;
+    /*@
+    req raw as *u8 as usize != 0 &*& points_to_at_lft(?k, raw, ?value) &*&
+        if std::mem::size_of_val(raw) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id, raw as *u8, std::alloc::Layout::for_value(raw)) };
+    @*/
+    /*@
+    ens result.0.pointer.as_ptr() == raw &*& result.1 == alloc &*& points_to_at_lft(k, raw, value) &*&
+        if std::mem::size_of_val(raw) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id1, raw as *u8, std::alloc::Layout::for_value(raw)) };
+    @*/
     //@ on_unwind_ens false;
     {
         // SAFETY: Upheld by caller.
@@ -1816,8 +1834,14 @@ impl<T: ?Sized, A: Allocator> Box<T, A> {
     #[requires(box_ptr_fits_box_layout(raw.as_ptr()))]
     #[ensures(|result| (&**result) as *const T == raw.as_ptr() as *const T)]
     pub unsafe fn from_non_null_in(raw: NonNull<T>, alloc: A) -> Self
-    //@ req true;
-    //@ ens result.0.pointer.as_ptr() == raw.as_ptr() &*& result.1 == alloc;
+    /*@
+    req points_to_at_lft(?k, raw.as_ptr(), ?value) &*&
+        if std::mem::size_of_val(raw.as_ptr()) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id, raw.as_ptr() as *u8, std::alloc::Layout::for_value(raw.as_ptr())) };
+    @*/
+    /*@
+    ens result.0.pointer.as_ptr() == raw.as_ptr() &*& result.1 == alloc &*& points_to_at_lft(k, raw.as_ptr(), value) &*&
+        if std::mem::size_of_val(raw.as_ptr()) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id1, raw.as_ptr() as *u8, std::alloc::Layout::for_value(raw.as_ptr())) };
+    @*/
     //@ on_unwind_ens false;
     {
         // SAFETY: guaranteed by the caller.

@@ -1,0 +1,39 @@
+    //@ req ptr as *u8 as usize != 0;
+    //@ ens result.pointer.as_ptr() == ptr;
+    //@ on_unwind_ens false;
+    /*@
+    req raw as *u8 as usize != 0 &*& points_to_at_lft(?k, raw, ?value) &*&
+        if std::mem::size_of_val(raw) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id, raw as *u8, std::alloc::Layout::for_value(raw)) };
+    @*/
+    /*@
+    ens result.0.pointer.as_ptr() == raw &*& points_to_at_lft(k, raw, value) &*&
+        if std::mem::size_of_val(raw) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id1, raw as *u8, std::alloc::Layout::for_value(raw)) };
+    @*/
+    //@ on_unwind_ens false;
+    /*@
+    req points_to_at_lft(?k, ptr.as_ptr(), ?value) &*&
+        if std::mem::size_of_val(ptr.as_ptr()) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id, ptr.as_ptr() as *u8, std::alloc::Layout::for_value(ptr.as_ptr())) };
+    @*/
+    /*@
+    ens result.0.pointer.as_ptr() == ptr.as_ptr() &*& points_to_at_lft(k, ptr.as_ptr(), value) &*&
+        if std::mem::size_of_val(ptr.as_ptr()) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id1, ptr.as_ptr() as *u8, std::alloc::Layout::for_value(ptr.as_ptr())) };
+    @*/
+    //@ on_unwind_ens false;
+    /*@
+    req raw as *u8 as usize != 0 &*& points_to_at_lft(?k, raw, ?value) &*&
+        if std::mem::size_of_val(raw) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id, raw as *u8, std::alloc::Layout::for_value(raw)) };
+    @*/
+    /*@
+    ens result.0.pointer.as_ptr() == raw &*& result.1 == alloc &*& points_to_at_lft(k, raw, value) &*&
+        if std::mem::size_of_val(raw) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id1, raw as *u8, std::alloc::Layout::for_value(raw)) };
+    @*/
+    //@ on_unwind_ens false;
+    /*@
+    req points_to_at_lft(?k, raw.as_ptr(), ?value) &*&
+        if std::mem::size_of_val(raw.as_ptr()) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id, raw.as_ptr() as *u8, std::alloc::Layout::for_value(raw.as_ptr())) };
+    @*/
+    /*@
+    ens result.0.pointer.as_ptr() == raw.as_ptr() &*& result.1 == alloc &*& points_to_at_lft(k, raw.as_ptr(), value) &*&
+        if std::mem::size_of_val(raw.as_ptr()) == 0 { true } else { std::alloc::alloc_block_in(?alloc_id1, raw.as_ptr() as *u8, std::alloc::Layout::for_value(raw.as_ptr())) };
+    @*/
+    //@ on_unwind_ens false;

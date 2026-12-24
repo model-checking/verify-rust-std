@@ -38,20 +38,26 @@ compiles it, as `Box.0.0.0` is still the pointer.
 ## What is proved
 
 For each function: if the caller meets the precondition, the function has no undefined behavior that VeriFast checks and never
-panics, and the postcondition holds. The contracts say what the bodies need and do, and nothing more:
+panics, and the postcondition holds. The contracts are in `contracts.txt`, which `verify.sh` checks is exactly the ghost text of
+`verified/boxed.rs`.
 
-- `from_raw_in` and `from_raw` ask that `raw` is not null; `from_non_null_in` and `from_non_null` ask nothing (VeriFast knows that a
-  `NonNull` is not null). The only undefined behavior in these bodies is `NonNull::new_unchecked` of a null pointer.
-- Each says that the box it makes points to `raw` (or `ptr`), and `from_raw_in` and `from_non_null_in` that it holds `alloc`.
+- Precondition: `raw` is not null (for the `NonNull` versions VeriFast knows it); the caller owns a valid value at `raw`
+  (`points_to_at_lft`, for some lifetime `k`; this also gives that `raw` is aligned); and unless the value is zero-sized, `raw` is the
+  start of a block of an allocator, of the layout `Layout::for_value(raw)`. A `Box` that is dangling, misaligned or points to an
+  invalid value is itself an invalid value, so these are part of what the functions need, not only of what a box needs later.
+- Postcondition: the box points to `raw` (and, for the `_in` versions, holds `alloc`), and the value and the block are handed on to
+  the caller with it: they are what the box now owns.
 
-These bodies only build the box; they do not touch the memory, so they are safe for any non-null pointer, also a dangling one or one
-to a zero-sized or unsized value. The rest of the documented safety condition (the pointer owns a valid `T` in a block of `alloc`)
-is what a `Box` later needs, when it is used or dropped: it is not part of these contracts, and nothing here proves it. The library's
-calls of these functions (in boxed.rs, boxed/convert.rs, str.rs, byte_str.rs, raw_vec, io/error.rs and Arc) all pass a non-null
-pointer, so these contracts are wide enough for them.
+The contracts do not name the allocator of the block (which allocator it is would take an `Allocator` chunk for `alloc`, and for
+`Global` this crate has no lemma that makes one, so a caller of `from_raw` could not give it). A caller with a zero-sized value that
+it only has a dangling pointer to cannot meet the precondition (it has no points-to for it): for zero-sized types the contracts are
+narrower than the documentation. The library's calls of these functions (in boxed.rs, boxed/convert.rs, str.rs, byte_str.rs,
+raw_vec, io/error.rs and Arc) were read, not proved: they pass pointers from a box or from an allocation of their own.
 
-The negative suite in `../boxed.rs-negative` (11 mutants, each refused while VeriFast verifies the function it changes) shows that the
-non-null condition is needed (`R-...`) and that each postcondition is checked (`P-...`, `E-...`).
+The only undefined behavior in the bodies themselves is `NonNull::new_unchecked` of a null pointer. The negative suite in
+`../boxed.rs-negative` (19 mutants, each refused while VeriFast verifies the function it changes) shows that the non-null condition is
+needed (`R-...`), that each postcondition is checked (`P-...`, `E-...`), that the value is not lost (`L-...`), and that the whole
+value and the block have to be given (`V-...`, `B-...`).
 
 ## Scope: what is not covered
 
