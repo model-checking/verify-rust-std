@@ -201,6 +201,35 @@ echo "ok: the whole code of original/lib.rs is the scaffolding and the library's
 if grep -nE 'assume_correct|(^|[^_[:alnum:]])assume[ (]|-trust_fn|lem_auto|^ *(//@ *)?lem [^{]*;[ ]*$' verified/lib.rs; then stop "Something is assumed in verified/lib.rs."; fi
 echo "ok: nothing assumed"
 
+# The contracts are pinned: contracts.txt has, for each of the six functions, its signature line and every line after it up to the
+# `    {` that opens its body, as in verified/lib.rs (contract, safety proof and comments). They must be the same, so a contract can
+# only change with contracts.txt, which a reviewer reads. (A contract can be made vacuous in ways that no mutant shows, e.g. with a
+# precondition that a ghost function makes false.)
+contracts() {
+  for S in "    pub const fn cast_array<const N: usize>(self) -> *const [T; N]" \
+           "    pub const fn cast_array<const N: usize>(self) -> *mut [T; N]" \
+           "    pub const fn first_chunk<const N: usize>(&self) -> Option<&[T; N]>" \
+           "    pub const fn first_chunk_mut<const N: usize>(&mut self) -> Option<&mut [T; N]>" \
+           "    pub const unsafe fn split_at_unchecked(&self, mid: usize) -> (&[T], &[T])" \
+           "    pub const unsafe fn split_at_mut_unchecked(&mut self, mid: usize) -> (&mut [T], &mut [T])"; do
+    [ "$(grep -cxF -- "$S" "$1")" = 1 ] || { echo "::error::not once in $1: $S"; return 1; }
+    awk -v s="$S" '$0 == s { p = 1 } p { print } p && $0 == "    {" { exit }' "$1"
+  done
+}
+contracts verified/lib.rs > "$TMP/contracts" || stop "A signature is not once in verified/lib.rs."
+awk '{ sub(/&\*& mid <= self.len\(\);$/, "\\&*\\& mid <= self.len() \\&*\\& 1 == 1;") } { print }' verified/lib.rs > "$TMP/plant/lib.rs"
+! cmp -s verified/lib.rs "$TMP/plant/lib.rs" || stop "The plant of the contract check changes nothing."
+contracts "$TMP/plant/lib.rs" | diff -q contracts.txt - > /dev/null && stop "The contract check accepts a changed precondition."
+diff contracts.txt "$TMP/contracts" || stop "The contracts in verified/lib.rs are not those of contracts.txt."
+echo "ok: the contracts are those of contracts.txt"
+
+# Code can only come from verified/lib.rs itself. Its code (without comments and ghost code) names no `path` and no `include`, in
+# any spelling of an attribute or macro, and its only modules are the three inline ones of the template.
+runtime_text verified/lib.rs > "$TMP/vtext" || stop "runtime_text refuses verified/lib.rs."
+if grep -nwE 'path|include|include_str|include_bytes' "$TMP/vtext"; then stop "The code of verified/lib.rs names path or include."; fi
+if grep -nw 'mod' "$TMP/vtext" | grep -vxE '[0-9]+:mod (ub_checks|ptr|slice) \{'; then stop "verified/lib.rs has a module other than ub_checks, ptr and slice."; fi
+echo "ok: no path, no include, and only the modules ub_checks, ptr and slice"
+
 # The functions VeriFast must say it verifies. -skip_specless_fns skips a function without a contract, so each has to be listed.
 FNS='ptr::<impl *const T>::cast_array|ptr::<impl *mut T>::cast_array|slice::<impl [T]>::first_chunk|slice::<impl [T]>::first_chunk_mut|slice::<impl [T]>::split_at_unchecked|slice::<impl [T]>::split_at_mut_unchecked'
 # -allow_dead_code: VeriFast says that ub_checks() is false, so the code of assert_unsafe_precondition! is dead. VeriFast lists the

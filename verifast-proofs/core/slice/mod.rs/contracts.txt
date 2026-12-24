@@ -1,0 +1,69 @@
+    pub const fn cast_array<const N: usize>(self) -> *const [T; N]
+    //@ req true;
+    //@ ens result == self as *[T; N];
+    //@ on_unwind_ens false;
+    //@ safety_proof { call(); }
+    {
+    pub const fn cast_array<const N: usize>(self) -> *mut [T; N]
+    //@ req true;
+    //@ ens result == self as *[T; N];
+    //@ on_unwind_ens false;
+    //@ safety_proof { call(); }
+    {
+    pub const fn first_chunk<const N: usize>(&self) -> Option<&[T; N]>
+    //@ req [_](<[T]>.share)(?k, ?t, self) &*& [?q]lifetime_token(k);
+    /*@
+    ens [q]lifetime_token(k) &*&
+        match result {
+            Option::None => self.len() < int_of_const(typeid(N)),
+            Option::Some(r) => int_of_const(typeid(N)) <= self.len() &*& [_](<[T; N]>.share)(k, t, r) &*& (r as *T as pointer).address == (self as *T as pointer).address
+        };
+    @*/
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        let result = call();
+        close_array_ref_option_own(_t, result);
+    }
+    @*/
+    {
+    pub const fn first_chunk_mut<const N: usize>(&mut self) -> Option<&mut [T; N]>
+    //@ req thread_token(?t) &*& full_borrow(?k, <[T]>.full_borrow_content(t, self)) &*& [?q]lifetime_token(k);
+    /*@
+    ens thread_token(t) &*& [q]lifetime_token(k) &*&
+        match result {
+            Option::None => self.len() < int_of_const(typeid(N)),
+            Option::Some(r) => int_of_const(typeid(N)) <= self.len() &*& full_borrow(k, <[T; N]>.full_borrow_content(t, r)) &*& (r as *T as pointer).address == (self as *T as pointer).address
+        };
+    @*/
+    //@ on_unwind_ens false;
+    /*@
+    safety_proof {
+        let result = call();
+        close_array_ref_mut_option_own(_t, result);
+    }
+    @*/
+    {
+    pub const unsafe fn split_at_unchecked(&self, mid: usize) -> (&[T], &[T])
+    //@ req [_](<[T]>.share)(?k, ?t, self) &*& [?q]lifetime_token(k) &*& mid <= self.len();
+    /*@
+    ens [q]lifetime_token(k) &*& [_](<[T]>.share)(k, t, result.0) &*& [_](<[T]>.share)(k, t, result.1) &*&
+        result.0.len() == mid &*& result.1.len() == self.len() - mid &*&
+        (result.0 as *T as pointer).address == (self as *T as pointer).address &*&
+        (result.1 as *T as pointer).address == ((self as *T + mid) as pointer).address;
+    @*/
+    //@ on_unwind_ens false;
+    {
+    pub const unsafe fn split_at_mut_unchecked(&mut self, mid: usize) -> (&mut [T], &mut [T])
+    // The elements move to the two new slices, which can end (slice_mut_ends) to give them back, as for from_raw_parts_mut.
+    //@ req (self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*& mid <= self.len();
+    /*@
+    ens (result.0 as *T)[..mid] |-> take(mid, vs) &*& result.0.len() == mid &*&
+        slice_mut_ends::<T>(result.0 as *T, self as *T, mid) &*&
+        (result.0 as *T as pointer).address == (self as *T as pointer).address &*&
+        (result.1 as *T)[..self.len() - mid] |-> drop(mid, vs) &*& result.1.len() == self.len() - mid &*&
+        slice_mut_ends::<T>(result.1 as *T, self as *T + mid, self.len() - mid) &*&
+        (result.1 as *T as pointer).address == ((self as *T + mid) as pointer).address;
+    @*/
+    //@ on_unwind_ens false;
+    {
