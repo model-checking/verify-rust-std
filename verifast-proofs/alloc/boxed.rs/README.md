@@ -47,17 +47,24 @@ panics, and the postcondition holds. The contracts are in `contracts.txt`, which
   `Layout::for_value(raw)`. A `Box` that is dangling, misaligned or points to an invalid value is itself an invalid value, so these
   are part of what the functions need, not only of what a box needs later.
 - Postcondition: the box points to `raw` (and, for the `_in` versions, holds `alloc`), the lifetime token is given back, and the
-  value and the block go to the box: the caller gets them only as `Box_owns(raw, raw as *u8, k, value)` (defined in
-  `verified/boxed.rs`; `from_raw_in` closes it). So a second box cannot be made from the same pointer.
+  value and the block are given back as `Box_owns(raw, raw as *u8, k, value)` (defined in `verified/boxed.rs`; `from_raw_in`
+  closes it).
+
+`Box_owns` is a record of what the new box owns, not a guard: nothing here stops a caller from opening it and using the memory again
+(for instance to make a second box of the same pointer), or from ending the lifetime `k` later. Saying that a box keeps what it owns
+for as long as it lives takes VeriFast's meaning of a valid `Box` (its `own` predicate), which is not defined here (see "Scope").
+So what is proved is that these four functions themselves have no undefined behavior and make a box that, when it is made, points
+to an aligned valid value in its block; not what a caller does with it afterwards.
 
 What the bodies use is only that `raw` is not null, and, for `from_raw` and the `NonNull` versions, that they can give `from_raw_in`
-what it asks; the rest is the documented condition, which `contracts.txt` pins (the mutants show that the value and the block have to
-be given, as the box owns them, but not that the alignment or the lifetime token are needed: no code needs them).
+what it asks for. The alignment and the lifetime token are the documented condition and are held only by `contracts.txt`; the
+mutants `V-...` and `B-...` show that the value and the block cannot be left out where a callee needs them.
 
 The contracts do not name the allocator of the block (that would take an `Allocator` chunk for `alloc`, and for `Global` this crate
 has no lemma that makes one, so a caller of `from_raw` could not give it). For a zero-sized value the caller still needs a points-to
-chunk at `raw` (one for an aligned dangling pointer to an empty array can be made; for other zero-sized types it depends on the
-type). The library's calls of these functions (in boxed.rs, boxed/convert.rs, str.rs, byte_str.rs, raw_vec, io/error.rs and Arc)
+chunk at `raw` and a proof that `raw` is aligned (for an aligned dangling pointer to an empty `[u32]` both can be given; for an
+empty `[u8]` at a dangling address VeriFast cannot show the alignment, although the call is valid in Rust; for other zero-sized types
+and for `dyn` values this was not tried). There the contracts are narrower than the documentation. The library's calls of these functions (in boxed.rs, boxed/convert.rs, str.rs, byte_str.rs, raw_vec, io/error.rs and Arc)
 were read, not proved: they pass pointers from a box or from an allocation of their own.
 
 The only undefined behavior in the bodies themselves is `NonNull::new_unchecked` of a null pointer. The negative suite in
