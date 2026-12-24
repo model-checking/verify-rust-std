@@ -1,0 +1,17 @@
+Mutant: C-enumerate-index
+Breaks: Enumerate::__iterator_get_unchecked fetches idx + 1 of the inner iterator instead of idx.
+Function: iter::adapters::enumerate::<iter::adapters::enumerate::Enumerate<I> as core::iter::Iterator>::__iterator_get_unchecked
+Run: 3 4
+Refused-by: verifast
+
+--- a/iter/adapters/enumerate.rs
++++ b/iter/adapters/enumerate.rs
+@@ -168,7 +168,7 @@
+     {
+         // SAFETY: the caller must uphold the contract for
+         // `Iterator::__iterator_get_unchecked`.
+-        let value = unsafe { try_get_unchecked(&mut self.iter, idx) };
++        let value = unsafe { try_get_unchecked(&mut self.iter, idx + 1) };
+         (self.count + idx, value)
+     }
+ }

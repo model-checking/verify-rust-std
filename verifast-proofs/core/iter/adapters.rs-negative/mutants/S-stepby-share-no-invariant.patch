@@ -1,0 +1,22 @@
+Mutant: S-stepby-share-no-invariant
+Breaks: Neither StepBy's own nor its share holds the invariant step_minus_one < usize::MAX: original_step, which reads step_minus_one through the share, has to be refused (its + 1 may overflow).
+Function: iter::adapters::step_by::StepBy::<I>::original_step
+Run: 1 4
+Refused-by: verifast
+
+--- a/iter/adapters/step_by.rs
++++ b/iter/adapters/step_by.rs
+@@ -36,11 +36,11 @@
+ /*@
+
+ // The type invariant of StepBy (the doc comment of `step_minus_one`, and `Invariant::is_safe` above).
+-pred<I> <StepBy<I>>.own(t, s) = s.step_minus_one < usize::MAX &*& <I>.own(t, s.iter);
++pred<I> <StepBy<I>>.own(t, s) = <I>.own(t, s.iter);
+
+ // A shared StepBy: the inner iterator is shared as its type says; `step_minus_one`, with the invariant, and
+ // `first_take` are frozen.
+-pred_ctor StepBy_step<I>(l: *StepBy<I>)(;) = (*l).step_minus_one |-> ?s &*& s < usize::MAX;
++pred_ctor StepBy_step<I>(l: *StepBy<I>)(;) = (*l).step_minus_one |-> ?s;
+
+ pred_ctor StepBy_ft<I>(l: *StepBy<I>)(;) = (*l).first_take |-> ?b;
+

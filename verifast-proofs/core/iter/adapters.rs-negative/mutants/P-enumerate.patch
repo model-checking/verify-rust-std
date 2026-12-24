@@ -1,0 +1,17 @@
+Mutant: P-enumerate
+Breaks: The postcondition of Enumerate::__iterator_get_unchecked also says 1 == 2: a proof that still passed would prove nothing.
+Function: iter::adapters::enumerate::<iter::adapters::enumerate::Enumerate<I> as core::iter::Iterator>::__iterator_get_unchecked
+Run: 3 4
+Refused-by: verifast
+
+--- a/iter/adapters/enumerate.rs
++++ b/iter/adapters/enumerate.rs
+@@ -163,7 +163,7 @@
+     where
+         Self: TrustedRandomAccessNoCoerce,
+     //@ req thread_token(?t) &*& (*self).iter |-> ?i0 &*& (*self).count |-> ?count &*& iter::adapters::zip::tra_index::<I>(&(*self).iter, idx);
+-    //@ ens thread_token(t) &*& (*self).iter |-> ?i1 &*& (*self).count |-> count &*& < <I as std::iter::Iterator>::Item>.own(t, result.1);
++    //@ ens 1 == 2 &*& thread_token(t) &*& (*self).iter |-> ?i1 &*& (*self).count |-> count &*& < <I as std::iter::Iterator>::Item>.own(t, result.1);
+     //@ on_unwind_ens thread_token(t) &*& (*self).iter |-> ?i1 &*& (*self).count |-> count;
+     {
+         // SAFETY: the caller must uphold the contract for

@@ -1,0 +1,19 @@
+Mutant: C-stepby-new-step
+Breaks: StepBy::new stores step instead of step - 1 (the ghost code follows the code): for step == usize::MAX the invariant step_minus_one < usize::MAX is false.
+Function: iter::adapters::step_by::StepBy::<I>::new
+Run: 1
+Refused-by: verifast
+
+--- a/iter/adapters/step_by.rs
++++ b/iter/adapters/step_by.rs
+@@ -342,8 +342,8 @@
+         assert!(step != 0);
+         let iter = <I as SpecRangeSetup<I>>::setup(iter, step);
+         //@ assert <I>.own(t, ?inner);
+-        //@ close StepBy_own::<I>(t, StepBy::<I> { iter: inner, step_minus_one: step - 1, first_take: true });
+-        StepBy { iter, step_minus_one: step - 1, first_take: true }
++        //@ close StepBy_own::<I>(t, StepBy::<I> { iter: inner, step_minus_one: step, first_take: true });
++        StepBy { iter, step_minus_one: step, first_take: true }
+     }
+
+     /// The `step` that was originally passed to `Iterator::step_by(step)`,

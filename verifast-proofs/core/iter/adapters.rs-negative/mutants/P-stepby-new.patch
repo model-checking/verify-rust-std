@@ -1,0 +1,17 @@
+Mutant: P-stepby-new
+Breaks: The postcondition of StepBy::new also says 1 == 2: a proof that still passed would prove nothing.
+Function: iter::adapters::step_by::StepBy::<I>::new
+Run: 1
+Refused-by: verifast
+
+--- a/iter/adapters/step_by.rs
++++ b/iter/adapters/step_by.rs
+@@ -336,7 +336,7 @@
+     #[inline]
+     pub(in crate::iter) fn new(iter: I, step: usize) -> StepBy<I>
+     //@ req thread_token(?t) &*& t == currentThread &*& <I>.own(t, iter);
+-    //@ ens thread_token(t) &*& <StepBy<I>>.own(t, result);
++    //@ ens 1 == 2 &*& thread_token(t) &*& <StepBy<I>>.own(t, result);
+     //@ on_unwind_ens thread_token(t);
+     {
+         assert!(step != 0);

@@ -1,0 +1,17 @@
+Mutant: P-stepby-init_ref
+Breaks: The postcondition of init_ref_StepBy also says 1 == 2: a proof of the obligation that still passed would prove nothing.
+Function: iter::adapters::step_by::init_ref_StepBy
+Run: 1
+Refused-by: verifast
+
+--- a/iter/adapters/step_by.rs
++++ b/iter/adapters/step_by.rs
+@@ -117,7 +117,7 @@
+
+ lem init_ref_StepBy<I>(p: *StepBy<I>)
+     req type_interp::<I>() &*& atomic_mask(Nlft) &*& ref_init_perm(p, ?x) &*& [_]StepBy_share::<I>(?k, ?t, x) &*& [?q]lifetime_token(k);
+-    ens type_interp::<I>() &*& atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]StepBy_share::<I>(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
++    ens 1 == 2 &*& type_interp::<I>() &*& atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]StepBy_share::<I>(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
+ {
+     open StepBy_share::<I>(k, t, x);
+     open_ref_init_perm_StepBy(p);

@@ -1,0 +1,17 @@
+Mutant: C-skip-offset
+Breaks: Skip::__iterator_get_unchecked forgets the skipped prefix: it fetches idx of the inner iterator, not idx + n.
+Function: iter::adapters::skip::<iter::adapters::skip::Skip<I> as core::iter::Iterator>::__iterator_get_unchecked
+Run: 2
+Refused-by: verifast
+
+--- a/iter/adapters/skip.rs
++++ b/iter/adapters/skip.rs
+@@ -207,7 +207,7 @@
+             }
+             //@ if idx == 0 { leak iter::adapters::zip::tra_indices::<I>(&(*self).iter, _, n); }
+
+-            try_get_unchecked(&mut self.iter, idx + self.n)
++            try_get_unchecked(&mut self.iter, idx)
+         }
+     }
+ }

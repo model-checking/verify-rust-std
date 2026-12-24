@@ -1,0 +1,17 @@
+Mutant: C-map-index
+Breaks: Map::__iterator_get_unchecked fetches index 0 of the inner iterator instead of idx.
+Function: iter::adapters::map::<iter::adapters::map::Map<I, F> as core::iter::Iterator>::__iterator_get_unchecked
+Run: 1
+Refused-by: verifast
+
+--- a/iter/adapters/map.rs
++++ b/iter/adapters/map.rs
+@@ -147,7 +147,7 @@
+         // `Iterator::__iterator_get_unchecked`.
+         unsafe {
+             (self.f)({
+-                let item = try_get_unchecked(&mut self.iter, idx);
++                let item = try_get_unchecked(&mut self.iter, 0);
+                 //@ close_tuple_1_own::< <I as std::iter::Iterator>::Item>(t, std_tuple_1_::< <I as std::iter::Iterator>::Item> { 0: item });
+                 item
+             })

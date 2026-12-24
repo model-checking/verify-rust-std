@@ -1,0 +1,17 @@
+Mutant: P-stepby-original_step
+Breaks: The postcondition of StepBy::original_step also says 1 == 2: a proof that still passed would prove nothing.
+Function: iter::adapters::step_by::StepBy::<I>::original_step
+Run: 1 4
+Refused-by: verifast
+
+--- a/iter/adapters/step_by.rs
++++ b/iter/adapters/step_by.rs
+@@ -351,7 +351,7 @@
+     #[inline]
+     fn original_step(&self) -> NonZero<usize>
+     //@ req thread_token(?t) &*& [?q]lifetime_token('_) &*& [_]StepBy_share::<I>('_, t, self);
+-    //@ ens thread_token(t) &*& [q]lifetime_token('_) &*& <std::num::NonZero<usize>>.own(t, result);
++    //@ ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token('_) &*& <std::num::NonZero<usize>>.own(t, result);
+     //@ on_unwind_ens false;
+     {
+         //@ open StepBy_share::<I>('_, t, self);

@@ -1,0 +1,17 @@
+Mutant: C-stepby-new-no-assert
+Breaks: StepBy::new no longer refuses step == 0, so `step - 1` underflows.
+Function: iter::adapters::step_by::StepBy::<I>::new
+Run: 1
+Refused-by: verifast
+
+--- a/iter/adapters/step_by.rs
++++ b/iter/adapters/step_by.rs
+@@ -339,7 +339,7 @@
+     //@ ens thread_token(t) &*& <StepBy<I>>.own(t, result);
+     //@ on_unwind_ens thread_token(t);
+     {
+-        assert!(step != 0);
++        assert!(step != 1);
+         let iter = <I as SpecRangeSetup<I>>::setup(iter, step);
+         //@ assert <I>.own(t, ?inner);
+         //@ close StepBy_own::<I>(t, StepBy::<I> { iter: inner, step_minus_one: step - 1, first_take: true });

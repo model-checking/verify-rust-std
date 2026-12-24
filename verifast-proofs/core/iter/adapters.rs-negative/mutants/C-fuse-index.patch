@@ -1,0 +1,13 @@
+Mutant: C-fuse-index
+Breaks: Fuse fetches index 0 of the inner iterator instead of idx: it has no right for that index.
+Function: iter::adapters::fuse::<iter::adapters::fuse::Fuse<I> as core::iter::Iterator>::__iterator_get_unchecked
+Run: 1 4
+Refused-by: verifast
+
+--- a/iter/adapters/fuse.rs
++++ b/iter/adapters/fuse.rs
+@@ -133,3 +133,3 @@
+             // `Iterator::__iterator_get_unchecked`.
+-            Some(ref mut iter) => unsafe { try_get_unchecked(iter, idx) },
++            Some(ref mut iter) => unsafe { try_get_unchecked(iter, 0) },
+             // SAFETY: the caller asserts there is an item at `i`, so we're not exhausted.

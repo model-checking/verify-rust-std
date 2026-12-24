@@ -1,0 +1,17 @@
+Mutant: P-skip
+Breaks: The postcondition of Skip::__iterator_get_unchecked also says 1 == 2: a proof that still passed would prove nothing.
+Function: iter::adapters::skip::<iter::adapters::skip::Skip<I> as core::iter::Iterator>::__iterator_get_unchecked
+Run: 2
+Refused-by: verifast
+
+--- a/iter/adapters/skip.rs
++++ b/iter/adapters/skip.rs
+@@ -179,7 +179,7 @@
+         iter::adapters::zip::tra_index::<I>(&(*self).iter, idx + n) &*&
+         if idx == 0 { iter::adapters::zip::tra_indices::<I>(&(*self).iter, 0, n) } else { true };
+     @*/
+-    //@ ens thread_token(t) &*& (*self).iter |-> ?i1 &*& (*self).n |-> n &*& < <I as std::iter::Iterator>::Item>.own(t, result);
++    //@ ens 1 == 2 &*& thread_token(t) &*& (*self).iter |-> ?i1 &*& (*self).n |-> n &*& < <I as std::iter::Iterator>::Item>.own(t, result);
+     //@ on_unwind_ens thread_token(t) &*& (*self).iter |-> ?i1 &*& (*self).n |-> n;
+     {
+         // SAFETY: the caller must uphold the contract for

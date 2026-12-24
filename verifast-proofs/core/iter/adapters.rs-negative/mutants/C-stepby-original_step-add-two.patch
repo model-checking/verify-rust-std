@@ -1,0 +1,17 @@
+Mutant: C-stepby-original_step-add-two
+Breaks: StepBy::original_step adds 2 instead of 1: for step_minus_one == usize::MAX - 1, which the invariant allows, unchecked_add overflows, which is undefined behaviour.
+Function: iter::adapters::step_by::StepBy::<I>::original_step
+Run: 1 4
+Refused-by: verifast
+
+--- a/iter/adapters/step_by.rs
++++ b/iter/adapters/step_by.rs
+@@ -359,7 +359,7 @@
+         //@ open [f]StepBy_step::<I>(self)();
+         // SAFETY: By type invariant, `step_minus_one` cannot be `MAX`, which
+         // means the addition cannot overflow and the result cannot be zero.
+-        let r = unsafe { NonZero::new_unchecked(intrinsics::unchecked_add(self.step_minus_one, 1)) };
++        let r = unsafe { NonZero::new_unchecked(intrinsics::unchecked_add(self.step_minus_one, 2)) };
+         //@ close [f]StepBy_step::<I>(self)();
+         //@ close_frac_borrow(f, StepBy_step::<I>(self));
+         //@ std::num::close_NonZero_usize_own(t, r);

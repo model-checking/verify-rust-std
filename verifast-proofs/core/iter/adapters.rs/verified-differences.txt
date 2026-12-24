@@ -1,0 +1,51 @@
+=== lib.rs
+170c170,171
+<                 default unsafe fn try_get_unchecked(&mut self, _: usize) -> Self::Item {
+---
+>                 default unsafe fn try_get_unchecked(&mut self, _: usize) -> Self::Item
+>                 {
+=== iter/adapters/cloned.rs
+58c58,62
+<         unsafe { try_get_unchecked(&mut self.it, idx).clone() }
+---
+>         unsafe {
+>             let r = try_get_unchecked(&mut self.it, idx);
+>             let c = r.clone();
+>             c
+>         }
+=== iter/adapters/copied.rs
+88c88,90
+<         *unsafe { try_get_unchecked(&mut self.it, idx) }
+---
+>         let r = unsafe { try_get_unchecked(&mut self.it, idx) };
+>         let x = *r;
+>         x
+=== iter/adapters/map.rs
+79c79,84
+<         unsafe { (self.f)(try_get_unchecked(&mut self.iter, idx)) }
+---
+>         unsafe {
+>             (self.f)({
+>                 let item = try_get_unchecked(&mut self.iter, idx);
+>                 item
+>             })
+>         }
+=== iter/adapters/step_by.rs
+25c25,26
+<     pub(in crate::iter) fn new(iter: I, step: usize) -> StepBy<I> {
+---
+>     pub(in crate::iter) fn new(iter: I, step: usize) -> StepBy<I>
+>     {
+31,32c32,35
+<     fn original_step(&self) -> NonZero<usize> {
+<         unsafe { NonZero::new_unchecked(intrinsics::unchecked_add(self.step_minus_one, 1)) }
+---
+>     fn original_step(&self) -> NonZero<usize>
+>     {
+>         let r = unsafe { NonZero::new_unchecked(intrinsics::unchecked_add(self.step_minus_one, 1)) };
+>         r
+117c120,121
+<     default fn setup(inner: T, _step: usize) -> T {
+---
+>     default fn setup(inner: T, _step: usize) -> T
+>     {

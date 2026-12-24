@@ -1,0 +1,51 @@
+name: VeriFast Challenge 16
+
+# The proof of Challenge 16 needs a VeriFast that is not yet released (commit 403b772b of tonygair/verifast; see
+# verifast-proofs/core/iter/adapters.rs/README.md), so it has a workflow of its own, which builds that VeriFast from
+# source. Once a VeriFast release has the changes, the proof can be called from check-verifast-proofs.sh, and this file
+# and build-verifast.sh can go.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'library/core/src/iter/adapters/**'
+      - 'verifast-proofs/core/iter/adapters.rs/**'
+      - 'verifast-proofs/core/iter/adapters.rs-negative/**'
+      - '.github/workflows/verifast-challenge-16.yml'
+  push:
+    paths:
+      - 'library/core/src/iter/adapters/**'
+      - 'verifast-proofs/core/iter/adapters.rs/**'
+      - 'verifast-proofs/core/iter/adapters.rs-negative/**'
+      - '.github/workflows/verifast-challenge-16.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: verifast-proofs/core/iter/adapters.rs
+
+jobs:
+  iter-adapters:
+    name: Verify functions of iter::adapters
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Build VeriFast 403b772b
+        run: bash build-verifast.sh "$RUNNER_TEMP/verifast"
+
+      - name: Check the proof
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh
+
+      - name: Check that every mutant is refused
+        working-directory: verifast-proofs/core/iter/adapters.rs-negative
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh

@@ -1,0 +1,13 @@
+Mutant: P-copied
+Breaks: The postcondition of Copied::__iterator_get_unchecked also says 1 == 2: a proof that still passed would prove nothing.
+Function: iter::adapters::copied::<iter::adapters::copied::Copied<I> as core::iter::Iterator>::__iterator_get_unchecked
+Run: 1 4
+Refused-by: verifast
+
+--- a/iter/adapters/copied.rs
++++ b/iter/adapters/copied.rs
+@@ -111,3 +111,3 @@
+     //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& type_interp::<T>() &*& is_Copy(typeid(T)) == true &*& (*self).it |-> ?it0 &*& iter::adapters::zip::tra_index::<I>(&(*self).it, idx);
+-    //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& type_interp::<T>() &*& (*self).it |-> ?it1 &*& <T>.own(t, result);
++    //@ ens 1 == 2 &*& thread_token(t) &*& [qa]lifetime_token('a) &*& type_interp::<T>() &*& (*self).it |-> ?it1 &*& <T>.own(t, result);
+     //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& type_interp::<T>() &*& (*self).it |-> ?it1;
