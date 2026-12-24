@@ -441,3 +441,95 @@ impl<T, A: crate::alloc::Allocator> Vec<T, A> {
         loop {}
     }
 }
+
+#[derive(Clone, Copy)]
+#[repr(align(16))]
+pub(crate) struct CopyAlignedZst(pub crate::alloc::Global);
+
+#[derive(Clone, Copy)]
+pub(crate) struct CopyNonPow2(pub u8, pub u8, pub u8);
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub(crate) struct CopyPadded(pub u16, pub u8);
+
+#[derive(Clone, Copy)]
+#[repr(align(16))]
+pub(crate) struct CopyOverAligned(pub u8);
+
+// Non-vacuity client proof for `__iterator_get_unchecked` across composite `Copy`
+// shapes: over-aligned ZST (`align(16)`), 3-byte non-power-of-two stride, align-2
+// padded struct `(u16, u8)`, align-16 over-aligned padded struct, and generic
+// `Option<CopyNonPow2>` via `dup_own_option` — all discharged with zero `assume`.
+fn client_into_iter_get_unchecked_shapes__VeriFast_wrapper<A: crate::alloc::Allocator>(
+    x0: u8,
+    y0: u16,
+    a0: A,
+    a1: A,
+    a2: A,
+    a3: A,
+    a4: A,
+) -> u8
+//@ req thread_token(?t) &*& t == currentThread &*& <u8>.own(t, x0) &*& <u16>.own(t, y0) &*& <A>.own(t, a0) &*& <A>.own(t, a1) &*& <A>.own(t, a2) &*& <A>.own(t, a3) &*& <A>.own(t, a4);
+//@ ens thread_token(t) &*& <u8>.own(t, result);
+{
+    // 1. Over-aligned ZST (`size == 0`, `align == 16`)
+    let z = CopyAlignedZst(crate::alloc::Global);
+    //@ close alloc::Global_own(t, z.0);
+    //@ close CopyAlignedZst_own(t, z);
+    //@ produce_lem_ptr_chunk into_iter::dup_own_t<CopyAlignedZst>(own::<CopyAlignedZst>(t))(v_) { open own::<CopyAlignedZst>(t)(v_); open CopyAlignedZst_own(t, v_); close alloc::Global_own(t, v_.0); close CopyAlignedZst_own(t, v_); close CopyAlignedZst_own(t, v_); close own::<CopyAlignedZst>(t)(v_); close own::<CopyAlignedZst>(t)(v_); };
+    let ez = unsafe { crate::into_iter::verify_get_unchecked_for_copy__VeriFast_wrapper(z, a0) };
+    //@ leak into_iter::is_dup_own_t::<CopyAlignedZst>(_, _);
+    //@ open CopyAlignedZst_own(t, ez);
+    //@ open alloc::Global_own(t, ez.0);
+
+    // 2. Non-power-of-two stride (`size == 3`, `align == 1`)
+    let np = CopyNonPow2(x0, x0, x0);
+    //@ close u8_own(t, x0);
+    //@ close u8_own(t, x0);
+    //@ close CopyNonPow2_own(t, np);
+    //@ produce_lem_ptr_chunk into_iter::dup_own_t<CopyNonPow2>(own::<CopyNonPow2>(t))(v_) { open own::<CopyNonPow2>(t)(v_); open CopyNonPow2_own(t, v_); close u8_own(t, v_.0); close u8_own(t, v_.1); close u8_own(t, v_.2); close CopyNonPow2_own(t, v_); close CopyNonPow2_own(t, v_); close own::<CopyNonPow2>(t)(v_); close own::<CopyNonPow2>(t)(v_); };
+    let enp = unsafe { crate::into_iter::verify_get_unchecked_for_copy__VeriFast_wrapper(np, a1) };
+    //@ leak into_iter::is_dup_own_t::<CopyNonPow2>(_, _);
+
+    // 3. Padded struct (`size == 4`, `align == 2`, trailing pad byte)
+    let pad = CopyPadded(y0, x0);
+    //@ close u8_own(t, x0);
+    //@ close CopyPadded_own(t, pad);
+    //@ produce_lem_ptr_chunk into_iter::dup_own_t<CopyPadded>(own::<CopyPadded>(t))(v_) { open own::<CopyPadded>(t)(v_); open CopyPadded_own(t, v_); close u16_own(t, v_.0); close u8_own(t, v_.1); close CopyPadded_own(t, v_); close CopyPadded_own(t, v_); close own::<CopyPadded>(t)(v_); close own::<CopyPadded>(t)(v_); };
+    let epad = unsafe { crate::into_iter::verify_get_unchecked_for_copy__VeriFast_wrapper(pad, a2) };
+    //@ leak into_iter::is_dup_own_t::<CopyPadded>(_, _);
+    //@ open CopyPadded_own(t, epad);
+    //@ open u16_own(t, epad.0);
+    //@ open u8_own(t, epad.1);
+
+    // 4. Over-aligned padded struct (`size == 16`, `align == 16`, 15 pad bytes)
+    let oa = CopyOverAligned(x0);
+    //@ close u8_own(t, x0);
+    //@ close CopyOverAligned_own(t, oa);
+    //@ produce_lem_ptr_chunk into_iter::dup_own_t<CopyOverAligned>(own::<CopyOverAligned>(t))(v_) { open own::<CopyOverAligned>(t)(v_); open CopyOverAligned_own(t, v_); close u8_own(t, v_.0); close CopyOverAligned_own(t, v_); close CopyOverAligned_own(t, v_); close own::<CopyOverAligned>(t)(v_); close own::<CopyOverAligned>(t)(v_); };
+    let eoa = unsafe { crate::into_iter::verify_get_unchecked_for_copy__VeriFast_wrapper(oa, a3) };
+    //@ leak into_iter::is_dup_own_t::<CopyOverAligned>(_, _);
+    //@ open CopyOverAligned_own(t, eoa);
+    //@ open u8_own(t, eoa.0);
+
+    // 5. Generic compositional `Option<CopyNonPow2>` via `dup_own_option`
+    let opt_np = Some(enp);
+    //@ close std::option::Option_own::<CopyNonPow2>(t, opt_np);
+    //@ produce_lem_ptr_chunk into_iter::dup_own_t<std::option::Option<CopyNonPow2>>(own::<std::option::Option<CopyNonPow2>>(t))(v_) { open own::<std::option::Option<CopyNonPow2>>(t)(v_); produce_lem_ptr_chunk into_iter::dup_own_t<CopyNonPow2>(own::<CopyNonPow2>(t))(u_) { open own::<CopyNonPow2>(t)(u_); open CopyNonPow2_own(t, u_); close u8_own(t, u_.0); close u8_own(t, u_.1); close u8_own(t, u_.2); close CopyNonPow2_own(t, u_); close CopyNonPow2_own(t, u_); close own::<CopyNonPow2>(t)(u_); close own::<CopyNonPow2>(t)(u_); } { into_iter::dup_own_option::<CopyNonPow2>(t, v_); } close own::<std::option::Option<CopyNonPow2>>(t)(v_); close own::<std::option::Option<CopyNonPow2>>(t)(v_); };
+    let eopt = unsafe { crate::into_iter::verify_get_unchecked_for_copy__VeriFast_wrapper(opt_np, a4) };
+    //@ leak into_iter::is_dup_own_t::<std::option::Option<CopyNonPow2>>(_, _);
+    //@ open std::option::Option_own::<CopyNonPow2>(t, eopt);
+    match eopt {
+        Some(v) => {
+            //@ open CopyNonPow2_own(t, v);
+            //@ open u8_own(t, v.1);
+            //@ open u8_own(t, v.2);
+            v.0
+        }
+        None => {
+            //@ close u8_own(t, x0);
+            x0
+        }
+    }
+}

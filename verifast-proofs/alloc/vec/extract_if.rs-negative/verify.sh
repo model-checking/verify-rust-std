@@ -48,10 +48,43 @@ expect_reject() {
   echo "OK: $label rejected (exit $rc) with expected diagnostic: $expected_diag"
 }
 
+run_verifast_checked() {
+  local min_stmts="$1"
+  shift
+  local vf_log="$STUB_DIR/verifast_pos.log"
+  local rc=0
+  verifast "$@" > "$vf_log" 2>&1 || rc=$?
+  cat "$vf_log"
+  if [[ "$rc" -ne 0 ]]; then
+    exit "$rc"
+  fi
+  local stmts
+  stmts="$(sed -n 's/.*0 errors found (\([0-9][0-9]*\) statements verified).*/\1/p' "$vf_log" | tail -n 1)"
+  if [[ -z "$stmts" || "$stmts" -lt "$min_stmts" ]]; then
+    echo "ERROR: VeriFast positive control verified '${stmts:-0}' statements (expected >= $min_stmts)" >&2
+    exit 1
+  fi
+}
+
+run_refcheck_checked() {
+  local rc_log="$STUB_DIR/refcheck_pos.log"
+  local rc=0
+  refinement-checker "$@" > "$rc_log" 2>&1 || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    cat "$rc_log" >&2
+    exit "$rc"
+  fi
+  if ! grep -qF "No refinement errors found" "$rc_log"; then
+    cat "$rc_log" >&2
+    echo "ERROR: refinement-checker positive control exited 0 without 'No refinement errors found'" >&2
+    exit 1
+  fi
+}
+
 # 1. Known-good positive control: verify both tools are healthy and accept the unmutated proof
 stage_variant positive
-verifast -rustc_args "--edition 2024" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/positive/lib.rs"
-refinement-checker --rustc-args "--edition 2024" ../extract_if.rs/with-directives/lib.rs "$STUB_DIR/positive/lib.rs" > /dev/null
+run_verifast_checked 2000 -rustc_args "--edition 2024" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/positive/lib.rs"
+run_refcheck_checked --rustc-args "--edition 2024" ../extract_if.rs/with-directives/lib.rs "$STUB_DIR/positive/lib.rs"
 
 # 2. Stage all 3 non-vacuity mutants + 1 UB mutant with zero fuzz (-F 0)
 stage_variant mutant1 extract_if.rs mutant1_vacuous_extract_if_own.patch

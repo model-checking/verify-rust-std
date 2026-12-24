@@ -3231,7 +3231,7 @@ unsafe fn drop_elements__VeriFast_wrapper<T, A: Allocator>(this: &mut IntoIter<T
 // halves (`drop_elements__VeriFast_wrapper` in `IntoIter::drop` followed by
 // `dealloc_only` in `DropGuard::drop`), proving normal-path drop safety
 // end-to-end from `<IntoIter<T, A>>.full_borrow_content` with zero interface gap.
-unsafe fn verify_into_iter_drop_composition__VeriFast_wrapper<T, A: Allocator>(this: &mut IntoIter<T, A>)
+pub(crate) unsafe fn verify_into_iter_drop_composition__VeriFast_wrapper<T, A: Allocator>(this: &mut IntoIter<T, A>)
 //@ req thread_token(?t) &*& t == currentThread &*& <IntoIter<T, A>>.full_borrow_content(t, this)();
 //@ ens thread_token(t) &*& (*this).buf |-> _ &*& (*this).cap |-> _ &*& (*this).alloc |-?-> _ &*& (*this).ptr |-> _ &*& (*this).end |-> _ &*& struct_IntoIter_padding(this);
 {
@@ -3306,6 +3306,70 @@ lem dup_own_u8(t: thread_id_t, v: u8)
     ens <u8>.own(t, v) &*& <u8>.own(t, v);
 {
     close u8_own(t, v);
+}
+
+lem dup_own_i32(t: thread_id_t, v: i32)
+    req <i32>.own(t, v);
+    ens <i32>.own(t, v) &*& <i32>.own(t, v);
+{
+    close i32_own(t, v);
+}
+
+lem dup_own_usize(t: thread_id_t, v: usize)
+    req <usize>.own(t, v);
+    ens <usize>.own(t, v) &*& <usize>.own(t, v);
+{
+    close usize_own(t, v);
+}
+
+lem dup_own_unit(t: thread_id_t, v: ())
+    req <()>.own(t, v);
+    ens <()>.own(t, v) &*& <()>.own(t, v);
+{
+    tuple_0_eq(v);
+    close_tuple_0_own(t);
+}
+
+lem dup_own_raw_const_ptr<U>(t: thread_id_t, v: *const U)
+    req <*const U>.own(t, v);
+    ens <*const U>.own(t, v) &*& <*const U>.own(t, v);
+{
+    close raw_ptr_own::<U>()(t, v);
+}
+
+lem dup_own_raw_mut_ptr<U>(t: thread_id_t, v: *mut U)
+    req <*mut U>.own(t, v);
+    ens <*mut U>.own(t, v) &*& <*mut U>.own(t, v);
+{
+    close raw_ptr_own::<U>()(t, v);
+}
+
+lem dup_own_nonnull<U>(t: thread_id_t, v: NonNull<U>)
+    req <NonNull<U>>.own(t, v);
+    ens <NonNull<U>>.own(t, v) &*& <NonNull<U>>.own(t, v);
+{
+    std::ptr::close_NonNull_own::<U>(t, v);
+}
+
+lem dup_own_option<U>(t: thread_id_t, v: Option<U>)
+    req std::option::Option_own::<U>(t, v) &*& is_dup_own_t::<U>(?dup, own::<U>(t));
+    ens std::option::Option_own::<U>(t, v) &*& std::option::Option_own::<U>(t, v) &*& is_dup_own_t::<U>(dup, own::<U>(t));
+{
+    open std::option::Option_own::<U>(t, v);
+    match v {
+        Option::None => {
+            close std::option::Option_own::<U>(t, v);
+            close std::option::Option_own::<U>(t, v);
+        }
+        Option::Some(x) => {
+            close own::<U>(t)(x);
+            dup(x);
+            open own::<U>(t)(x);
+            open own::<U>(t)(x);
+            close std::option::Option_own::<U>(t, v);
+            close std::option::Option_own::<U>(t, v);
+        }
+    }
 }
 @*/
 
@@ -3541,23 +3605,131 @@ fn client_into_iter_ops__VeriFast_wrapper<T, B, A: Allocator, F: FnMut(B, T) -> 
     it3.fold(init, f)
 }
 
+// Generic zero-`assume` non-vacuity harness: builds a real 1-element
+// `IntoIter<T, A>` from ordinary caller state (`<T>.own`, `<A>.own`), calls
+// `IntoIter::__iterator_get_unchecked(0)` with the caller's `dup_own_t<T>`
+// witness, and runs the full drop composition.
+pub(crate) unsafe fn verify_get_unchecked_for_copy__VeriFast_wrapper<T: Copy, A: Allocator>(
+    x0: T,
+    alloc: A,
+) -> T
+//@ req thread_token(?t) &*& t == currentThread &*& <T>.own(t, x0) &*& <A>.own(t, alloc) &*& is_dup_own_t::<T>(?dup, own::<T>(t));
+//@ ens thread_token(t) &*& <T>.own(t, result) &*& is_dup_own_t::<T>(dup, own::<T>(t));
+{
+    let it_raw = make_into_iter_1__VeriFast_wrapper(x0, alloc);
+    let mut it = ManuallyDrop::new(it_raw);
+    let r = <ManuallyDrop<IntoIter<T, A>> as core::ops::DerefMut>::deref_mut(&mut it);
+    let elem = unsafe { r.__iterator_get_unchecked(0) };
+    //@ assert *r |-> ?it_end;
+    //@ IntoIter_len_to_own::<T, A>(t, it_end, 1);
+    //@ close_full_borrow_content::<IntoIter<T, A>>(t, r);
+    unsafe {
+        verify_into_iter_drop_composition__VeriFast_wrapper(r);
+    }
+    elem
+}
+
 // Non-vacuity client proof for `__iterator_get_unchecked` instantiated at `T = u8`
 // (supplying real `dup_own_u8` with zero `assume`).
 fn client_into_iter_get_unchecked_u8__VeriFast_wrapper<A: Allocator>(x0: u8, alloc: A) -> u8
 //@ req thread_token(?t) &*& t == currentThread &*& <u8>.own(t, x0) &*& <A>.own(t, alloc);
 //@ ens thread_token(t) &*& <u8>.own(t, result);
 {
-    let it_raw = make_into_iter_1__VeriFast_wrapper(x0, alloc);
-    let mut it = ManuallyDrop::new(it_raw);
-    let r = <ManuallyDrop<IntoIter<u8, A>> as core::ops::DerefMut>::deref_mut(&mut it);
     //@ produce_lem_ptr_chunk dup_own_t<u8>(own::<u8>(t))(v_) { open own::<u8>(t)(v_); dup_own_u8(t, v_); close own::<u8>(t)(v_); close own::<u8>(t)(v_); };
-    let elem = unsafe { r.__iterator_get_unchecked(0) };
+    let elem = unsafe { verify_get_unchecked_for_copy__VeriFast_wrapper(x0, alloc) };
     //@ leak is_dup_own_t::<u8>(_, _);
-    //@ assert *r |-> ?it_end;
-    //@ IntoIter_len_to_own::<u8, A>(t, it_end, 1);
-    //@ close_full_borrow_content::<IntoIter<u8, A>>(t, r);
-    unsafe {
-        verify_into_iter_drop_composition__VeriFast_wrapper(r);
-    }
     elem
+}
+
+// Non-vacuity client proof for `__iterator_get_unchecked` across primitive, niche
+// (`Option<u8>`), and ZST (`()`) `Copy` types (`()`, `i32`, `usize`, `Option<u8>`),
+// discharging `dup_own_t` with zero `assume`.
+fn client_into_iter_get_unchecked_primitives__VeriFast_wrapper<A: Allocator>(
+    i0: i32,
+    n0: usize,
+    opt0: Option<u8>,
+    a0: A,
+    a1: A,
+    a2: A,
+    a3: A,
+) -> usize
+//@ req thread_token(?t) &*& t == currentThread &*& <i32>.own(t, i0) &*& <usize>.own(t, n0) &*& <std::option::Option<u8>>.own(t, opt0) &*& <A>.own(t, a0) &*& <A>.own(t, a1) &*& <A>.own(t, a2) &*& <A>.own(t, a3);
+//@ ens thread_token(t) &*& <usize>.own(t, result);
+{
+    // 1. Align-1 ZST `()`
+    //@ close_tuple_0_own(t);
+    //@ produce_lem_ptr_chunk dup_own_t<()>(own::<()>(t))(v_) { open own::<()>(t)(v_); dup_own_unit(t, v_); close own::<()>(t)(v_); close own::<()>(t)(v_); };
+    let _eu = unsafe { verify_get_unchecked_for_copy__VeriFast_wrapper((), a0) };
+    //@ leak is_dup_own_t::<()>(_, _);
+    //@ open_tuple_0_own(t);
+
+    // 2. Signed 32-bit primitive `i32`
+    //@ produce_lem_ptr_chunk dup_own_t<i32>(own::<i32>(t))(v_) { open own::<i32>(t)(v_); dup_own_i32(t, v_); close own::<i32>(t)(v_); close own::<i32>(t)(v_); };
+    let ei = unsafe { verify_get_unchecked_for_copy__VeriFast_wrapper(i0, a1) };
+    //@ leak is_dup_own_t::<i32>(_, _);
+
+    // 3. Niche/discriminant enum `Option<u8>` via generic `dup_own_option`
+    //@ produce_lem_ptr_chunk dup_own_t<Option<u8>>(own::<Option<u8>>(t))(v_) { open own::<Option<u8>>(t)(v_); produce_lem_ptr_chunk dup_own_t<u8>(own::<u8>(t))(u_) { open own::<u8>(t)(u_); dup_own_u8(t, u_); close own::<u8>(t)(u_); close own::<u8>(t)(u_); } { dup_own_option::<u8>(t, v_); } close own::<Option<u8>>(t)(v_); close own::<Option<u8>>(t)(v_); };
+    let eo = unsafe { verify_get_unchecked_for_copy__VeriFast_wrapper(opt0, a2) };
+    //@ leak is_dup_own_t::<Option<u8>>(_, _);
+
+    // 4. Word-sized primitive `usize`
+    //@ produce_lem_ptr_chunk dup_own_t<usize>(own::<usize>(t))(v_) { open own::<usize>(t)(v_); dup_own_usize(t, v_); close own::<usize>(t)(v_); close own::<usize>(t)(v_); };
+    let en = unsafe { verify_get_unchecked_for_copy__VeriFast_wrapper(n0, a3) };
+    //@ leak is_dup_own_t::<usize>(_, _);
+
+    //@ open i32_own(t, ei);
+    //@ open std::option::Option_own::<u8>(t, eo);
+    //@ match eo { Option::None => {} Option::Some(b_) => { open u8_own(t, b_); } }
+    let _ = (ei, eo);
+    en
+}
+
+// Polymorphic non-vacuity client proof for `__iterator_get_unchecked` over
+// `*const U`, `*mut U`, `NonNull<U>`, and `Option<*const U>` for ANY element
+// type `U` (including arbitrary `Drop`, ZST, and non-power-of-two `U`) and ANY
+// allocator `A: Allocator`, discharging `dup_own_t` with zero `assume`.
+fn client_into_iter_get_unchecked_poly_ptrs__VeriFast_wrapper<U, A: Allocator>(
+    p_const: *const U,
+    p_mut: *mut U,
+    p_nn: NonNull<U>,
+    a0: A,
+    a1: A,
+    a2: A,
+    a3: A,
+) -> NonNull<U>
+//@ req thread_token(?t) &*& t == currentThread &*& <NonNull<U>>.own(t, p_nn) &*& <A>.own(t, a0) &*& <A>.own(t, a1) &*& <A>.own(t, a2) &*& <A>.own(t, a3);
+//@ ens thread_token(t) &*& <NonNull<U>>.own(t, result);
+{
+    // 1. Polymorphic `*const U`
+    //@ close raw_ptr_own::<U>()(t, p_const);
+    //@ produce_lem_ptr_chunk dup_own_t<*const U>(own::<*const U>(t))(v_) { open own::<*const U>(t)(v_); dup_own_raw_const_ptr::<U>(t, v_); close own::<*const U>(t)(v_); close own::<*const U>(t)(v_); };
+    let ec = unsafe { verify_get_unchecked_for_copy__VeriFast_wrapper(p_const, a0) };
+    //@ leak is_dup_own_t::<*const U>(_, _);
+
+    // 2. Polymorphic `*mut U`
+    //@ close raw_ptr_own::<U>()(t, p_mut);
+    //@ produce_lem_ptr_chunk dup_own_t<*mut U>(own::<*mut U>(t))(v_) { open own::<*mut U>(t)(v_); dup_own_raw_mut_ptr::<U>(t, v_); close own::<*mut U>(t)(v_); close own::<*mut U>(t)(v_); };
+    let em = unsafe { verify_get_unchecked_for_copy__VeriFast_wrapper(p_mut, a1) };
+    //@ leak is_dup_own_t::<*mut U>(_, _);
+
+    // 3. Polymorphic `NonNull<U>` (niche pointer over arbitrary `U`)
+    //@ produce_lem_ptr_chunk dup_own_t<NonNull<U>>(own::<NonNull<U>>(t))(v_) { open own::<NonNull<U>>(t)(v_); dup_own_nonnull::<U>(t, v_); close own::<NonNull<U>>(t)(v_); close own::<NonNull<U>>(t)(v_); };
+    let enn = unsafe { verify_get_unchecked_for_copy__VeriFast_wrapper(p_nn, a2) };
+    //@ leak is_dup_own_t::<NonNull<U>>(_, _);
+
+    // 4. Polymorphic `Option<*const U>` via generic `dup_own_option`
+    //@ dup_own_raw_const_ptr::<U>(t, ec);
+    let opt_p = Some(ec);
+    //@ close std::option::Option_own::<*const U>(t, opt_p);
+    //@ produce_lem_ptr_chunk dup_own_t<Option<*const U>>(own::<Option<*const U>>(t))(v_) { open own::<Option<*const U>>(t)(v_); produce_lem_ptr_chunk dup_own_t<*const U>(own::<*const U>(t))(u_) { open own::<*const U>(t)(u_); dup_own_raw_const_ptr::<U>(t, u_); close own::<*const U>(t)(u_); close own::<*const U>(t)(u_); } { dup_own_option::<*const U>(t, v_); } close own::<Option<*const U>>(t)(v_); close own::<Option<*const U>>(t)(v_); };
+    let eopt = unsafe { verify_get_unchecked_for_copy__VeriFast_wrapper(opt_p, a3) };
+    //@ leak is_dup_own_t::<Option<*const U>>(_, _);
+    //@ open std::option::Option_own::<*const U>(t, eopt);
+    //@ match eopt { Option::None => {} Option::Some(q_) => { open raw_ptr_own::<U>()(t, q_); } }
+
+    //@ open raw_ptr_own::<U>()(t, ec);
+    //@ open raw_ptr_own::<U>()(t, em);
+    let _ = (ec, em);
+    enn
 }

@@ -61,11 +61,44 @@ RUSTC_ARGS="--edition 2024 --crate-name alloc --extern safety=$STUB_DIR/libsafet
 cp ../../raw_vec/mod.rs/verified/raw_vec.rs "$STUB_DIR/raw_vec.rs"
 patch -f -N -F 0 "$STUB_DIR/raw_vec.rs" ../into_iter.rs/raw_vec_verified.patch > /dev/null
 
+run_verifast_checked() {
+  local min_stmts="$1"
+  shift
+  local vf_log="$STUB_DIR/verifast_pos.log"
+  local rc=0
+  verifast "$@" > "$vf_log" 2>&1 || rc=$?
+  cat "$vf_log"
+  if [[ "$rc" -ne 0 ]]; then
+    exit "$rc"
+  fi
+  local stmts
+  stmts="$(sed -n 's/.*0 errors found (\([0-9][0-9]*\) statements verified).*/\1/p' "$vf_log" | tail -n 1)"
+  if [[ -z "$stmts" || "$stmts" -lt "$min_stmts" ]]; then
+    echo "ERROR: VeriFast positive control verified '${stmts:-0}' statements (expected >= $min_stmts)" >&2
+    exit 1
+  fi
+}
+
+run_refcheck_checked() {
+  local rc_log="$STUB_DIR/refcheck_pos.log"
+  local rc=0
+  refinement-checker "$@" > "$rc_log" 2>&1 || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    cat "$rc_log" >&2
+    exit "$rc"
+  fi
+  if ! grep -qF "No refinement errors found" "$rc_log"; then
+    cat "$rc_log" >&2
+    echo "ERROR: refinement-checker positive control exited 0 without 'No refinement errors found'" >&2
+    exit 1
+  fi
+}
+
 # 1. Known-good positive control: verify both tools are healthy and accept the unmutated proof
 stage_variant positive
-verifast -rustc_args "$RUSTC_ARGS" -extern_spec tuple_ext=tuple_ext.rsspec \
+run_verifast_checked 3500 -rustc_args "$RUSTC_ARGS" -extern_spec tuple_ext=tuple_ext.rsspec \
   -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/positive/lib.rs"
-refinement-checker --rustc-args "$RUSTC_ARGS" with-directives/lib.rs "$STUB_DIR/positive/lib.rs" > /dev/null
+run_refcheck_checked --rustc-args "$RUSTC_ARGS" with-directives/lib.rs "$STUB_DIR/positive/lib.rs"
 
 # 2. Stage all 5 exact 1-line UB mutants with zero fuzz (-F 0)
 stage_variant mutant1 mutant1.patch
@@ -127,6 +160,38 @@ expect_reject mutant8_vacuous_raw_buf "error: Cannot prove condition. (Cannot pr
 expect_reject mutant9_vacuous_share "error: Cannot prove condition. (Cannot prove false.)" \
   verifast -rustc_args "$RUSTC_ARGS" -extern_spec tuple_ext=tuple_ext.rsspec \
     -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/mutant9/lib.rs"
+
+# 8b. IntoIter::drop UB mutants: double-drop, wrong-base-pointer dealloc, double-free,
+#     use-after-free (dealloc before drop_elements), and omitted dealloc (leak) MUST fail
+stage_variant mutant10 mutant10_drop_double_drop.patch
+stage_variant mutant11 mutant11_dealloc_wrong_ptr.patch
+stage_variant mutant12 mutant12_drop_double_free.patch
+stage_variant mutant13 mutant13_drop_use_after_free.patch
+stage_variant mutant14 mutant14_drop_skip_dealloc.patch
+
+expect_reject mutant10_drop_double_drop_verifast "error: Cannot prove that 'dummy' is not an instance of constructor 'none'" \
+  verifast -rustc_args "$RUSTC_ARGS" -extern_spec tuple_ext=tuple_ext.rsspec \
+    -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/mutant10/lib.rs"
+expect_reject mutant10_drop_double_drop_refinement "Terminator kinds do not match" \
+  refinement-checker --rustc-args "$RUSTC_ARGS" with-directives/lib.rs "$STUB_DIR/mutant10/lib.rs"
+
+expect_reject mutant11_dealloc_wrong_ptr_verifast "error: Cannot prove condition." \
+  verifast -rustc_args "$RUSTC_ARGS" -extern_spec tuple_ext=tuple_ext.rsspec \
+    -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/mutant11/lib.rs"
+expect_reject mutant11_dealloc_wrong_ptr_refinement "are not equal" \
+  refinement-checker --rustc-args "$RUSTC_ARGS" with-directives/lib.rs "$STUB_DIR/mutant11/lib.rs"
+
+expect_reject mutant12_drop_double_free_verifast "error: Cannot prove that 'dummy' is not an instance of constructor 'none'" \
+  verifast -rustc_args "$RUSTC_ARGS" -extern_spec tuple_ext=tuple_ext.rsspec \
+    -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/mutant12/lib.rs"
+
+expect_reject mutant13_drop_use_after_free_verifast "error: No matching heap chunks: into_iter::IntoIter_raw_buf<T, A>" \
+  verifast -rustc_args "$RUSTC_ARGS" -extern_spec tuple_ext=tuple_ext.rsspec \
+    -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/mutant13/lib.rs"
+
+expect_reject mutant14_drop_skip_dealloc_verifast "error: No matching heap chunks: points_to_<std::ptr::NonNull<T>>" \
+  verifast -rustc_args "$RUSTC_ARGS" -extern_spec tuple_ext=tuple_ext.rsspec \
+    -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/mutant14/lib.rs"
 
 # 9. Enforce upstream correspondence
 if ! diff ../../../../library/alloc/src/vec/into_iter.rs original/into_iter.rs; then

@@ -52,7 +52,8 @@ The borrow payload `ExtractIf_fbc` tracks two states via a shared `ghost_cell`:
 ### Verified Functions & Connecting Lemmas
 
 Verified cleanly with **`0 errors found (2343 statements verified)`** (including all
-1,690 statements of `raw_vec.rs`, `Vec`, `ExtractIf`, and the non-vacuity client proofs),
+1,690 statements of `raw_vec.rs`, `Vec`, `ExtractIf`, and the non-vacuity client proofs,
+with `verify.sh` enforcing `>= 2000` verified statements and `No refinement errors found`),
 passing both `refinement-checker` checks (`with-directives/lib.rs` vs `verified/lib.rs`, and
 `--ignore-directives original/lib.rs` vs `with-directives/lib.rs`) and byte-for-byte
 `diff` against both `library/alloc/src/vec/extract_if.rs` and

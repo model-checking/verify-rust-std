@@ -47,12 +47,45 @@ rustc +nightly-2026-09-25 --edition 2024 --crate-type lib --crate-name alloc \
   --extern safety="$STUB_DIR/libsafety.$DYLIB_EXT" -L dependency="$STUB_DIR" \
   --emit=metadata -o "$STUB_DIR/original.rmeta" original/lib.rs
 
-# 2. Verify all IntoIter + bridged RawVec proofs with VeriFast
-verifast -rustc_args "$RUSTC_ARGS" -extern_spec tuple_ext=tuple_ext.rsspec \
+run_verifast_checked() {
+  local min_stmts="$1"
+  shift
+  local vf_log="$STUB_DIR/verifast_pos.log"
+  local rc=0
+  verifast "$@" > "$vf_log" 2>&1 || rc=$?
+  cat "$vf_log"
+  if [[ "$rc" -ne 0 ]]; then
+    exit "$rc"
+  fi
+  local stmts
+  stmts="$(sed -n 's/.*0 errors found (\([0-9][0-9]*\) statements verified).*/\1/p' "$vf_log" | tail -n 1)"
+  if [[ -z "$stmts" || "$stmts" -lt "$min_stmts" ]]; then
+    echo "ERROR: VeriFast verified '${stmts:-0}' statements (expected >= $min_stmts)" >&2
+    exit 1
+  fi
+}
+
+run_refcheck_checked() {
+  local rc_log="$STUB_DIR/refcheck.log"
+  local rc=0
+  refinement-checker "$@" > "$rc_log" 2>&1 || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    cat "$rc_log" >&2
+    exit "$rc"
+  fi
+  if ! grep -qF "No refinement errors found" "$rc_log"; then
+    cat "$rc_log" >&2
+    echo "ERROR: refinement-checker exited 0 without 'No refinement errors found'" >&2
+    exit 1
+  fi
+}
+
+# 2. Verify all IntoIter + bridged RawVec proofs with VeriFast (guarding against silent 0-statement pass)
+run_verifast_checked 3500 -rustc_args "$RUSTC_ARGS" -extern_spec tuple_ext=tuple_ext.rsspec \
   -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/verified/lib.rs"
 
 # 3. Verify refinement between with-directives/lib.rs and staged verified/lib.rs
-refinement-checker --rustc-args "$RUSTC_ARGS" with-directives/lib.rs "$STUB_DIR/verified/lib.rs" > /dev/null
+run_refcheck_checked --rustc-args "$RUSTC_ARGS" with-directives/lib.rs "$STUB_DIR/verified/lib.rs"
 
 # 4. Mechanically enforce exact upstream correspondence and reviewed patch boundaries
 if ! diff original/into_iter.rs ../../../../library/alloc/src/vec/into_iter.rs; then

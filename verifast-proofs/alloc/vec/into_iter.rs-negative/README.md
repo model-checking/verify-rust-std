@@ -2,11 +2,15 @@
 
 Companion negative test suite to [`into_iter.rs`](../into_iter.rs/) (mirroring
 [`linked_list.rs-negative`](../../collections/linked_list.rs-negative/)). `verify.sh`
-stages the positive control and all 5 single-line UB mutants into a temporary directory
-directly from `../into_iter.rs/verified/into_iter.rs` plus zero-fuzz (`patch -F 0`)
-patches (avoiding multi-thousand-line duplicate source copies), runs a **known-good
-positive control** through both `verifast` and `refinement-checker`, and explicitly fails
-(`exit 1`) if any mutant unexpectedly exits `0` or fails without its expected diagnostic:
+stages the positive control, 10 single-line UB mutants (including 5 targeting
+`IntoIter::drop`'s element-drop, deallocation, and composition chain), and 4
+non-vacuity predicate mutants into a temporary directory directly from
+`../into_iter.rs/verified/into_iter.rs` plus zero-fuzz (`patch -F 0`) patches
+(avoiding multi-thousand-line duplicate source copies), runs a **known-good
+positive control** through both `verifast` (asserting `>= 3500` statements verified)
+and `refinement-checker` (asserting `No refinement errors found`), and explicitly
+fails (`exit 1`) if any mutant unexpectedly exits `0` or fails without its expected
+diagnostic:
 
 1. **`mutant1.patch` (`next_back` ZST misaligned read):** Replaces
    `ptr::read(self.ptr.as_ptr())` with `ptr::read(self.end)` in the ZST branch of
@@ -43,3 +47,23 @@ positive control** through both `verifast` and `refinement-checker`, and explici
    - Expected `verifast` diagnostic: `error: Cannot prove condition. (Cannot prove false.)`
 9. **`mutant9_vacuous_share.patch` (non-vacuity):** Redefines `<IntoIter<T, A>>.share(k, t, l) = false`.
    - Expected `verifast` diagnostic: `error: Cannot prove condition. (Cannot prove false.)`
+10. **`mutant10_drop_double_drop.patch` (`IntoIter::drop` double-drop / use-after-drop):** Calls
+    `ptr::drop_in_place(remaining)` twice inside `drop_elements__VeriFast_wrapper` (directly
+    inlined into `<IntoIter as Drop>::drop` by `refinement-checker`).
+    - Expected `verifast` diagnostic: `error: Cannot prove that 'dummy' is not an instance of constructor 'none'`
+    - Expected `refinement-checker` diagnostic: `Terminator kinds do not match`
+11. **`mutant11_dealloc_wrong_ptr.patch` (`dealloc_only` interior-pointer free):** Passes
+    `self.ptr` instead of `self.buf` to `RawVec::from_nonnull_in` in `dealloc_only` (directly
+    called by `DropGuard::drop`).
+    - Expected `verifast` diagnostic: `error: Cannot prove condition.`
+    - Expected `refinement-checker` diagnostic: `are not equal`
+12. **`mutant12_drop_double_free.patch` (`IntoIter::drop` double-free):** Calls
+    `this.dealloc_only()` twice in `verify_into_iter_drop_composition__VeriFast_wrapper`.
+    - Expected `verifast` diagnostic: `error: Cannot prove that 'dummy' is not an instance of constructor 'none'`
+13. **`mutant13_drop_use_after_free.patch` (`IntoIter::drop` use-after-free):** Reverses drop
+    order in `verify_into_iter_drop_composition__VeriFast_wrapper`, calling `this.dealloc_only()`
+    before `drop_elements__VeriFast_wrapper(this)`.
+    - Expected `verifast` diagnostic: `error: No matching heap chunks: into_iter::IntoIter_raw_buf<T, A>`
+14. **`mutant14_drop_skip_dealloc.patch` (`IntoIter::drop` leaked backing buffer):** Omits
+    `this.dealloc_only()` in `verify_into_iter_drop_composition__VeriFast_wrapper`.
+    - Expected `verifast` diagnostic: `error: No matching heap chunks: points_to_<std::ptr::NonNull<T>>`

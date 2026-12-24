@@ -81,14 +81,47 @@ cp ../../raw_vec/mod.rs/verified/raw_vec.rs "$STUB_DIR/raw_vec.rs"
 patch -f -N -F 0 "$STUB_DIR/raw_vec.rs" ../into_iter.rs/raw_vec_verified.patch > /dev/null
 patch -f -N -F 0 "$STUB_DIR/raw_vec.rs" ../spec_iter.rs/raw_vec_reserve.patch > /dev/null
 
+run_verifast_checked() {
+  local min_stmts="$1"
+  shift
+  local vf_log="$STUB_DIR/verifast_pos.log"
+  local rc=0
+  verifast "$@" > "$vf_log" 2>&1 || rc=$?
+  cat "$vf_log"
+  if [[ "$rc" -ne 0 ]]; then
+    exit "$rc"
+  fi
+  local stmts
+  stmts="$(sed -n 's/.*0 errors found (\([0-9][0-9]*\) statements verified).*/\1/p' "$vf_log" | tail -n 1)"
+  if [[ -z "$stmts" || "$stmts" -lt "$min_stmts" ]]; then
+    echo "ERROR: VeriFast positive control verified '${stmts:-0}' statements (expected >= $min_stmts)" >&2
+    exit 1
+  fi
+}
+
+run_refcheck_checked() {
+  local rc_log="$STUB_DIR/refcheck_pos.log"
+  local rc=0
+  refinement-checker "$@" > "$rc_log" 2>&1 || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    cat "$rc_log" >&2
+    exit "$rc"
+  fi
+  if ! grep -qF "No refinement errors found" "$rc_log"; then
+    cat "$rc_log" >&2
+    echo "ERROR: refinement-checker positive control exited 0 without 'No refinement errors found'" >&2
+    exit 1
+  fi
+}
+
 # 1. Known-good positive control: verify both tools are healthy and accept the unmutated proof
 stage_variant positive
-verifast -rustc_args "$RUSTC_ARGS" \
+run_verifast_checked 4500 -rustc_args "$RUSTC_ARGS" \
   -extern_spec tuple_ext=tuple_ext.rsspec \
   -extern_spec std=std_ext.rsspec \
   -extern_spec trivial_clone_ext=trivial_clone_ext.rsspec \
   -skip_specless_fns -ignore_unwind_paths -allow_assume "$STUB_DIR/positive/lib.rs"
-refinement-checker --rustc-args "$RUSTC_ARGS" "$STUB_DIR/with-directives/lib.rs" "$STUB_DIR/positive/lib.rs" > /dev/null
+run_refcheck_checked --rustc-args "$RUSTC_ARGS" "$STUB_DIR/with-directives/lib.rs" "$STUB_DIR/positive/lib.rs"
 
 # 2. Stage all 4 exact 1-line UB mutants with zero fuzz (-F 0)
 stage_variant mutant1 spec_from_iter_nested.rs mutant1.patch

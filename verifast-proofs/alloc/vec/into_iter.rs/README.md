@@ -82,8 +82,10 @@ The ownership predicate `<IntoIter<T, A>>.own(t, it)` and shared predicate
 
 ### Verified Functions & Type Obligations
 
-Verified cleanly with **`0 errors found (3703 statements verified)`** in `verified/lib.rs`
-(passing `refinement-checker` against `with-directives/lib.rs`):
+Verified cleanly with **`0 errors found (3952 statements verified)`** in `verified/lib.rs`
+(passing `refinement-checker` against `with-directives/lib.rs`, with `verify.sh`
+enforcing `>= 3500` verified statements and `No refinement errors found` so no check
+can silently pass on `0 statements verified`):
 
 - **Type & variance obligations (`verified/into_iter.rs` & `verified/lib.rs`):**
   `IntoIter_send`, `IntoIter_sync`, `IntoIter_own_mono`, `IntoIter_share_mono`,
@@ -117,8 +119,13 @@ Verified cleanly with **`0 errors found (3703 statements verified)`** in `verifi
     by `-skip_specless_fns` — see Scope #3**): VeriFast verifies
     `drop_elements__VeriFast_wrapper` (inlined into `IntoIter::drop` by
     `refinement-checker`, executing real unbounded `ptr::drop_in_place(remaining)`),
-    `self.0.dealloc_only()` (called by `DropGuard::drop`), and their normal-path sequential
-    composition `verify_into_iter_drop_composition__VeriFast_wrapper`.
+    `self.0.dealloc_only()` (called by `DropGuard::drop` and verified by
+    `refinement-checker`), and their normal-path sequential composition
+    `verify_into_iter_drop_composition__VeriFast_wrapper`. Companion negative tests
+    `mutant10`–`mutant14` in `../into_iter.rs-negative/` verify that VeriFast (and
+    `refinement-checker` on `drop_elements` / `dealloc_only`) reject planted double-drop,
+    interior-pointer free, double-free, reversed-order use-after-free, and omitted-dealloc
+    bugs in `IntoIter::drop`.
 - **Core iteration, random access, and exact observers:**
   - `Iterator::next`
   - `DoubleEndedIterator::next_back`
@@ -126,29 +133,41 @@ Verified cleanly with **`0 errors found (3703 statements verified)`** in `verifi
   - `ExactSizeIterator::is_empty` + `verify_exact_size_len_from_size_hint__VeriFast_wrapper`
   - `Iterator::__iterator_get_unchecked` (proves `ptr.add(i)` bounds/alignment/live-range
     and `ptr.read()` under `i < len`, preserving `<IntoIter>.own`; **conditional** on a
-    caller-supplied `dup_own_t<T>(own::<T>(t))` ownership-duplication witness because
-    VeriFast 26.10 lacks a built-in `Copy` ownership-duplication axiom — discharged without
-    `assume` for `T = u8` via `dup_own_u8` in `client_into_iter_get_unchecked_u8__VeriFast_wrapper`)
+    caller-supplied `dup_own_t<T>(own::<T>(t))` ownership-duplication witness — the exact
+    RustBelt semantic precondition corresponding to `TrustedRandomAccessNoCoerce`'s
+    `T: NonDrop` / `T: Copy` bound, which statically excludes `Drop` types because
+    duplicating `<DropType>.own` would be unsound double-drop. Discharged with **zero
+    `assume` and zero new axioms** across 14 distinct `Copy` shapes via
+    `verify_get_unchecked_for_copy__VeriFast_wrapper` in
+    `client_into_iter_get_unchecked_{u8,primitives,shapes,poly_ptrs}__VeriFast_wrapper`:
+    primitives `u8`, `i32`, `usize`; ZSTs `()` and align-16 `CopyAlignedZst`; 3-byte
+    non-power-of-two `CopyNonPow2(u8, u8, u8)`; padded `CopyPadded(u16, u8)` and
+    align-16 `CopyOverAligned(u8)`; polymorphic pointers `*const U`, `*mut U`, and
+    `NonNull<U>` for arbitrary `U` (including `Drop`, ZST, and non-pow2 `U`); and
+    generic compositional `Option<U>` via `dup_own_option<U>` instantiated at
+    `Option<u8>`, `Option<CopyNonPow2>`, and polymorphic `Option<*const U>`).
 - **Unbounded folding loops & bulk advancement:**
   - `Iterator::fold<B, F>` (unbounded ZST + non-ZST loops concluding with verified
     `forget_remaining_elements_and_dealloc`)
   - `Iterator::advance_by` and `DoubleEndedIterator::advance_back_by` (real unbounded
     `ptr::drop_in_place` + inductive `zst_array_at_lft_move`)
-- **Non-vacuity client proofs (`verified/into_iter.rs`, `../into_iter.rs-negative/`):**
+- **Non-vacuity client proofs (`verified/into_iter.rs`, `verified/lib.rs`, `../into_iter.rs-negative/`):**
   Zero-`assume_correct` constructor `make_into_iter_1__VeriFast_wrapper` builds a real
   1-element `IntoIter<T, A>` from ordinary caller state (`<T>.own` and `<A>.own` — no
   `IntoIter` predicate in `req`) via verified `RawVec::with_capacity_in(1, alloc)` for both
   ZST and non-ZST `T`. Client proofs `client_into_iter_shared__VeriFast_wrapper`,
-  `client_into_iter_ops__VeriFast_wrapper`, and `client_into_iter_get_unchecked_u8__VeriFast_wrapper`
+  `client_into_iter_ops__VeriFast_wrapper`, and
+  `client_into_iter_get_unchecked_{u8,primitives,shapes,poly_ptrs}__VeriFast_wrapper`
   establish the precondition of and invoke all 17 verified targets (`as_slice`, `size_hint`,
   `is_empty`, `as_mut_slice`, `next`, `next_back`, `advance_by`, `advance_back_by`,
   `forget_remaining_elements`, `forget_remaining_elements_and_dealloc`,
-  `forget_allocation_drop_remaining`, `into_vecdeque`, `fold`, `__iterator_get_unchecked` at
-  `T = u8` via `dup_own_u8`, `drop_elements`, `dealloc_only`, and
-  `verify_into_iter_drop_composition`). Companion negative
-  suite `../into_iter.rs-negative/` verifies that redefining `<IntoIter>.own := false`,
-  `IntoIter_own_len := false`, `IntoIter_raw_buf := false`, or `<IntoIter>.share := false`
-  makes `verifast` fail (`Cannot prove condition. (Cannot prove false.)`).
+  `forget_allocation_drop_remaining`, `into_vecdeque`, `fold`, `__iterator_get_unchecked`
+  across the 14 zero-`assume` `Copy` shapes including polymorphic `*const U`/`*mut U`/`NonNull<U>`/`Option<*const U>`,
+  `drop_elements`, `dealloc_only`, and `verify_into_iter_drop_composition`). Companion
+  negative suite `../into_iter.rs-negative/` verifies all 14 negative mutants (5 core UB
+  mutants, 5 `IntoIter::drop` UB mutants covering double-drop/wrong-ptr/double-free/use-after-free/leak,
+  and 4 non-vacuity predicate mutants redefining `<IntoIter>.own`, `IntoIter_own_len`,
+  `IntoIter_raw_buf`, and `<IntoIter>.share` as `false`).
 
 ## Scope & Correspondence (Reproduced VeriFast 26.10 Tool Boundaries)
 
@@ -175,20 +194,28 @@ Verified cleanly with **`0 errors found (3703 statements verified)`** in `verifi
    `-skip_specless_fns` and verified in Kani (`library/alloc/src/vec/verify_iter_spec.rs`).
 3. **Nested `DropGuard` and `ManuallyDrop<A>` in `IntoIter::drop` (`Drop::drop` skipped):**
    `<IntoIter<T, A> as Drop>::drop` and nested `<DropGuard<'_, T, A> as Drop>::drop`
-   (`verified/into_iter.rs:3236-3257`) carry no `//@ req`/`//@ ens` and are **skipped**
-   by `-skip_specless_fns` due to two reproduced VeriFast 26.10 limitations:
+   (`verified/into_iter.rs:3246-3267`) carry no `//@ req`/`//@ ens` and are **skipped**
+   by `-skip_specless_fns` due to four reproduced VeriFast 26.10 limitations:
    - Adding `//@ req` on nested `impl Drop for DropGuard` inside `fn drop(&mut self)`
      causes VeriFast's preprocessor to emit `crate::VeriFast_ghost_command();` in an item
      position (`error: expected one of ->, where, or {, found keyword crate`).
    - Adding `//@ req`/`//@ ens` on outer `<IntoIter<T, A> as Drop>::drop` triggers
-     `error: No matching heap chunks: own(A_typeid)(_t, alloc)` at `into_iter.rs:67`
-     because VeriFast 26.10 erases `alloc: ManuallyDrop<A>` to `A` in `Drop::drop`'s
-     prototype check, demanding `<A>.own(t, alloc)` after `dealloc_only` has legitimately
-     taken and dropped `alloc` via `ManuallyDrop::take`.
+     `error: No matching heap chunks` on `self.alloc` in `Drop::drop`'s prototype check
+     because VeriFast 26.10 erases `alloc: ManuallyDrop<A>` to `A`, demanding initialized
+     `<A>.own(t, alloc)` after `dealloc_only` has legitimately taken and dropped `alloc`
+     via `ManuallyDrop::take`.
+   - Moving `struct DropGuard` into a `__VeriFast_wrapper` fails `refinement-checker` with
+     `The two drop terminators drop different values` (local struct `DefId` changes).
+   - Flattening `DropGuard` into sequential `drop_elements(); dealloc_only();` inside
+     `Drop::drop` fails `refinement-checker` with `Terminator kinds do not match`
+     (`drop _2` vs `dealloc_only`).
    Accordingly, we do **not** claim `<IntoIter as Drop>::drop` or `<DropGuard as Drop>::drop`
-   are directly verified by VeriFast; only the two helper halves (`drop_elements__VeriFast_wrapper`
-   and `dealloc_only`) and their normal-path sequential composition
-   (`verify_into_iter_drop_composition__VeriFast_wrapper`) are verified in VeriFast.
+   are directly verified by VeriFast; VeriFast verifies the two refinement-checked halves
+   (`drop_elements__VeriFast_wrapper`, inlined into `Drop::drop`, and `dealloc_only`, called
+   by `DropGuard::drop`), their normal-path sequential composition
+   (`verify_into_iter_drop_composition__VeriFast_wrapper`), and 5 negative drop UB mutants
+   (`mutant10`–`mutant14` in `../into_iter.rs-negative/`). Unmodified `Drop::drop` (with
+   real `DropGuard`) is additionally verified in Kani (`verify_iter_spec.rs`).
 
 ## Trust Inventory
 

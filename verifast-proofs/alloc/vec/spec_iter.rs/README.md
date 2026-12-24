@@ -58,7 +58,8 @@ allocators `A, A1, A2: Allocator`**:
   (`assume(take(capacity0 * elem_layout.size(), new_bs) == bs0)`), absent from VeriFast
   26.10's `std/lib.rsspec`.
 - **Verified cleanly:**
-  - `verifast`: **`0 errors found (4728 statements verified)`** (including the zero-`assume_correct`
+  - `verifast`: **`0 errors found (4861 statements verified)`** (with `verify.sh` enforcing
+    `>= 4500` verified statements and `No refinement errors found`, including the zero-`assume_correct`
     non-vacuity client proofs `client_spec_iter__VeriFast_wrapper` and
     `client_spec_iter_slice_u8__VeriFast_wrapper`, which start from ordinary caller state with
     no `<Vec>.own` or `<IntoIter>.own` in `req`, construct real `Vec` and `IntoIter` objects via

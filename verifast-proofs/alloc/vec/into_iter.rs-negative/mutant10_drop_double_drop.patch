@@ -1,0 +1,11 @@
+--- verified/into_iter.rs
++++ mutant10_drop_double_drop/into_iter.rs
+@@ -3209,6 +3209,8 @@
+     //@ close_points_to_slice_at_lft(remaining);
+     //@ open_points_to_at_lft(remaining, q_alloc/2);
+     unsafe {
++        // MUTANT 10: calling `ptr::drop_in_place(remaining)` twice causes double-drop / use-after-drop UB.
++        ptr::drop_in_place(remaining);
+         ptr::drop_in_place(remaining);
+     }
+     //@ close_points_to_at_lft_(remaining);

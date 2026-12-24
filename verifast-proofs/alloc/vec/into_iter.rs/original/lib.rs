@@ -166,3 +166,18 @@ impl<T, A: crate::alloc::Allocator> Vec<T, A> {
         loop {}
     }
 }
+
+#[derive(Clone, Copy)]
+#[repr(align(16))]
+pub(crate) struct CopyAlignedZst(pub crate::alloc::Global);
+
+#[derive(Clone, Copy)]
+pub(crate) struct CopyNonPow2(pub u8, pub u8, pub u8);
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub(crate) struct CopyPadded(pub u16, pub u8);
+
+#[derive(Clone, Copy)]
+#[repr(align(16))]
+pub(crate) struct CopyOverAligned(pub u8);
