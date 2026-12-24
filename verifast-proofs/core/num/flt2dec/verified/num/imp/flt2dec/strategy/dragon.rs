@@ -1575,7 +1575,7 @@ safety_proof {
             /*@
             inv thread_token(t) &*& type_interp::<u8>() &*&
                 close_full_borrow_token_strong_('a, slice_full_borrow_content::<MaybeUninit<u8>>(t, buf), qa) &*&
-                mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_ &*& iter_1 |-?-> _ &*&
+                mant |-> ?_ &*& scale |-> ?_ &*& scale2 |-> ?_ &*& scale4 |-> ?_ &*& scale8 |-> ?_ &*&
                 iter |-> ?range &*& range.end == len &*& 0 <= range.start &*& range.start <= len &*& init_prefix::<u8>(t, p, buf.len(), range.start);
             @*/
             match Iterator::next(&mut iter) {
