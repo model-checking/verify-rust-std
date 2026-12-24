@@ -1,0 +1,156 @@
+{
+  "files": [
+    "accessor_bridge.rs",
+    "accessor_original.rs",
+    "iterators_bridge.rs",
+    "iterators_original.rs",
+    "iterators_three_original.rs",
+    "iterators_three_verified.rs",
+    "reverse_closure_bridge.rs",
+    "scalar_foundations.rs",
+    "scalar_conversion_final.rs",
+    "str_primitives.rs",
+    "str_primitives_original.rs",
+    "option_control_flow.rs",
+    "option_control_flow_original.rs",
+    "numeric_conversions.rs",
+    "numeric_conversions_original.rs",
+    "str_range_raw.rs",
+    "str_range_checked.rs",
+    "str_range_checked_original.rs",
+    "source_binding.py",
+    "iterator_source_binding.py",
+    "scalar_source_binding.py",
+    "conversion_source_binding.py",
+    "reverse_source_binding.py",
+    "support_source_binding.py",
+    "representation_map.py",
+    "SOURCE_BINDING.json",
+    "ITERATOR_SOURCE_BINDING.json",
+    "SCALAR_SOURCE_BINDING.json",
+    "CONVERSION_SOURCE_BINDING.json",
+    "REVERSE_SOURCE_BINDING.json",
+    "SUPPORT_SOURCE_BINDING.json",
+    "REPRESENTATION_MAP.json",
+    "FIDELITY_STATUS.md",
+    "REVERSE_COMPOSITION.md",
+    "STR_RANGE_COMPOSITION.md",
+    "EXPORT_CONTRACTS.rsspec.fragment",
+    "BITXOR_PORT_ADDITION.rsspec.fragment",
+    "BITOPS_PORT.rsspec",
+    "FOUNDATION_ADDITIONS.json",
+    "allowed_validations/included.rs"
+  ],
+  "directories": [
+    "sources"
+  ],
+  "selected_receipts": [
+    "accessor_uniform_runtime_lifted",
+    "accessor_uniform_refinement",
+    "iterators_uniform_runtime_complete",
+    "iterators_uniform_refinement",
+    "reverse_callback_and_map_uniform",
+    "scalar_basics_uniform",
+    "scalar_conversion_uniform_runtime",
+    "str_primitives_uniform",
+    "numeric_conversions_exact_enum_uniform",
+    "option_control_flow_uniform",
+    "str_range_raw_complete",
+    "str_range_checked_wrapper",
+    "str_range_wrapper_refinement"
+  ],
+  "checks": [
+    {
+      "name": "accessor_uniform_runtime_lifted",
+      "statements": [
+        113
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "accessor_uniform_refinement",
+      "statements": [],
+      "exit_code": 0
+    },
+    {
+      "name": "iterators_uniform_runtime_complete",
+      "statements": [
+        161
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "iterators_uniform_refinement",
+      "statements": [],
+      "exit_code": 0
+    },
+    {
+      "name": "reverse_callback_and_map_uniform",
+      "statements": [
+        63
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "scalar_basics_uniform",
+      "statements": [
+        56
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "scalar_conversion_uniform_runtime",
+      "statements": [
+        304
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "str_primitives_uniform",
+      "statements": [
+        50
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "numeric_conversions_exact_enum_uniform",
+      "statements": [
+        68
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "option_control_flow_uniform",
+      "statements": [
+        53
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "str_range_raw_complete",
+      "statements": [
+        67
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "str_range_checked_wrapper",
+      "statements": [
+        133
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "str_range_wrapper_refinement",
+      "statements": [],
+      "exit_code": 0
+    }
+  ],
+  "notes": [
+    "Final current callback includes specialized Option::map:63 statements; older parent common-runtime52 source is superseded.",
+    "No private runtimes or failed exploratory source units are selected.",
+    "Representation-map script needs stage runtime path port; g5 owns portability.",
+    "Root owns encoder lane final units/refinements and portable source profile.",
+    "Native full pointer identity for str reference remains source-compositional; see STR_RANGE_COMPOSITION.md."
+  ]
+}

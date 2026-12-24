@@ -1,0 +1,25 @@
+{
+  "pinned_commit": "f94155ef2983580c9c012740b75793df2922d2e5",
+  "files": {
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/scalar_foundations.rs": "7bef781099ac9637c57ad9cd05f760ea9d9e0d214e31299f27d30440ecadf422",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/char_methods.rs": "82b17addff7c505ce2826db9ba6a441ba742054237cbbb0486cc2f525f4c6be5",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/char_mod.rs": "0da840d0b52b397e4a486609362c562c5e96ed0c0d7efa56dcefc276c8f163d8",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/result.rs": "41aa0664f80957fed2fac342b08ccb7ccad4b54a60fce2c46fff5073c5add412"
+  },
+  "exact_bodies_bound": [
+    "char helper len_utf8",
+    "char::len_utf8 (receiver renamed to parameter)",
+    "Result::expect (receiver renamed to parameter)"
+  ],
+  "constant_values_bound": [
+    "MAX_ONE_B",
+    "MAX_TWO_B",
+    "MAX_THREE_B"
+  ],
+  "result_expect_scope": "Ok branch only; proves generic payload identity and no unwind. Err helper has verified false precondition and unreachable implementation. No Err behavior or panic internals asserted.",
+  "exposure_adjustments": [
+    "conditional proof functions marked unsafe",
+    "method receivers become free function parameters"
+  ],
+  "local_assumptions_count": 0
+}

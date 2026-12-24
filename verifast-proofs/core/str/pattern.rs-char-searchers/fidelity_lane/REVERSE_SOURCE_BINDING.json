@@ -1,0 +1,17 @@
+{
+  "pinned_commit": "f94155ef2983580c9c012740b75793df2922d2e5",
+  "files": {
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/str_iter.rs": "517b01d9de0c85bfc466a7aaa87f4f8cac2ff90c3d38e56f3997b2ecd9db656d",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/reverse_closure_bridge.rs": "003ab4130c0edb80256721ec2c06f465a50a262d5dea70d13fbf4fbc91ae690e",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/sources/option.rs": "1d0f3f6245b7093e493e0c0ae99c24f4215b6124db9d5c93bf63b2ba2e0e92b2",
+    "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/fidelity_lane/REVERSE_COMPOSITION.md": "9b20284da8cd5702837faafd31d30cb235145ce9002dd2b91a8781c806590194"
+  },
+  "exact_callback_body_modulo_capture_parameter_substitution": true,
+  "exact_Option_map_body_under_specialized_callback_dispatch": true,
+  "captures": [
+    "shared front_offset field reference",
+    "shared nested slice::Iter field reference"
+  ],
+  "conditional_native_receipt": "receipts/reverse_callback_and_map_uniform/RESULT.json",
+  "whole_method_mir_refinement_pass": false
+}

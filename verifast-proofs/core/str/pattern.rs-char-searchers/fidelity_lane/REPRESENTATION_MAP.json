@@ -1,0 +1,162 @@
+{
+  "pinned_commit": "f94155ef2983580c9c012740b75793df2922d2e5",
+  "frozen_runtime": "/workspace/scratch/bffb732bf768/work/challenge20/full/package_stage/runtime",
+  "frozen_std_sha256": "e5773aadb041256a1c5cf254babd2281966d9ec19e65c31cd1ef594ec3bcd580",
+  "frozen_prelude_sha256": "724827ed7493fcc008bf2b790d3977d96219adbe334c373872c4cdbabb4e5601",
+  "files": {
+    "accessor_bridge.rs": "ebf4500c1bed6dfc0dbfaf026bae1af85d44964ca3eba4d885f20c9b683cff30",
+    "iterators_bridge.rs": "218d5e4e621db81b5127747fdd8472ee8c9fad94cac66a6302c96a45d719a762",
+    "reverse_closure_bridge.rs": "003ab4130c0edb80256721ec2c06f465a50a262d5dea70d13fbf4fbc91ae690e",
+    "scalar_foundations.rs": "7bef781099ac9637c57ad9cd05f760ea9d9e0d214e31299f27d30440ecadf422",
+    "scalar_conversion_final.rs": "6ab27c82057484792206e7c30c110caaa518bea60fd9ebe28eff2d338231df4d",
+    "str_primitives.rs": "f6e8b5f702687c3809eabfee0e5685485127c11c4d3ceabde7a663f0e4a236c7",
+    "option_control_flow.rs": "f2ee0748e1aad57153f2799a623a7b7c9cdb7797692263ed495b706153a8b4b4",
+    "numeric_conversions.rs": "e611306ea67fdc19aac4f22132b084918aa3bbb7b1f7fa641a05c088ef2dbbf1",
+    "str_range_raw.rs": "f46efc08870bb7c16b5bdc9f25d8a819af83c13884011fdf52d586a55b148154",
+    "str_range_checked.rs": "f14d1a708cd30662c64366fbcadc9d701cc814162ec938d3e75ab4f036553ef4",
+    "EXPORT_CONTRACTS.rsspec.fragment": "fa47ecc329b42d747f1e36824d2eed365da7ef4b72b08169ce1b167711ee93b5",
+    "SOURCE_BINDING.json": "26d243037fb5c9b0f0afe6efd3f52afe2388823d4b608f2897acde9379ac2360",
+    "ITERATOR_SOURCE_BINDING.json": "edd93e54710898fe1f949480273d8a158dc2e0be484f684b4e40821bf4daf7e8",
+    "SCALAR_SOURCE_BINDING.json": "39a8cc24634998f93512e6dd2972ea22f9f9360d915a58e4e6d2e325bccc3b75",
+    "CONVERSION_SOURCE_BINDING.json": "68441ad2eb2b17984883e92f39d9407d97468c53e5a4311bf3fecd3b0464c06c",
+    "REVERSE_SOURCE_BINDING.json": "ec2bdfada6a22ee43f6378bb1fb734826b90a1c4dff767fef672b5d15e90b630",
+    "SUPPORT_SOURCE_BINDING.json": "891aaa8a19a57be76514589088a0d407f9860ecc5590f505c0f77f92f2626ae6",
+    "REVERSE_COMPOSITION.md": "9b20284da8cd5702837faafd31d30cb235145ce9002dd2b91a8781c806590194",
+    "STR_RANGE_COMPOSITION.md": "d7d31e056e058249ef5761e876e9c7ae01d217455e3db48c5ee470de16d4f855"
+  },
+  "exports": [
+    {
+      "imports": [
+        "Chars::as_str",
+        "CharIndices::as_str",
+        "CharIndices::offset",
+        "str::from_utf8_unchecked"
+      ],
+      "units": [
+        "accessor_bridge.rs"
+      ],
+      "native_receipt": "receipts/accessor_uniform_runtime_lifted/RESULT.json",
+      "refinement_receipt": "receipts/accessor_uniform_refinement/RESULT.json",
+      "relation": "Chars view is its actual slice::Iter remaining slice reinterpreted as str; CharIndices view delegates and offset equals front_offset. Getter requires/preserves live UTF8 bytes. All8 length substitutions checked."
+    },
+    {
+      "imports": [
+        "Chars::next",
+        "Chars::next_back",
+        "CharIndices::next",
+        "CharIndices::next_back",
+        "str::chars",
+        "str::char_indices"
+      ],
+      "units": [
+        "iterators_bridge.rs"
+      ],
+      "native_receipt": "receipts/iterators_uniform_runtime_complete/RESULT.json",
+      "refinement_receipt": "receipts/iterators_uniform_refinement/RESULT.json",
+      "relation": "Private source fields represent remaining byte window and absolute front offset. Both directions preserve offset+remaining_length<=usizeMAX. Forward Some explicitly exports UTF8 of remaining drop. All five allowed validators are source-bound.",
+      "native_refinement_exclusion": "CharIndices::next_back requires source composition in REVERSE_COMPOSITION.md."
+    },
+    {
+      "imports": [
+        "CharIndices::next_back captured callback and Option::map specialization"
+      ],
+      "units": [
+        "reverse_closure_bridge.rs"
+      ],
+      "native_receipt": "receipts/reverse_callback_and_map_uniform/RESULT.json",
+      "relation": "Actual two shared captures map to explicit live field arguments; checked callback and map cases preserve memory and cannot unwind.",
+      "composition": "Original captured closure remains unsupported by native call frontend; no whole-method MIR success claimed."
+    },
+    {
+      "imports": [
+        "char::len_utf8",
+        "Result::expect Ok branch"
+      ],
+      "units": [
+        "scalar_foundations.rs"
+      ],
+      "native_receipt": "receipts/scalar_basics_uniform/RESULT.json",
+      "relation": "Exact source branch helper and payload identity; Result Err behavior excluded and unreachable at C20 use."
+    },
+    {
+      "imports": [
+        "char::from_u32_unchecked"
+      ],
+      "units": [
+        "scalar_conversion_final.rs"
+      ],
+      "native_receipt": "receipts/scalar_conversion_uniform_runtime/RESULT.json",
+      "relation": "Only scalar-validity precondition; native proof of exact XOR guard arithmetic, both optional-check flag values, transmute validity and numeric identity.",
+      "composition": "Exact public one-call wrapper and optional UB macro instantiation source-bound; no whole-macro MIR success claimed."
+    },
+    {
+      "imports": [
+        "char::encode_utf8"
+      ],
+      "owner": "toolchain/char_encoder",
+      "units": [
+        "../toolchain/char_encoder/encoder_concrete.rs"
+      ],
+      "relation": "Frozen char_utf8 is now the concrete definition proved by the encoder unit, byte-exact to the delivered fragment. Requires scalar and sufficient buffer; native source wrapper includes unchanged tail, length, validity and head length.",
+      "evidence": "Parent common_runtime_foundations/RESULT.json encoder case and encoder lane final receipts; root owns final encoder source hash."
+    },
+    {
+      "imports": [
+        "str::as_bytes",
+        "str::len",
+        "str::is_empty"
+      ],
+      "units": [
+        "str_primitives.rs"
+      ],
+      "native_receipt": "receipts/str_primitives_uniform/RESULT.json",
+      "relation": "Exact transmute and length/empty bodies with receiver/callee alpha-renaming; no new preconditions."
+    },
+    {
+      "imports": [
+        "Into<usize> for u8",
+        "TryInto<u8> for usize"
+      ],
+      "units": [
+        "numeric_conversions.rs"
+      ],
+      "native_receipt": "receipts/numeric_conversions_exact_enum_uniform/RESULT.json",
+      "relation": "Exact pinned macro expansion and concrete blanket dispatch. Both value branches and source error kind checked. C20 narrowing caller uses input at most4, hence Ok only.",
+      "boundary": "Abstract std error ownership is not separately reverified; no error value is reachable at the C20 caller."
+    },
+    {
+      "imports": [
+        "Option::branch",
+        "Option::from_residual"
+      ],
+      "units": [
+        "option_control_flow.rs"
+      ],
+      "native_receipt": "receipts/option_control_flow_uniform/RESULT.json",
+      "relation": "Exact source match bodies. Branch produces Break(None); from_residual checks the actual None residual.",
+      "boundary": "No arbitrary logical Some(!) is accepted as a runtime value; None precondition follows the checked branch."
+    },
+    {
+      "imports": [
+        "str::get_unchecked for Range<usize>"
+      ],
+      "units": [
+        "str_range_raw.rs",
+        "str_range_checked.rs"
+      ],
+      "native_receipt": "receipts/str_range_checked_wrapper/RESULT.json",
+      "raw_native_receipt": "receipts/str_range_raw_complete/RESULT.json",
+      "refinement_receipt": "receipts/str_range_wrapper_refinement/RESULT.json",
+      "relation": "Exact raw source range calculation proves pointer+start and end-start metadata; wrapper proves reference-formation safety and result length on valid UTF8/non-null source str.",
+      "boundary": "Final imported range precondition now requires valid UTF8 and non-null data pointer; C20 str_share/str_bytes carry and prove this. Returned-reference data-pointer identity still uses STR_RANGE_COMPOSITION.md and is deliberately absent from conservative create_str_ref native postcondition."
+    }
+  ],
+  "model_choice": "Opaque std iterator ghost views are related to the extracted actual source fields. Binding + native body certificates + stated source compositions implement that representation relation; this JSON is not itself a mechanized cross-module refinement theorem.",
+  "TCB": [
+    "VeriFast/Rust MIR translation and solver; exact pinned source compilation/architecture",
+    "Ordinary lifetime/reference/array/list reasoning primitives, including inherited unproved library lemmas recorded by the parent",
+    "Slice functions and exactly five source-bound str/validations functions, as permitted by the challenge",
+    "Four generic bit-operation primitive laws from shipped bitops.gh; no UTF8-specific arithmetic axiom",
+    "Raw pointer constructor semantics and the explicit reference-formation/source-closure compositions above"
+  ]
+}

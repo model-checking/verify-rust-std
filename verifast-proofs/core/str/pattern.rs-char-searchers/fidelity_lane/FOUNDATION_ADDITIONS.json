@@ -1,0 +1,13 @@
+{
+  "native_cases": [
+    {"name":"str_primitives","kind":"native","inputs":["fidelity_lane/str_primitives.rs"]},
+    {"name":"numeric_conversions","kind":"native","inputs":["fidelity_lane/numeric_conversions.rs"]},
+    {"name":"option_control_flow","kind":"native","inputs":["fidelity_lane/option_control_flow.rs"]},
+    {"name":"str_range_checked","kind":"native","inputs":["fidelity_lane/str_range_checked.rs"]}
+  ],
+  "refinement_cases": [
+    {"name":"str_range_wrapper_refinement","kind":"refinement","inputs":["fidelity_lane/str_range_checked_original.rs","fidelity_lane/str_range_checked.rs"]}
+  ],
+  "binding_scripts": ["source_binding.py","iterator_source_binding.py","scalar_source_binding.py","conversion_source_binding.py","reverse_source_binding.py","support_source_binding.py","representation_map.py"],
+  "note":"Current reverse_closure_bridge.rs includes the checked Option::map specialization:63 statements. Prior parent callback52 receipt refers to the earlier callback-only file. Re-run that case for the current hash. Raw str_range is included in133 and need not be counted separately."
+}
