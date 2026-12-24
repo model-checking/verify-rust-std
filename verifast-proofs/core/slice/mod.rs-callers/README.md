@@ -23,6 +23,10 @@ function, whose code is the library's, checked line for line there.
    and that function's contract lines in `../mod.rs/contracts.txt`, unchanged but for 4 more spaces of indentation and without the
    lines that are only a `//` comment. `linked.rsspec` has to be equal to it, byte for byte, so it holds nothing else: no other
    function, no lemma, no predicate. A changed signature line, a changed contract and an extra lemma are tested to be refused.
+   The file also gives core's `split_at_checked` and `split_at_mut_checked` the contracts proved here, for
+   `../mod.rs-chunk-callers` (their req, ens and on_unwind_ens lines in `contracts.txt`, without the `safety_proof`, under a fixed
+   signature line each). This crate does not call them. `../mod.rs-chunk-callers/verify.sh` runs this `verify.sh` first, then
+   checks the file again, byte for byte, before it uses it.
 3. As in `../mod.rs`, it rebuilds the whole code of `original/lib.rs` (without comments) from a template and the library, and
    checks that the code of `verified/lib.rs` differs from it only as `verified-code.diff` says and that its contracts are those of
    `contracts.txt`; it checks that nothing is assumed in `verified/lib.rs`.
@@ -36,7 +40,7 @@ What this trusts, beyond what `../mod.rs` trusts:
   treats the check as off.
 - That the signature line of each function in `linked.rsspec` is the right one. VeriFast compares only the number of arguments and
   of generic parameters with core's function, so a wrong `&mut` or `'static` there would not be seen by VeriFast. That is why
-  `verify.sh` fixes the two lines, for a reviewer to read.
+  `verify.sh` fixes the lines, for a reviewer to read.
 - The `on_unwind_ens false;` of the two contracts: `../mod.rs` runs with `-ignore_unwind_paths`, so it is not checked there. The two
   bodies call nothing that unwinds outside the UB checks, which abort.
 

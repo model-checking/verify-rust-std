@@ -24,6 +24,35 @@ mod slice {
         @*/
         //@ on_unwind_ens false;
 
+        fn split_at_checked<'a>(self: &'a [T], mid: usize) -> std::option::Option<(&'a [T], &'a [T])>;
+        //@ req [_](<[T]>.share)(?k, ?t, self) &*& [?q]lifetime_token(k);
+        /*@
+        ens [q]lifetime_token(k) &*&
+            match result {
+                Option::None => self.len() < mid,
+                Option::Some(r) => mid <= self.len() &*& [_](<[T]>.share)(k, t, r.0) &*& [_](<[T]>.share)(k, t, r.1) &*&
+                    r.0.len() == mid &*& r.1.len() == self.len() - mid &*&
+                    (r.0 as *T as pointer).address == (self as *T as pointer).address &*&
+                    (r.1 as *T as pointer).address == ((self as *T + mid) as pointer).address
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+        fn split_at_mut_checked<'a>(self: &'a mut [T], mid: usize) -> std::option::Option<(&'a mut [T], &'a mut [T])>;
+        //@ req thread_token(?t) &*& full_borrow(?k, <[T]>.full_borrow_content(t, self)) &*& [?q]lifetime_token(k);
+        /*@
+        ens thread_token(t) &*& [q]lifetime_token(k) &*&
+            match result {
+                Option::None => self.len() < mid,
+                Option::Some(r) => mid <= self.len() &*&
+                    full_borrow(k, <[T]>.full_borrow_content(t, r.0)) &*& full_borrow(k, <[T]>.full_borrow_content(t, r.1)) &*&
+                    r.0.len() == mid &*& r.1.len() == self.len() - mid &*&
+                    (r.0 as *T as pointer).address == (self as *T as pointer).address &*&
+                    (r.1 as *T as pointer).address == ((self as *T + mid) as pointer).address
+            };
+        @*/
+        //@ on_unwind_ens false;
+
     }
 
 }

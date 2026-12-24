@@ -17,6 +17,8 @@ on:
       - 'verifast-proofs/core/slice/mod.rs-negative/**'
       - 'verifast-proofs/core/slice/mod.rs-callers/**'
       - 'verifast-proofs/core/slice/mod.rs-callers-negative/**'
+      - 'verifast-proofs/core/slice/mod.rs-chunk-callers/**'
+      - 'verifast-proofs/core/slice/mod.rs-chunk-callers-negative/**'
       - '.github/workflows/verifast-challenge-17.yml'
   push:
     paths:
@@ -27,6 +29,8 @@ on:
       - 'verifast-proofs/core/slice/mod.rs-negative/**'
       - 'verifast-proofs/core/slice/mod.rs-callers/**'
       - 'verifast-proofs/core/slice/mod.rs-callers-negative/**'
+      - 'verifast-proofs/core/slice/mod.rs-chunk-callers/**'
+      - 'verifast-proofs/core/slice/mod.rs-chunk-callers-negative/**'
       - '.github/workflows/verifast-challenge-17.yml'
 
 permissions:
@@ -64,4 +68,12 @@ jobs:
 
       - name: Check that every mutant of the callers is refused
         working-directory: verifast-proofs/core/slice/mod.rs-callers-negative
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh
+
+      - name: Check the proof of split_first_chunk and split_first_chunk_mut (it runs the two proofs above again first)
+        working-directory: verifast-proofs/core/slice/mod.rs-chunk-callers
+        run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh
+
+      - name: Check that every mutant of split_first_chunk and split_first_chunk_mut is refused
+        working-directory: verifast-proofs/core/slice/mod.rs-chunk-callers-negative
         run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" bash verify.sh

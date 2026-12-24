@@ -23,12 +23,16 @@ bash "$LOWER/verify.sh" > "$TMP/lower" 2>&1 || { tail -n 20 "$TMP/lower"; stop "
 echo "ok: ../mod.rs/verify.sh passes, in this run"
 
 # ---- 2. linked.rsspec is exactly the file built here from two things only: the fixed text below, with one signature line for each
-# function, and that function's contract lines in ../mod.rs/contracts.txt, unchanged but for 4 more spaces of indentation and
-# without the lines that are only a // comment. It is compared byte for byte, so it holds nothing else: no other function, no
-# lemma, no predicate. VeriFast does not compare a signature line in a spec file with core's function (only the number of
-# arguments and of generic parameters), so the signature lines are fixed here, for a reviewer to read:
+# function, and that function's contract lines, unchanged but for 4 more spaces of indentation and without the lines that are only
+# a // comment: for split_at_unchecked and split_at_mut_unchecked those in ../mod.rs/contracts.txt, and for split_at_checked and
+# split_at_mut_checked (which ../mod.rs-chunk-callers calls; that proof runs this script first) the req, ens and on_unwind_ens
+# lines in contracts.txt here, without their safety_proof. It is compared byte for byte, so it holds nothing else: no other
+# function, no lemma, no predicate. VeriFast does not compare a signature line in a spec file with core's function (only the number
+# of arguments and of generic parameters), so the signature lines are fixed here, for a reviewer to read:
 SIG_SPLIT_AT_UNCHECKED="        unsafe fn split_at_unchecked<'a>(self: &'a [T], mid: usize) -> (&'a [T], &'a [T]);"
 SIG_SPLIT_AT_MUT_UNCHECKED="        unsafe fn split_at_mut_unchecked<'a>(self: &'a mut [T], mid: usize) -> (&'a mut [T], &'a mut [T]);"
+SIG_SPLIT_AT_CHECKED="        fn split_at_checked<'a>(self: &'a [T], mid: usize) -> std::option::Option<(&'a [T], &'a [T])>;"
+SIG_SPLIT_AT_MUT_CHECKED="        fn split_at_mut_checked<'a>(self: &'a mut [T], mid: usize) -> std::option::Option<(&'a mut [T], &'a mut [T])>;"
 # lower_contract SIGNATURE: the contract lines after SIGNATURE in ../mod.rs/contracts.txt, up to the `    {` of the body.
 lower_contract() {
   awk -v s="$1" '
@@ -38,31 +42,55 @@ lower_contract() {
     p { print "    " $0 }
     END { exit n != 1 }' "$LOWER/contracts.txt"
 }
+# own_contract SIGNATURE: the contract lines after SIGNATURE in contracts.txt here, up to and with its `    //@ on_unwind_ens false;`.
+# What follows, up to the `    {` of the body, has to be its safety_proof block and nothing else, and is left out.
+own_contract() {
+  awk -v s="$1" '
+    $0 == s { n++; p = 1; next }
+    p == 1 && $0 == "    {" { bad = 1; p = 0; next }
+    p == 1 && /^    \/\/([^@]|$)/ { next }
+    p == 1 { print "    " $0; if ($0 == "    //@ on_unwind_ens false;") p = 2; next }
+    p == 2 { if ($0 != "    /*@") bad = 1; p = 3; next }
+    p == 3 { if ($0 != "    safety_proof {") bad = 1; p = 4; next }
+    p == 4 && $0 == "    {" { if (last != "    @*/") bad = 1; p = 0; done++; next }
+    p == 4 { last = $0; next }
+    END { exit n != 1 || done != 1 || bad }' contracts.txt
+}
 {
   printf '%s\n' 'mod slice {' '' '    impl<T> [T] {' ''
   printf '%s\n' "$SIG_SPLIT_AT_UNCHECKED"
   lower_contract "    pub const unsafe fn split_at_unchecked(&self, mid: usize) -> (&[T], &[T])" || stop "split_at_unchecked is not once in ../mod.rs/contracts.txt."
   printf '%s\n' '' "$SIG_SPLIT_AT_MUT_UNCHECKED"
   lower_contract "    pub const unsafe fn split_at_mut_unchecked(&mut self, mid: usize) -> (&mut [T], &mut [T])" || stop "split_at_mut_unchecked is not once in ../mod.rs/contracts.txt."
+  printf '%s\n' '' "$SIG_SPLIT_AT_CHECKED"
+  own_contract "    pub const fn split_at_checked(&self, mid: usize) -> Option<(&[T], &[T])>" || stop "split_at_checked is not once in contracts.txt, or not with only a safety_proof after its on_unwind_ens."
+  printf '%s\n' '' "$SIG_SPLIT_AT_MUT_CHECKED"
+  own_contract "    pub const fn split_at_mut_checked(&mut self, mid: usize) -> Option<(&mut [T], &mut [T])>" || stop "split_at_mut_checked is not once in contracts.txt, or not with only a safety_proof after its on_unwind_ens."
   printf '%s\n' '' '    }' '' '}'
 } > "$TMP/linked"
 check_linked() { cmp -s "$TMP/linked" "$1"; }
-# A test of check_linked: a changed signature line (`&'a mut` for `&'a`, or a `'static` result, both of which VeriFast accepts), a
-# changed contract, and an extra lemma, are refused.
-sed -e "s/self: &'a \[T\], mid/self: \&'a mut [T], mid/" linked.rsspec > "$TMP/plant"
-! cmp -s linked.rsspec "$TMP/plant" || stop "The plant of a &mut signature changes nothing."
-if check_linked "$TMP/plant"; then stop "check_linked accepts a signature line with &'a mut."; fi
-sed -e "s/-> (&'a \[T\], &'a \[T\]);/-> (\&'static [T], \&'static [T]);/" linked.rsspec > "$TMP/plant"
-! cmp -s linked.rsspec "$TMP/plant" || stop "The plant of a 'static result changes nothing."
-if check_linked "$TMP/plant"; then stop "check_linked accepts a signature line with a 'static result."; fi
-sed -e 's/result.0.len() == mid &\*&/result.0.len() == mid + 1 \&*\&/' linked.rsspec > "$TMP/plant"
-! cmp -s linked.rsspec "$TMP/plant" || stop "The plant of a changed contract changes nothing."
-if check_linked "$TMP/plant"; then stop "check_linked accepts a changed contract."; fi
+# A test of check_linked: changed signature lines (`&'a mut` for `&'a`, `&'a` for `&'a mut`, or a `'static` result, all of which
+# VeriFast accepts), changed contracts, and an extra lemma, are refused. Each plant has to change linked.rsspec.
+plant() {
+  sed -e "$1" linked.rsspec > "$TMP/plant"
+  ! cmp -s linked.rsspec "$TMP/plant" || stop "The plant of $2 changes nothing."
+  if check_linked "$TMP/plant"; then stop "check_linked accepts $2."; fi
+}
+plant "s/self: &'a \[T\], mid/self: \&'a mut [T], mid/" "a signature line with &'a mut"
+plant "s/-> (&'a \[T\], &'a \[T\]);/-> (\&'static [T], \&'static [T]);/" "a signature line with a 'static result"
+plant "s/-> std::option::Option<(&'a \[T\], &'a \[T\])>;/-> std::option::Option<(\&'static [T], \&'static [T])>;/" "a split_at_checked line with a 'static result"
+plant "s/fn split_at_checked<'a>(self: &'a \[T\]/fn split_at_checked<'a>(self: \&'a mut [T]/" "a split_at_checked line with &'a mut self"
+plant "s/std::option::Option<(&'a mut \[T\], &'a mut \[T\])>;/std::option::Option<(\&'a mut [T], \&'a [T])>;/" "a split_at_mut_checked line with a shared second part"
+plant 's/result.0.len() == mid &\*&/result.0.len() == mid + 1 \&*\&/' "a changed contract"
+plant 's/r.0.len() == mid &\*&/r.0.len() == mid + 1 \&*\&/' "a changed ens line of split_at_checked"
+plant 's/Option::None => self.len() < mid,/Option::None => self.len() <= mid,/' "a changed None case of split_at_checked"
 { cat linked.rsspec; printf '%s\n' '/*@' 'lem extra();' '    req true;' '    ens false;' '@*/'; } > "$TMP/plant"
 if check_linked "$TMP/plant"; then stop "check_linked accepts an extra lemma."; fi
-echo "ok: check_linked refuses a changed signature line, a changed contract and an extra lemma"
-check_linked linked.rsspec || { diff "$TMP/linked" linked.rsspec; stop "linked.rsspec is not the fixed text with the contracts of ../mod.rs/contracts.txt."; }
-echo "ok: linked.rsspec is the fixed text with the contracts of ../mod.rs/contracts.txt, byte for byte"
+awk '{ print } $0 == "    impl<T> [T] {" { print "        /*@ lem extra(); req true; ens false; @*/" }' linked.rsspec > "$TMP/plant"
+if check_linked "$TMP/plant"; then stop "check_linked accepts an extra lemma inside the impl."; fi
+echo "ok: check_linked refuses changed signature lines, changed contracts and an extra lemma"
+check_linked linked.rsspec || { diff "$TMP/linked" linked.rsspec; stop "linked.rsspec is not the fixed text with the contracts of ../mod.rs/contracts.txt and contracts.txt."; }
+echo "ok: linked.rsspec is the fixed text with the contracts of ../mod.rs/contracts.txt and contracts.txt, byte for byte"
 
 # ---- 3. original/lib.rs is the library's text.
 # runtime_text is that of ../mod.rs/verify.sh (which tests it, in step 1): the text of a file without comments and ghost code.

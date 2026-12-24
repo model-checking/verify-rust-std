@@ -1,4 +1,4 @@
-# Challenge 17: functions of `core::slice` (partial: 4 of 37 here, 6 of 37 with `../mod.rs-callers`)
+# Challenge 17: functions of `core::slice` (partial: 4 of 37 here, 8 of 37 with `../mod.rs-callers` and `../mod.rs-chunk-callers`)
 
 `verified/lib.rs` has copies of four functions of `library/core/src/slice/mod.rs` that the challenge lists, and of the two
 `cast_array` methods of `library/core/src/ptr/` that two of them call. VeriFast verifies each against its contract, with debug
@@ -18,7 +18,9 @@ The functions are inherent methods of `[T]`, `*const T` and `*mut T`. The crate 
 define inherent methods of those types, as core does. None of the four calls another function of the challenge, so no call in a body
 can reach a copy instead of core's function. (A caller cannot be in this crate: rustc refuses a call that our copy and core's both
 match. `split_at_checked` and `split_at_mut_checked` are proved in `../mod.rs-callers`, whose calls reach core's
-`split_at_unchecked` and `split_at_mut_unchecked` with the contracts proved here; see its README.) `cast_array` is called on the copies: core's is unstable, its feature is
+`split_at_unchecked` and `split_at_mut_unchecked` with the contracts proved here; see its README. One level up,
+`split_first_chunk` and `split_first_chunk_mut` are proved in `../mod.rs-chunk-callers`, whose calls reach core's
+`split_at_checked` and `split_at_mut_checked` with the contracts proved in `../mod.rs-callers`.) `cast_array` is called on the copies: core's is unstable, its feature is
 off, and `unstable_name_collisions` lets rustc pick ours.
 
 `original/lib.rs` is the library's text. `verify.sh` rebuilds its whole code (without comments) from a template: the crate attributes,
@@ -67,7 +69,8 @@ functions have the contract of their type, so they are checked for every caller.
 - Which values the shared results hold: the contracts give lengths and addresses (and, for `split_at_mut_unchecked`, the values), as
   safety needs; the refinement checker ties the code to the library's.
 - The other 33 functions of the challenge. Two of them, `split_at_checked` and `split_at_mut_checked`, are proved in
-  `../mod.rs-callers`; the other 31 are not covered.
+  `../mod.rs-callers`, and two more, `split_first_chunk` and `split_first_chunk_mut`, in `../mod.rs-chunk-callers`; the other 29
+  are not covered.
 
 ## The VeriFast
 

@@ -1,0 +1,34 @@
+14c14,15
+<     pub const fn cast_array<const N: usize>(self) -> *const [T; N] {
+---
+>     pub const fn cast_array<const N: usize>(self) -> *const [T; N]
+>     {
+21c22,23
+<     pub const fn cast_array<const N: usize>(self) -> *mut [T; N] {
+---
+>     pub const fn cast_array<const N: usize>(self) -> *mut [T; N]
+>     {
+32c34,35
+<     pub const fn split_first_chunk<const N: usize>(&self) -> Option<(&[T; N], &[T])> {
+---
+>     pub const fn split_first_chunk<const N: usize>(&self) -> Option<(&[T; N], &[T])>
+>     {
+34c37,40
+<         Some((unsafe { &*(first.as_ptr().cast_array()) }, tail))
+---
+>         Some((unsafe {
+>             let r = &*(first.as_ptr().cast_array());
+>             r
+>         }, tail))
+42c48,49
+<     ) -> Option<(&mut [T; N], &mut [T])> {
+---
+>     ) -> Option<(&mut [T; N], &mut [T])>
+>     {
+44c51,54
+<         Some((unsafe { &mut *(first.as_mut_ptr().cast_array()) }, tail))
+---
+>         Some((unsafe {
+>             let p = first.as_mut_ptr();
+>             &mut *(p.cast_array())
+>         }, tail))
