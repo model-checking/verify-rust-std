@@ -18,3 +18,10 @@ cd alloc
     cd ..
   cd ..
 cd ..
+cd core
+  cd ffi
+    cd c_str.rs
+      bash verify.sh
+    cd ..
+  cd ..
+cd ..
