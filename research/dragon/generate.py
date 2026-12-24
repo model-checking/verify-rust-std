@@ -18,7 +18,10 @@ for w in (64, 32):
     # standalone witness. The step models use core's own paths and types.
     code = module(dragon/"prefix.rs").replace("crate::hint::", "std::hint::")
     helpers = code[code.index("pub(super) fn induction"):code.index("fn mul(")]
+    helpers = helpers.replace("crate::ptr::", "std::ptr::")
+    helpers = "use super::super as flt2dec;\nuse std::{cmp::Ordering, mem::MaybeUninit};\n" + helpers
     init = module(base/"flt2dec/initialized.rs").replace("crate::hint::", "std::hint::")
+    init = init.replace("crate::sync::", "std::sync::")
     full = full.replace("pub mod flt2dec {", "pub mod flt2dec {\nmod initialized {\n"+init+"\n}")
     helpers = "pub(super) use super::super::initialized::require;\n" + helpers
     decl = "#[cfg(kani)]\nmod prefix;"

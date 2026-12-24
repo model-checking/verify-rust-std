@@ -15,18 +15,6 @@ use crate::num::imp::flt2dec;
 #[cfg(kani)]
 mod prefix;
 
-// The proof tracks completed stores, independent of the digit value.
-// Expand to the original store outside verification.
-macro_rules! put_digit {
-    ($buf:ident, $pos:ident, $digit:expr, $end:ident) => {{
-        $buf[$pos] = MaybeUninit::new($digit);
-        #[cfg(kani)]
-        {
-            $end = flt2dec::initialized::after($end, $pos, 1);
-        }
-    }};
-}
-
 // see the comments in `format_shortest_opt` for the rationale.
 #[doc(hidden)]
 pub const ALPHA: i16 = -60;
@@ -275,7 +263,7 @@ pub fn format_shortest_opt<'a>(
     // render integral parts, while checking for the accuracy at each step.
     let mut ten_kappa = max_ten_kappa; // 10^kappa
     let mut remainder = plus1int; // digits yet to be rendered
-    // Name the value used on the exit edge for Kani's loop frame.
+    // Kani's loop frame must name this value, which is read on the exit edge.
     let mut plus1rem;
     #[cfg(kani)]
     {
@@ -294,7 +282,12 @@ pub fn format_shortest_opt<'a>(
         let q = remainder / ten_kappa;
         let r = remainder % ten_kappa;
         debug_assert!(q < 10);
-        put_digit!(buf, i, b'0' + q as u8, written);
+        buf[i] = MaybeUninit::new(b'0' + q as u8);
+        #[cfg(kani)]
+        // SAFETY: the assignment above initialized this slot.
+        unsafe {
+            flt2dec::initialized::check_store(buf, i, b'0' + q as u8, &mut written);
+        }
         i += 1;
 
         plus1rem = ((r as u64) << e) + plus1frac; // == (plus1 % 10^kappa) * 2^e
@@ -304,6 +297,8 @@ pub fn format_shortest_opt<'a>(
             #[cfg(kani)]
             prefix::require(written, i);
             return round_and_weed(
+                #[cfg(kani)]
+                written,
                 // SAFETY: we initialized that memory above.
                 unsafe { buf[..i].assume_init_mut() },
                 exp,
@@ -332,7 +327,7 @@ pub fn format_shortest_opt<'a>(
     let mut remainder = plus1frac;
     let mut threshold = delta1frac;
     let mut ulp = 1;
-    // Name the value used on the exit edge for Kani's loop frame.
+    // Kani's loop frame must name this value, which is read on the exit edge.
     let mut r;
     #[cfg(kani)]
     {
@@ -355,7 +350,12 @@ pub fn format_shortest_opt<'a>(
         let q = remainder >> e;
         r = remainder & ((1 << e) - 1);
         debug_assert!(q < 10);
-        put_digit!(buf, i, b'0' + q as u8, written);
+        buf[i] = MaybeUninit::new(b'0' + q as u8);
+        #[cfg(kani)]
+        // SAFETY: the assignment above initialized this slot.
+        unsafe {
+            flt2dec::initialized::check_store(buf, i, b'0' + q as u8, &mut written);
+        }
         i += 1;
 
         if r < threshold {
@@ -363,6 +363,8 @@ pub fn format_shortest_opt<'a>(
             #[cfg(kani)]
             prefix::require(written, i);
             return round_and_weed(
+                #[cfg(kani)]
+                written,
                 // SAFETY: we initialized that memory above.
                 unsafe { buf[..i].assume_init_mut() },
                 exp,
@@ -395,6 +397,7 @@ pub fn format_shortest_opt<'a>(
     // - `ten_kappa = 10^kappa * k`
     // - `ulp = 2^-e * k`
     fn round_and_weed(
+        #[cfg(kani)] count: usize,
         buf: &mut [u8],
         exp: i16,
         remainder: u64,
@@ -403,6 +406,8 @@ pub fn format_shortest_opt<'a>(
         ten_kappa: u64,
         ulp: u64,
     ) -> Option<(&[u8], i16)> {
+        #[cfg(kani)]
+        prefix::require(count, buf.len());
         assert!(!buf.is_empty());
 
         // produce two approximations to `v` (actually `plus1 - v`) within 1.5 ulps.
@@ -582,7 +587,17 @@ pub fn format_exact_opt<'a>(
         //
         // SAFETY: `len=0`, so the obligation of having initialized this memory is trivial.
         return unsafe {
-            possibly_round(buf, 0, exp, limit, v.f / 10, (max_ten_kappa as u64) << e, err << e)
+            possibly_round(
+                #[cfg(kani)]
+                written,
+                buf,
+                0,
+                exp,
+                limit,
+                v.f / 10,
+                (max_ten_kappa as u64) << e,
+                err << e,
+            )
         };
     } else if ((exp as i32 - limit as i32) as usize) < buf.len() {
         (exp - limit) as usize
@@ -596,7 +611,7 @@ pub fn format_exact_opt<'a>(
     let mut kappa = max_kappa as i16;
     let mut ten_kappa = max_ten_kappa; // 10^kappa
     let mut remainder = vint; // digits yet to be rendered
-    // Name the value used on the exit edge for Kani's loop frame.
+    // Kani's loop frame must name this value, which is read on the exit edge.
     let mut r;
     #[cfg(kani)]
     {
@@ -615,17 +630,32 @@ pub fn format_exact_opt<'a>(
         let q = remainder / ten_kappa;
         r = remainder % ten_kappa;
         debug_assert!(q < 10);
-        put_digit!(buf, i, b'0' + q as u8, written);
+        buf[i] = MaybeUninit::new(b'0' + q as u8);
+        #[cfg(kani)]
+        // SAFETY: the assignment above initialized this slot.
+        unsafe {
+            flt2dec::initialized::check_store(buf, i, b'0' + q as u8, &mut written);
+        }
         i += 1;
 
         // is the buffer full? run the rounding pass with the remainder.
         if i == len {
             let vrem = ((r as u64) << e) + vfrac; // == (v % 10^kappa) * 2^e
-            // SAFETY: we have initialized `len` many bytes.
             #[cfg(kani)]
             prefix::require(written, len);
+            // SAFETY: we have initialized `len` many bytes.
             return unsafe {
-                possibly_round(buf, len, exp, limit, vrem, (ten_kappa as u64) << e, err << e)
+                possibly_round(
+                    #[cfg(kani)]
+                    written,
+                    buf,
+                    len,
+                    exp,
+                    limit,
+                    vrem,
+                    (ten_kappa as u64) << e,
+                    err << e,
+                )
             };
         }
 
@@ -657,7 +687,7 @@ pub fn format_exact_opt<'a>(
     // the first two comparisons from `possibly_round`, for the reference.
     let mut remainder = vfrac;
     let maxerr = 1 << (e - 1);
-    // Name the value used on the exit edge for Kani's loop frame.
+    // Kani's loop frame must name this value, which is read on the exit edge.
     let mut r;
     #[cfg(kani)]
     {
@@ -679,15 +709,32 @@ pub fn format_exact_opt<'a>(
         let q = remainder >> e;
         r = remainder & ((1 << e) - 1);
         debug_assert!(q < 10);
-        put_digit!(buf, i, b'0' + q as u8, written);
+        buf[i] = MaybeUninit::new(b'0' + q as u8);
+        #[cfg(kani)]
+        // SAFETY: the assignment above initialized this slot.
+        unsafe {
+            flt2dec::initialized::check_store(buf, i, b'0' + q as u8, &mut written);
+        }
         i += 1;
 
         // is the buffer full? run the rounding pass with the remainder.
         if i == len {
-            // SAFETY: we have initialized `len` many bytes.
             #[cfg(kani)]
             prefix::require(written, len);
-            return unsafe { possibly_round(buf, len, exp, limit, r, 1 << e, err) };
+            // SAFETY: we have initialized `len` many bytes.
+            return unsafe {
+                possibly_round(
+                    #[cfg(kani)]
+                    written,
+                    buf,
+                    len,
+                    exp,
+                    limit,
+                    r,
+                    1 << e,
+                    err,
+                )
+            };
         }
 
         // restore invariants
@@ -710,6 +757,7 @@ pub fn format_exact_opt<'a>(
     //
     // SAFETY: the first `len` bytes of `buf` must be initialized.
     unsafe fn possibly_round(
+        #[cfg(kani)] mut written: usize,
         buf: &mut [MaybeUninit<u8>],
         mut len: usize,
         mut exp: i16,
@@ -719,7 +767,7 @@ pub fn format_exact_opt<'a>(
         ulp: u64,
     ) -> Option<(&[u8], i16)> {
         #[cfg(kani)]
-        let mut written = len;
+        prefix::require(written, len);
         debug_assert!(remainder < ten_kappa);
 
         //           10^kappa
@@ -778,9 +826,9 @@ pub fn format_exact_opt<'a>(
         // we've already verified that `ulp < 10^kappa / 2`, so as long as
         // `10^kappa` did not overflow after all, the second check is fine.
         if ten_kappa - remainder > remainder && ten_kappa - 2 * remainder >= 2 * ulp {
-            // SAFETY: our caller initialized that memory.
             #[cfg(kani)]
             prefix::require(written, len);
+            // SAFETY: our caller initialized that memory.
             return Some((unsafe { buf[..len].assume_init_ref() }, exp));
         }
 
@@ -813,13 +861,20 @@ pub fn format_exact_opt<'a>(
                 // the additional digit can only be added when `exp == limit` (edge case).
                 exp += 1;
                 if exp > limit && len < buf.len() {
-                    put_digit!(buf, len, c, written);
+                    buf[len] = MaybeUninit::new(c);
+                    #[cfg(kani)]
+                    // SAFETY: the assignment above initialized this slot.
+                    unsafe {
+                        flt2dec::initialized::check_store(buf, len, c, &mut written);
+                    }
+                    #[cfg(kani)]
+                    prefix::carry_store(len);
                     len += 1;
                 }
             }
-            // SAFETY: we and our caller initialized that memory.
             #[cfg(kani)]
             prefix::require(written, len);
+            // SAFETY: we and our caller initialized that memory.
             return Some((unsafe { buf[..len].assume_init_ref() }, exp));
         }
 

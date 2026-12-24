@@ -5,8 +5,8 @@ use super::{Decoded, MaybeUninit};
 use crate::kani;
 use crate::num::imp::flt2dec::scratch::{self, MAX};
 use crate::num::imp::flt2dec::strategy::{dragon, grisu};
-use crate::sync::atomic::AtomicU8;
 use crate::sync::atomic::Ordering::Relaxed;
+use crate::sync::atomic::{AtomicI16, AtomicU8};
 
 // One independent, single-threaded invocation per proof. No state
 // transition restricts a model choice. A wrong order fails an assertion.
@@ -15,6 +15,7 @@ const WRITING: u8 = 1;
 const RETURNED: u8 = 2;
 const RELEASED: u8 = 3;
 const FALLBACK: u8 = 4;
+static LIMIT: AtomicI16 = AtomicI16::new(0);
 static PHASE: AtomicU8 = AtomicU8::new(READY);
 
 type Slot = MaybeUninit<u8>;
@@ -47,11 +48,13 @@ fn fallback<'a>(d: &Decoded, buf: &'a mut [Slot]) -> (&'a [u8], i16) {
     (digits, !d.exp)
 }
 
-fn attempt_exact<'a>(d: &Decoded, buf: &'a mut [Slot], _: i16) -> Option<(&'a [u8], i16)> {
+fn attempt_exact<'a>(d: &Decoded, buf: &'a mut [Slot], limit: i16) -> Option<(&'a [u8], i16)> {
+    assert!(limit == LIMIT.load(Relaxed));
     attempt(d, buf)
 }
 
-fn fallback_exact<'a>(d: &Decoded, buf: &'a mut [Slot], _: i16) -> (&'a [u8], i16) {
+fn fallback_exact<'a>(d: &Decoded, buf: &'a mut [Slot], limit: i16) -> (&'a [u8], i16) {
+    assert!(limit == LIMIT.load(Relaxed));
     fallback(d, buf)
 }
 
@@ -101,6 +104,8 @@ fn exact() {
     scratch::with_buffer(|buf| {
         let n = buf.len();
         let p = buf.as_ptr().cast();
-        check(&d, p, n, grisu::format_exact(&d, buf, kani::any()));
+        let limit = kani::any();
+        LIMIT.store(limit, Relaxed);
+        check(&d, p, n, grisu::format_exact(&d, buf, limit));
     });
 }
