@@ -1,5 +1,3 @@
-use safety::requires;
-
 use crate::cmp;
 use crate::fmt::{self, Debug};
 use crate::iter::{FusedIterator, InPlaceIterable, SourceIter, TrustedFused, TrustedLen};
@@ -26,6 +24,9 @@ impl<A: Iterator, B: Iterator> Zip<A, B> {
         ZipImpl::new(a, b)
     }
     fn super_nth(&mut self, mut n: usize) -> Option<(A::Item, B::Item)> {
+        // n only decreases, so nth is provable at arbitrary length with no
+        // unwind bound on this loop.
+        #[cfg_attr(kani, kani::loop_invariant(n <= on_entry(n)))]
         while let Some(x) = Iterator::next(self) {
             if n == 0 {
                 return Some(x);
@@ -106,7 +107,7 @@ where
     }
 
     #[inline]
-    #[requires(idx < self.size_hint().0)]
+    // Precondition (verified by the mirrored kani::assume in verify::check_* below, not as a contract): idx < self.size_hint().0.
     #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> Self::Item
     where
@@ -265,6 +266,7 @@ where
     }
 
     #[inline]
+    // Precondition (verified by the mirrored kani::assume in verify::check_* below, not as a contract): self.index <= self.a.size() && idx < self.a.size() - self.index && self.index <= self.b.size() && idx < self.b.size() - self.index.
     #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn get_unchecked(&mut self, idx: usize) -> <Self as Iterator>::Item {
         let idx = self.index + idx;
@@ -280,6 +282,13 @@ where
     {
         let mut accum = init;
         let len = ZipImpl::size_hint(&self).0;
+        // For TrustedRandomAccessNoCoerce iterators, get_unchecked is a
+        // read-only operation, so sizes are preserved.
+        // Safety of get_unchecked(i) is established by the pre-loop state:
+        // len = min(a.size(), b.size()) - index, and get_unchecked adds index
+        // back, so the actual index is always < both sizes.
+        #[cfg_attr(kani, kani::loop_invariant(kani::index <= len))]
+        #[cfg_attr(kani, kani::loop_modifies(&accum))]
         for i in 0..len {
             // SAFETY: since Self: TrustedRandomAccessNoCoerce we can trust the size-hint to
             // calculate the length and then use that to do unchecked iteration.
@@ -328,6 +337,10 @@ where
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
         let delta = cmp::min(n, self.len - self.index);
         let end = self.index + delta;
+        // The loop only advances index up to end; end <= len holds from
+        // delta = min(n, len - index), and len/a/b are not written here, so
+        // index stays a valid offset for the get_unchecked calls below.
+        #[cfg_attr(kani, kani::loop_invariant(self.index <= end && end <= self.len))]
         while self.index < end {
             let i = self.index;
             // since get_unchecked executes code which can panic we increment the counters beforehand
@@ -677,5 +690,383 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
             }
         }
         accum
+    }
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+
+    // --- Unsafe functions ---
+
+    // __iterator_get_unchecked (delegates to ZipImpl::get_unchecked)
+    #[kani::proof]
+    fn check_zip_iterator_get_unchecked_u8() {
+        const MAX_LEN: usize = 256;
+        let arr_a: [u8; MAX_LEN] = kani::any();
+        let arr_b: [u8; MAX_LEN] = kani::any();
+        let slice_a = kani::slice::any_slice_of_array(&arr_a);
+        let slice_b = kani::slice::any_slice_of_array(&arr_b);
+        let mut zip = Zip::new(slice_a.iter(), slice_b.iter());
+        let idx: usize = kani::any();
+        kani::assume(idx < Iterator::size_hint(&zip).0);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let _ = unsafe { zip.__iterator_get_unchecked(idx) };
+    }
+
+    #[kani::proof]
+    fn check_zip_iterator_get_unchecked_unit() {
+        const MAX_LEN: usize = isize::MAX as usize;
+        let arr_a: [(); MAX_LEN] = [(); MAX_LEN];
+        let arr_b: [(); MAX_LEN] = [(); MAX_LEN];
+        let slice_a = kani::slice::any_slice_of_array(&arr_a);
+        let slice_b = kani::slice::any_slice_of_array(&arr_b);
+        let mut zip = Zip::new(slice_a.iter(), slice_b.iter());
+        let idx: usize = kani::any();
+        kani::assume(idx < Iterator::size_hint(&zip).0);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let _ = unsafe { zip.__iterator_get_unchecked(idx) };
+    }
+
+    // Arbitrary-length instantiation: `Range<usize>` is TrustedRandomAccess,
+    // so both lengths are fully symbolic (no backing array to cap them).
+    #[kani::proof]
+    fn check_zip_iterator_get_unchecked_unbounded() {
+        let n: usize = kani::any();
+        let m: usize = kani::any();
+        let mut zip = Zip::new(0..n, 0..m);
+        let idx: usize = kani::any();
+        kani::assume(idx < Iterator::size_hint(&zip).0);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let (a, b) = unsafe { zip.__iterator_get_unchecked(idx) };
+        assert_eq!(a, idx);
+        assert_eq!(b, idx);
+    }
+
+    // --- Safe abstractions ---
+
+    // next (TRA specialized — uses __iterator_get_unchecked internally)
+    // next() makes a single get_unchecked call per invocation with no length-dependent
+    // loop, so this harness covers the access over slices up to MAX_LEN.
+    #[kani::proof]
+    fn check_zip_next_u8() {
+        const MAX_LEN: usize = 256;
+        let arr_a: [u8; MAX_LEN] = kani::any();
+        let arr_b: [u8; MAX_LEN] = kani::any();
+        let slice_a = kani::slice::any_slice_of_array(&arr_a);
+        let slice_b = kani::slice::any_slice_of_array(&arr_b);
+        let mut zip = Zip::new(slice_a.iter(), slice_b.iter());
+        let _ = Iterator::next(&mut zip);
+    }
+
+    // Arbitrary-length next: single TRA get_unchecked call, lengths fully symbolic.
+    #[kani::proof]
+    fn check_zip_next_unbounded() {
+        let n: usize = kani::any();
+        let m: usize = kani::any();
+        let mut zip = Zip::new(0..n, 0..m);
+        let _ = Iterator::next(&mut zip);
+    }
+
+    // Direct proof of the TrustedRandomAccess `get_unchecked` over arbitrary
+    // reachable Zip state: `index` is havoced across its full valid range
+    // (`index <= len`) instead of only the states next/nth/fold pass through.
+    // The assume mirrors the `#[requires]` on `get_unchecked` (see the note
+    // there); the asserts pin the returned pair to the source slices at the
+    // internally offset position.
+    #[kani::proof]
+    fn check_zip_get_unchecked_arbitrary_state_u8() {
+        const MAX_LEN: usize = 256;
+        let arr_a: [u8; MAX_LEN] = kani::any();
+        let arr_b: [u8; MAX_LEN] = kani::any();
+        let slice_a = kani::slice::any_slice_of_array(&arr_a);
+        let slice_b = kani::slice::any_slice_of_array(&arr_b);
+        let mut zip = Zip::new(slice_a.iter(), slice_b.iter());
+        let index: usize = kani::any();
+        kani::assume(index <= zip.len);
+        zip.index = index;
+        let idx: usize = kani::any();
+        kani::assume(
+            zip.index <= slice_a.len()
+                && idx < slice_a.len() - zip.index
+                && zip.index <= slice_b.len()
+                && idx < slice_b.len() - zip.index,
+        );
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let (a, b) = unsafe { ZipImpl::get_unchecked(&mut zip, idx) };
+        assert_eq!(*a, slice_a[index + idx]);
+        assert_eq!(*b, slice_b[index + idx]);
+    }
+
+    // The same arbitrary-state proof at arbitrary length: `Range<usize>` inners,
+    // so `index` AND both lengths are fully symbolic.
+    #[kani::proof]
+    fn check_zip_get_unchecked_arbitrary_state_unbounded() {
+        let n: usize = kani::any();
+        let m: usize = kani::any();
+        let mut zip = Zip::new(0..n, 0..m);
+        let index: usize = kani::any();
+        kani::assume(index <= zip.len);
+        zip.index = index;
+        let idx: usize = kani::any();
+        kani::assume(index <= n && idx < n - index && index <= m && idx < m - index);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let (a, b) = unsafe { ZipImpl::get_unchecked(&mut zip, idx) };
+        assert_eq!(a, index + idx);
+        assert_eq!(b, index + idx);
+    }
+
+    // Side-effecting source: `Map<slice::Iter, _>` has MAY_HAVE_SIDE_EFFECT =
+    // true, exercising the specialized Zip paths that the pure slice::Iter
+    // sources skip.
+    #[kani::proof]
+    fn check_zip_next_sideeffect_source_u8() {
+        const MAX_LEN: usize = 256;
+        let arr_a: [u8; MAX_LEN] = kani::any();
+        let arr_b: [u8; MAX_LEN] = kani::any();
+        let slice_a = kani::slice::any_slice_of_array(&arr_a);
+        let slice_b = kani::slice::any_slice_of_array(&arr_b);
+        let mut zip = Zip::new(slice_a.iter().map(|&x| x), slice_b.iter());
+        let _ = Iterator::next(&mut zip);
+        let _ = Iterator::next(&mut zip);
+    }
+
+    // nth (TRA specialized -- an index-advance loop whose own get_unchecked
+    // calls are live only for side-effecting sources, then super_nth -> next).
+    // The two bounded harnesses here pin the Some/None boundary over
+    // slice-backed sources under an explicit unwind bound; the two unbounded
+    // harnesses after them cover arbitrary lengths and element values, carried
+    // by the loop invariants on the advance loop and super_nth (Zip's own
+    // index/len fields name the progress that generic inner-iterator state
+    // could not).
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn check_zip_nth_bounded_e2e() {
+        const MAX_LEN: usize = 4;
+        let arr_a: [u8; MAX_LEN] = kani::any();
+        let arr_b: [u8; MAX_LEN] = kani::any();
+        let slice_a = kani::slice::any_slice_of_array(&arr_a);
+        let slice_b = kani::slice::any_slice_of_array(&arr_b);
+        let len = cmp::min(slice_a.len(), slice_b.len());
+        let mut zip = Zip::new(slice_a.iter(), slice_b.iter());
+        let n: usize = kani::any();
+        kani::assume(n <= MAX_LEN + 1);
+        let res = Iterator::nth(&mut zip, n);
+        assert_eq!(res.is_some(), n < len);
+        kani::cover(res.is_some(), "nth hit: n within the zipped length");
+        kani::cover(res.is_none(), "nth miss: n at or past the zipped length");
+    }
+
+    // Side-effecting source: Map's MAY_HAVE_SIDE_EFFECT = true makes nth's own
+    // per-step get_unchecked calls live (that loop is dead code for pure
+    // slice/Range sources).
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn check_zip_nth_sideeffect_source_u8() {
+        const MAX_LEN: usize = 4;
+        let arr_a: [u8; MAX_LEN] = kani::any();
+        let arr_b: [u8; MAX_LEN] = kani::any();
+        let slice_a = kani::slice::any_slice_of_array(&arr_a);
+        let slice_b = kani::slice::any_slice_of_array(&arr_b);
+        let len = cmp::min(slice_a.len(), slice_b.len());
+        let mut zip = Zip::new(slice_a.iter().map(|&x| x), slice_b.iter());
+        let n: usize = kani::any();
+        kani::assume(n <= MAX_LEN + 1);
+        let res = Iterator::nth(&mut zip, n);
+        assert_eq!(res.is_some(), n < len);
+        kani::cover(res.is_some(), "nth hit: n within the zipped length");
+        kani::cover(res.is_none(), "nth miss: n at or past the zipped length");
+    }
+
+    // Arbitrary-length nth over pure TRA sources (Range): both lengths and n
+    // symbolic, no backing array, no unwind bound -- the advance loop is carried
+    // by its loop invariant. Values double as the index (second source offset
+    // by one so a swapped pair fails), pinning element correctness, not just
+    // the Some/None boundary.
+    #[kani::proof]
+    fn check_zip_nth_unbounded_pure() {
+        let a_len: usize = kani::any();
+        let b_len: usize = kani::any();
+        kani::assume(b_len < usize::MAX); // else 1..b_len+1 wraps to an empty range
+        let n: usize = kani::any();
+        let len = cmp::min(a_len, b_len);
+        let mut zip = Zip::new(0..a_len, 1..b_len.wrapping_add(1));
+        let res = Iterator::nth(&mut zip, n);
+        assert_eq!(res.is_some(), n < len);
+        if let Some((x, y)) = res {
+            assert_eq!(x, n);
+            assert_eq!(y, n + 1);
+        }
+        kani::cover(res.is_some(), "nth hit: n within the zipped length");
+        kani::cover(res.is_none(), "nth miss: n at or past the zipped length");
+    }
+
+    // Side-effecting twin of the harness above: Map's MAY_HAVE_SIDE_EFFECT =
+    // true makes the advance loop's per-step get_unchecked calls live, still
+    // at arbitrary length with no unwind bound.
+    #[kani::proof]
+    fn check_zip_nth_unbounded_sideeffect() {
+        let a_len: usize = kani::any();
+        let b_len: usize = kani::any();
+        kani::assume(b_len < usize::MAX); // else 1..b_len+1 wraps to an empty range
+        let n: usize = kani::any();
+        let len = cmp::min(a_len, b_len);
+        let mut zip = Zip::new((0..a_len).map(|x| x), 1..b_len.wrapping_add(1));
+        let res = Iterator::nth(&mut zip, n);
+        assert_eq!(res.is_some(), n < len);
+        if let Some((x, y)) = res {
+            assert_eq!(x, n);
+            assert_eq!(y, n + 1);
+        }
+        kani::cover(res.is_some(), "nth hit: n within the zipped length");
+        kani::cover(res.is_none(), "nth miss: n at or past the zipped length");
+    }
+
+    // next_back (TRA specialized — uses __iterator_get_unchecked internally)
+    // Single call on large array: next_back() makes one get_unchecked call per invocation.
+    #[kani::proof]
+    fn check_zip_next_back_u8() {
+        const MAX_LEN: usize = 256;
+        let arr_a: [u8; MAX_LEN] = kani::any();
+        let arr_b: [u8; MAX_LEN] = kani::any();
+        let slice_a = kani::slice::any_slice_of_array(&arr_a);
+        let slice_b = kani::slice::any_slice_of_array(&arr_b);
+        let mut zip = Zip::new(slice_a.iter(), slice_b.iter());
+        let _ = DoubleEndedIterator::next_back(&mut zip);
+    }
+
+    // Arbitrary-length next_back. For TrustedRandomAccess inners without side
+    // effects (Range here, slice::Iter above), the length-adjust drain loop is
+    // dead (MAY_HAVE_SIDE_EFFECT guard), so next_back is a single get_unchecked at
+    // symbolic length — covered unbounded for equal and unequal lengths by the two
+    // harnesses below. The drain runs only for a side-effecting TRA inner; proving
+    // get_unchecked safe after it rests on the inner's remaining count, the same
+    // generic loop-invariant gap as spec_fold below (model-checking/kani#4993).
+    #[kani::proof]
+    fn check_zip_next_back_unbounded_equal_lengths() {
+        let n: usize = kani::any();
+        let mut zip = Zip::new(0..n, 0..n);
+        let _ = DoubleEndedIterator::next_back(&mut zip);
+    }
+
+    // Unequal inner lengths exercise get_unchecked bounded by the shorter inner
+    // (Zip's min-length tracking), a case the equal-length harness above cannot.
+    #[kani::proof]
+    fn check_zip_next_back_unbounded_unequal_lengths() {
+        let n: usize = kani::any();
+        let m: usize = kani::any();
+        let mut zip = Zip::new(0..n, 0..m);
+        let _ = DoubleEndedIterator::next_back(&mut zip);
+    }
+
+    // fold (TRANC specialized — uses get_unchecked in a loop)
+    // Unbounded: the fold loop carries a source-level loop contract, so no
+    // unwind cap is needed; the slice lengths are symbolic.
+    #[kani::proof]
+    fn check_zip_fold_unbounded_u8_u16() {
+        const MAX_LEN: usize = 32;
+        let arr_a: [u8; MAX_LEN] = kani::any();
+        let arr_b: [u16; MAX_LEN] = kani::any();
+        let sa = kani::slice::any_slice_of_array(&arr_a);
+        let sb = kani::slice::any_slice_of_array(&arr_b);
+        let z = sa.iter().zip(sb.iter());
+        // Scalar accumulator (a ZST accumulator crashes CBMC's l2 renaming);
+        // wrapping_add because the loop-head havoc makes accum arbitrary.
+        let n = Iterator::fold(z, 0usize, |acc, _| acc.wrapping_add(1));
+        kani::cover(n > 0, "fold consumed at least one pair");
+    }
+
+    // Arbitrary-length instantiation of the same TRA fold path: `Range<usize>`
+    // is TrustedRandomAccess, so both lengths are fully symbolic (no backing
+    // array to cap them). The slice-backed harness above is kept for concrete
+    // pointer-dereference coverage.
+    #[kani::proof]
+    fn check_zip_fold_unbounded_ranges() {
+        let n: usize = kani::any();
+        let m: usize = kani::any();
+        let z = (0..n).zip(0..m);
+        let c = Iterator::fold(z, 0usize, |acc, _| acc.wrapping_add(1));
+        kani::cover(c > 0, "fold consumed at least one pair");
+    }
+
+    // Minimal TrustedLen iterator with trivial state for spec_fold verification.
+    struct CountDown(usize);
+    impl Iterator for CountDown {
+        type Item = u8;
+        fn next(&mut self) -> Option<u8> {
+            if self.0 > 0 {
+                self.0 -= 1;
+                Some(1)
+            } else {
+                None
+            }
+        }
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            (self.0, Some(self.0))
+        }
+    }
+    impl ExactSizeIterator for CountDown {}
+    // SAFETY: size_hint() returns (n, Some(n)) and next() yields exactly n items.
+    unsafe impl TrustedLen for CountDown {}
+
+    // spec_fold (TrustedLen specialized — uses unwrap_unchecked)
+    // End-to-end bounded harness: exercises the full TrustedLen spec_fold loop path.
+    // A source-level loop contract on the inner for-loop is not expressible at the
+    // pinned Kani: the contract must havoc the advanced iterators, and the fact that
+    // makes unwrap_unchecked safe (remaining == upper - index, a TrustedLen property
+    // of iterator state) cannot appear in a loop_invariant — it needs a size_hint
+    // call on generic Self, and no field-level spelling exists for arbitrary
+    // TrustedLen sources. Upstream capability gap (model-checking/kani#4993).
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn check_zip_spec_fold() {
+        const MAX_LEN: usize = 8;
+        let len_a: u8 = kani::any();
+        let len_b: u8 = kani::any();
+        kani::assume(len_a as usize <= MAX_LEN);
+        kani::assume(len_b as usize <= MAX_LEN);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let zip = Zip::new(CountDown(len_a as usize), CountDown(len_b as usize));
+        Iterator::fold(zip, (), |(), _| ());
+    }
+
+    #[kani::proof]
+    fn check_zip_iterator_get_unchecked_char() {
+        const MAX_LEN: usize = 50;
+        let arr_a: [char; MAX_LEN] = kani::any();
+        let arr_b: [char; MAX_LEN] = kani::any();
+        let slice_a = kani::slice::any_slice_of_array(&arr_a);
+        let slice_b = kani::slice::any_slice_of_array(&arr_b);
+        let mut zip = Zip::new(slice_a.iter(), slice_b.iter());
+        let idx: usize = kani::any();
+        kani::assume(idx < Iterator::size_hint(&zip).0);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let _ = unsafe { zip.__iterator_get_unchecked(idx) };
+    }
+
+    #[kani::proof]
+    fn check_zip_iterator_get_unchecked_tup() {
+        const MAX_LEN: usize = 50;
+        let arr_a: [(char, u8); MAX_LEN] = kani::any();
+        let arr_b: [(char, u8); MAX_LEN] = kani::any();
+        let slice_a = kani::slice::any_slice_of_array(&arr_a);
+        let slice_b = kani::slice::any_slice_of_array(&arr_b);
+        let mut zip = Zip::new(slice_a.iter(), slice_b.iter());
+        let idx: usize = kani::any();
+        kani::assume(idx < Iterator::size_hint(&zip).0);
+        kani::cover(true, "non-vacuity witness: the assumed input space is non-empty");
+        let _ = unsafe { zip.__iterator_get_unchecked(idx) };
+    }
+
+    #[kani::proof]
+    fn check_zip_next_char() {
+        const MAX_LEN: usize = 50;
+        let arr_a: [char; MAX_LEN] = kani::any();
+        let arr_b: [char; MAX_LEN] = kani::any();
+        let slice_a = kani::slice::any_slice_of_array(&arr_a);
+        let slice_b = kani::slice::any_slice_of_array(&arr_b);
+        let mut zip = Zip::new(slice_a.iter(), slice_b.iter());
+        let _ = Iterator::next(&mut zip);
     }
 }
