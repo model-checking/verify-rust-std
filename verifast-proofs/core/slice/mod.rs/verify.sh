@@ -198,7 +198,7 @@ if grep -n '@' original/lib.rs; then stop "original/lib.rs has ghost code."; fi
 echo "ok: the whole code of original/lib.rs is the scaffolding and the library's 6 functions (attributes, signatures, bodies)"
 
 # Nothing is assumed in verified/lib.rs: no assume, no trusted function, no lemma without a body, no lem_auto.
-if grep -nE 'assume_correct|(^|[^_[:alnum:]])assume[ (]|-trust_fn|lem_auto|^ *(//@ *)?lem [^{]*;[ ]*$' verified/lib.rs; then stop "Something is assumed in verified/lib.rs."; fi
+if grep -nE 'assume_correct|(^|[^_[:alnum:]])assume([[:space:](]|$)|-trust_fn|lem_auto|^ *(//@ *)?lem [^{]*;[ ]*$' verified/lib.rs; then stop "Something is assumed in verified/lib.rs."; fi
 echo "ok: nothing assumed"
 
 # The whole code of verified/lib.rs (without comments and ghost code) is that of original/lib.rs, except for the differences in
@@ -223,6 +223,14 @@ contracts() {
   # a copy of a signature cannot hide in a comment while the real one differs by a space.
   if grep -nE '[[:space:]]$' "$1"; then echo "::error::a line of $1 ends in white space"; return 1; fi
   if grep -nE '/\*([^@]|$)' "$1"; then echo "::error::$1 has a comment /* */ that is not ghost code"; return 1; fi
+  # No comment or ghost code on a line of code: a line is code only, or starts with // or /*@ (or is inside ghost code), so a
+  # signature line cannot carry a `// ...` that hides it from an exact match.
+  if grep -nE '^[[:space:]]*[^/[:space:]].*(//|/\*@)' "$1"; then echo "::error::$1 has a comment or ghost code beside code"; return 1; fi
+  # mod ub_checks (core's macro, never verified: precondition_check has no contract) is that of original/lib.rs, byte for byte,
+  # so no ghost text can hide in it.
+  awk '/^mod ub_checks \{$/ { p = 1 } p { print } p && /^}$/ { exit }' "$1" > "$TMP/ub1"
+  awk '/^mod ub_checks \{$/ { p = 1 } p { print } p && /^}$/ { exit }' original/lib.rs > "$TMP/ub2"
+  [ -s "$TMP/ub2" ] && cmp -s "$TMP/ub1" "$TMP/ub2" || { echo "::error::mod ub_checks of $1 is not that of original/lib.rs"; return 1; }
   runtime_text "$1" > "$TMP/ctext" || return 1
   for S in "    pub const fn cast_array<const N: usize>(self) -> *const [T; N]" \
            "    pub const fn cast_array<const N: usize>(self) -> *mut [T; N]" \
