@@ -1,0 +1,630 @@
+// Trusted external specifications for core/std items used by
+// `library/core/src/iter/adapters/` that VeriFast 26.10's built-in
+// `bin/rust/std/lib.rsspec` does not yet provide.
+// Passed via `-extern_spec std=std_extra.rsspec` (0 KB patch to `std/lib.rsspec`).
+
+/*@
+type_pred_decl <Self>.iter_upper_bound : fix(Self, option<i32>);
+type_pred_decl <Self>.zip_hint_state : pred(thread_id_t, Self, bool, (usize, std::option::Option<usize>));
+// Pre- and postcondition of the `zip_hint_tl` mode of `ZipImpl::size_hint` (`zip.rs`).
+type_pred_decl <Self>.zip_hint_tl_pre : pred(thread_id_t, Self);
+type_pred_decl <Self>.zip_hint_tl_post : pred(thread_id_t, Self, (usize, std::option::Option<usize>));
+// `<I>.trusted_len_owned(t, v, n)`: see `std::iter::trusted_len_owned_end` below.
+type_pred_decl <Self>.trusted_len_owned : pred(thread_id_t, Self, i32);
+// What a call of `size_hint` through a shared borrow at `k` returned. Abstract for a generic iterator:
+// `size_hint` may return different results on different calls (for example if it updates a `Cell`).
+type_pred_decl <Self>.size_hint_post : pred(lifetime_t, thread_id_t, *Self, (usize, std::option::Option<usize>));
+@*/
+
+mod verifast {
+    /*@
+    // Unforgeable binding produced exclusively by `vf_mir_translator` at
+    // `AggregateKind::Closure`, tying a constructed closure value `f` to its
+    // exact verified closure body function pointer `fn_ptr`.
+    pred closure_fn<F>(f: F; fn_ptr: *_);
+    @*/
+
+    fn bind_closure<F>(f: F, fn_ptr: *_);
+    //@ req true;
+    //@ ens closure_fn::<F>(f, fn_ptr);
+    //@ on_unwind_ens false;
+}
+
+mod clone {
+    trait Clone {
+        fn clone<'a>(self: &'a Self) -> Self;
+        //@ req thread_token(?t) &*& [_](<Self>.share(?k, t, self)) &*& [?q]lifetime_token(k);
+        //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <Self>.own(t, result);
+        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
+    }
+}
+
+mod fmt {
+    impl<'a> Arguments<'a> {
+        fn from_str_nonconst(msg: &'a str) -> std::fmt::Arguments<'a>;
+        //@ req thread_token(?t) &*& [_](msg as *u8)[..msg.len()] |-> ?cs;
+        //@ ens thread_token(t) &*& <std::fmt::Arguments<'a>>.own(t, result);
+        //@ on_unwind_ens false;
+    }
+}
+
+mod option {
+    /*@
+    lem Option_upcast<T0, T1>(v: Option<T0>);
+        req is_subtype_of::<T0, T1>() == true;
+        ens match v {
+            Option::None => upcast::<Option<T0>, Option<T1>>(v) == Option::None,
+            Option::Some(x) => upcast::<Option<T0>, Option<T1>>(v) == Option::Some(upcast::<T0, T1>(x))
+        };
+
+    fix opt_min_with(x: usize, b: Option<usize>) -> Option<usize> {
+        match b {
+            Option::Some(y) => Option::Some(if x <= y { x } else { y }),
+            Option::None => Option::Some(x),
+        }
+    }
+
+    fix opt_min(a: Option<usize>, b: Option<usize>) -> Option<usize> {
+        match a {
+            Option::Some(x) => opt_min_with(x, b),
+            Option::None => b,
+        }
+    }
+
+    // Rust enum memory-layout axiom for `(&raw const val).byte_add(offset_of!(Option<T>, Some.0)).cast::<MaybeUninit<T>>()`.
+    // It is modelled on VeriFast's built-in `open_points_to_Option_Some` (`bin/rust/std/lib.rsspec`), with two
+    // differences. It also applies to `None`, because reading the payload bytes of an inactive variant as
+    // `MaybeUninit<T>` is defined. And it is a read-only view: `close_Option_payload_as_MaybeUninit` gives the
+    // `Option` chunk back with its original value `v`, so it requires the payload to hold the value `mu` that
+    // `open_Option_payload_as_MaybeUninit` produced. The token records `mu` for that purpose.
+    pred Option_payload_borrowed<T>(l: *Option<T>, v: Option<T>, mu: std::mem::MaybeUninit<T>);
+
+    lem Option_Some_0_offset_within_limits<T>(l: *Option<T>);
+        req [?f](*l |-> ?v);
+        ens [f](*l |-> v)
+            &*& 0 <= Option_Some_0_offset::<T>()
+            &*& Option_Some_0_offset::<T>() <= isize::MAX
+            &*& ptr_within_limits(ptr_add(l as pointer, Option_Some_0_offset::<T>())) == true;
+
+    lem open_Option_payload_as_MaybeUninit<T>(l: *Option<T>);
+        req [?f](*l |-> ?v);
+        ens [f](*(ptr_add(l as pointer, Option_Some_0_offset::<T>()) as *std::mem::MaybeUninit<T>) |-> ?mu)
+            &*& [f]Option_payload_borrowed::<T>(l, v, mu)
+            &*& match v {
+                Option::Some(x) => mu == std::mem::MaybeUninit::new(x),
+                Option::None => true,
+            };
+
+    lem close_Option_payload_as_MaybeUninit<T>(l: *Option<T>);
+        req [?f]Option_payload_borrowed::<T>(l, ?v, ?mu)
+            &*& [f](*(ptr_add(l as pointer, Option_Some_0_offset::<T>()) as *std::mem::MaybeUninit<T>) |-> mu);
+        ens [f](*l |-> v);
+    @*/
+}
+
+mod result {
+    /*@
+    fix is_err<T, E>(r: Result<T, E>) -> bool {
+        match r {
+            Result::Ok(v) => false,
+            Result::Err(e) => true,
+        }
+    }
+    @*/
+
+    impl<T, E> Result<T, E> {
+        unsafe fn unwrap_err_unchecked(self: Result<T, E>) -> E;
+        //@ req std::result::is_err(self) == true;
+        //@ ens self == Result::Err(result);
+        //@ on_unwind_ens false;
+    }
+}
+
+mod array {
+    /*@
+    fn_type FromFn<'a, F, T>(
+        n: i32,
+        step_inv: pred(thread_id_t, F, i32)
+    ) = unsafe fn(closure_env: &'a mut F, idx: usize) -> T;
+        req thread_token(?t) &*& 0 <= idx &*& idx < n &*& *closure_env |-> ?f0 &*& step_inv(t, f0, idx);
+        ens thread_token(t) &*& *closure_env |-> ?f1 &*& step_inv(t, f1, idx + 1) &*& <T>.own(t, result);
+    @*/
+
+    fn from_fn<T, N, F>(cb: F) -> [T; N];
+    //@ req thread_token(?t) &*& 0 <= int_of_const(typeid(N)) &*& int_of_const(typeid(N)) <= usize::MAX &*& [_]std::array::is_FromFn::<'static, F, T>(?cl_fn, int_of_const(typeid(N)), ?step_inv) &*& std::verifast::closure_fn::<F>(cb, cl_fn) &*& step_inv(t, cb, 0);
+    //@ ens thread_token(t) &*& exists::<F>(?f_end) &*& step_inv(t, f_end, int_of_const(typeid(N))) &*& <[T; N]>.own(t, result);
+    //@ on_unwind_ens thread_token(t);
+}
+
+mod ops {
+    struct RangeTo<Idx> {
+        end: Idx,
+    }
+
+    mod Try {
+        /*@
+        fix Output_typeid(self_typeid: *_) -> *_;
+        @*/
+    }
+
+    /*@
+    // The share predicate of `std::ops::Range<Idx>`. VeriFast refers to `Range_share` when it processes a crate struct
+    // with a field of that type (`range::RangeIter<T>`, `lib.rs:263`); without these declarations it rejects that struct.
+    pred Range_share_<Idx>(k: lifetime_t, t: thread_id_t, l: *_);
+    pred_ctor Range_share<Idx>()(k: lifetime_t, t: thread_id_t, l: *_) =
+        Range_share_::<Idx>(k, t, l);
+    @*/
+}
+
+mod num {
+    /*@
+    fix NonZero_valid<T>(n: T) -> bool;
+
+    lem_auto NonZero_valid_usize(n: usize);
+        req true;
+        ens NonZero_valid::<usize>(n) == (n != 0);
+
+    lem close_NonZero_usize_own(t: thread_id_t, v: NonZero<usize>);
+        req 0 < v.get() &*& v.get() <= usize::MAX;
+        ens <NonZero<usize>>.own(t, v);
+    @*/
+
+    impl<T> NonZero<T> {
+        unsafe fn new_unchecked(n: T) -> NonZero<T>;
+        //@ req NonZero_valid::<T>(n) == true;
+        //@ ens result.get() == n;
+        //@ on_unwind_ens false;
+    }
+}
+
+mod cmp {
+    impl<T> for T = usize {
+        fn min<T>(v1: usize, v2: usize) -> usize;
+        //@ req true;
+        //@ ens result == if v1 <= v2 { v1 } else { v2 };
+        //@ on_unwind_ens false;
+    }
+
+    mod Ord {
+        impl<T> for T = usize {
+            fn min<T>(self: usize, other: usize) -> usize;
+            //@ req true;
+            //@ ens result == if self <= other { self } else { other };
+            //@ on_unwind_ens false;
+        }
+    }
+}
+
+mod iter {
+    /*@
+    // Pure mathematical size_hint for an iterator state.
+    fix iter_size_hint<I>(it: I) -> (usize, std::option::Option<usize>);
+
+    // Exact random-access element count for TrustedRandomAccessNoCoerce iterators:
+    // defined directly as `iter_size_hint(it).0` (matching `TrustedRandomAccessNoCoerce::size`).
+    fix tra_size<I>(it: I) -> usize { iter_size_hint(it).0 }
+
+    // Linear separation-logic permission for accessing index `idx` via
+    // `Iterator::__iterator_get_unchecked` at most once (TRA Rules 1, 2, 3).
+    pred tra_slot<I>(t: thread_id_t, id: usize, idx: i32);
+
+    pred tra_slots<I>(t: thread_id_t, id: usize, lo: i32, hi: i32) =
+        if lo < hi {
+            tra_slot::<I>(t, id, lo) &*& tra_slots::<I>(t, id, lo + 1, hi)
+        } else {
+            true
+        };
+
+    // Linear TRA-active ownership state (mirrors `std::alloc::Allocator` in stock VeriFast):
+    // `open_tra_own` splits `<I>.own(t, it)` into `tra_active` + linear `tra_slots(0..sz)`. While
+    // `<I>.own(t, it)` is gone, `next()` and a second `open_tra_own` cannot be used (TRA conditions 1-5,
+    // `library/core/src/iter/adapters/zip.rs:530-551`). `tra_active_to_own_for_drop` gives it back.
+    pred tra_active<I>(t: thread_id_t, it: I, id: usize, sz: usize);
+
+    // `I: TrustedRandomAccessNoCoerce` (`library/core/src/iter/adapters/zip.rs`; implied by
+    // `I: TrustedRandomAccess`). Like `trusted_len`: VeriFast turns only `Send` and `Sync` bounds into
+    // ghost facts, so a function whose impl has the bound states it in its precondition. This predicate
+    // has no body and no lemma produces it, so `open_tra_own` applies only to iterators with the bound.
+    pred trusted_random_access<I>();
+
+    lem open_tra_own<I>(t: thread_id_t, it: I);
+        req [_]trusted_random_access::<I>() &*& <I>.own(t, it);
+        ens tra_active::<I>(t, it, ?id, tra_size(it))
+            &*& 0 <= tra_size(it) &*& tra_size(it) <= usize::MAX
+            &*& tra_slots::<I>(t, id, 0, tra_size(it));
+
+    // Conversion back to `<I>.own`. Meant for drops only (the library allows dropping a TRA iterator after
+    // unchecked accesses, `library/core/src/iter/adapters/zip.rs:558`); the lemma does not enforce that.
+    lem tra_active_to_own_for_drop<I>(t: thread_id_t, it: I);
+        req tra_active::<I>(t, it, _, _);
+        ens <I>.own(t, it);
+
+    lem tra_active_send<I>(t0: thread_id_t, t1: thread_id_t, it: I, id: usize, sz: usize);
+        req type_interp::<I>() &*& is_Send(typeid(I)) == true &*& tra_active::<I>(t0, it, id, sz);
+        ens type_interp::<I>() &*& tra_active::<I>(t1, it, id, sz);
+
+    lem tra_active_mono<I0, I1>(t: thread_id_t, it: I0, id: usize, sz: usize);
+        req type_interp::<I0>() &*& type_interp::<I1>() &*& is_subtype_of::<I0, I1>() == true &*& tra_active::<I0>(t, it, id, sz);
+        ens type_interp::<I0>() &*& type_interp::<I1>() &*& tra_active::<I1>(t, upcast(it), id, sz);
+
+    pred tra_active_share_end<I>(k: lifetime_t, t: thread_id_t, l: *I, f: real, s: I, id: usize, sz: usize);
+
+    // TRA condition 4 (zip.rs) permits only `clone`, `size_hint`, `next_back`, `len`, `__iterator_get_unchecked` and `size` on a
+    // `tra_active` iterator and its clones. The lemma gives a full share, so it permits every `&self` method, and the trusted
+    // `Clone::clone` contract gives the clone a full `<I>.own`, which permits `next` on it (TRUSTED-BASE.md §6 item 11).
+    lem tra_active_borrow_share<I>(k: lifetime_t, t: thread_id_t, l: *I, p: *I);
+        nonghost_callers_only
+        req [?q]lifetime_token(k) &*& [?f](*l |-> ?s) &*& tra_active::<I>(t, s, ?id, ?sz) &*& ref_init_perm(p, l);
+        ens [q]lifetime_token(k) &*& [_](<I>.share(k, t, p))
+            &*& [_]frac_borrow(k, ref_initialized_(p))
+            &*& tra_active_share_end::<I>(k, t, l, f, s, id, sz);
+
+    // TRA contract ("`size_hint` must be exact"): a `size_hint` result observed through a shared
+    // borrow of a `tra_active` iterator (taken by `tra_active_borrow_share`) is `(sz, Some(sz))`.
+    lem tra_active_size_hint<I>(k: lifetime_t, t: thread_id_t, l: *I);
+        req tra_active_share_end::<I>(k, t, l, ?f, ?s, ?id, ?sz) &*& [_](<I>.size_hint_post(k, t, ref_origin(l), ?r));
+        ens tra_active_share_end::<I>(k, t, l, f, s, id, sz) &*& r.0 == sz &*& r.1 == std::option::Option::Some(sz);
+
+    // The iterator may have changed its state through the shared borrow (interior mutability), so the
+    // value at `l` afterwards is a new one. Its `tra_active` identity and size are the same.
+    lem tra_active_unborrow_share<I>(k: lifetime_t, t: thread_id_t, l: *I);
+        nonghost_callers_only
+        req [_]lifetime_dead_token(k) &*& tra_active_share_end::<I>(k, t, l, ?f, ?s, ?id, ?sz);
+        ens [f](*l |-> ?s1) &*& tra_active::<I>(t, s1, id, sz);
+
+    // VeriFast gives a function only half of the points-to chunk of an immutable local (`let x`, or a
+    // parameter without `mut`) and never produces the other half: see `is_const_var` in `verifast.ml`
+    // and `const_params` in `verify_expr.ml`. The stock way to share a place (`share_full_borrow`) needs
+    // the whole chunk. This pair shares such a local for the lifetime `k` from the half chunk and the
+    // ownership of its value, and gives both back when `k` has ended. The value afterwards is a new one,
+    // because a type with interior mutability can change through the shared reference.
+    //
+    // Side condition that VeriFast does not check: `l == &x` for an immutable local `x` of the calling
+    // function, so that no other fraction of `*l` exists. If another fraction existed and `T` had
+    // interior mutability, its holder would not see the change. For a `T` without interior mutability
+    // the pair is sound for any half chunk. It never gives out more than the half chunk it took, so it
+    // does not allow a write to `*l`.
+    pred immut_local_shared<T>(k: lifetime_t, t: thread_id_t, l: *T);
+
+    lem immut_local_share<T>(k: lifetime_t, t: thread_id_t, l: *T);
+        nonghost_callers_only
+        req [?q]lifetime_token(k) &*& [1/2](*l |-> ?v) &*& <T>.own(t, v);
+        ens [q]lifetime_token(k) &*& [_](<T>.share(k, t, l)) &*& immut_local_shared::<T>(k, t, l);
+
+    lem immut_local_unshare<T>(k: lifetime_t, t: thread_id_t, l: *T);
+        nonghost_callers_only
+        req [_]lifetime_dead_token(k) &*& immut_local_shared::<T>(k, t, l);
+        ens [1/2](*l |-> ?v) &*& <T>.own(t, v);
+
+    // `I: TrustedLen` (`library/core/src/iter/traits/marker.rs`). VeriFast turns only `Send` and `Sync`
+    // bounds into ghost facts, so a function whose impl has the bound `I: TrustedLen` states it in its
+    // precondition. This predicate has no body and no lemma produces it.
+    pred trusted_len<I>();
+
+    // `<I>.trusted_len_owned(t, v, n)` is `<I>.own(t, v)` together with the `TrustedLen` guarantee
+    // that the next `n` calls of `next` on this iterator return `Some`. It holds the ownership, so the
+    // iterator can only be used through `next` (in mode `iter::next_counted`, `lib.rs`) until
+    // `trusted_len_owned_end` gives the ownership back. This is what makes the count valid for
+    // `&mut I`, whose value stays the same while `next` advances `*I`: advancing `*I` needs the
+    // ownership. Produced only by the `zip_hint_tl` mode of `ZipImpl::size_hint` (`zip.rs`), which
+    // requires `[_]trusted_len::<A>()` and `[_]trusted_len::<B>()`. A type whose `next` is verified
+    // defines it (`take.rs`), and its definition must agree with this lemma.
+    lem trusted_len_owned_end<I>(t: thread_id_t, v: I);
+        req <I>.trusted_len_owned(t, v, ?n);
+        ens <I>.own(t, v);
+
+    // TrustedRandomAccess condition 5 (`library/core/src/iter/adapters/zip.rs:545-551`): coercion to a
+    // supertype keeps `id` and `sz`, as does thread transfer. `_mono` does not require `TrustedRandomAccess`.
+    lem tra_slot_send<I>(t0: thread_id_t, t1: thread_id_t, id: usize, idx: i32);
+        req tra_slot::<I>(t0, id, idx);
+        ens tra_slot::<I>(t1, id, idx);
+
+    lem tra_slot_mono<I0, I1>(t: thread_id_t, id: usize, idx: i32);
+        req is_subtype_of::<I0, I1>() == true &*& tra_slot::<I0>(t, id, idx);
+        ens tra_slot::<I1>(t, id, idx);
+
+    // Discard an unused linear TRA slot permission when an iterator is dropped early.
+    lem tra_slot_discard<I>(t: thread_id_t, id: usize, idx: i32);
+        req tra_slot::<I>(t, id, idx);
+        ens true;
+
+    // Higher-order function type for stateful short-circuiting closures passed to `Iterator::try_for_each`.
+    fn_type TryForEachFn<'a, F, Item, R>(
+        is_cont: fix(R, bool),
+        loop_inv: pred(thread_id_t, F),
+        brk: pred(thread_id_t, F, R)
+    ) = unsafe fn(closure_env: &'a mut F, element: Item) -> R;
+        req thread_token(?t) &*& *closure_env |-> ?f0 &*& loop_inv(t, f0) &*& <Item>.own(t, element);
+        ens thread_token(t) &*& *closure_env |-> ?f1 &*&
+            if is_cont(result) { loop_inv(t, f1) } else { brk(t, f1, result) };
+    @*/
+
+    mod Iterator {
+        // Short-circuiting specification of `Iterator::try_for_each`. Side condition (trusted, not checked by VeriFast;
+        // TRUSTED-BASE.md §6 item 11): `is_cont` must be the continue test of `R::branch`, true for `R::from_output(())`,
+        // and a break value returned by the closure must be the value `R::from_residual` gives back. The two closures
+        // of `verified/` use `R = ops::ControlFlow<(), ()>` and `ops::cf_is_continue`, for which this holds;
+        // `verify.sh` pins them. The spec also assumes that `try_for_each` stops after a break (§6 item 2).
+        fn try_for_each<S, F, R, 'a>(self: &'a mut S, f: F) -> R;
+        //@ req thread_token(?t) &*& *self |-> ?s0 &*& <S>.own(t, s0) &*& [_]std::iter::is_TryForEachFn::<'static, F, <S as std::iter::Iterator>::Item, R>(?cl_fn, ?is_cont, ?loop_inv, ?brk) &*& std::verifast::closure_fn::<F>(f, cl_fn) &*& loop_inv(t, f);
+        //@ ens thread_token(t) &*& *self |-> ?s1 &*& <S>.own(t, s1) &*& if is_cont(result) { exists::<F>(?f1) &*& loop_inv(t, f1) } else { exists::<F>(?f1) &*& brk(t, f1, result) };
+        //@ on_unwind_ens thread_token(t) &*& *self |-> ?s1 &*& <S>.own(t, s1);
+    }
+}
+
+mod mem {
+    /*@
+    lem Array_elems_Array_of_elems<T, N: ?Sized>(elems: list<T>);
+        req length(elems) == int_of_const(typeid(N));
+        ens Array_elems::<T, N>(Array_of_elems::<T, N>(elems)) == elems;
+
+    // A const argument of a signed type can be negative, and an array has no negative length.
+    lem length_Array_elems<T, N: ?Sized>(a: [T; N]);
+        req 0 <= int_of_const(typeid(N));
+        ens length(Array_elems::<T, N>(a)) == int_of_const(typeid(N));
+
+    // rustc rejects a program that uses an array type of more than isize::MAX bytes (its values are "too big for the
+    // target architecture"), and patch 01 gives size_of::<[T; N]>() == N * size_of::<T>() only under this bound. Side
+    // condition (trusted, not checked by VeriFast; TRUSTED-BASE.md §6 item 11): `[T; N]` is an array type of the
+    // program. verify.sh counts the calls and pins the items that contain them.
+    lem array_type_size_bound<T, N: ?Sized>();
+        req true;
+        ens 0 <= int_of_const(typeid(N)) &*& int_of_const(typeid(N)) * std::mem::size_of::<T>() <= isize::MAX;
+
+    pred_ctor maybe_uninit_init_own<T>(t: thread_id_t)(m: MaybeUninit<T>) =
+        match m.inner() {
+            none => false,
+            some(v) => <T>.own(t, v)
+        };
+
+    fix map_upcast<U0, U1>(xs: list<U0>) -> list<U1> {
+        match xs {
+            nil => nil,
+            cons(x, xs0) => cons(upcast::<U0, U1>(x), map_upcast::<U0, U1>(xs0))
+        }
+    }
+
+    lem is_subtype_of_MaybeUninit<T0, T1>();
+        req is_subtype_of::<T0, T1>() == true;
+        ens is_subtype_of::<MaybeUninit<T0>, MaybeUninit<T1>>() == true;
+
+    lem is_subtype_of_Array<U0, U1, N: ?Sized>();
+        req is_subtype_of::<U0, U1>() == true;
+        ens is_subtype_of::<[U0; N], [U1; N]>() == true;
+
+    lem upcast_Array<U0, U1, N: ?Sized>(a: [U0; N]);
+        req is_subtype_of::<U0, U1>() == true;
+        ens Array_elems::<U1, N>(upcast::<[U0; N], [U1; N]>(a))
+            == map_upcast::<U0, U1>(Array_elems::<U0, N>(a));
+
+    lem upcast_MaybeUninit_inner<T0, T1>(m: MaybeUninit<T0>);
+        req is_subtype_of::<T0, T1>() == true;
+        ens match m.inner() {
+            none => (upcast::<MaybeUninit<T0>, MaybeUninit<T1>>(m)).inner() == none,
+            some(v) => (upcast::<MaybeUninit<T0>, MaybeUninit<T1>>(m)).inner() == some(upcast::<T0, T1>(v))
+        };
+
+    // Exact Rust Send rules: `[U; N]: Send` iff `U: Send`, `MaybeUninit<T>: Send` iff `T: Send`,
+    // and `&mut [MaybeUninit<T>]: Send` iff `T: Send`.
+    lem is_Send_Array<U, N: ?Sized>();
+        req is_Send(typeid([U; N])) == true;
+        ens is_Send(typeid(U)) == true;
+
+    lem is_Send_MaybeUninit<T>();
+        req is_Send(typeid(MaybeUninit<T>)) == true;
+        ens is_Send(typeid(T)) == true;
+
+    lem is_Send_mut_slice_MaybeUninit<'a, T>();
+        req is_Send(typeid(&'a mut [MaybeUninit<T>])) == true;
+        ens is_Send(typeid(T)) == true;
+
+    // RustBelt semantic type of `MaybeUninit<T>`: every `MaybeUninit<T>` value is trivially owned
+    // (any bit pattern is valid and `MaybeUninit<T>` has no destructor).
+    lem close_MaybeUninit_own<T>(t: thread_id_t, v: MaybeUninit<T>);
+        req true;
+        ens <MaybeUninit<T>>.own(t, v);
+    @*/
+
+    mod verifast {
+        fn array_repeat<T, N>(elem: T) -> [T; N];
+        //@ req 0 <= int_of_const(typeid(N));
+        //@ ens result == Array_of_elems::<T, N>(repeat(nat_of_int(int_of_const(typeid(N))), elem));
+        //@ on_unwind_ens false;
+    }
+
+    impl<T> MaybeUninit<T> {
+        unsafe fn array_assume_init<N>(array: [MaybeUninit<T>; N]) -> [T; N];
+        //@ req thread_token(?t) &*& foreach(Array_elems::<MaybeUninit<T>, N>(array), maybe_uninit_init_own::<T>(t));
+        //@ ens thread_token(t) &*& foreach(Array_elems::<T, N>(result), own::<T>(t));
+        //@ on_unwind_ens false;
+    }
+
+    // Specification of `<[MaybeUninit<T>]>::assume_init_drop`.
+    unsafe fn slice_assume_init_drop<T, 'a>(self: &'a mut [MaybeUninit<T>]);
+    //@ req thread_token(?t) &*& (strip_pointer_metadata(self as pointer) as *MaybeUninit<T>)[..self.len()] |-> ?ms &*& foreach(ms, maybe_uninit_init_own::<T>(t));
+    //@ ens thread_token(t) &*& (strip_pointer_metadata(self as pointer) as *MaybeUninit<T>)[..self.len()] |-> ?ms_after;
+    //@ on_unwind_ens false;
+}
+
+mod panicking {
+    fn assert_failed<T, U, 'a, 'b, 'c>(kind: AssertKind, left: &'a T, right: &'b U, args: std::option::Option<std::fmt::Arguments<'c>>);
+    //@ req true;
+    //@ ens false;
+    //@ on_unwind_ens true;
+}
+
+mod intrinsics {
+    unsafe fn unreachable() -> !;
+    //@ req false;
+    //@ ens false;
+    //@ on_unwind_ens false;
+}
+
+mod marker {
+    /*@
+    // Identity of subtyping upcast from a type `T` to itself (`upcast::<T, T>(x) == x`).
+    lem upcast_refl<T>(x: T);
+        req true;
+        ens upcast::<T, T>(x) == x;
+
+    // Inverse of VeriFast's built-in `close_ref_own` (`rust_belt/general.rsspec:194`),
+    // matching RustBelt's definition `[[&'a T]]_own(t, l) := [_][[T]]_shr('a, t, l)`.
+    lem open_ref_own<'a, T>(t: thread_id_t, l: &'a T);
+        req <&'a T>.own(t, l);
+        ens [_](<T>.share('a, t, l));
+
+    // Exact 1-tuple and 2-tuple analogues of VeriFast's built-in `open_tuple_4_own` /
+    // `close_tuple_4_own` (`prelude.rsspec:36-42`).
+    lem close_tuple_1_own<T1: ?Sized>(t: thread_id_t, v: (T1,));
+        req <T1>.own(t, v.0);
+        ens <(T1,)>.own(t, v);
+
+    lem open_tuple_2_own<T1: ?Sized, T2: ?Sized>(t: thread_id_t, v: (T1, T2));
+        req <(T1, T2)>.own(t, v);
+        ens <T1>.own(t, v.0) &*& <T2>.own(t, v.1);
+
+    lem close_tuple_2_own<T1: ?Sized, T2: ?Sized>(t: thread_id_t, v: (T1, T2));
+        req <T1>.own(t, v.0) &*& <T2>.own(t, v.1);
+        ens <(T1, T2)>.own(t, v);
+
+    // `T: Copy`. VeriFast turns only `Send` and `Sync` bounds into ghost facts, so a function whose impl
+    // has the bound `T: Copy` and whose proof relies on it states it in its precondition. This predicate
+    // has no body and no lemma produces it, so the lemmas below that require it apply only to such types.
+    pred is_copy<T>();
+
+    // RustBelt semantic characterization of `T: Copy` (Jung et al., POPL 2018):
+    // A shared borrow of a `Copy` value allows reading a bitwise copy while the
+    // borrow lifetime `k` is live, yielding an owned copy `<T>.own(t, v)` without
+    // invalidating the shared borrow. This is false for a type that is not `Copy`
+    // (it would duplicate a `Box`, and a `Cell` has no stable contents), hence `is_copy`.
+    pred close_copy_share<T>(k: lifetime_t, t: thread_id_t, r: *T, f: real, v: T, q: real);
+
+    lem copy_share_open<T>(k: lifetime_t, t: thread_id_t, r: *T, q: real);
+        nonghost_callers_only
+        req [_]is_copy::<T>() &*& [q]lifetime_token(k) &*& [_](<T>.share(k, t, r));
+        ens exists::<real>(?f) &*& [f](*r |-> ?v) &*& <T>.own(t, v)
+            &*& close_copy_share::<T>(k, t, r, f, v, q);
+
+    lem copy_share_close<T>(k: lifetime_t, t: thread_id_t, r: *T);
+        nonghost_callers_only
+        req close_copy_share::<T>(k, t, r, ?f, ?v, ?q) &*& [f](*r |-> v);
+        ens [q]lifetime_token(k);
+    @*/
+}
+
+mod slice {
+    /*@
+    fix slice_iter_ptr<S, T>(it: S) -> *T;
+    fix slice_iter_len<S>(it: S) -> usize;
+
+    // Linear borrow token for reading elements from `std::slice::Iter<'a, T>` when `T: Copy`.
+    // It holds the fraction `qa` of the lifetime token of `'a` that `slice_iter_open_copy` took.
+    pred slice_iter_copy_borrow<'a, T>(t: thread_id_t, it: std::slice::Iter<'a, T>, f: real, vs: list<T>, qa: real);
+
+    // Borrow/unborrow pair for `std::slice::Iter<'a, T>` where `T: Copy`:
+    // `Iter<'a, T>` holds a shared borrow `&'a [T]` of length `slice_iter_len(it)` at `slice_iter_ptr(it)`.
+    // For any `0 <= k <= slice_iter_len(it)`, reading the slice yields uniform fractional points-to
+    // `[f]ptr[..len] |-> vs` and duplicates `<T>.own(t, v)` for the first `k` elements (`take(k, vs)`).
+    // The lifetime token is kept until `slice_iter_close_copy` takes the points-to chunk back, so `'a`
+    // cannot end while the chunk is out (as in `copy_share_open` / `copy_share_close`).
+    lem slice_iter_open_copy<'a, T>(t: thread_id_t, it: std::slice::Iter<'a, T>, k: usize);
+        nonghost_callers_only
+        req [_]std::marker::is_copy::<T>()
+            &*& [?qa]lifetime_token('a) &*& <std::slice::Iter<'a, T>>.own(t, it)
+            &*& 0 <= k &*& k <= slice_iter_len::<std::slice::Iter<'a, T>>(it);
+        ens 0 <= slice_iter_len::<std::slice::Iter<'a, T>>(it) &*& slice_iter_len::<std::slice::Iter<'a, T>>(it) <= usize::MAX
+            &*& [?f]slice_iter_ptr::<std::slice::Iter<'a, T>, T>(it)[..slice_iter_len::<std::slice::Iter<'a, T>>(it)] |-> ?vs
+            &*& foreach(take(k, vs), own::<T>(t))
+            &*& slice_iter_copy_borrow::<'a, T>(t, it, f, vs, qa);
+
+    lem slice_iter_close_copy<'a, T>(t: thread_id_t, it: std::slice::Iter<'a, T>);
+        nonghost_callers_only
+        req [?f]slice_iter_ptr::<std::slice::Iter<'a, T>, T>(it)[..slice_iter_len::<std::slice::Iter<'a, T>>(it)] |-> ?vs
+            &*& slice_iter_copy_borrow::<'a, T>(t, it, f, vs, ?qa);
+        ens [qa]lifetime_token('a) &*& <std::slice::Iter<'a, T>>.own(t, it);
+
+    // For a zero-sized `Copy` type `T` with an owned witness `v0`, a `MaybeUninit<T>` place holds no
+    // bytes, so every such place holds a valid `T` (the ZST path of `spec_next_chunk`: "ZSTs can be
+    // conjured ex nihilo"). The lemma is about the contents of the `n` places at `p`: it replaces their
+    // values `ms0` by values `ms1` of which the first `k` are initialized and owned. It says nothing about
+    // an arbitrary `MaybeUninit<T>` value, which may have `inner() == none`. The witness `v0` rules out an
+    // uninhabited `T`, and `is_copy` makes `<T>.own` duplicable.
+    lem zst_copy_maybe_uninit_array_init<T>(t: thread_id_t, v0: T, p: *std::mem::MaybeUninit<T>, k: usize);
+        req [_]std::marker::is_copy::<T>() &*& std::mem::size_of::<T>() == 0 &*& <T>.own(t, v0)
+            &*& p[..?n] |-> ?ms0 &*& 0 <= k &*& k <= n;
+        ens p[..n] |-> ?ms1 &*& foreach(take(k, ms1), std::mem::maybe_uninit_init_own::<T>(t));
+
+    // Linear borrow pair for calling `ExactSizeIterator::len(&self)` on `self: &mut std::slice::Iter<'a, T>`.
+    // `pp` is the address of the local that holds the reference `rv`, and `p` is the iterator that `rv`
+    // points to. The caller owns that iterator, so it may share the reference to it for `k`.
+    // `slice::Iter` has no interior mutability, so the iterator has the same value `s` afterwards, and
+    // `len` returns its length, which is what `slice_iter_len(s)` stands for. The pair is stated for
+    // `&mut slice::Iter` only: for other types neither of the two facts holds.
+    pred slice_iter_mut_len_end<'b, 'a, T>(k: lifetime_t, t: thread_id_t, pp: *&'b mut std::slice::Iter<'a, T>, f: real, rv: &'b mut std::slice::Iter<'a, T>, p: *std::slice::Iter<'a, T>, s: std::slice::Iter<'a, T>);
+
+    lem slice_iter_mut_len_begin<'b, 'a, T>(k: lifetime_t, t: thread_id_t, pp: *&'b mut std::slice::Iter<'a, T>, rv: &'b mut std::slice::Iter<'a, T>, p: *std::slice::Iter<'a, T>);
+        nonghost_callers_only
+        req [?q]lifetime_token(k) &*& [?f](*pp |-> rv) &*& (rv as *std::slice::Iter<'a, T>) == p &*& *p |-> ?s &*& <std::slice::Iter<'a, T>>.own(t, s);
+        ens [q]lifetime_token(k)
+            &*& [_](<&'b mut std::slice::Iter<'a, T>>.share(k, t, pp))
+            &*& [_]frac_borrow(k, ref_initialized_(pp))
+            &*& 0 <= slice_iter_len::<std::slice::Iter<'a, T>>(s) &*& slice_iter_len::<std::slice::Iter<'a, T>>(s) <= usize::MAX
+            &*& slice_iter_mut_len_end::<'b, 'a, T>(k, t, pp, f, rv, p, s);
+
+    lem slice_iter_mut_len_finish<'b, 'a, T>(k: lifetime_t, t: thread_id_t, pp: *&'b mut std::slice::Iter<'a, T>);
+        nonghost_callers_only
+        req [_]lifetime_dead_token(k) &*& slice_iter_mut_len_end::<'b, 'a, T>(k, t, pp, ?f, ?rv, ?p, ?s)
+            &*& [_](<&'b mut std::slice::Iter<'a, T>>.size_hint_post(k, t, ref_origin(pp), ?r));
+        ens [f](*pp |-> rv) &*& *p |-> s &*& <std::slice::Iter<'a, T>>.own(t, s) &*& r.0 == slice_iter_len::<std::slice::Iter<'a, T>>(s);
+
+    // Linear bridge for `<&mut std::slice::Iter<'a, T> as AsRef<[T]>>::as_ref`, which returns the remaining
+    // slice of the iterator. `pp` is the address of the local that holds the reference `rv`, and `p` is the
+    // iterator that `rv` points to. `slice_iter_copy_borrow` shows that this iterator is a valid one that
+    // the caller owns (see `slice_iter_open_copy`). The `as_ref_target` chunk is tied to the type
+    // `&mut slice::Iter<'a, T>` and to the address `pp`, so it serves no other `as_ref` call.
+    pred slice_iter_as_ref_held<'b, 'a, T>(pp: *&'b mut std::slice::Iter<'a, T>, f_pp: real, rv: &'b mut std::slice::Iter<'a, T>, p: *std::slice::Iter<'a, T>, f_p: real, it: std::slice::Iter<'a, T>, res: *[T]);
+
+    lem open_slice_iter_as_ref<'b, 'a, T>(pp: *&'b mut std::slice::Iter<'a, T>, rv: &'b mut std::slice::Iter<'a, T>, p: *std::slice::Iter<'a, T>, tag: *T);
+        req [?f_pp](*pp |-> rv) &*& (rv as *std::slice::Iter<'a, T>) == p &*& [?f_p](*p |-> ?it)
+            &*& slice_iter_copy_borrow::<'a, T>(?t, it, ?f, ?vs, ?qa);
+        ens slice_iter_copy_borrow::<'a, T>(t, it, f, vs, qa)
+            &*& std::convert::as_ref_target::<&'b mut std::slice::Iter<'a, T>, [T]>(pp as pointer, ?res)
+            &*& res as *T == slice_iter_ptr::<std::slice::Iter<'a, T>, T>(it) &*& res.len() == slice_iter_len::<std::slice::Iter<'a, T>>(it)
+            &*& slice_iter_as_ref_held::<'b, 'a, T>(pp, f_pp, rv, p, f_p, it, res);
+
+    lem close_slice_iter_as_ref<'b, 'a, T>(pp: *&'b mut std::slice::Iter<'a, T>, tag: *T);
+        req std::convert::as_ref_target::<&'b mut std::slice::Iter<'a, T>, [T]>(pp as pointer, ?res)
+            &*& slice_iter_as_ref_held::<'b, 'a, T>(pp, ?f_pp, ?rv, ?p, ?f_p, ?it, res);
+        ens [f_pp](*pp |-> rv) &*& [f_p](*p |-> it);
+    @*/
+
+    // Specifications of `<[T]>::get_unchecked_mut` for `usize` and `RangeTo<usize>`.
+    unsafe fn get_unchecked_mut_usize<T, 'a>(self: &'a mut [T], idx: usize) -> &'a mut T;
+    //@ req 0 <= idx &*& idx < self.len() &*& (self as *T)[..self.len()] |-> ?vs;
+    //@ ens (self as *T)[..idx] |-> take(idx, vs) &*& *result |-> nth(idx, vs) &*& ((self as *T) + idx + 1)[..self.len() - idx - 1] |-> drop(idx + 1, vs) &*& result == (self as *T) + idx;
+    //@ on_unwind_ens false;
+
+    unsafe fn get_unchecked_mut_range_to<T, 'a>(self: &'a mut [T], idx: std::ops::RangeTo<usize>) -> &'a mut [T];
+    //@ req 0 <= idx.end &*& idx.end <= self.len();
+    //@ ens strip_pointer_metadata(result as pointer) as *T == strip_pointer_metadata(self as pointer) as *T &*& result.len() == idx.end;
+    //@ on_unwind_ens false;
+
+    fn reverse<T, 'a>(self: &'a mut [T]);
+    //@ req thread_token(?t) &*& (self as *T)[..self.len()] |-> ?vs &*& foreach(vs, own::<T>(t));
+    //@ ens thread_token(t) &*& (self as *T)[..self.len()] |-> ?vs1 &*& foreach(vs1, own::<T>(t));
+    //@ on_unwind_ens false;
+}
+
+mod convert {
+    /*@
+    // `as_ref_target::<S, U>(addr, res)`: a call of `<S as AsRef<U>>::as_ref` on the `S` at `addr` returns
+    // `res`. Only `std::slice::open_slice_iter_as_ref` produces it, for `S = &mut slice::Iter<'a, T>`.
+    pred as_ref_target<S, U>(addr: pointer; res: *U);
+    @*/
+    mod AsRef {
+        fn as_ref<S: ?Sized, U: ?Sized, 'b>(self: &'b S) -> &'b U;
+        //@ req std::convert::as_ref_target::<S, U>(self as pointer, ?res);
+        //@ ens std::convert::as_ref_target::<S, U>(self as pointer, res) &*& result == res;
+        //@ on_unwind_ens false;
+    }
+}

@@ -1,0 +1,19 @@
+# Safe methods of public traits whose explicit spec VeriFast accepts as a
+# trusted assumption, passed as `-trusted_safe_trait_contract <name>` by
+# verify.sh and by the negative suite. Callers that are generic over the trait
+# use the explicit spec, but an implementation in another crate is only known
+# to satisfy the generated spec. TRUSTED-BASE.md, section "Explicit specs on
+# safe methods of public traits", gives the reason each one holds for such
+# implementations. Any other explicit spec on a safe method of a public trait
+# is rejected by VeriFast.
+iter::Iterator::next
+iter::Iterator::size_hint
+iter::DoubleEndedIterator::next_back
+iter::Iterator::advance_by
+iter::Iterator::by_ref
+iter::Iterator::take
+iter::Iterator::rev
+iter::Iterator::next_chunk
+iter::Iterator::try_for_each
+iter::ExactSizeIterator::len
+iter::adapters::zip::TrustedRandomAccessNoCoerce::size

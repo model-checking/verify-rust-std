@@ -12,3 +12,10 @@ cd alloc
     cd ..
   cd ..
 cd ..
+cd core
+  cd iter
+    cd adapters-negative
+      bash verify.sh
+    cd ..
+  cd ..
+cd ..
