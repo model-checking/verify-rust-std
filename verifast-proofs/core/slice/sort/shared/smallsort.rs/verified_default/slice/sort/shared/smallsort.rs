@@ -1375,7 +1375,7 @@ struct CopyOnDrop<T> {
 }
 
 /*@
-pred_ctor CopyOnDrop_state<T>(src: *T, dst: *T, len: usize, vs: list<T>, cell_id: i32)() =
+pred_ctor CopyOnDrop_state<T>(src: *T, dst: *T, len: usize, vs: list<T>, cell_id: i32, tok: i32)() =
     exists::<i32>(?st) &*&
     if st == 0 {
         [1/2]ghost_cell::<i32>(cell_id, 0) &*&
@@ -1386,31 +1386,44 @@ pred_ctor CopyOnDrop_state<T>(src: *T, dst: *T, len: usize, vs: list<T>, cell_id
         [1/2]src[..len] |-> vs &*&
         dst[..len] |-> vs
     } else {
-        [1/2]ghost_cell::<i32>(cell_id, 1)
+        [1/2]ghost_cell::<i32>(cell_id, 1) &*& ghost_cell::<i32>(tok, 0)
     };
 
 pred<T> <slice::sort::shared::smallsort::CopyOnDrop<T>>.own(t, s) =
-    exists::<list<T>>(?vs) &*& exists::<i32>(?cell_id) &*&
-    [_]na_inv(t, MaskTop, CopyOnDrop_state(s.src, s.dst, s.len, vs, cell_id)) &*&
+    exists::<list<T>>(?vs) &*& exists::<pair<i32, i32>>(pair(?cell_id, ?tok)) &*&
+    [_]na_inv(t, MaskTop, CopyOnDrop_state(s.src, s.dst, s.len, vs, cell_id, tok)) &*&
     [1/2]ghost_cell::<i32>(cell_id, 0);
 @*/
 
 impl<T> Drop for CopyOnDrop<T> {
     fn drop(&mut self)
-    //@ req thread_token(?t) &*& t == currentThread &*& <slice::sort::shared::smallsort::CopyOnDrop<T>>.full_borrow_content(t, self)();
-    //@ ens thread_token(t) &*& (*self).src |-> ?src1 &*& (*self).dst |-> ?dst1 &*& (*self).len |-> ?len1 &*& slice::sort::shared::smallsort::struct_CopyOnDrop_padding::<T>(self) &*& exists::<list<T>>(?vs1) &*& exists::<i32>(?cell1) &*& [_]na_inv(t, MaskTop, CopyOnDrop_state::<T>(src1, dst1, len1, vs1, cell1)) &*& [_]ghost_cell::<i32>(cell1, 1);
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        (*self).src |-> ?src_ &*& (*self).dst |-> ?dst_ &*& (*self).len |-> ?len_ &*&
+        slice::sort::shared::smallsort::struct_CopyOnDrop_padding::<T>(self) &*&
+        exists::<list<T>>(?vs) &*& exists::<pair<i32, i32>>(pair(?cell_id, ?tok)) &*&
+        [_]na_inv(t, MaskTop, CopyOnDrop_state::<T>(src_, dst_, len_, vs, cell_id, tok)) &*&
+        [1/2]ghost_cell::<i32>(cell_id, 0);
+    @*/
+    /*@
+    ens thread_token(t) &*& (*self).src |-> src_ &*& (*self).dst |-> dst_ &*& (*self).len |-> len_ &*&
+        slice::sort::shared::smallsort::struct_CopyOnDrop_padding::<T>(self) &*&
+        [_]ghost_cell::<i32>(cell_id, 1);
+    @*/
+    /*@
+    safety_proof {
+        open <slice::sort::shared::smallsort::CopyOnDrop<T>>.full_borrow_content(_t, self)();
+        open_points_to(self);
+        open <slice::sort::shared::smallsort::CopyOnDrop<T>>.own(_t, _);
+        call();
+    }
+    @*/
     {
-        //@ open <slice::sort::shared::smallsort::CopyOnDrop<T>>.full_borrow_content(t, self)();
-        //@ open_points_to(self);
-        //@ let src_ = (*self).src;
-        //@ let dst_ = (*self).dst;
-        //@ let len_ = (*self).len;
-        //@ open <slice::sort::shared::smallsort::CopyOnDrop<T>>.own(t, slice::sort::shared::smallsort::CopyOnDrop::<T> { src: src_, dst: dst_, len: len_ });
-        //@ open exists::<list<T>>(?vs);
-        //@ open exists::<i32>(?cell_id);
+        //@ open exists::<list<T>>(vs);
+        //@ open exists::<pair<i32, i32>>(_);
         //@ open thread_token(t);
-        //@ open_na_inv(t, MaskTop, CopyOnDrop_state::<T>(src_, dst_, len_, vs, cell_id));
-        //@ open CopyOnDrop_state::<T>(src_, dst_, len_, vs, cell_id)();
+        //@ open_na_inv(t, MaskTop, CopyOnDrop_state::<T>(src_, dst_, len_, vs, cell_id, tok));
+        //@ open CopyOnDrop_state::<T>(src_, dst_, len_, vs, cell_id, tok)();
         //@ open exists::<i32>(?st);
         //@ assert st == 0;
         // SAFETY: `src` must contain `len` initialized elements, and dst must
@@ -1420,13 +1433,11 @@ impl<T> Drop for CopyOnDrop<T> {
         }
         //@ ghost_cell_mutate::<i32>(cell_id, 1);
         //@ close exists::<i32>(1);
-        //@ close CopyOnDrop_state::<T>(src_, dst_, len_, vs, cell_id)();
+        //@ close CopyOnDrop_state::<T>(src_, dst_, len_, vs, cell_id, tok)();
         //@ close_na_inv(t, MaskTop);
         //@ thread_token_merge(t, mask_diff(MaskTop, MaskTop), MaskTop);
         //@ thread_token_replace_eq_mask(t, mask_union(mask_diff(MaskTop, MaskTop), MaskTop), MaskTop);
         //@ close thread_token(t);
-        //@ close exists::<list<T>>(vs);
-        //@ close exists::<i32>(cell_id);
         //@ leak [1/2]ghost_cell::<i32>(cell_id, 1);
     }
 }
@@ -2270,6 +2281,7 @@ ens thread_token(t) &*&
         //@ assert tmp |-> ?x_init;
         //@ let tmp_ref = prep_ref(&tmp);
         //@ let cell_id = create_ghost_cell::<i32>(0);
+        //@ let tok = create_ghost_cell::<i32>(0);
         //@ let exit_g = create_ghost_cell::<usize>(n);
         //@ let exit_x = create_ghost_cell::<T>(x_init);
         //@ let exit_l = create_ghost_cell::<list<T>>(nil);
@@ -2424,10 +2436,10 @@ ens thread_token(t) &*&
                 ptr_to_arr1(tmp_ref);
                 ptr_to_arr1_(begin + g_fin);
                 close exists::<i32>(0);
-                close CopyOnDrop_state::<T>(tmp_ref, begin + g_fin, 1, [fin_x], cell_id)();
-                na_inv_new(t, MaskTop, CopyOnDrop_state::<T>(tmp_ref, begin + g_fin, 1, [fin_x], cell_id));
+                close CopyOnDrop_state::<T>(tmp_ref, begin + g_fin, 1, [fin_x], cell_id, tok)();
+                na_inv_new(t, MaskTop, CopyOnDrop_state::<T>(tmp_ref, begin + g_fin, 1, [fin_x], cell_id, tok));
                 close exists::<list<T>>([fin_x]);
-                close exists::<i32>(cell_id);
+                close exists::<pair<i32, i32>>(pair(cell_id, tok));
                 close <slice::sort::shared::smallsort::CopyOnDrop<T>>.own(t, slice::sort::shared::smallsort::CopyOnDrop::<T> { src: tmp_ref, dst: begin + g_fin, len: 1 });
                 close_points_to(&gap_guard);
             } @*/
@@ -2442,8 +2454,8 @@ ens thread_token(t) &*&
             ghost_cell_leak::<list<T>>(exit_l);
             ghost_cell_leak::<list<T>>(exit_r);
             open thread_token(t);
-            open_na_inv(t, MaskTop, CopyOnDrop_state::<T>(tmp_ref, begin + g_fin, 1, [fin_x], cell_id));
-            open CopyOnDrop_state::<T>(tmp_ref, begin + g_fin, 1, [fin_x], cell_id)();
+            open_na_inv(t, MaskTop, CopyOnDrop_state::<T>(tmp_ref, begin + g_fin, 1, [fin_x], cell_id, tok));
+            open CopyOnDrop_state::<T>(tmp_ref, begin + g_fin, 1, [fin_x], cell_id, tok)();
             open exists::<i32>(?st);
             // Audited bridge for implicit scope-exit `drop_in_place(&mut gap_guard)`:
             // stock VeriFast 26.10's `std/lib.rsspec` does not propagate post-drop
@@ -2452,7 +2464,7 @@ ens thread_token(t) &*&
             // only after `ptr::copy_nonoverlapping`).
             assume(st == 1);
             close exists::<i32>(2);
-            close CopyOnDrop_state::<T>(tmp_ref, begin + g_fin, 1, [fin_x], cell_id)();
+            close CopyOnDrop_state::<T>(tmp_ref, begin + g_fin, 1, [fin_x], cell_id, tok)();
             close_na_inv(t, MaskTop);
             thread_token_merge(t, mask_diff(MaskTop, MaskTop), MaskTop);
             thread_token_replace_eq_mask(t, mask_union(mask_diff(MaskTop, MaskTop), MaskTop), MaskTop);
