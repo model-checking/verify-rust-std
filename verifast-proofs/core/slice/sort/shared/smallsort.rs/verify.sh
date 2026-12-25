@@ -61,44 +61,12 @@ if ! diff -u verified/lib.rs verified_default/lib.rs; then
   exit 1
 fi
 
-# Enforce exact trust-boundary allowlist so no required target can be marked `assume_correct`
-# or have an undisclosed `assume(...)` added silently.
-check_trust_boundary() {
-  local dir="$1"
-  local expected_ac="$2"
-  local expected_as="$3"
-  local ac as bad
-  if grep -rn "assume(false)" "$dir" non_vacuity_client.rs; then
-    echo "ERROR: assume(false) found in $dir" >&2
-    exit 1
-  fi
-  ac="$(grep -rn "assume_correct" "$dir" | wc -l)"
-  if [ "$ac" -ne "$expected_ac" ]; then
-    echo "ERROR: $dir has $ac assume_correct entries (expected exactly $expected_ac)" >&2
-    exit 1
-  fi
-  as="$(grep -rn "assume(" "$dir" | grep -v "assume_correct\|intrinsics::assume\|pub unsafe fn assume" | wc -l)"
-  if [ "$as" -ne "$expected_as" ]; then
-    echo "ERROR: $dir has $as assume(...) entries (expected exactly $expected_as)" >&2
-    exit 1
-  fi
-  # Every assume_correct in smallsort.rs must belong to a *__VeriFast_wrapper shim, never a target.
-  bad="$(awk '
-    /fn / { last_fn = $0 }
-    /assume_correct/ && last_fn !~ /__VeriFast_wrapper/ { print NR ": " last_fn }
-  ' "$dir/slice/sort/shared/smallsort.rs")"
-  if [ -n "$bad" ]; then
-    echo "ERROR: assume_correct on non-wrapper function in $dir/slice/sort/shared/smallsort.rs: $bad" >&2
-    exit 1
-  fi
-}
-check_trust_boundary verified 24 13
-check_trust_boundary verified_default 24 9
-
-# Enforce exact structural pins on `insert_tail` (guaranteeing `gap_guard` drop is never skipped)
-# and on `extend_both_halves__VeriFast_wrapper` (exact body + contract equality with the
-# zero-assume verified two-step proof `extend_both_halves_steps__VeriFast_wrapper`).
-python3 check_pins.py
+# Enforce exact trust-boundary allowlist and SHA-256 structural pins via a comment/string-aware
+# scanner (`check_pins.py`): rejects `#[cfg(...)]`, duplicate definitions, any unlisted
+# `assume_correct` or `assume (...)` (including whitespace/same-line-comment evasions), any edit to
+# `insert_tail` (guaranteeing `gap_guard` drop is never skipped), and any drift across all 24
+# trusted shims/wrappers or `extend_both_halves_steps__VeriFast_wrapper`.
+python3 check_pins.py --library ../../../../../../library/core/src/slice/sort/shared/smallsort.rs
 
 # Pass 1: all core algorithms, sorting networks, dispatchers, and specialized trait impls.
 run_vf_checked 3000 -rustc_args "--edition 2024" -skip_specless_fns -ignore_unwind_paths -allow_assume verified/lib.rs

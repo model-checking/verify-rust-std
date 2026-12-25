@@ -339,6 +339,7 @@ def main() -> int:
         shutil.copytree(src_with_dir, work_trees["with-directives"])
         shutil.copytree(src_verified, work_trees["verified"])
         shutil.copytree(src_verified_def, work_trees["verified_default"])
+        shutil.copy2(PROOF_DIR / "non_vacuity_client.rs", tmp_dir / "non_vacuity_client.rs")
         work_with_dir = work_trees["with-directives"]
 
         # 1. Positive controls: unmutated Pass 1, Pass 2, and check_pins.py MUST pass.

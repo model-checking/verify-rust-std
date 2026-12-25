@@ -14,7 +14,7 @@ and [Known VeriFast Caveats](#known-verifast-caveats) below, all proofs cover:
   issue [verifast#1045](https://github.com/verifast/verifast/issues/1045) makes symbolic states
   involving `MaybeUninit<T>` vacuous for ZSTs (specifically the handwritten `safety_proof` blocks of
   the three `&mut [MaybeUninit<T>]`-taking functions, and the body of `small_sort_general` starting
-  at `verified/slice/sort/shared/smallsort.rs:1105` when creating `[MaybeUninit<T>; 48]` just before
+  at `verified/slice/sort/shared/smallsort.rs:1105` when creating `MaybeUninit<[T; 48]>` just before
   building its scratch slice, together with the two trait `small_sort` impls that dispatch to it).
 - **Unbounded slice lengths** (subject to the explicit overflow preconditions
   `v.len() <= usize::MAX - 16` for ZSTs and `size_of::<T>() <= usize::MAX / 48` on the
@@ -87,7 +87,7 @@ prototypes across overlapping trait impls in a single pass, `verify.sh` checks:
 - **Library lockstep check:** `diff -u verified/lib.rs verified_default/lib.rs` fails if the two library copies diverge.
 - **Pass 1 (`verified/lib.rs`):** all helper functions, sorting networks, dispatchers, and the three specialized impls (without `-allow_dead_code`; one inline `//~allow_dead_code` marks the `panic_on_ord_violation()` branch in `bidirectional_merge`, which is unreachable under `lt_opt = some(lt)` and reachable under `lt_opt = none`).
 - **Pass 2 (`verified_default/lib.rs`):** all helper functions and the three `default` impls (without `-allow_dead_code`; same single inline `//~allow_dead_code`).
-- **Trust-boundary, structural-pin & per-target enforcement:** `verify.sh` checks exact `assume_correct` (`24`/`24`, wrapper/shim-only) and `assume(...)` (`13`/`9`, zero `assume(false)`) allowlists, runs `check_pins.py` to enforce exact SHA-256 structural pins on `insert_tail` (preventing a skipped `gap_guard` drop) and on `extend_both_halves__VeriFast_wrapper` (exact bridge body plus byte-identical `req`/`ens` contract parity with the zero-assume verified two-step proof `extend_both_halves_steps__VeriFast_wrapper`), AND individually focuses all 16 required Challenge 8 target/threshold items plus `extend_both_halves_steps__VeriFast_wrapper` across Pass 1 and Pass 2 (18 focused checks) and all 10 client checks (`>= 1` verified statement each), so deleting a target spec or marking a required target `assume_correct` fails CI.
+- **Trust-boundary, structural-pin & per-target enforcement:** `verify.sh` runs `check_pins.py` (a comment- and string-aware Rust/VeriFast scanner that rejects `#[cfg(...)]` and duplicate definitions) to enforce exact SHA-256 pins on `unsafe fn insert_tail` (verified byte-identical to `library/`), all 24 `assume_correct` items (4 `lib.rs` shims matching `original/lib.rs` and 20 `*__VeriFast_wrapper` helpers inlined by `refinement-checker`), and `extend_both_halves_steps__VeriFast_wrapper` (confirming zero `assume_correct` / zero `assume(...)` and byte-identical `req`/`ens` contract parity with `extend_both_halves__VeriFast_wrapper`), together with an exact per-match `\bassume\s*\(` multiset allowlist (`13`/`9` VeriFast assumes, zero `assume(false)`). `verify.sh` also individually focuses all 16 required Challenge 8 target/threshold items plus `extend_both_halves_steps__VeriFast_wrapper` across Pass 1 and Pass 2 (18 focused checks) and all 10 client checks (`>= 1` verified statement each), so deleting a target spec or marking a required target `assume_correct` fails CI.
 - **Three `refinement-checker` passes:** `original/lib.rs` -> `with-directives/lib.rs` (`--ignore-directives`), `with-directives/lib.rs` -> `verified/lib.rs`, and `with-directives/lib.rs` -> `verified_default/lib.rs`.
 - **Client contract checks (`non_vacuity_client.rs`):** constructs and closes `StrictWeakOrder::<i32>(i32_lt)` from scratch with zero `assume` statements inside every ordering-dependent `i32` client function (`client_prove_i32_lt_is_strict_weak_order`, `client_insertion_sort_shift_left_i32`, `client_sort4_stable_i32`, and `client_trait_preconditions_non_vacuous`; `client_has_efficient_in_place_swap` tests the size heuristic and uses no ordering), invokes `has_efficient_in_place_swap`, `insertion_sort_shift_left`, and `sort4_stable` under `lt_opt = none` and (parameterized only by the abstract `IsPureComparator` hypothesis) under `lt_opt = some(i32_lt)`, and verifies the concrete `i32` arithmetic bounds for the trait preconditions (`verify.sh` resolves items dynamically anchored at column 1 and asserts every non-empty check verifies `>= 1` statement).
 
@@ -111,11 +111,18 @@ our proof files. Every trusted boundary item is disclosed below:
      scope-exit `core::ptr::drop_in_place` on `gap_guard`, because stock VeriFast `26.10`'s
      `std/lib.rsspec` does not propagate post-drop ghost state from our verified `CopyOnDrop::drop`
      body (which itself is verified with zero `assume` statements to transition `cell_id` from `0`
-     to `1` only after `ptr::copy_nonoverlapping`). To ensure this bridge cannot hide a skipped drop
-     guard (such as adding `mem::forget(gap_guard);`), `verify.sh` runs `check_pins.py`, which
-     pins the exact SHA-256 digest of `unsafe fn insert_tail` in `original/` (byte-identical to
-     `library/` and refinement-checked against `with-directives/`, `verified/`, and
-     `verified_default/`), confirming `gap_guard` is never forgotten or moved out before scope exit.
+     to `1` only after `ptr::copy_nonoverlapping`). Note that 4 of the 7 required UB targets
+     (`StableSmallSortTypeImpl::small_sort`, `UnstableSmallSortTypeImpl::small_sort`,
+     `UnstableSmallSortFreezeTypeImpl::small_sort`, and `insertion_sort_shift_left`) and all 3
+     functional sorting targets call `insert_tail`, so their proofs depend on this `assume(st == 1)`
+     bridge. Without a pin, VeriFast alone would accept a forgotten guard (`mem::forget(gap_guard);`)
+     because `mem::forget` and `drop_in_place` share the same `<CopyOnDrop<T>>.own` precondition in
+     `std/lib.rsspec`. To reject a skipped drop guard while keeping zero edits to `library/`,
+     `verify.sh` runs `check_pins.py`, which checks the exact SHA-256 digest of `unsafe fn insert_tail`
+     in `original/` (byte-identical to `library/` and refinement-checked against `with-directives/`,
+     `verified/`, and `verified_default/`). This SHA-256 pin enforces exact source text (confirming
+     `gap_guard` is never forgotten or moved out before scope exit) rather than machine-proving drop
+     execution inside VeriFast.
    - `safety_proof` overflow preconditions on `pub(crate)` / private helpers and wrappers:
      - `if std::mem::size_of::<T>() == 0 { assume(v.len() <= usize::MAX - 16); }` (zero `assume`
        for all non-ZST `T`, where `v.len() * size_of::<T>() <= isize::MAX` implies
@@ -142,7 +149,7 @@ our proof files. Every trusted boundary item is disclosed below:
        `sort9_optimal`, `sort13_optimal`, `default` `StableSmallSortTypeImpl`, `default`
        `UnstableSmallSortTypeImpl`, `has_efficient_in_place_swap`) have zero `assume` in their
        `safety_proof`.
-3. **Audited `*__VeriFast_wrapper` & `lib.rs` shims (all wrappers inlined verbatim by `refinement-checker`):**
+3. **Audited `assume_correct` items (24 total: 4 `lib.rs` shims matching `original/lib.rs` and 20 `*__VeriFast_wrapper` helpers inlined verbatim by `refinement-checker`, all SHA-256 pinned by `check_pins.py`):**
    - `lib.rs` (`intrinsics::abort_immediate`, `intrinsics::assume`, `slice::from_raw_parts`,
      `slice::from_raw_parts_mut`): thin wrappers matching Rust stdlib semantics and
      `prelude_core.rsspec`'s `strip_pointer_metadata` slice convention.
@@ -180,13 +187,15 @@ our proof files. Every trusted boundary item is disclosed below:
      `small_sort_general_with_scratch` and checked by VeriFast against `offset0 == 0 &*& offset1 == len_div_2`;
      mutating `[0, len_div_2]` to `[0, 0]` fails verification directly. The two-step sequential
      execution (`offset0` followed by `offset1`, joining both sorted halves into `scratch_base[..len]`)
-     is 100% machine-verified with zero `assume_correct` and zero `assume(...)` inside
+     is machine-verified with zero `assume_correct` and zero `assume(...)` inside
      `extend_both_halves_steps__VeriFast_wrapper`, and every per-half offset, length calculation
      (`v_base.add(offset)`, `scratch_base.add(offset)`,
-     `if offset == 0 { len_div_2 } else { len - len_div_2 }`), copying, and `insert_tail` sorting
-     step is 100% machine-verified inside `extend_presorted_half__VeriFast_wrapper`. `check_pins.py`
-     enforces byte-identical `req`/`ens` contracts between `extend_both_halves_steps__VeriFast_wrapper`
-     and `extend_both_halves__VeriFast_wrapper`, and pins the exact 1-line bridge body via SHA-256.
+     `if offset == 0 { len_div_2 } else { len - len_div_2 }`), copying, and `insert_tail` call is
+     machine-verified inside `extend_presorted_half__VeriFast_wrapper` (delegating element insertion
+     to `insert_tail`, which is subject to the `assume(st == 1)` plus SHA-256 pin disclosed above).
+     `check_pins.py` enforces byte-identical `req`/`ens` contracts between
+     `extend_both_halves_steps__VeriFast_wrapper` and `extend_both_halves__VeriFast_wrapper`, and
+     pins both items plus the exact 1-line bridge body via SHA-256.
    - `unstable_freeze_small_sort{,_threshold}__VeriFast_wrapper`: bridges trait dispatch
      `<T as UnstableSmallSortFreezeTypeImpl>::small_sort*` inside
      `impl<T: FreezeMarker> UnstableSmallSortTypeImpl`, since stock VeriFast `26.10` cannot attach
@@ -223,7 +232,7 @@ tool-level caveats of unmodified stock VeriFast `26.10`:
      obligations of the three `&mut [MaybeUninit<T>]`-taking functions
      (`StableSmallSortTypeImpl::small_sort` in Pass 1 & Pass 2, and
      `small_sort_general_with_scratch`), and (b) the body of `small_sort_general` starting at
-     `verified/slice/sort/shared/smallsort.rs:1105` (when instantiating `[MaybeUninit<T>; 48]` just
+     `verified/slice/sort/shared/smallsort.rs:1105` (when instantiating `MaybeUninit<[T; 48]>` just
      before constructing `scratch: &mut [MaybeUninit<T>]` via `slice::from_raw_parts_mut`, which is
      also reached by `<T: FreezeMarker as UnstableSmallSortFreezeTypeImpl>::small_sort` `default`
      and non-`CopyMarker` `<T: FreezeMarker as UnstableSmallSortTypeImpl>::small_sort`), remain
@@ -251,3 +260,19 @@ Or from repository root (positive proofs and negative mutant suite):
 bash verifast-proofs/check-verifast-proofs.sh
 bash verifast-proofs/check-verifast-proofs-negative.sh
 ```
+
+## Refreshing SHA-256 Pins After Upstream Changes
+
+If an upstream change to `library/core/src/slice/sort/shared/smallsort.rs` modifies `insert_tail`
+(or if a reviewed proof update changes any pinned `assume_correct` item or
+`extend_both_halves_steps__VeriFast_wrapper`):
+1. Run `cd verifast-proofs && bash patch-verifast-proofs.sh` (or `bash update.sh` in this directory)
+   to merge the upstream change into `original/`, `with-directives/`, `verified/`, and
+   `verified_default/`.
+2. Review the diff of `unsafe fn insert_tail` (confirming `gap_guard` is never forgotten, moved out,
+   or wrapped in `ManuallyDrop` before scope exit) and any modified trusted wrapper or shim.
+3. Update the corresponding SHA-256 constant(s) in `check_pins.py` (`EXPECTED_INSERT_TAIL_SHA256`,
+   `EXPECTED_LIB_ASSUME_CORRECT_SHAS`, `EXPECTED_SMALLSORT_ASSUME_CORRECT_SHAS`,
+   `EXPECTED_EXTEND_BOTH_HALVES_STEPS_SHA256`, or `EXPECTED_EXTEND_BOTH_HALVES_BODY_SHA256`).
+4. Re-run both `verify.sh` and `../smallsort.rs-negative/verify.sh` to confirm all positive checks,
+   pins, and negative mutant/tamper tests pass.
