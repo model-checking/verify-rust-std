@@ -734,7 +734,8 @@ impl<A: TrustedLen, B: TrustedLen> SpecFold for Zip<A, B> {
         //      uninitialized and deletes the in-loop `kani_into_iter` call.
         //   3. Stock VeriFast 26.10 hits `verifast#1118`, `#1075`, `#1088`, and `#1108` on this body.
         // Keeping the inner loop in an `#[inline(always)]` local helper gives each loop its own MIR
-        // body while compiling identically; this extraction can be removed once `kani#4949` lands.
+        // body while remaining semantically identical in drop order, panic behavior, and trait
+        // bounds; this extraction can be removed once `kani#4949` lands.
         #[inline(always)]
         fn fold_chunk<
             A: TrustedLen,
@@ -1501,8 +1502,8 @@ mod verify {
 
     // -------------------------------------------------------------------------
     // 6b. Repo-wide non-regression proofs for `Zip::nth` / `Zip::super_nth` across
-    //     unrelated core iterators (`Range<usize>`, `Range<u32>`, `slice::IterMut`,
-    //     `array::IntoIter`, `iter::Empty`).
+    //     unrelated core iterators (`Range<usize>`, `slice::IterMut`,
+    //     `array::IntoIter`, `iter::Empty`, and an unlisted pointer-free iterator).
     // -------------------------------------------------------------------------
     #[kani::proof]
     fn check_zip_nth_range_usize() {
@@ -1519,9 +1520,11 @@ mod verify {
         kani::assert(res.is_some() == (n < rem), "Range<usize> zip nth matches len");
     }
 
-    // Exercises the generic non-breaking default `KaniIterInv` (`size_hint()`) path on
-    // both `Zip::super_nth` and `Zip::spec_fold` for an arbitrary unlisted `TrustedLen`
-    // iterator, proving unrelated stdlib/user harnesses are never broken.
+    // Exercises the generic default `KaniIterInv` (`size_hint()`) path on both
+    // `Zip::super_nth` and `Zip::spec_fold` for an unlisted pointer-free, niche-free
+    // `TrustedLen` iterator. (Unlisted iterators carrying raw pointers or enum/niche
+    // discriminants, such as `iter::Once` or `Map<slice::Iter, _>`, require a
+    // `KaniIterInv` specialization and fail conservatively rather than passing unsoundly.)
     #[kani::proof]
     fn check_zip_nth_unlisted_custom_iter() {
         struct UnlistedZipIter {
@@ -1711,6 +1714,51 @@ mod verify {
         kani::cover(cur == old_len, "owned-drop next_back exhausted");
         let res = DoubleEndedIterator::next_back(&mut z);
         drop(res);
+    }
+
+    // Exercises `Zip::next_back` backward trimming (`MAY_HAVE_SIDE_EFFECT = true`)
+    // directly over real `core::slice::Iter::cloned()` (verifying `kani_matches_subrange`
+    // handles `end_or_len` decrement cleanly when `a.len() != b.len()`).
+    #[kani::proof]
+    fn check_zip_next_back_real_slice_cloned_u8() {
+        let a_buf = SymbolicSlice::<u8>::any();
+        let b_buf = SymbolicSlice::<u8>::any();
+        let mut z = Zip::new(a_buf.iter().cloned(), b_buf.iter().cloned());
+        kani::assert(
+            z.a.kani_iter_is_specialized_outside() && z.b.kani_iter_is_specialized_outside(),
+            "Cloned<slice::Iter> uses specialized KaniIterInv",
+        );
+        let cur: usize = kani::any();
+        kani::assume(cur <= z.len);
+        z.index = cur;
+        let a_sz = z.a.size();
+        let b_sz = z.b.size();
+        let old_len = z.len;
+        kani::cover(cur < old_len && a_sz > b_sz, "real Cloned<slice::Iter> trims longer A");
+        kani::cover(cur < old_len && b_sz > a_sz, "real Cloned<slice::Iter> trims longer B");
+        kani::cover(cur < old_len && a_sz == b_sz, "real Cloned<slice::Iter> equal lengths");
+        kani::cover(cur == old_len, "real Cloned<slice::Iter> exhausted");
+        let res = DoubleEndedIterator::next_back(&mut z);
+        kani::assert(res.is_some() == (cur < old_len), "next_back Some iff cur < old_len");
+    }
+
+    #[kani::proof]
+    fn check_zip_next_back_real_slice_cloned_nonzero() {
+        let a_buf = SymbolicSlice::<NonZero<u8>>::any();
+        let b_buf = SymbolicSlice::<NonZero<u8>>::any();
+        let mut z = Zip::new(a_buf.iter().cloned(), b_buf.iter().cloned());
+        let cur: usize = kani::any();
+        kani::assume(cur <= z.len);
+        z.index = cur;
+        let a_sz = z.a.size();
+        let b_sz = z.b.size();
+        let old_len = z.len;
+        kani::cover(cur < old_len && a_sz > b_sz, "real Cloned<slice::Iter<NonZero>> trims A");
+        kani::cover(cur < old_len && b_sz > a_sz, "real Cloned<slice::Iter<NonZero>> trims B");
+        let res = DoubleEndedIterator::next_back(&mut z);
+        if let Some((x, y)) = res {
+            kani::assert(x.get() != 0 && y.get() != 0, "valid NonZero pair");
+        }
     }
 
     #[kani::proof]

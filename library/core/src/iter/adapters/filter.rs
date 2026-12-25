@@ -410,6 +410,8 @@ mod verify {
         AlignedWord,
         2
     );
+    // Uses synthetic `UnboundedChunkGenIter` for 2 KiB `LargeBytes` so unbounded
+    // chunk-assembly safety is checked without allocating a symbolic multi-KiB slice.
     #[kani::proof]
     fn check_filter_next_chunk_dropless_large_bytes_n1() {
         verify_filter_next_chunk_dropless_gen_n1::<LargeBytes>();
@@ -470,11 +472,14 @@ mod verify {
     }
 
     // Direct, unstubbed, zero-`#[kani::unwind]` verification over real `core::slice::Iter`
-    // executing unmodified `slice::Iter -> Iterator::try_for_each -> Iterator::try_fold`.
+    // on fixed-size arrays (`[u8; 5]`, `[NonZero<u8>; 4]`), executing unmodified
+    // `slice::Iter -> Iterator::try_for_each -> Iterator::try_fold`.
     // (Unbounded verification over real `slice::Iter` directly is blocked because annotating
     // `Iterator::try_fold` triggers CBMC #9164 and kani#4893/#5147; the unbounded harnesses
-    // above iterate arbitrary-length `&[T]` slices via `UnboundedChunkSliceIter`, while these
-    // harnesses tie `Filter::next_chunk_dropless` directly to `slice::Iter`'s default `try_for_each`.)
+    // above iterate arbitrary-length `&[T]` slices via `UnboundedChunkSliceIter` plus the
+    // `#[cfg(kani)]` `register_chunk_ghost` call in `next_chunk_dropless`, while these
+    // fixed-size harnesses tie `Filter::next_chunk_dropless` directly to `slice::Iter`'s
+    // default `try_for_each`.)
     #[kani::proof]
     fn check_filter_next_chunk_dropless_real_slice_iter_u8_n4() {
         let arr: [u8; 5] = kani::any();

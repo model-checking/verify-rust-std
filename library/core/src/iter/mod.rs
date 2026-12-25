@@ -465,7 +465,7 @@ pub use self::traits::{
 
 mod adapters;
 #[cfg(kani)]
-pub(crate) use self::adapters::verify_common::{KaniWriteIter, kani_ptr_byte_span_ge, kani_ptr_eq};
+pub(crate) use self::adapters::verify_common::{KaniWriteIter, kani_ptr_eq};
 mod range;
 mod sources;
 mod traits;

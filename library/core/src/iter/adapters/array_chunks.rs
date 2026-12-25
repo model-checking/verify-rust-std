@@ -543,9 +543,10 @@ mod verify {
     fn check_array_write_range_trusted_len() {
         let start: usize = kani::any();
         let end: usize = kani::any();
-        kani::assume(start <= end);
-        kani::cover(end - start >= 4, "Range full chunk");
-        kani::cover(end - start < 4, "Range partial chunk");
+        let len = end.saturating_sub(start);
+        kani::cover(start > end, "Range inverted empty");
+        kani::cover(len >= 4, "Range full chunk");
+        kani::cover(start <= end && len < 4, "Range partial chunk");
         let mut r = start..end;
         kani::assert(
             crate::iter::KaniWriteIter::kani_write_is_specialized_outside(&r),
@@ -555,18 +556,27 @@ mod verify {
         match res {
             Ok(chunk) => {
                 let _ = chunk[0];
-                kani::assert(r.start == start + 4 && r.end == end, "range advanced by 4");
+                kani::assert(
+                    start <= end && r.start == start + 4 && r.end == end,
+                    "range advanced by 4",
+                );
             }
             Err(rem) => {
-                kani::assert(rem.len() == end - start, "range remainder matches len");
+                kani::assert(rem.len() == len, "range remainder matches len");
+                if start > end {
+                    kani::assert(r.start == start && r.end == end, "inverted range unchanged");
+                }
             }
         }
     }
 
     // Repo-wide non-regression proofs for `core::array::write`: verifies that unrelated
-    // stdlib `TrustedLen` iterators (`slice::Iter`, `slice::IterMut`, `array::IntoIter`,
-    // `iter::Empty`) AND arbitrary unlisted `TrustedLen` iterators (`Range<u32>`, custom
-    // `UnlistedCounterIter` hitting the non-breaking `size_hint()` default) all pass cleanly.
+    // specialized stdlib `TrustedLen` iterators (`slice::Iter`, `slice::IterMut`,
+    // `array::IntoIter`, `iter::Empty`, plus compositional `&mut I`, `Copied<I>`, `Cloned<I>`)
+    // AND unlisted pointer-free, niche-free `TrustedLen` iterators (`Range<u32>`, custom
+    // `UnlistedCounterIter` hitting the default `size_hint()` fallback) all pass cleanly.
+    // (Unlisted iterators carrying raw pointers or enum/niche discriminants, e.g. `iter::Once`
+    // or `Map<slice::Iter, _>`, require a `KaniWriteIter` specialization.)
     #[kani::proof]
     fn check_array_write_slice_iter_u8() {
         let backing = SymbolicSlice::<u8>::any();
@@ -710,6 +720,82 @@ mod verify {
             }
             Err(rem) => {
                 kani::assert(rem.len() == orig, "unlisted custom remainder len matches orig");
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn check_array_write_by_ref_slice_iter_u8() {
+        let backing = SymbolicSlice::<u8>::any();
+        let orig_len = backing.len();
+        kani::cover(orig_len < 4, "by_ref slice::Iter partial next_chunk");
+        kani::cover(orig_len >= 4, "by_ref slice::Iter full next_chunk");
+        let mut it = backing.iter();
+        let mut br = it.by_ref();
+        kani::assert(
+            crate::iter::KaniWriteIter::kani_write_is_specialized_outside(&br),
+            "&mut slice::Iter uses compositional KaniWriteIter",
+        );
+        match br.next_chunk::<4>() {
+            Ok(chunk) => {
+                let _ = chunk[0];
+                kani::assert(it.len() == orig_len - 4, "by_ref slice::Iter advanced by 4");
+            }
+            Err(rem) => {
+                kani::assert(
+                    rem.len() == orig_len && it.len() == 0,
+                    "by_ref slice::Iter remainder",
+                );
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn check_array_write_cloned_slice_iter_u8() {
+        let backing = SymbolicSlice::<u8>::any();
+        let orig_len = backing.len();
+        kani::cover(orig_len < 4, "Cloned<slice::Iter> partial next_chunk");
+        kani::cover(orig_len >= 4, "Cloned<slice::Iter> full next_chunk");
+        let mut it = backing.iter().cloned();
+        kani::assert(
+            crate::iter::KaniWriteIter::kani_write_is_specialized_outside(&it),
+            "Cloned<slice::Iter> uses compositional KaniWriteIter",
+        );
+        match it.next_chunk::<4>() {
+            Ok(chunk) => {
+                let _ = chunk[0];
+                kani::assert(it.len() == orig_len - 4, "Cloned<slice::Iter> advanced by 4");
+            }
+            Err(rem) => {
+                kani::assert(
+                    rem.len() == orig_len && it.len() == 0,
+                    "Cloned<slice::Iter> remainder",
+                );
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn check_array_write_copied_slice_iter_u8() {
+        let backing = SymbolicSlice::<u8>::any();
+        let orig_len = backing.len();
+        kani::cover(orig_len < 4, "Copied<slice::Iter> partial next_chunk");
+        kani::cover(orig_len >= 4, "Copied<slice::Iter> full next_chunk");
+        let mut it = backing.iter().copied();
+        kani::assert(
+            crate::iter::KaniWriteIter::kani_write_is_specialized_outside(&it),
+            "Copied<slice::Iter> uses compositional KaniWriteIter",
+        );
+        match it.next_chunk::<4>() {
+            Ok(chunk) => {
+                let _ = chunk[0];
+                kani::assert(it.len() == orig_len - 4, "Copied<slice::Iter> advanced by 4");
+            }
+            Err(rem) => {
+                kani::assert(
+                    rem.len() == orig_len && it.len() == 0,
+                    "Copied<slice::Iter> remainder",
+                );
             }
         }
     }

@@ -187,28 +187,26 @@ impl<'a, T> Iter<'a, T> {
                 && cur_len == init_len - k
         } else {
             let ip = init_ptr as *const T;
+            let ie = init_end as *const T;
+            // SAFETY: `init_ptr` and `init_end` came from the same live `slice::Iter`.
+            let byte_span = unsafe {
+                crate::intrinsics::ptr_offset_from_unsigned(ie as *const u8, ip as *const u8)
+            };
             let expected_ptr = unsafe { crate::intrinsics::arith_offset(ip, k as isize) };
             crate::iter::kani_ptr_eq(cur_ptr, expected_ptr as *const ())
                 && crate::iter::kani_ptr_eq(self.end_or_len as *const (), init_end)
-                && crate::iter::kani_ptr_byte_span_ge(
-                    init_end,
-                    init_ptr,
-                    len * const { crate::mem::size_of::<T>() },
-                )
+                && byte_span >= len * const { crate::mem::size_of::<T>() }
         }
     }
 
-    /// Invariant-only check that `self` is a valid forward suffix of `(init_ptr, init_end)`
-    /// (`init_ptr <= self.ptr <= self.end_or_len == init_end`, preserving allocation provenance
-    /// and element-stride alignment via const-time modular inverse).
+    /// Invariant-only check that `self` is a valid sub-range of `(init_ptr, init_end)`
+    /// (`init_ptr <= self.ptr <= self.end_or_len <= init_end`, supporting both forward
+    /// advancement and backward trimming while preserving allocation provenance and
+    /// element-stride alignment).
     /// Uses raw intrinsics/casts only (zero shared callees) to avoid DFCC arity mismatch (kani#4796).
     #[cfg(kani)]
     #[inline]
-    pub(crate) fn kani_matches_forward_range(
-        &self,
-        init_ptr: *const (),
-        init_end: *const (),
-    ) -> bool {
+    pub(crate) fn kani_matches_subrange(&self, init_ptr: *const (), init_end: *const ()) -> bool {
         // SAFETY: `NonNull<T>` is `#[repr(transparent)]` over `*const T`.
         let cur_ptr: *const () =
             unsafe { crate::mem::transmute::<NonNull<T>, *const ()>(self.ptr) };
@@ -218,67 +216,80 @@ impl<'a, T> Iter<'a, T> {
             cur_ptr == init_ptr && cur_len <= init_len
         } else {
             let cur_end = self.end_or_len as *const ();
-            if cur_end != init_end {
-                return false;
-            }
-            if cur_ptr == init_ptr {
+            if cur_ptr == init_ptr && cur_end == init_end {
                 return true;
             }
             let ip = init_ptr as usize;
             let cp = cur_ptr as usize;
+            let ce = cur_end as usize;
             let ie = init_end as usize;
-            if cp < ip || cp > ie {
+            if cp < ip || cp > ce || ce > ie {
                 return false;
             }
-            let diff = cp - ip;
             let sz = const { crate::mem::size_of::<T>() };
-            let q = if const { crate::mem::size_of::<T>().is_power_of_two() } {
-                let tz = const {
-                    let s = crate::mem::size_of::<T>();
-                    if s == 0 { 0 } else { s.trailing_zeros() }
-                };
-                if (diff & (sz - 1)) != 0 {
-                    return false;
-                }
-                diff >> tz
-            } else {
-                let tz = const {
-                    let s = crate::mem::size_of::<T>();
-                    if s == 0 { 0 } else { s.trailing_zeros() }
-                };
-                let odd_inv = const {
-                    let s = crate::mem::size_of::<T>();
-                    if s == 0 {
-                        1usize
-                    } else {
-                        let o = s >> s.trailing_zeros();
-                        let mut x: usize = 1;
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x
+            let tz = const {
+                let s = crate::mem::size_of::<T>();
+                if s == 0 { 0 } else { s.trailing_zeros() }
+            };
+            let max_q = const {
+                let s = crate::mem::size_of::<T>();
+                if s == 0 { 0usize } else { (isize::MAX as usize) / s }
+            };
+
+            if cur_ptr != init_ptr {
+                let diff = cp - ip;
+                let q = if const { crate::mem::size_of::<T>().is_power_of_two() } {
+                    if (diff & (sz - 1)) != 0 {
+                        return false;
                     }
+                    let q = diff >> tz;
+                    if q > max_q {
+                        return false;
+                    }
+                    q
+                } else {
+                    if diff % sz != 0 {
+                        return false;
+                    }
+                    let q = diff / sz;
+                    if q > max_q {
+                        return false;
+                    }
+                    q
                 };
-                let max_q = const {
-                    let s = crate::mem::size_of::<T>();
-                    if s == 0 { 0usize } else { usize::MAX / s }
-                };
-                let mask = if tz == 0 { 0usize } else { (1usize << tz) - 1 };
-                if (diff & mask) != 0 {
+                let expected =
+                    unsafe { crate::intrinsics::arith_offset(init_ptr as *const T, q as isize) };
+                if cur_ptr != (expected as *const ()) {
                     return false;
                 }
-                let q = crate::intrinsics::wrapping_mul(diff >> tz, odd_inv);
+            }
+
+            if cur_end == init_end {
+                return true;
+            }
+            let diff_end = ce - ip;
+            let q_end = if const { crate::mem::size_of::<T>().is_power_of_two() } {
+                if (diff_end & (sz - 1)) != 0 {
+                    return false;
+                }
+                let q = diff_end >> tz;
+                if q > max_q {
+                    return false;
+                }
+                q
+            } else {
+                if diff_end % sz != 0 {
+                    return false;
+                }
+                let q = diff_end / sz;
                 if q > max_q {
                     return false;
                 }
                 q
             };
-            let expected =
-                unsafe { crate::intrinsics::arith_offset(init_ptr as *const T, q as isize) };
-            cur_ptr == (expected as *const ())
+            let expected_end =
+                unsafe { crate::intrinsics::arith_offset(init_ptr as *const T, q_end as isize) };
+            cur_end == (expected_end as *const ())
         }
     }
 
@@ -306,16 +317,17 @@ impl<'a, T> Iter<'a, T> {
                 && init_len >= len
                 && cur_len == init_len - k
         } else {
+            let ip = init_ptr as *const T;
             let ie = init_end as *const T;
+            // SAFETY: `init_ptr` and `init_end` came from the same live `slice::Iter`.
+            let byte_span = unsafe {
+                crate::intrinsics::ptr_offset_from_unsigned(ie as *const u8, ip as *const u8)
+            };
             let neg_k: isize = 0isize - (k as isize);
             let expected_end = unsafe { crate::intrinsics::arith_offset(ie, neg_k) };
             crate::iter::kani_ptr_eq(cur_ptr, init_ptr)
                 && crate::iter::kani_ptr_eq(self.end_or_len as *const (), expected_end as *const ())
-                && crate::iter::kani_ptr_byte_span_ge(
-                    init_end,
-                    init_ptr,
-                    len * const { crate::mem::size_of::<T>() },
-                )
+                && byte_span >= len * const { crate::mem::size_of::<T>() }
         }
     }
 
@@ -341,37 +353,15 @@ impl<'a, T> Iter<'a, T> {
             // SAFETY: For ZSTs, `end_or_len` stores a provenance-free length.
             unsafe { *(&raw const self.end_or_len as *const usize) }
         } else {
-            let cur_u = cur_ptr as usize;
-            let end_u = self.end_or_len as usize;
-            if end_u < cur_u {
-                return 0;
-            }
-            let byte_span = end_u - cur_u;
-            let tz = const {
-                let s = crate::mem::size_of::<T>();
-                if s == 0 { 0 } else { s.trailing_zeros() }
+            // SAFETY: `ptr` and `end_or_len` belong to the same live slice allocation
+            // (enforced by short-circuiting `kani_iter_valid` before `kani_rem_elems`).
+            let byte_span = unsafe {
+                crate::intrinsics::ptr_offset_from_unsigned(
+                    self.end_or_len as *const u8,
+                    cur_ptr as *const u8,
+                )
             };
-            if const { crate::mem::size_of::<T>().is_power_of_two() } {
-                byte_span >> tz
-            } else {
-                let odd_inv = const {
-                    let s = crate::mem::size_of::<T>();
-                    if s == 0 {
-                        1usize
-                    } else {
-                        let o = s >> s.trailing_zeros();
-                        let mut x: usize = 1;
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x
-                    }
-                };
-                crate::intrinsics::wrapping_mul(byte_span >> tz, odd_inv)
-            }
+            byte_span / const { crate::mem::size_of::<T>() }
         }
     }
 }
@@ -679,24 +669,21 @@ impl<'a, T> IterMut<'a, T> {
                 && cur_len == init_len - k
         } else {
             let ip = init_ptr as *const T;
+            let ie = init_end as *const T;
+            // SAFETY: `init_ptr` and `init_end` came from the same live `slice::Iter`.
+            let byte_span = unsafe {
+                crate::intrinsics::ptr_offset_from_unsigned(ie as *const u8, ip as *const u8)
+            };
             let expected_ptr = unsafe { crate::intrinsics::arith_offset(ip, k as isize) };
             crate::iter::kani_ptr_eq(cur_ptr, expected_ptr as *const ())
                 && crate::iter::kani_ptr_eq(self.end_or_len as *const (), init_end)
-                && crate::iter::kani_ptr_byte_span_ge(
-                    init_end,
-                    init_ptr,
-                    len * const { crate::mem::size_of::<T>() },
-                )
+                && byte_span >= len * const { crate::mem::size_of::<T>() }
         }
     }
 
     #[cfg(kani)]
     #[inline]
-    pub(crate) fn kani_matches_forward_range(
-        &self,
-        init_ptr: *const (),
-        init_end: *const (),
-    ) -> bool {
+    pub(crate) fn kani_matches_subrange(&self, init_ptr: *const (), init_end: *const ()) -> bool {
         let cur_ptr: *const () =
             unsafe { crate::mem::transmute::<NonNull<T>, *const ()>(self.ptr) };
         if const { crate::mem::size_of::<T>() } == 0 {
@@ -705,67 +692,80 @@ impl<'a, T> IterMut<'a, T> {
             cur_ptr == init_ptr && cur_len <= init_len
         } else {
             let cur_end = self.end_or_len as *const ();
-            if cur_end != init_end {
-                return false;
-            }
-            if cur_ptr == init_ptr {
+            if cur_ptr == init_ptr && cur_end == init_end {
                 return true;
             }
             let ip = init_ptr as usize;
             let cp = cur_ptr as usize;
+            let ce = cur_end as usize;
             let ie = init_end as usize;
-            if cp < ip || cp > ie {
+            if cp < ip || cp > ce || ce > ie {
                 return false;
             }
-            let diff = cp - ip;
             let sz = const { crate::mem::size_of::<T>() };
-            let q = if const { crate::mem::size_of::<T>().is_power_of_two() } {
-                let tz = const {
-                    let s = crate::mem::size_of::<T>();
-                    if s == 0 { 0 } else { s.trailing_zeros() }
-                };
-                if (diff & (sz - 1)) != 0 {
-                    return false;
-                }
-                diff >> tz
-            } else {
-                let tz = const {
-                    let s = crate::mem::size_of::<T>();
-                    if s == 0 { 0 } else { s.trailing_zeros() }
-                };
-                let odd_inv = const {
-                    let s = crate::mem::size_of::<T>();
-                    if s == 0 {
-                        1usize
-                    } else {
-                        let o = s >> s.trailing_zeros();
-                        let mut x: usize = 1;
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x
+            let tz = const {
+                let s = crate::mem::size_of::<T>();
+                if s == 0 { 0 } else { s.trailing_zeros() }
+            };
+            let max_q = const {
+                let s = crate::mem::size_of::<T>();
+                if s == 0 { 0usize } else { (isize::MAX as usize) / s }
+            };
+
+            if cur_ptr != init_ptr {
+                let diff = cp - ip;
+                let q = if const { crate::mem::size_of::<T>().is_power_of_two() } {
+                    if (diff & (sz - 1)) != 0 {
+                        return false;
                     }
+                    let q = diff >> tz;
+                    if q > max_q {
+                        return false;
+                    }
+                    q
+                } else {
+                    if diff % sz != 0 {
+                        return false;
+                    }
+                    let q = diff / sz;
+                    if q > max_q {
+                        return false;
+                    }
+                    q
                 };
-                let max_q = const {
-                    let s = crate::mem::size_of::<T>();
-                    if s == 0 { 0usize } else { usize::MAX / s }
-                };
-                let mask = if tz == 0 { 0usize } else { (1usize << tz) - 1 };
-                if (diff & mask) != 0 {
+                let expected =
+                    unsafe { crate::intrinsics::arith_offset(init_ptr as *const T, q as isize) };
+                if cur_ptr != (expected as *const ()) {
                     return false;
                 }
-                let q = crate::intrinsics::wrapping_mul(diff >> tz, odd_inv);
+            }
+
+            if cur_end == init_end {
+                return true;
+            }
+            let diff_end = ce - ip;
+            let q_end = if const { crate::mem::size_of::<T>().is_power_of_two() } {
+                if (diff_end & (sz - 1)) != 0 {
+                    return false;
+                }
+                let q = diff_end >> tz;
+                if q > max_q {
+                    return false;
+                }
+                q
+            } else {
+                if diff_end % sz != 0 {
+                    return false;
+                }
+                let q = diff_end / sz;
                 if q > max_q {
                     return false;
                 }
                 q
             };
-            let expected =
-                unsafe { crate::intrinsics::arith_offset(init_ptr as *const T, q as isize) };
-            cur_ptr == (expected as *const ())
+            let expected_end =
+                unsafe { crate::intrinsics::arith_offset(init_ptr as *const T, q_end as isize) };
+            cur_end == (expected_end as *const ())
         }
     }
 
@@ -777,37 +777,13 @@ impl<'a, T> IterMut<'a, T> {
         if const { crate::mem::size_of::<T>() } == 0 {
             unsafe { *(&raw const self.end_or_len as *const usize) }
         } else {
-            let cur_u = cur_ptr as usize;
-            let end_u = self.end_or_len as usize;
-            if end_u < cur_u {
-                return 0;
-            }
-            let byte_span = end_u - cur_u;
-            let tz = const {
-                let s = crate::mem::size_of::<T>();
-                if s == 0 { 0 } else { s.trailing_zeros() }
+            let byte_span = unsafe {
+                crate::intrinsics::ptr_offset_from_unsigned(
+                    self.end_or_len as *const u8,
+                    cur_ptr as *const u8,
+                )
             };
-            if const { crate::mem::size_of::<T>().is_power_of_two() } {
-                byte_span >> tz
-            } else {
-                let odd_inv = const {
-                    let s = crate::mem::size_of::<T>();
-                    if s == 0 {
-                        1usize
-                    } else {
-                        let o = s >> s.trailing_zeros();
-                        let mut x: usize = 1;
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x = x.wrapping_mul(2usize.wrapping_sub(o.wrapping_mul(x)));
-                        x
-                    }
-                };
-                crate::intrinsics::wrapping_mul(byte_span >> tz, odd_inv)
-            }
+            byte_span / const { crate::mem::size_of::<T>() }
         }
     }
 }

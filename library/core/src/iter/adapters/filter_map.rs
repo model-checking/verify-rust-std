@@ -453,7 +453,8 @@ mod verify {
     }
 
     // Direct, unstubbed, zero-`#[kani::unwind]` verification over real `core::slice::Iter`
-    // executing unmodified `slice::Iter -> Iterator::try_for_each -> Iterator::try_fold`.
+    // on fixed-size arrays (`[u8; 5]`, `[u8; 4]`), executing unmodified
+    // `slice::Iter -> Iterator::try_for_each -> Iterator::try_fold`.
     #[kani::proof]
     fn check_filter_map_next_chunk_real_slice_iter_u8_n4() {
         let arr: [u8; 5] = kani::any();
