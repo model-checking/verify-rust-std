@@ -35,19 +35,20 @@
 //! `N`: `into_flattened` performs a single `checked_mul`/`unchecked_mul` of
 //! `len`/`cap` by `N` (branching only on `T::IS_ZST` and `N == 0`, which makes
 //! `[T; 0]` a ZST), and `try_from` checks `vec.len() != N`, calls `set_len(0)`,
-//! and performs one `ptr::read::<[T; N]>`. Both are instantiated across
-//! `N ∈ {0, 1, 3, 1025, 4097}` (zero, unit, small non-power-of-two, and large
-//! `> 1024` / `> 4096`) as well as `[LargeElem; 3]` (`into_flattened`,
-//! `size = 6144 > 1 KiB`) and `[LargeElem; 1]` (`try_from`, `size = 2048 > 1 KiB`),
-//! with symbolic `Vec` lengths/capacities up to `MAX_ALLOCATION_BYTES`.
+//! and performs one `ptr::read::<[T; N]>`. `into_flattened` is instantiated
+//! across `N ∈ {0, 1, 3, 4097}` (plus `[LargeElem; 3]`, `size = 6144 > 1 KiB`),
+//! and `try_from` across `N ∈ {0, 1, 3, 1025, 4097}` (plus `[LargeElem; 1]`,
+//! `size = 2048 > 1 KiB`), with symbolic `Vec` lengths/capacities up to
+//! `MAX_ALLOCATION_BYTES`.
 //!
 //! ## Polymorphic VeriFast 26.10 Proofs
-//! The four polymorphic user-callback / arbitrary-`Drop` loops
-//! (`Vec::extend_desugared`, default `SpecExtendWith::spec_extend_with<T: Clone>`
-//! with `SetLenOnDrop`, `Vec::retain_mut`, and `Vec::dedup_by` / `dedup_tail`)
-//! are verified unboundedly for arbitrary generic `T`, arbitrary `Iterator` /
-//! stateful `FnMut`, arbitrary `Drop`, and arbitrary `A: Allocator` in
-//! `verifast-proofs/alloc/vec/mod.rs/`.
+//! All seven polymorphic user-callback / arbitrary-`Drop` targets
+//! (`Vec::extend_desugared`, both `default` and `TrivialClone` specializations
+//! of `SpecExtendWith::spec_extend_with` with `SetLenOnDrop`, `Vec::retain_mut`,
+//! `Vec::dedup_by` / `dedup_tail`, `Vec::truncate`, `Vec::clear`, and
+//! `<Vec<T, A> as Drop>::drop`) are verified unboundedly for arbitrary generic
+//! `T`, arbitrary `Iterator` / stateful `FnMut`, arbitrary `Drop`, and arbitrary
+//! `A: Allocator` in `verifast-proofs/alloc/vec/mod.rs/`.
 //!
 //! ## Bounded Stub-Refinement Evidence
 //! `mod stub_refinement` at the end of this file validates each verification stub
@@ -158,8 +159,7 @@ fn drops() -> usize {
 // Hardened panic-guard verification helpers (#758 bar)
 // ============================================================================
 //
-// In this repository's pinned Kani (`tool_config/kani-version.toml`, commit
-// `87c87010`):
+// In local Kani 0.68.0 verification:
 // - `kani::internal::set_panics_only_if(false)` (`kani_core/src/lib.rs:869`,
 //   `codegen/assert.rs:150-169`) turns EVERY `PropertyClass::Panic` into a
 //   verification failure (`not permitted by the contract`) until explicitly
@@ -178,7 +178,7 @@ fn drops() -> usize {
 //   `core::option::expect_failed`, inline `panic!("capacity overflow")`) and
 //   `core::panicking::{panic, panic_fmt}` is intercepted by `GotocHook::Panic`
 //   (`overrides/hooks.rs:464-467`), while `#[kani::should_panic]` accepts
-//   `no_args` (`kani_macros/src/lib.rs:703`). Under pinned Kani
+//   `no_args` (`kani_macros/src/lib.rs:703`). Under local Kani 0.68.0 verification
 //   (`kani-driver/src/call_cbmc.rs:693-696`), `#[kani::should_panic]` succeeds
 //   only when at least one check fails and EVERY failed check has
 //   `property_class() == "panic"`, whereas `kani::assert(false, ...)` emits
@@ -2827,11 +2827,11 @@ fn reset_drop_trace() {
 
 /// Modular verification summary for `core::ptr::drop_in_place::<[DropTracker]>`.
 ///
-/// The compiler synthesizes an unannotatable loop inside the drop glue for
-/// `[DropTracker]`. For `DropTracker`, whose `Drop::drop` only increments
-/// `DROPS` by 1 without mutating `self` or panicking, checking full slice
-/// read/write validity and a symbolic element read plus `DROPS += count` is an
-/// exact sound summary for arbitrary slice lengths.
+/// The compiler synthesizes an unannotatable loop inside `[DropTracker]`'s drop
+/// glue. In Kani, `mod stub_refinement` checks equivalence against real
+/// `core::ptr::drop_in_place::<[DropTracker]>` at lengths 0, 1, 2, and 4; generic
+/// unbounded `Vec::truncate`, `Vec::clear`, and `<Vec<T, A> as Drop>::drop` over
+/// arbitrary `T` (including arbitrary `Drop`) are proved in VeriFast 26.10.
 unsafe fn drop_tracker_slice_stub<T: ?Sized>(to_drop: *mut T) {
     assert!(kani::mem::can_write(to_drop));
     assert!(kani::mem::can_dereference(to_drop as *const T));
@@ -3298,8 +3298,8 @@ fn verify_append_elements<T: Elem>() {
 /// Contract-verification sibling for `Vec::append_elements` on non-ZST `Global`
 /// vectors. Covers allocation from an empty buffer (`old_cap == 0`) and
 /// arbitrary unbounded in-place appends (`count <= old_cap - old_len` up to
-/// full `MAX_ALLOCATION_BYTES`). Because pinned Kani (`87c87010`,
-/// `cprover_bindings/src/goto_program/symbol.rs:96-102`) emits only CBMC DFCC
+/// full `MAX_ALLOCATION_BYTES`). Because local Kani 0.68.0 verification
+/// (`cprover_bindings/src/goto_program/symbol.rs:96-102`) emits only CBMC DFCC
 /// `assigns` and zero `frees` clauses (`contract_frees_size == 0`, causing raw
 /// `Global::deallocate` inside any `proof_for_contract` callee to fail
 /// `[free.frees.1] Check that ptr is freeable`), `old_cap > 0` growth under
@@ -3371,10 +3371,10 @@ fn verify_append_elements_contract<T: Elem>() {
 /// verification of `Vec::append_elements`: during `grow`, it allocates a fresh
 /// `Global` block and copies `0..old_layout.size()` without calling `free`
 /// inside `append_elements` (the harness immediately reclaims the superseded
-/// old block via `Global::deallocate` upon return). This avoids pinned Kani
-/// `87c87010`'s missing CBMC DFCC `frees` clause (`contract_frees_size == 0` at
-/// `cprover_bindings/src/goto_program/symbol.rs:96-102`, which rejects in-call
-/// `deallocate` with `[free.frees.1] Check that ptr is freeable`); full in-call
+/// old block via `Global::deallocate` upon return). This avoids the missing
+/// CBMC DFCC `frees` clause in local Kani 0.68.0 verification
+/// (`contract_frees_size == 0` at `cprover_bindings/src/goto_program/symbol.rs:96-102`,
+/// which rejects in-call `deallocate` with `[free.frees.1] Check that ptr is freeable`); full in-call
 /// freeing `Global` reallocation (`realloc`) is verified across all 5 non-ZST
 /// element types in `check_append_elements_{u8,overaligned,drop_tracker,nonzero,large}`.
 #[derive(Copy, Clone)]
@@ -5273,7 +5273,7 @@ impl Elem for ExternalCellClone {
 /// Plain unbounded `#[kani::proof]` verifying that unchanged default
 /// `spec_extend_from_within` safely handles a legal `Clone` impl mutating an
 /// external `Cell<u8>` completely outside the `Vec` allocation across arbitrary
-/// lengths up to `MAX_ALLOCATION_BYTES`. (Pinned Kani `87c87010`
+/// lengths up to `MAX_ALLOCATION_BYTES`. (In local Kani 0.68.0 verification,
 /// `contract.rs:186-233` requires closed-world pointer targets in
 /// `#[kani::modifies]` and cannot express writes to opaque external objects
 /// reached through generic `T: Clone`, so this runs as `#[kani::proof]`.)

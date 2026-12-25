@@ -4407,6 +4407,8 @@ This indicates a bug in the program. This Undefined Behavior check is optional, 
         // (see #96002 and #154095 for context).
 
         //@ Vec_inv2();
+        //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+        //@ let q = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
         let elems: *mut [T] = unsafe { vec_as_mut_slice__VeriFast_wrapper(self) };
 
         // SAFETY:
@@ -4420,11 +4422,9 @@ This indicates a bug in the program. This Undefined Behavior check is optional, 
             self.len = 0;
             //@ let self2 = *self;
             //@ close_points_to(self);
-            //@ open Vec(t, ?self1, alloc_id, ptr, capacity, length);
+            //@ open Vec(t, self0, alloc_id, ptr, capacity, length);
             //@ close Vec(t, self2, alloc_id, ptr, capacity, 0);
             //@ close_points_to_slice_at_lft(elems);
-            //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
-            //@ let q = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
             //@ open_points_to_at_lft(elems, q);
             //@ close <[T]>.own(t, slice_of_elems(vs));
             ptr::drop_in_place(elems);
@@ -5766,13 +5766,25 @@ ens thread_token(t) &*&
 
 // Bridges `Vec::as_mut_slice(&mut self)` (1-line `aggregate_raw_ptr(self.as_mut_ptr(), self.len)`)
 // for `Vec::clear`, because VeriFast 26.10's MIR translator and refinement-checker do not yet
-// support `AggregateKind::RawPtr` (`vf_mir_translator.ml:3106`, `refinement_checker.ml:2685`).
-// Returns the exact slice pointer `(ptr, length)` without modifying `self`.
+// support `AggregateKind::RawPtr` (`vf_mir_translator.ml:3095`, `refinement_checker.ml:2064`).
+// Matching `vec_get_unchecked_mut__VeriFast_wrapper`, requires full initialized-prefix ownership
+// (`array_at_lft` + `foreach(vs, own(currentThread))`) and an exclusive lifetime token
+// `[?q]lifetime_token(alloc_id.lft)`, restoring them along with `*v |-> v0` and returning the
+// exact slice pointer `(ptr, length)` without modifying `self`.
 unsafe fn vec_as_mut_slice__VeriFast_wrapper<'a, T, A: Allocator>(
     v: &'a mut Vec<T, A>,
 ) -> &'a mut [T]
-//@ req *v |-> ?v0 &*& Vec(currentThread, v0, ?alloc_id, ?ptr, ?capacity, ?length);
-//@ ens *v |-> ?v1 &*& Vec(currentThread, v1, alloc_id, ptr, capacity, length) &*& result as *T == ptr &*& result.len() == length;
+/*@
+req *v |-> ?v0 &*& Vec(currentThread, v0, ?alloc_id, ?ptr, ?capacity, ?length) &*&
+    array_at_lft(alloc_id.lft, ptr, length, ?vs) &*& foreach(vs, own(currentThread)) &*&
+    [?q]lifetime_token(alloc_id.lft);
+@*/
+/*@
+ens *v |-> v0 &*& Vec(currentThread, v0, alloc_id, ptr, capacity, length) &*&
+    array_at_lft(alloc_id.lft, ptr, length, vs) &*& foreach(vs, own(currentThread)) &*&
+    [q]lifetime_token(alloc_id.lft) &*&
+    result as *T == ptr &*& result.len() == length;
+@*/
 //@ on_unwind_ens false;
 //@ assume_correct
 {

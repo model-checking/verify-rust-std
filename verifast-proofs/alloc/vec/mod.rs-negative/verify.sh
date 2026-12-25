@@ -87,11 +87,14 @@ run_ctrl_vf() {
   local rc=0
   verifast "$@" > "$log" 2>&1 || rc=$?
   if [[ "$rc" -ne 0 ]]; then
-    cat "$log"
+    cat "$log" >&2
     echo "[mod.rs-negative/verify.sh] ERROR: positive control verifast '$label' failed (exit $rc)" >&2
     return "$rc"
   fi
-  assert_vf_nonzero "$log" "$label" "$min_stmts"
+  if ! assert_vf_nonzero "$log" "$label" "$min_stmts"; then
+    cat "$log" >&2
+    return 1
+  fi
 }
 
 run_ctrl_rc() {
@@ -101,7 +104,7 @@ run_ctrl_rc() {
   local rc=0
   refinement-checker "$@" > "$log" 2>&1 || rc=$?
   if [[ "$rc" -ne 0 ]]; then
-    cat "$log"
+    cat "$log" >&2
     echo "[mod.rs-negative/verify.sh] ERROR: positive control refinement-checker '$label' failed (exit $rc)" >&2
     return "$rc"
   fi
@@ -123,7 +126,7 @@ marker = "\nimpl<T: TrivialClone, A: Allocator> SpecExtendWith<T> for Vec<T, A> 
 assert marker in txt
 open(spec_ew, "w").write(txt[: txt.index(marker)] + "\n" + open(client_sew).read())
 PY
-run_ctrl_vf "$STAGE/vf_ctrl_client.log" "client_base" "$((CTRL_BASE_STMTS + 1))" -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client_base/lib.rs" > /dev/null
+CTRL_CLIENT_STMTS="$(run_ctrl_vf "$STAGE/vf_ctrl_client.log" "client_base" "$((CTRL_BASE_STMTS + 1))" -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client_base/lib.rs")"
 
 cp -a "$STAGE/verified_base" "$STAGE/verified_trivial_base"
 cp ../mod.rs/verified/spec_extend_with_trivial.rs "$STAGE/verified_trivial_base/vec/spec_extend_with.rs"
@@ -137,10 +140,10 @@ spec_ew, client_triv = sys.argv[1:3]
 with open(spec_ew, "a") as f:
     f.write("\n" + open(client_triv).read())
 PY
-run_ctrl_vf "$STAGE/vf_ctrl_client_triv.log" "client_trivial_base" "$((CTRL_TRIV_STMTS + 1))" -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client_trivial_base/lib.rs" > /dev/null
+CTRL_CLIENT_TRIV_STMTS="$(run_ctrl_vf "$STAGE/vf_ctrl_client_triv.log" "client_trivial_base" "$((CTRL_TRIV_STMTS + 1))" -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client_trivial_base/lib.rs")"
 
-run_ctrl_vf "$STAGE/vf_ctrl_slod.log" "set_len_on_drop_proof" 100 -rustc_args "--edition 2024" -ignore_unwind_paths ../mod.rs/set_len_on_drop_proof.rs > /dev/null
-echo "POSITIVE CONTROL (unmutated staged crate + non-vacuity client + companion): OK"
+CTRL_SLOD_STMTS="$(run_ctrl_vf "$STAGE/vf_ctrl_slod.log" "set_len_on_drop_proof" 100 -rustc_args "--edition 2024" -ignore_unwind_paths ../mod.rs/set_len_on_drop_proof.rs)"
+echo "POSITIVE CONTROL (verified_base=$CTRL_BASE_STMTS, client_base=$CTRL_CLIENT_STMTS, verified_trivial_base=$CTRL_TRIV_STMTS, client_trivial_base=$CTRL_CLIENT_TRIV_STMTS, set_len_on_drop_proof=$CTRL_SLOD_STMTS): OK"
 
 # ---- Negative Test 1: 1-line OOB UB mutant in Vec::extend_desugared ----
 cp -a "$STAGE/verified_base" "$STAGE/mut_extend_desugared"

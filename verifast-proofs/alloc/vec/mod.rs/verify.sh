@@ -310,7 +310,16 @@ def extract_ghost_regions(src: str) -> list[str]:
             continue
         # Block comments vs `/*@ ... @*/` VeriFast block annotations
         if src.startswith("/*", i):
-            if src.startswith("/*@", i) and not src.startswith("/*@~", i):
+            if src.startswith("/*@~", i):
+                end = src.find("@*/", i + 4)
+                assert end != -1, "Unterminated /*@~ ... @*/ VeriFast directive"
+                directive = src[i + 4 : end].strip()
+                assert directive == "mut", (
+                    f"Forbidden /*@~ ... @*/ VeriFast directive {directive!r} "
+                    "(only /*@~mut@*/ is permitted; must contain no assume/assume_correct)"
+                )
+                i = end + 3
+            elif src.startswith("/*@", i):
                 # VeriFast ghost blocks end at `@*/` (respecting nested regular comments)
                 end = src.find("@*/", i + 3)
                 assert end != -1, "Unterminated /*@ ... @*/ VeriFast annotation block"
