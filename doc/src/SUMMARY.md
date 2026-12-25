@@ -8,10 +8,11 @@
 
 - [Verification Tools](./tools.md)
   - [Kani](./tools/kani.md)
-  - [GOTO Transcoder](./tools/goto-transcoder.md)
+  - [ESBMC](./tools/esbmc.md)
   - [VeriFast](./tools/verifast.md)
   - [Flux](./tools/flux.md)
   - [KMIR](./tools/kmir.md)
+  - [RAPx](./tools/rapx.md)
 
 ---
 
@@ -43,3 +44,7 @@
   - [25: Verify the safety of `VecDeque` functions](./challenges/0025-vecdeque.md)
   - [26: Verify reference-counted Cell implementation](./challenges/0026-rc.md)
   - [27: Verify atomically reference-counted Cell implementation](./challenges/0027-arc.md)
+  - [28: Verify float to decimal conversion module](./challenges/0028-flt2dec.md)
+  - [29: Safety of `boxed`](./challenges/0029-boxed.md)
+  - [30: Safety and Correctness of Integer Logarithms](./challenges/0030-integer-logarithms.md)
+  - [31: Verify the safety of `BinaryHeap` functions](./challenges/0031-binary-heap.md)

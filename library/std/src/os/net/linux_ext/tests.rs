@@ -1,6 +1,7 @@
 #[test]
+#[cfg(not(skip_unsupported_miri_tests))] // socket flag not supported by Miri
 fn quickack() {
-    use crate::net::test::next_test_ip4;
+    use crate::net::tests::LOCALHOST_IP4;
     use crate::net::{TcpListener, TcpStream};
     use crate::os::net::linux_ext::tcp::TcpStreamExt;
 
@@ -13,8 +14,8 @@ fn quickack() {
         };
     }
 
-    let addr = next_test_ip4();
-    let _listener = t!(TcpListener::bind(&addr));
+    let listener = t!(TcpListener::bind(LOCALHOST_IP4));
+    let addr = t!(listener.local_addr());
 
     let stream = t!(TcpStream::connect(&("localhost", addr.port())));
 
@@ -28,8 +29,9 @@ fn quickack() {
 
 #[test]
 #[cfg(target_os = "linux")]
+#[cfg(not(skip_unsupported_miri_tests))] // socket flag not supported by Miri
 fn deferaccept() {
-    use crate::net::test::next_test_ip4;
+    use crate::net::tests::LOCALHOST_IP4;
     use crate::net::{TcpListener, TcpStream};
     use crate::os::net::linux_ext::tcp::TcpStreamExt;
     use crate::time::Duration;
@@ -43,10 +45,11 @@ fn deferaccept() {
         };
     }
 
-    let addr = next_test_ip4();
     let one = Duration::from_secs(1u64);
     let zero = Duration::from_secs(0u64);
-    let _listener = t!(TcpListener::bind(&addr));
+
+    let listener = t!(TcpListener::bind(LOCALHOST_IP4));
+    let addr = t!(listener.local_addr());
     let stream = t!(TcpStream::connect(&("localhost", addr.port())));
     stream.set_deferaccept(one).expect("set_deferaccept failed");
     assert_eq!(stream.deferaccept().unwrap(), one);

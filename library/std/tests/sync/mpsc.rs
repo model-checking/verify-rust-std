@@ -305,11 +305,13 @@ fn oneshot_single_thread_peek_open() {
 #[test]
 fn oneshot_multi_task_recv_then_send() {
     let (tx, rx) = channel::<Box<i32>>();
-    let _t = thread::spawn(move || {
+    let t = thread::spawn(move || {
         assert!(*rx.recv().unwrap() == 10);
     });
 
     tx.send(Box::new(10)).unwrap();
+
+    t.join().unwrap();
 }
 
 #[test]
@@ -354,7 +356,7 @@ fn oneshot_multi_thread_send_close_stress() {
 fn oneshot_multi_thread_recv_close_stress() {
     for _ in 0..stress_factor() {
         let (tx, rx) = channel::<i32>();
-        thread::spawn(move || {
+        let t1 = thread::spawn(move || {
             let res = thread::spawn(move || {
                 rx.recv().unwrap();
             })
@@ -366,6 +368,7 @@ fn oneshot_multi_thread_recv_close_stress() {
                 drop(tx);
             });
         });
+        t1.join().unwrap();
     }
 }
 
@@ -373,43 +376,58 @@ fn oneshot_multi_thread_recv_close_stress() {
 fn oneshot_multi_thread_send_recv_stress() {
     for _ in 0..stress_factor() {
         let (tx, rx) = channel::<Box<isize>>();
-        let _t = thread::spawn(move || {
+        let t = thread::spawn(move || {
             tx.send(Box::new(10)).unwrap();
         });
         assert!(*rx.recv().unwrap() == 10);
+        t.join().unwrap();
     }
 }
 
 #[test]
 fn stream_send_recv_stress() {
-    for _ in 0..stress_factor() {
-        let (tx, rx) = channel();
+    thread::scope(|s| {
+        for _ in 0..stress_factor() {
+            let (tx, rx) = channel();
 
-        send(tx, 0);
-        recv(rx, 0);
+            send(tx, 0, s);
+            recv(rx, 0, s);
 
-        fn send(tx: Sender<Box<i32>>, i: i32) {
-            if i == 10 {
-                return;
+            fn send<'scope, 'env>(
+                tx: Sender<Box<i32>>,
+                i: i32,
+                s: &'scope thread::Scope<'scope, 'env>,
+            ) where
+                'env: 'scope,
+            {
+                if i == 10 {
+                    return;
+                }
+
+                s.spawn(move || {
+                    tx.send(Box::new(i)).unwrap();
+                    send(tx, i + 1, s);
+                });
             }
 
-            thread::spawn(move || {
-                tx.send(Box::new(i)).unwrap();
-                send(tx, i + 1);
-            });
-        }
+            fn recv<'scope, 'env>(
+                rx: Receiver<Box<i32>>,
+                i: i32,
+                s: &'scope thread::Scope<'scope, 'env>,
+            ) where
+                'env: 'scope,
+            {
+                if i == 10 {
+                    return;
+                }
 
-        fn recv(rx: Receiver<Box<i32>>, i: i32) {
-            if i == 10 {
-                return;
+                s.spawn(move || {
+                    assert!(*rx.recv().unwrap() == i);
+                    recv(rx, i + 1, s);
+                });
             }
-
-            thread::spawn(move || {
-                assert!(*rx.recv().unwrap() == i);
-                recv(rx, i + 1);
-            });
         }
-    }
+    })
 }
 
 #[test]
@@ -438,7 +456,6 @@ fn stress_recv_timeout_two_threads() {
     });
 
     let mut recv_count = 0;
-    let mut got_timeout = false;
     loop {
         match rx.recv_timeout(timeout) {
             Ok(n) => {
@@ -446,7 +463,6 @@ fn stress_recv_timeout_two_threads() {
                 recv_count += 1;
             }
             Err(RecvTimeoutError::Timeout) => {
-                got_timeout = true;
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,
@@ -454,7 +470,6 @@ fn stress_recv_timeout_two_threads() {
     }
 
     assert_eq!(recv_count, stress);
-    assert!(got_timeout);
 }
 
 #[test]

@@ -1,7 +1,39 @@
+[relabel]
+allow-unauthenticated = [
+    "A-*",
+    "B-*",
+    "C-*",
+    "D-*",
+    "E-*",
+    "F-*",
+    "I-*",
+    "L-*",
+    "NLL-*",
+    "O-*",
+    "PG-*",
+    "S-*",
+    "T-*",
+    "WG-*",
+    "-Z*",
+    "beta-nominated",
+    "CI-spurious-*",
+    "const-hack",
+    "llvm-*",
+    "needs-fcp",
+    "relnotes",
+    "release-blog-post",
+    "requires-*",
+    "regression-*",
+    "rla-*",
+    "perf-*",
+    "AsyncAwait-OnDeck",
+    "needs-triage",
+    "has-merge-commits",]
+
 [assign]
 
 [assign.owners]
-"*" = ["@Amanieu", "@folkertdev", "@sayantn"]
+"*" = ["@Amanieu", "@folkertdev", "@davidtwco", "@adamgemmell"]
 
 [ping.windows]
 message = """\
@@ -57,6 +89,12 @@ Thanks!
 [issue-links]
 check-commits = false
 
-# Prevents mentions in commits to avoid users being spammed
-# Documentation at: https://forge.rust-lang.org/triagebot/no-mentions.html
-[no-mentions]
+[notify-zulip."I-libs-nominated"]
+zulip_stream = 639962 # #t-libs/nominated
+topic = "stdarch#{number}: {title}"
+message_on_add = """\
+[stdarch#{number} "{title}"](https://github.com/rust-lang/stdarch/pull/{number}) has been nominated for discussion.
+"""
+message_on_remove = """\
+stdarch#{number} is no longer nominated.
+"""

@@ -14,6 +14,7 @@ extern crate quote;
 
 use proc_macro2::TokenStream;
 use quote::ToTokens;
+use syn::spanned::Spanned;
 
 #[proc_macro_attribute]
 pub fn assert_instr(
@@ -34,6 +35,12 @@ pub fn assert_instr(
     };
 
     let instr = &invoc.instr;
+    let not = invoc.not;
+    let limit = match invoc.limit {
+        None => quote! { None },
+        Some(l) => quote! { Some(#l) },
+    };
+
     let name = &func.sig.ident;
     let maybe_allow_deprecated = if func
         .attrs
@@ -67,21 +74,21 @@ pub fn assert_instr(
     );
     let mut inputs = Vec::new();
     let mut input_vals = Vec::new();
-    let mut const_vals = Vec::new();
+    let mut param_vals = Vec::new();
     let ret = &func.sig.output;
     for arg in func.sig.inputs.iter() {
         let capture = match *arg {
-            syn::FnArg::Typed(ref c) => c,
+            syn::FnArg::Typed(ref c) => c.to_owned(),
             ref v => panic!(
                 "arguments must not have patterns: `{:?}`",
                 v.clone().into_token_stream()
             ),
         };
-        let ident = match *capture.pat {
-            syn::Pat::Ident(ref i) => &i.ident,
+        let ident = match capture.pat.as_ref() {
+            syn::Pat::Ident(i) => &i.ident.to_owned(),
             _ => panic!("must have bare arguments"),
         };
-        if let Some((_, tokens)) = invoc.args.iter().find(|a| *ident == a.0) {
+        if let Some(&(_, ref tokens)) = invoc.args.iter().find(|a| *ident == a.0) {
             input_vals.push(quote! { #tokens });
         } else {
             inputs.push(capture);
@@ -89,18 +96,49 @@ pub fn assert_instr(
         }
     }
     for arg in func.sig.generics.params.iter() {
-        let c = match *arg {
-            syn::GenericParam::Const(ref c) => c,
+        match *arg {
+            syn::GenericParam::Const(ref c) => {
+                if let Some((_, tokens)) = invoc.args.iter().find(|a| c.ident == a.0) {
+                    param_vals.push(quote! { #tokens });
+                } else {
+                    panic!("const generics must have a value for tests");
+                }
+            }
+            syn::GenericParam::Type(ref t) => {
+                if let Some((_, tokens)) = invoc.args.iter().find(|a| t.ident == a.0)
+                    && let syn::Expr::Path(syn::ExprPath { qself, path, .. }) = tokens
+                {
+                    param_vals.push(syn::Token![_](tokens.span()).to_token_stream());
+
+                    let generic_ty_value = syn::TypePath {
+                        qself: qself.clone(),
+                        path: path.clone(),
+                        attrs: Vec::new(),
+                    };
+
+                    // Replace any function arguments that use generic parameters with the
+                    // instantiation provided in the macro invocation.
+                    inputs.iter_mut().for_each(|arg| {
+                        update_type_path(arg.ty.as_mut(), |type_path: &mut syn::TypePath| {
+                            if let Some(syn::PathSegment {
+                                ident: last_ident, ..
+                            }) = type_path.path.segments.last_mut()
+                            {
+                                if *last_ident == t.ident {
+                                    *type_path = generic_ty_value.to_owned()
+                                }
+                            }
+                        })
+                    });
+                } else {
+                    panic!("type generics must have a type for tests");
+                }
+            }
             ref v => panic!(
-                "only const generics are allowed: `{:?}`",
+                "only type and const generics are allowed: `{:?}`",
                 v.clone().into_token_stream()
             ),
         };
-        if let Some((_, tokens)) = invoc.args.iter().find(|a| c.ident == a.0) {
-            const_vals.push(quote! { #tokens });
-        } else {
-            panic!("const generics must have a value for tests");
-        }
     }
 
     let attrs = func
@@ -138,7 +176,7 @@ pub fn assert_instr(
         #[unsafe(no_mangle)]
         #[inline(never)]
         pub unsafe extern #abi fn #shim_name(#(#inputs),*) #ret {
-            #name::<#(#const_vals),*>(#(#input_vals),*)
+            #name::<#(#param_vals),*>(#(#input_vals),*)
         }
     };
 
@@ -148,7 +186,7 @@ pub fn assert_instr(
         fn #assert_name() {
             #to_test
 
-            ::stdarch_test::assert(#shim_name as usize, stringify!(#shim_name), #instr);
+            ::stdarch_test::assert(#shim_name as usize, stringify!(#shim_name), #instr, &[#(#not),*], #limit);
         }
     };
 
@@ -161,51 +199,89 @@ pub fn assert_instr(
 
 struct Invoc {
     instr: String,
+    not: Vec<String>,
+    limit: Option<syn::LitInt>,
     args: Vec<(syn::Ident, syn::Expr)>,
+}
+
+fn parse_instr(input: syn::parse::ParseStream<'_>) -> syn::Result<String> {
+    use syn::{Token, ext::IdentExt};
+
+    let mut instr = String::new();
+    while !input.is_empty() {
+        if let Ok(ident) = syn::Ident::parse_any(input) {
+            instr.push_str(&ident.to_string());
+            continue;
+        }
+        if input.parse::<Token![.]>().is_ok() {
+            instr.push('.');
+            continue;
+        }
+        if let Ok(s) = input.parse::<syn::LitStr>() {
+            instr.push_str(&s.value());
+            continue;
+        }
+        // Some other token, must be start of the next thing.
+        break;
+    }
+    if instr.is_empty() {
+        return Err(input.error("expected an instruction"));
+    }
+    Ok(instr)
 }
 
 impl syn::parse::Parse for Invoc {
     fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
-        use syn::{Token, ext::IdentExt};
+        use syn::{Token, parenthesized};
 
-        let mut instr = String::new();
+        let instr = parse_instr(input)?;
+        let mut not = Vec::new();
+        let mut limit = None;
+        let mut args = Vec::new();
+
         while !input.is_empty() {
-            if input.parse::<Token![,]>().is_ok() {
+            // Parse the comma after the previous thing
+            if input.parse::<Token![,]>().is_err() {
+                return Err(input.error("extra tokens at end"));
+            }
+            // Handle trailing comma.
+            if input.is_empty() {
                 break;
             }
-            if let Ok(ident) = syn::Ident::parse_any(input) {
-                instr.push_str(&ident.to_string());
-                continue;
-            }
-            if input.parse::<Token![.]>().is_ok() {
-                instr.push('.');
-                continue;
-            }
-            if let Ok(s) = input.parse::<syn::LitStr>() {
-                instr.push_str(&s.value());
-                continue;
-            }
-            println!("{:?}", input.cursor().token_stream());
-            return Err(input.error("expected an instruction"));
-        }
-        if instr.is_empty() {
-            return Err(input.error("expected an instruction before comma"));
-        }
-        let mut args = Vec::new();
-        while !input.is_empty() {
+
+            // This is either `not(instr)` or `limit(n)` or `arg = val`.
+            // We treat `not` and `limit` as a magic identifier here.
+
             let name = input.parse::<syn::Ident>()?;
+
+            if name == "not" {
+                let content;
+                parenthesized!(content in input);
+                let not_instr = parse_instr(&content)?;
+                if !content.is_empty() {
+                    return Err(input.error("expected just an instruction in `not(...)`"));
+                }
+                not.push(not_instr);
+                continue;
+            }
+            if name == "limit" {
+                let content;
+                parenthesized!(content in input);
+                let n = content.parse::<syn::LitInt>()?;
+                limit = Some(n);
+                continue;
+            }
+
             input.parse::<Token![=]>()?;
             let expr = input.parse::<syn::Expr>()?;
             args.push((name, expr));
-
-            if input.parse::<Token![,]>().is_err() {
-                if !input.is_empty() {
-                    return Err(input.error("extra tokens at end"));
-                }
-                break;
-            }
         }
-        Ok(Self { instr, args })
+        Ok(Self {
+            instr,
+            not,
+            limit,
+            args,
+        })
     }
 }
 
@@ -220,5 +296,25 @@ where
         for item in self.0.clone() {
             item.to_tokens(tokens);
         }
+    }
+}
+
+/// Calls `update` on type paths so that type generics can be replaced with the instantiation from
+/// the attribute.
+fn update_type_path<F>(ty: &mut syn::Type, update: F)
+where
+    F: Fn(&mut syn::TypePath),
+{
+    use syn::Type::*;
+    match ty {
+        Array(syn::TypeArray { elem, .. })
+        | Group(syn::TypeGroup { elem, .. })
+        | Paren(syn::TypeParen { elem, .. })
+        | Ptr(syn::TypePtr { elem, .. })
+        | Reference(syn::TypeReference { elem, .. })
+        | Slice(syn::TypeSlice { elem, .. }) => update_type_path(elem.as_mut(), update),
+        Path(path @ syn::TypePath { .. }) => update(path),
+        Tuple(..) => panic!("tuples and generic types together are not yet supported"),
+        _ => {}
     }
 }

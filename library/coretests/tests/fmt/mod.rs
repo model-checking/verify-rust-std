@@ -2,6 +2,9 @@ mod builders;
 mod float;
 mod num;
 
+use core::fmt;
+use core::fmt::Write;
+
 #[test]
 fn test_lifetime() {
     // Trigger all different forms of expansion,
@@ -30,6 +33,12 @@ fn test_format_flags() {
     assert_eq!(format!("{:p} {:x}", p, 16), format!("{p:p} 10"));
 
     assert_eq!(format!("{: >3}", 'a'), "  a");
+
+    /// Regression test for <https://github.com/rust-lang/rust/issues/50280#issuecomment-626035934>.
+    fn show(a: fn() -> f32, b: fn(&Vec<i8>) -> f32) {
+        println!("the two pointers: {:p} {:p}", a, b);
+    }
+    show(|| 1.0, |_| 2.0);
 }
 
 #[test]
@@ -68,6 +77,25 @@ fn test_fmt_debug_of_mut_reference() {
     let mut x: u32 = 0;
 
     assert_eq!(format!("{:?}", &mut x), "0");
+}
+
+#[test]
+fn test_fmt_pointer() {
+    use std::rc::Rc;
+    use std::sync::Arc;
+    let p: *const u8 = std::ptr::null();
+    let rc = Rc::new(1usize);
+    let arc = Arc::new(1usize);
+    let b = Box::new("hi");
+
+    let _ = format!("{rc:p}{arc:p}{b:p}");
+
+    if cfg!(target_pointer_width = "32") {
+        assert_eq!(format!("{:#p}", p), "0x00000000");
+    } else {
+        assert_eq!(format!("{:#p}", p), "0x0000000000000000");
+    }
+    assert_eq!(format!("{:p}", p), "0x0");
 }
 
 #[test]
@@ -173,4 +201,75 @@ fn formatting_options_flags() {
             }
         }
     }
+}
+
+#[test]
+fn test_options_as_specifier() {
+    struct F;
+    impl fmt::Display for F {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.options().write_fmt_specifier(f, false)
+        }
+    }
+    impl fmt::Debug for F {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            fmt::Display::fmt(self, f)
+        }
+    }
+
+    // LowerExp (arbitrary choice) prints in string format
+    impl fmt::LowerExp for F {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_char('"')?;
+            f.options().write_fmt_specifier(f, true)?;
+            f.write_char('"')?;
+            Ok(())
+        }
+    }
+
+    let f = F;
+
+    // Default
+    assert_eq!(format!("{f}"), "");
+
+    // Width
+    assert_eq!(format!("{f:1}"), "1");
+
+    // Fill and align
+    assert_eq!(format!("{f:<}"), "<");
+    assert_eq!(format!("{f:^}"), "^");
+    assert_eq!(format!("{f:>}"), ">");
+    assert_eq!(format!("{f:<5}"), "<5");
+    assert_eq!(format!("{f:^5}"), "^5");
+    assert_eq!(format!("{f:>5}"), ">5");
+    assert_eq!(format!("{f:x>5}"), "x>5");
+
+    // Sign and alternates
+    assert_eq!(format!("{f:+}"), "+");
+    assert_eq!(format!("{f:-}"), "-");
+    assert_eq!(format!("{f:#}"), "#");
+    assert_eq!(format!("{f:0}"), "0");
+
+    // Precision
+    assert_eq!(format!("{f:.1}"), ".1");
+
+    // Hex within other format types
+    assert_eq!(format!("{f:x?}"), "x");
+    assert_eq!(format!("{f:X?}"), "X");
+
+    // Hodgepodge
+    assert_eq!(format!("{f:#018}"), "#018");
+    assert_eq!(format!("{f:0123}"), "0123");
+    assert_eq!(format!("{f:-<5}"), "-<5");
+    assert_eq!(format!("{f:+<05.2}"), "+<05.2");
+    assert_eq!(format!("{f:x<+#065535.123X?}"), "x<+#065535.123X");
+
+    // String quoting is done by the lowerexp impl in our tests
+    assert_eq!(format!("{f:\"<5e}"), r#""\"<5""#);
+    assert_eq!(format!("{f:'<5e}"), r#""\'<5""#);
+    assert_eq!(format!("{f:\\<5e}"), r#""\\<5""#);
+    // Same thing, unescaped
+    assert_eq!(format!("{f:\"<5}"), r#""<5"#);
+    assert_eq!(format!("{f:'<5}"), r#"'<5"#);
+    assert_eq!(format!("{f:\\<5}"), r#"\<5"#);
 }

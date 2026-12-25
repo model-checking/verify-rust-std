@@ -36,6 +36,9 @@ exp10
 exp10f
 exp2
 exp2f
+exp2m1
+exp2m1f
+exp2m1f16
 expf
 expm1
 expm1f
@@ -54,6 +57,7 @@ floorf16
 fma
 fmaf
 fmaf128
+fmaf16
 fmax
 fmaxf
 fmaxf128
@@ -84,10 +88,14 @@ fmodf128
 fmodf16
 frexp
 frexpf
+frexpf128
+frexpf16
 hypot
 hypotf
 ilogb
 ilogbf
+ilogbf128
+ilogbf16
 j0
 j0f
 j1

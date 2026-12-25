@@ -24,7 +24,6 @@ mod arch;
 
 // This module needs to be public because the `is_{arch}_feature_detected!`
 // macros expand calls to items within it in user crates.
-#[doc(hidden)]
 #[unstable(feature = "stdarch_internal", issue = "none")]
 pub use self::arch::__is_feature_detected;
 pub(crate) use self::arch::Feature;
@@ -47,21 +46,21 @@ cfg_select! {
         #[path = "os/x86.rs"]
         mod os;
     }
-    all(any(target_os = "linux", target_os = "android"), feature = "libc") => {
+    any(target_os = "linux", target_os = "android") => {
         #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
         #[path = "os/riscv.rs"]
         mod riscv;
         #[path = "os/linux/mod.rs"]
         mod os;
     }
-    all(target_os = "freebsd", feature = "libc") => {
+    target_os = "freebsd" => {
         #[cfg(target_arch = "aarch64")]
         #[path = "os/aarch64.rs"]
         mod aarch64;
         #[path = "os/freebsd/mod.rs"]
         mod os;
     }
-    all(target_os = "openbsd", feature = "libc") => {
+    target_os = "openbsd" => {
         #[allow(dead_code)] // we don't use code that calls the mrs instruction.
         #[cfg(target_arch = "aarch64")]
         #[path = "os/aarch64.rs"]
@@ -73,7 +72,7 @@ cfg_select! {
         #[path = "os/windows/aarch64.rs"]
         mod os;
     }
-    all(target_vendor = "apple", target_arch = "aarch64", feature = "libc") => {
+    all(target_vendor = "apple", target_arch = "aarch64") => {
         #[path = "os/darwin/aarch64.rs"]
         mod os;
     }
@@ -111,15 +110,11 @@ pub fn features() -> impl Iterator<Item = (&'static str, bool)> {
             target_arch = "loongarch32",
             target_arch = "loongarch64",
             target_arch = "s390x",
-        ) => {
-            (0_u8..Feature::_last as u8).map(|discriminant: u8| {
-                #[allow(bindings_with_variant_name)] // RISC-V has Feature::f
-                let f: Feature = unsafe { core::mem::transmute(discriminant) };
-                let name: &'static str = f.to_str();
-                let enabled: bool = check_for(f);
-                (name, enabled)
-            })
-        }
+        ) => Feature::ALL.iter().copied().map(|feat| {
+            let name: &'static str = feat.to_str();
+            let enabled: bool = check_for(feat);
+            (name, enabled)
+        }),
         _ => None.into_iter(),
     }
 }
