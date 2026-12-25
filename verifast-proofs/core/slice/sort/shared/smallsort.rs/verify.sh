@@ -95,6 +95,11 @@ check_trust_boundary() {
 check_trust_boundary verified 24 13
 check_trust_boundary verified_default 24 9
 
+# Enforce exact structural pins on `insert_tail` (guaranteeing `gap_guard` drop is never skipped)
+# and on `extend_both_halves__VeriFast_wrapper` (exact body + contract equality with the
+# zero-assume verified two-step proof `extend_both_halves_steps__VeriFast_wrapper`).
+python3 check_pins.py
+
 # Pass 1: all core algorithms, sorting networks, dispatchers, and specialized trait impls.
 run_vf_checked 3000 -rustc_args "--edition 2024" -skip_specless_fns -ignore_unwind_paths -allow_assume verified/lib.rs
 
@@ -115,6 +120,7 @@ check_focused_target verified/lib.rs "$PASS1_SS" "" "unsafe fn swap_if_less<" 1
 check_focused_target verified/lib.rs "$PASS1_SS" "" "pub fn insertion_sort_shift_left<" 1
 check_focused_target verified/lib.rs "$PASS1_SS" "" "pub unsafe fn sort4_stable<" 1
 check_focused_target verified/lib.rs "$PASS1_SS" "" "pub(crate) const fn has_efficient_in_place_swap<" 1
+check_focused_target verified/lib.rs "$PASS1_SS" "" "unsafe fn extend_both_halves_steps__VeriFast_wrapper<" 1
 
 PASS2_SS="verified_default/slice/sort/shared/smallsort.rs"
 check_focused_target verified_default/lib.rs "$PASS2_SS" "impl<T> StableSmallSortTypeImpl for T" "    default fn small_sort_threshold(" 1
@@ -123,6 +129,7 @@ check_focused_target verified_default/lib.rs "$PASS2_SS" "impl<T> UnstableSmallS
 check_focused_target verified_default/lib.rs "$PASS2_SS" "impl<T> UnstableSmallSortTypeImpl for T" "    default fn small_sort<" 1
 check_focused_target verified_default/lib.rs "$PASS2_SS" "impl<T: FreezeMarker> UnstableSmallSortFreezeTypeImpl for T" "    default fn small_sort_threshold(" 1
 check_focused_target verified_default/lib.rs "$PASS2_SS" "impl<T: FreezeMarker> UnstableSmallSortFreezeTypeImpl for T" "    default fn small_sort<" 1
+check_focused_target verified_default/lib.rs "$PASS2_SS" "" "unsafe fn extend_both_halves_steps__VeriFast_wrapper<" 1
 
 # Non-vacuity client: constructs StrictWeakOrder<i32>(i32_lt) from scratch and exercises public
 # contracts with zero `assume` statements. Resolve item line numbers dynamically by name (anchored

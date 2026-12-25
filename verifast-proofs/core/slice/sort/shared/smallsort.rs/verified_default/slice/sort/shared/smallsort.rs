@@ -402,17 +402,159 @@ ens thread_token(t) &*&
     } @*/
 }
 
+/*@
+pred HideHalf<T>(
+    t: thread_id_t,
+    v_ptr: *T,
+    s_ptr: *T,
+    presorted_len: usize,
+    rem_len: usize,
+    init_dst: list<T>,
+    rem_src: list<T>
+) =
+    v_ptr[..presorted_len] |-?-> _ &*&
+    (v_ptr + presorted_len)[..rem_len] |-> rem_src &*&
+    foreach(rem_src, own::<T>(t)) &*&
+    s_ptr[..presorted_len] |-> init_dst &*&
+    foreach(init_dst, own::<T>(t)) &*&
+    (s_ptr + presorted_len)[..rem_len] |-?-> _;
+
+pred HideDoneHalf<T>(
+    t: thread_id_t,
+    v_ptr: *T,
+    s_ptr: *T,
+    half_len: usize,
+    out: list<T>
+) =
+    v_ptr[..half_len] |-?-> _ &*&
+    s_ptr[..half_len] |-> out &*&
+    foreach(out, own::<T>(t));
+@*/
+
+unsafe fn extend_both_halves_steps__VeriFast_wrapper<T, F: FnMut(&T, &T) -> bool>(
+    v_base: *mut T,
+    scratch_base: *mut T,
+    len: usize,
+    len_div_2: usize,
+    presorted_len: usize,
+    offset0: usize,
+    offset1: usize,
+    is_less: &mut F,
+)
+/*@
+req thread_token(?t) &*& t == currentThread &*&
+    len >= 2 &*& len_div_2 == len / 2 &*&
+    offset0 == 0 &*& offset1 == len_div_2 &*&
+    1 <= presorted_len &*& presorted_len <= len_div_2 &*&
+    0 <= v_base as usize &*& v_base as usize + len * std::mem::size_of::<T>() <= usize::MAX &*&
+    len * std::mem::size_of::<T>() <= isize::MAX &*&
+    0 <= scratch_base as usize &*& scratch_base as usize + len * std::mem::size_of::<T>() <= usize::MAX &*&
+    v_base[..presorted_len] |-?-> _ &*&
+    (v_base + presorted_len)[..len_div_2 - presorted_len] |-> ?l_rem &*&
+    foreach(l_rem, own::<T>(t)) &*&
+    (v_base + len_div_2)[..presorted_len] |-?-> _ &*&
+    (v_base + len_div_2 + presorted_len)[..len - len_div_2 - presorted_len] |-> ?r_rem &*&
+    foreach(r_rem, own::<T>(t)) &*&
+    scratch_base[..presorted_len] |-> ?l0 &*&
+    foreach(l0, own::<T>(t)) &*&
+    (scratch_base + presorted_len)[..len_div_2 - presorted_len] |-?-> _ &*&
+    (scratch_base + len_div_2)[..presorted_len] |-> ?r0 &*&
+    foreach(r0, own::<T>(t)) &*&
+    (scratch_base + len_div_2 + presorted_len)[..len - len_div_2 - presorted_len] |-?-> _ &*&
+    *is_less |-> ?f0 &*& IsLess::<T, F>(t, f0, ?lt_opt) &*&
+    match lt_opt {
+        none => true,
+        some(lt) => sorted_by(lt, l0) == true &*& sorted_by(lt, r0) == true
+    };
+@*/
+/*@
+ens thread_token(t) &*&
+    v_base[..len] |-?-> _ &*&
+    scratch_base[..len] |-> ?out &*&
+    foreach(out, own::<T>(t)) &*&
+    *is_less |-> ?f1 &*& IsLess::<T, F>(t, f1, lt_opt) &*&
+    match lt_opt {
+        none => true,
+        some(lt) =>
+            sorted_by(lt, take(len_div_2, out)) == true &*&
+            sorted_by(lt, drop(len_div_2, out)) == true &*&
+            is_perm(out, append(append(l0, l_rem), append(r0, r_rem))) == true
+    };
+@*/
+{
+    /*@ {
+        close HideHalf::<T>(
+            t,
+            v_base + len_div_2,
+            scratch_base + len_div_2,
+            presorted_len,
+            len - len_div_2 - presorted_len,
+            r0,
+            r_rem
+        );
+    } @*/
+    extend_presorted_half__VeriFast_wrapper(
+        v_base,
+        scratch_base,
+        len,
+        len_div_2,
+        presorted_len,
+        offset0,
+        is_less,
+    );
+    /*@ {
+        assert scratch_base[..len_div_2] |-> ?l_out;
+        close HideDoneHalf::<T>(t, v_base, scratch_base, len_div_2, l_out);
+        open HideHalf::<T>(
+            t,
+            v_base + len_div_2,
+            scratch_base + len_div_2,
+            presorted_len,
+            len - len_div_2 - presorted_len,
+            r0,
+            r_rem
+        );
+    } @*/
+    extend_presorted_half__VeriFast_wrapper(
+        v_base,
+        scratch_base,
+        len,
+        len_div_2,
+        presorted_len,
+        offset1,
+        is_less,
+    );
+    /*@ {
+        assert (scratch_base + len_div_2)[..len - len_div_2] |-> ?r_out;
+        open HideDoneHalf::<T>(t, v_base, scratch_base, len_div_2, ?l_out);
+        array__join_n(v_base, len_div_2, len - len_div_2);
+        array_join_f(1, scratch_base, len_div_2, len - len_div_2);
+        foreach_append(l_out, r_out);
+        match lt_opt {
+            none => {}
+            some(lt) => {
+                take_append(len_div_2, l_out, r_out);
+                drop_append(len_div_2, l_out, r_out);
+                is_perm_append(l_out, r_out, append(l0, l_rem), append(r0, r_rem));
+            }
+        }
+    } @*/
+}
+
 unsafe fn extend_both_halves__VeriFast_wrapper<T, F: FnMut(&T, &T) -> bool>(
     v_base: *mut T,
     scratch_base: *mut T,
     len: usize,
     len_div_2: usize,
     presorted_len: usize,
+    offset0: usize,
+    offset1: usize,
     is_less: &mut F,
 )
 /*@
 req thread_token(?t) &*& t == currentThread &*&
     len >= 2 &*& len_div_2 == len / 2 &*&
+    offset0 == 0 &*& offset1 == len_div_2 &*&
     1 <= presorted_len &*& presorted_len <= len_div_2 &*&
     0 <= v_base as usize &*& v_base as usize + len * std::mem::size_of::<T>() <= usize::MAX &*&
     len * std::mem::size_of::<T>() <= isize::MAX &*&
@@ -451,7 +593,7 @@ ens thread_token(t) &*&
 @*/
 //@ assume_correct
 {
-    for offset in [0, len_div_2] {
+    for offset in [offset0, offset1] {
         // SAFETY: at this point dst is initialized with presorted_len elements.
         // We extend this to desired_len, src is valid for desired_len elements.
         extend_presorted_half__VeriFast_wrapper(
@@ -1292,12 +1434,15 @@ safety_proof {
         };
 
         //@ assert scratch_base[..presorted_len] |-> ?l0 &*& (scratch_base + len_div_2)[..presorted_len] |-> ?r0;
+        let offset0: usize = 0;
         extend_both_halves__VeriFast_wrapper(
             v_base,
             scratch_base,
             len,
             len_div_2,
             presorted_len,
+            offset0,
+            len_div_2,
             is_less,
         );
         //@ assert scratch_base[..len] |-> ?sc_out;

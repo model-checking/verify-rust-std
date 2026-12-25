@@ -2396,6 +2396,18 @@ lem array_join_f<T>(f: real, p: *T, n1: usize, n2: usize)
     }
 }
 
+lem array__join_n<T>(p: *T, n1: usize, n2: usize)
+    req p[..n1] |-?-> ?xs1 &*& (p + n1)[..n2] |-?-> ?xs2;
+    ens p[..n1 + n2] |-?-> append(xs1, xs2);
+{
+    open array_(p, n1, xs1);
+    if n1 > 0 {
+        array__join_n(p + 1, n1 - 1, n2);
+        points_to__limits(p);
+        close array_(p, n1 + n2, append(xs1, xs2));
+    }
+}
+
 lem mod2_odd(x: usize)
     req 0 <= x &*& x % 2 != 0;
     ens x == (x / 2) * 2 + 1 &*& x % 2 == 1;

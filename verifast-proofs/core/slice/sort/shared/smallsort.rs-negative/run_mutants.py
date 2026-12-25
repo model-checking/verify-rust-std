@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Negative mutation & refinement-rejection test suite for Challenge 8 (smallsort.rs).
+"""Negative mutation, pin-enforcement & refinement-rejection test suite for Challenge 8 (smallsort.rs).
 
 Verifies:
 1. Positive controls (unmutated Pass 1 `verified/` and Pass 2 `verified_default/` code
-   both pass VeriFast with `0 errors found` and >= 1 verified statement).
-2. 18 targeted 1-line UB and functional-sorting mutations across Pass 1 (`verified/`),
-   Pass 2 (`verified_default/`), and trait `small_sort` impls are genuinely rejected by
-   unmodified stock VeriFast 26.10 (requiring specific verification-failure diagnostics
-   and explicitly rejecting parse/syntax/type/compile errors).
-3. 2 refinement-checker tamper tests (Pass 1 `verified/` and Pass 2 `verified_default/`)
+   both pass VeriFast with `0 errors found` and >= 1 verified statement, and `check_pins.py`
+   passes on the unmutated proof tree).
+2. 20 targeted 1-line UB and functional-sorting mutations across Pass 1 (`verified/`),
+   Pass 2 (`verified_default/`), the two-step `[0, len_div_2]` loop, and trait `small_sort`
+   impls are genuinely rejected by unmodified stock VeriFast 26.10 (requiring specific
+   verification-failure diagnostics and explicitly rejecting parse/syntax/type/compile errors).
+3. 2 structural-pin tamper tests (`M21`: planting `mem::forget(gap_guard);` at the end of
+   `insert_tail` across all proof trees; `M22`: mutating `[offset0, offset1]` to
+   `[offset0, offset0]` in `extend_both_halves__VeriFast_wrapper`) are rejected by `check_pins.py`.
+4. 2 refinement-checker tamper tests (Pass 1 `verified/` and Pass 2 `verified_default/`)
    are rejected when verified trees diverge from `with-directives/`.
 """
 
@@ -233,6 +237,26 @@ MUTANTS = [
         "Functional (Pass 2 default trait impl)",
         "default UnstableSmallSortFreezeTypeImpl::small_sort omits small_sort_general",
     ),
+    (
+        "M19",
+        "verified",
+        "",
+        "fn small_sort_general_with_scratch<",
+        "        let offset0: usize = 0;\n        extend_both_halves__VeriFast_wrapper(\n            v_base,\n            scratch_base,\n            len,\n            len_div_2,\n            presorted_len,\n            offset0,\n            len_div_2,\n            is_less,\n        );",
+        "        let offset0: usize = 0;\n        extend_both_halves__VeriFast_wrapper(\n            v_base,\n            scratch_base,\n            len,\n            len_div_2,\n            presorted_len,\n            offset0,\n            offset0,\n            is_less,\n        );",
+        "UB/Functional ([0, len_div_2] -> [0, 0])",
+        "small_sort_general_with_scratch passes [0, 0] instead of [0, len_div_2] to extend_both_halves",
+    ),
+    (
+        "M20",
+        "verified",
+        "",
+        "unsafe fn extend_both_halves_steps__VeriFast_wrapper<",
+        "    extend_presorted_half__VeriFast_wrapper(\n        v_base,\n        scratch_base,\n        len,\n        len_div_2,\n        presorted_len,\n        offset1,\n        is_less,\n    );",
+        "    extend_presorted_half__VeriFast_wrapper(\n        v_base,\n        scratch_base,\n        len,\n        len_div_2,\n        presorted_len,\n        offset0,\n        is_less,\n    );",
+        "UB/Functional (two-step loop skips right half)",
+        "extend_both_halves_steps repeats offset0 instead of extending offset1 (len_div_2)",
+    ),
 ]
 
 
@@ -291,10 +315,14 @@ def extract_error_line(output: str) -> str:
 
 
 def main() -> int:
+    src_original = PROOF_DIR / "original"
     src_verified = PROOF_DIR / "verified"
     src_verified_def = PROOF_DIR / "verified_default"
     src_with_dir = PROOF_DIR / "with-directives"
+    check_pins_py = PROOF_DIR / "check_pins.py"
     base_texts = {
+        "original": (src_original / "slice/sort/shared/smallsort.rs").read_text(),
+        "with-directives": (src_with_dir / "slice/sort/shared/smallsort.rs").read_text(),
         "verified": (src_verified / "slice/sort/shared/smallsort.rs").read_text(),
         "verified_default": (src_verified_def / "slice/sort/shared/smallsort.rs").read_text(),
     }
@@ -302,15 +330,18 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="ch8_neg_") as tmp:
         tmp_dir = pathlib.Path(tmp)
         work_trees = {
+            "original": tmp_dir / "original",
+            "with-directives": tmp_dir / "with-directives",
             "verified": tmp_dir / "verified",
             "verified_default": tmp_dir / "verified_default",
         }
-        work_with_dir = tmp_dir / "with-directives"
+        shutil.copytree(src_original, work_trees["original"])
+        shutil.copytree(src_with_dir, work_trees["with-directives"])
         shutil.copytree(src_verified, work_trees["verified"])
         shutil.copytree(src_verified_def, work_trees["verified_default"])
-        shutil.copytree(src_with_dir, work_with_dir)
+        work_with_dir = work_trees["with-directives"]
 
-        # 1. Positive controls: unmutated Pass 1 and Pass 2 targets MUST pass with >= 1 stmt.
+        # 1. Positive controls: unmutated Pass 1, Pass 2, and check_pins.py MUST pass.
         for label, tree, imp, fn_m in (
             ("Pass 1 swap_if_less", "verified", "", "unsafe fn swap_if_less<"),
             ("Pass 2 default StableSmallSortTypeImpl::small_sort", "verified_default", "impl<T> StableSmallSortTypeImpl for T", "    default fn small_sort<"),
@@ -325,7 +356,20 @@ def main() -> int:
                 return 1
             print(f"[PASS] Positive control ({label}): 0 errors found ({stmts} stmts, {dt:.2f}s)")
 
-        # 2. Run all 18 VeriFast 1-line UB & functional mutants across Pass 1 and Pass 2.
+        t0 = time.monotonic()
+        r_pin = subprocess.run(
+            [sys.executable, str(check_pins_py), str(tmp_dir)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        dt = time.monotonic() - t0
+        if r_pin.returncode != 0:
+            print(f"FAIL: Positive control check_pins.py failed:\n{r_pin.stdout}\n{r_pin.stderr}")
+            return 1
+        print(f"[PASS] Positive control (check_pins.py): {r_pin.stdout.strip()} ({dt:.2f}s)")
+
+        # 2. Run all 20 VeriFast 1-line UB & functional mutants across Pass 1 and Pass 2.
         killed = 0
         for mid, tree, imp_marker, fn_marker, target, replacement, category, desc in MUTANTS:
             base_text = base_texts[tree]
@@ -355,13 +399,77 @@ def main() -> int:
             print(f"[KILLED] {mid} ({dt:.2f}s) | {category} | {desc}\n         -> {err_line}")
             killed += 1
 
-        # 3. M19 & M20: refinement-checker tamper rejection tests (Pass 1 & Pass 2).
+        # 3. M21 & M22: structural-pin rejection tests via check_pins.py.
+        pin_killed = 0
+
+        # M21: plant `mem::forget(gap_guard);` at the end of `insert_tail` across ALL 4 proof copies.
+        m21_orig_target = "            if !is_less(&tmp, &*sift) {\n                break;\n            }\n        }\n    }\n}"
+        m21_orig_mut = "            if !is_less(&tmp, &*sift) {\n                break;\n            }\n        }\n        mem::forget(gap_guard);\n    }\n}"
+        m21_ver_target = "                close_points_to(&gap_guard);\n            } @*/\n        }"
+        m21_ver_mut = "                close_points_to(&gap_guard);\n            } @*/\n            mem::forget(gap_guard);\n        }"
+        for tree, tgt, rep in (
+            ("original", m21_orig_target, m21_orig_mut),
+            ("with-directives", m21_orig_target, m21_orig_mut),
+            ("verified", m21_ver_target, m21_ver_mut),
+            ("verified_default", m21_ver_target, m21_ver_mut),
+        ):
+            if base_texts[tree].count(tgt) != 1:
+                print(f"FAIL: M21 target not unique in {tree}")
+                return 1
+            (work_trees[tree] / "slice/sort/shared/smallsort.rs").write_text(
+                base_texts[tree].replace(tgt, rep, 1)
+            )
+        t0 = time.monotonic()
+        r_m21 = subprocess.run(
+            [sys.executable, str(check_pins_py), str(tmp_dir)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        dt = time.monotonic() - t0
+        for tree in ("original", "with-directives", "verified", "verified_default"):
+            (work_trees[tree] / "slice/sort/shared/smallsort.rs").write_text(base_texts[tree])
+        out_m21 = (r_m21.stdout + "\n" + r_m21.stderr).strip()
+        if r_m21.returncode == 0 or "insert_tail SHA-256 pin mismatch" not in out_m21:
+            print(f"[SURVIVED] M21 (insert_tail mem::forget(gap_guard)): unexpected pass/output:\n{out_m21}")
+            return 1
+        err_m21 = next((l.strip() for l in out_m21.splitlines() if "ERROR:" in l), out_m21.splitlines()[0])
+        print(f"[KILLED] M21 ({dt:.2f}s) | UB (skipped drop guard) | insert_tail plants mem::forget(gap_guard) across all proof copies\n         -> {err_m21}")
+        pin_killed += 1
+
+        # M22: tamper with `extend_both_halves__VeriFast_wrapper` bridge body (`[offset0, offset0]`).
+        m22_target = "    for offset in [offset0, offset1] {"
+        m22_mut = "    for offset in [offset0, offset0] {"
+        if base_texts["verified"].count(m22_target) != 1:
+            print("FAIL: M22 target not unique in verified")
+            return 1
+        (work_trees["verified"] / "slice/sort/shared/smallsort.rs").write_text(
+            base_texts["verified"].replace(m22_target, m22_mut, 1)
+        )
+        t0 = time.monotonic()
+        r_m22 = subprocess.run(
+            [sys.executable, str(check_pins_py), str(tmp_dir)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        dt = time.monotonic() - t0
+        (work_trees["verified"] / "slice/sort/shared/smallsort.rs").write_text(base_texts["verified"])
+        out_m22 = (r_m22.stdout + "\n" + r_m22.stderr).strip()
+        if r_m22.returncode == 0 or "extend_both_halves__VeriFast_wrapper body SHA-256 pin mismatch" not in out_m22:
+            print(f"[SURVIVED] M22 (extend_both_halves bridge body tamper): unexpected pass/output:\n{out_m22}")
+            return 1
+        err_m22 = next((l.strip() for l in out_m22.splitlines() if "ERROR:" in l), out_m22.splitlines()[0])
+        print(f"[KILLED] M22 ({dt:.2f}s) | Bridge-body tamper (verified) | extend_both_halves__VeriFast_wrapper loops [offset0, offset0]\n         -> {err_m22}")
+        pin_killed += 1
+
+        # 4. M23 & M24: refinement-checker tamper rejection tests (Pass 1 & Pass 2).
         tamper_target = "    size_of::<T>() <= 8 // size_of::<u64>()"
         tamper_mut = "    size_of::<T>() <= 16 // size_of::<u64>()"
         env = os.environ.copy()
         env["VFVERSION"] = "26.10"
         ref_killed = 0
-        for mid, tree in (("M19", "verified"), ("M20", "verified_default")):
+        for mid, tree in (("M23", "verified"), ("M24", "verified_default")):
             base_text = base_texts[tree]
             if base_text.count(tamper_target) != 1:
                 print(f"FAIL: {mid} tamper target not unique in {tree}")
@@ -396,8 +504,8 @@ def main() -> int:
             print(f"[KILLED] {mid} ({dt:.2f}s) | Refinement tamper ({tree}) | {tree}/ diverges from with-directives/\n         -> {err_line}")
             ref_killed += 1
 
-    total = killed + ref_killed
-    print(f"\nSUMMARY: 2/2 positive controls PASSED; {killed}/{len(MUTANTS)} VeriFast mutants KILLED + {ref_killed}/2 refinement tampers KILLED ({total}/{len(MUTANTS) + 2} total).")
+    total = killed + pin_killed + ref_killed
+    print(f"\nSUMMARY: 3/3 positive controls PASSED; {killed}/{len(MUTANTS)} VeriFast mutants KILLED + {pin_killed}/2 structural-pin tampers KILLED + {ref_killed}/2 refinement tampers KILLED ({total}/{len(MUTANTS) + 4} total).")
     return 0
 
 
