@@ -1,0 +1,12 @@
+--- a/smallsort.rs
++++ b/smallsort.rs
+@@ -2419,8 +2419,8 @@
+         swap_if_less(v_base, 3, 4, is_less);
+         //@ assert v_base[..13] |-> ?s44;
+         //@ network_perm_step(mode, s44, s43, s0);
+-        swap_if_less(v_base, 5, 6, is_less);
+         //@ assert v_base[..13] |-> ?s45;
++        //@ perm_refl(s45);
+         //@ network_perm_step(mode, s45, s44, s0);
+         /*@ if mode == FunctionalMode {
+             if is_swo_on_list(less, s0) {

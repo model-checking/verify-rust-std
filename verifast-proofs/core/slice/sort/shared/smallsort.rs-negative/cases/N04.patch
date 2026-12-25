@@ -1,0 +1,11 @@
+--- a/smallsort.rs
++++ b/smallsort.rs
+@@ -3378,7 +3378,7 @@
+         //@ points_to_limits(min);
+         //@ close [f]array(min + 1, 0, []);
+         //@ close [f]array(min, 1, [vmin]);
+-        copy_nonoverlapping__VeriFast_wrapper(min, dst);
++        copy_nonoverlapping__VeriFast_wrapper(min, v_base as *mut T);
+         //@ open [f]array(min, 1, [vmin]);
+         //@ open [f]array(min + 1, 0, []);
+ 

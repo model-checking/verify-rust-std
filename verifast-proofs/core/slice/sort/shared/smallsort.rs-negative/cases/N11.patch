@@ -1,0 +1,16 @@
+--- a/comparator_witnesses.rs
++++ b/comparator_witnesses.rs
+@@ -177,11 +177,11 @@
+     unsafe fn safety_mode_witness<'a>(&mut self, cell: &'a Cell<i32>) -> bool
+ /*@
+     req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_]frac_borrow('a, ref_initialized_(cell)) &*&
+-        *(ref_origin(cell as *_) as *i32) |-> ?old &*& i32_own(t, old);
++        [1/2](*(ref_origin(cell as *_) as *i32) |-> ?old) &*& i32_own(t, old);
+     @*/
+     /*@
+     ens thread_token(t) &*& [q]lifetime_token('a) &*&
+-        *(ref_origin(cell as *_) as *i32) |-> 42 &*& i32_own(t, 42) &*& result == false;
++        [1/2](*(ref_origin(cell as *_) as *i32) |-> old) &*& i32_own(t, old) &*& result == false;
+     @*/ {
+         //@ close i32_own(t, 42);
+         cell.set(42);

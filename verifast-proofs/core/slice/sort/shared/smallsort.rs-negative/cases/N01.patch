@@ -1,0 +1,11 @@
+--- a/smallsort.rs
++++ b/smallsort.rs
+@@ -1948,7 +1948,7 @@
+     unsafe {
+         //@ swap_open(t, mode, v_base, a_pos, b_pos);
+         let v_a = v_base.add(a_pos);
+-        let v_b = v_base.add(b_pos);
++        let v_b = v_base.add(b_pos + 1);
+ 
+         // PANIC SAFETY: if is_less panics, no scratch memory was created and the slice should still be
+         // in a well defined state, without duplicates.
