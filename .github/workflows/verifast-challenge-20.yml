@@ -33,7 +33,7 @@ jobs:
   char-searchers:
     name: Verify the char searchers
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - name: Checkout Repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -45,6 +45,23 @@ jobs:
 
       - name: Check the proof
         run: PATH="$RUNNER_TEMP/verifast/bin:$PATH" VFTARGET=aarch64-unknown-linux-gnu bash verify.sh
+
+      # Two mutants, P-char-next-match and P-char-next-match-back, are refused only after VeriFast has built the text of the
+      # failed path's context (pprint_context_stack), which takes about 20 GB of memory on Linux x86_64 (measured 2026-12-25:
+      # 19.98 to 20.35 GB at the peak, 172 to 262 s, debug assertions on and off). The runner has 16 GB and 4 GB of swap; with no
+      # more, it stops answering and the job is lost with no log (run 51678945232). So 16 GB of swap more, before the mutants.
+      - name: Add swap for the mutants
+        working-directory: .
+        run: |
+          free -m; swapon --show; df -h / /mnt || true
+          dir=/mnt
+          [ "$(df --output=avail -B1G "$dir" 2>/dev/null | tail -n 1 | tr -d ' ')" -ge 20 ] 2>/dev/null || dir=/
+          [ "$(df --output=avail -B1G "$dir" | tail -n 1 | tr -d ' ')" -ge 20 ] || { echo "::error::no disk with 20 GB free for swap"; exit 1; }
+          sudo fallocate -l 16G "$dir/swapfile-ch20"
+          sudo chmod 600 "$dir/swapfile-ch20"
+          sudo mkswap "$dir/swapfile-ch20"
+          sudo swapon "$dir/swapfile-ch20"
+          free -m; swapon --show
 
       # The negative tests: every mutant in verifast-proofs/core/str/pattern.rs-char-searchers-negative/mutants has to be refused.
       - name: Check that every mutant is refused
