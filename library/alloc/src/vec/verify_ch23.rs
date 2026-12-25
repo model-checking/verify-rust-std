@@ -3297,10 +3297,16 @@ fn verify_append_elements<T: Elem>() {
 /// arbitrary unbounded in-place appends (`count <= old_cap - old_len` up to
 /// full `MAX_ALLOCATION_BYTES`). Because pinned Kani (`87c87010`,
 /// `cprover_bindings/src/goto_program/symbol.rs:96-102`) emits only CBMC DFCC
-/// `assigns` and not `frees` clauses, `old_cap > 0` growth under
-/// `proof_for_contract` is verified via `NonFreeingGrowAlloc` in
-/// `check_append_elements_contract_grow_u8` below, and full `Global::grow`
-/// (`realloc`/`free`) is verified in `check_append_elements_*` above.
+/// `assigns` and zero `frees` clauses (`contract_frees_size == 0`, causing raw
+/// `Global::deallocate` inside any `proof_for_contract` callee to fail
+/// `[free.frees.1] Check that ptr is freeable`), `old_cap > 0` growth under
+/// `proof_for_contract` is verified via `NonFreeingGrowAlloc` (which allocates
+/// a fresh `Global` block, copies `0..old_layout.size()`, and reclaims the
+/// superseded old block via `Global::deallocate` immediately after
+/// `append_elements` returns) in `check_append_elements_contract_grow_{u8, overaligned}`
+/// below, while full in-call `Global` `realloc`/freeing growth (catching any
+/// stale post-`grow` use of `old_ptr`) is verified in
+/// `check_append_elements_{u8,overaligned,drop_tracker,nonzero,large}`.
 fn verify_append_elements_contract<T: Elem>() {
     assert!(!T::IS_ZST);
     let fill = any_tag();
@@ -3358,12 +3364,16 @@ fn verify_append_elements_contract<T: Elem>() {
     release_vec_buffer(v);
 }
 
-/// Legal bump/arena-style `Allocator` whose `grow` allocates a fresh block and
-/// copies the prefix without freeing the old block during `append_elements`
-/// (the harness reclaims the old block immediately afterward). This lets
-/// `#[kani::proof_for_contract]` verify `Vec::append_elements`'s `requires`,
-/// `ensures`, and `modifies` on the real `old_cap > 0` reallocation path
-/// without hitting pinned Kani `87c87010`'s missing CBMC DFCC `frees` clause.
+/// Legal bump/arena-style `Allocator` for `#[kani::proof_for_contract]` growth
+/// verification of `Vec::append_elements`: during `grow`, it allocates a fresh
+/// `Global` block and copies `0..old_layout.size()` without calling `free`
+/// inside `append_elements` (the harness immediately reclaims the superseded
+/// old block via `Global::deallocate` upon return). This avoids pinned Kani
+/// `87c87010`'s missing CBMC DFCC `frees` clause (`contract_frees_size == 0` at
+/// `cprover_bindings/src/goto_program/symbol.rs:96-102`, which rejects in-call
+/// `deallocate` with `[free.frees.1] Check that ptr is freeable`); full in-call
+/// freeing `Global` reallocation (`realloc`) is verified across all 5 non-ZST
+/// element types in `check_append_elements_{u8,overaligned,drop_tracker,nonzero,large}`.
 #[derive(Copy, Clone)]
 struct NonFreeingGrowAlloc;
 
@@ -3397,37 +3407,39 @@ unsafe impl Allocator for NonFreeingGrowAlloc {
     }
 }
 
-#[kani::proof_for_contract(Vec::<u8, NonFreeingGrowAlloc>::append_elements)]
-#[kani::solver(minisat)]
-fn check_append_elements_contract_grow_u8() {
+fn verify_append_elements_contract_grow<T: Elem>() {
+    assert!(!T::IS_ZST);
     let fill = any_tag();
     let marker: u8 = kani::any_where(|&b: &u8| b != 0 && b != fill);
     let src_tag: u8 = kani::any_where(|&b: &u8| b != 0 && b != fill && b != marker);
-    let (mut v, k, j) = any_vec_in_up::<u8, NonFreeingGrowAlloc>(
+    let (mut v, k, j) = any_vec_in_up::<T, NonFreeingGrowAlloc>(
         MAX_ALLOCATION_BYTES,
         fill,
         marker,
         NonFreeingGrowAlloc,
     );
-    let (other, s) = any_source_vec::<u8>(src_tag);
+    let (other, s) = any_source_vec::<T>(src_tag);
     let old_ptr = v.as_ptr();
     let old_len = v.len();
     let old_cap = v.capacity();
     let count = other.len();
-    kani::assume(fits_cbmc_growth::<u8>(old_len, old_cap, count));
-    let small = witness_ok::<u8>(old_cap) && witness_ok::<u8>(other.capacity());
-    let deep = deep_min::<u8>();
+    kani::assume(fits_cbmc_growth::<T>(old_len, old_cap, count));
+    let small = witness_ok::<T>(old_cap) && witness_ok::<T>(other.capacity());
+    let deep = deep_min::<T>();
 
-    unsafe { v.append_elements(other.as_slice() as *const [u8]) };
+    unsafe { v.append_elements(other.as_slice() as *const [T]) };
 
     assert!(v.len() == old_len + count);
     assert!(v.capacity() >= old_len + count);
     let grew = count > old_cap - old_len;
     assert!(!grew || v.capacity() > old_cap);
     assert!(grew || (v.capacity() == old_cap && v.as_ptr() == old_ptr));
+    if grew && old_cap > 0 {
+        assert!(v.as_ptr() != old_ptr);
+    }
     check_elements(v.as_ptr(), old_len, k, j, fill, marker, small);
     if count > 0 {
-        let s_ok = unsafe { *v.as_ptr().add(old_len + s) } == src_tag;
+        let s_ok = unsafe { (&*v.as_ptr().add(old_len + s)).tag() } == src_tag;
         assert!(s_ok);
     }
     kani::cover(
@@ -3439,17 +3451,28 @@ fn check_append_elements_contract_grow_u8() {
         "append_elements contract in-place with NonFreeingGrowAlloc",
     );
 
-    // Reclaim the superseded old buffer if `grow` allocated a new one.
+    // Reclaim the superseded old buffer immediately after `append_elements` returns.
     if old_cap > 0 && v.as_ptr() != old_ptr {
-        let old_layout = Layout::array::<u8>(old_cap).unwrap();
+        let old_layout = Layout::array::<T>(old_cap).unwrap();
         unsafe { Global.deallocate(NonNull::new_unchecked(old_ptr as *mut u8), old_layout) };
     }
-    let (optr, _, ocap, alloc) = other.into_raw_parts_with_allocator();
+    let (optr, _, ocap, oalloc) = other.into_raw_parts_with_allocator();
     if ocap > 0 {
-        let layout = Layout::array::<u8>(ocap).unwrap();
-        unsafe { alloc.deallocate(NonNull::new_unchecked(optr).cast::<u8>(), layout) };
+        let layout = Layout::array::<T>(ocap).unwrap();
+        unsafe { oalloc.deallocate(NonNull::new_unchecked(optr).cast::<u8>(), layout) };
     }
     release_vec_buffer(v);
+}
+
+#[kani::proof_for_contract(Vec::<u8, NonFreeingGrowAlloc>::append_elements)]
+fn check_append_elements_contract_grow_u8() {
+    verify_append_elements_contract_grow::<u8>();
+}
+
+#[kani::proof_for_contract(Vec::<OverAligned, NonFreeingGrowAlloc>::append_elements)]
+#[kani::solver(minisat)]
+fn check_append_elements_contract_grow_overaligned() {
+    verify_append_elements_contract_grow::<OverAligned>();
 }
 
 /// Custom arena allocator handing out disjoint fixed-size sub-blocks from a
@@ -4610,30 +4633,25 @@ fn check_try_from_large_n_zst() {
 // 29. Vec::spec_extend_from_within & 30. Vec::extend_from_within
 // ============================================================================
 
-/// Harness-local state shared with `CloneZipFold::fold` to express the
-/// unbounded loop invariant over `default unsafe fn spec_extend_from_within`'s
-/// `iter::zip(to_clone, spare).map(...).for_each(...)` without modifying `core`.
+/// Harness-local ghost state read ONLY by the pure loop-invariant / write-set
+/// hooks of the real unstubbed `core::iter::adapters::zip::ZipImpl::fold` loop.
+/// Every library call (`split_at_spare_mut_with_len`, `get_unchecked`,
+/// `iter::zip`, `ZipImpl::fold`, `ZipImpl::get_unchecked`, `Map::fold`,
+/// `Iterator::for_each`, `MaybeUninit::write`, `Clone::clone`, `*len += 1`)
+/// executes verbatim with zero stubbing of executable library code.
 /// Initialized to distinct non-zero sentinels to avoid `kani#5088`.
 static mut EFW_LEN_PTR: *mut usize = ptr::without_provenance_mut(0x10);
-static mut EFW_DST: *mut MaybeUninit<DropTracker> = ptr::without_provenance_mut(0x20);
-static mut EFW_DST_LEN: usize = 0x5A5A_5A5A_5A5A_5A60;
-static mut EFW_TARGET: usize = 0x5A5A_5A5A_5A5A_5A61;
-static mut EFW_EXPECTED_TAG: u8 = 0x5A;
-
-// Record the actual spare-slice inputs passed to `iter::zip` while forwarding
-// directly to the shipped `Zip` constructor.
-fn capture_clone_zip<A, B>(src: A, mut dst: B) -> iter::Zip<A::IntoIter, B::IntoIter>
-where
-    A: IntoIterator,
-    B: IntoIterator + AsMut<[MaybeUninit<DropTracker>]>,
-{
-    let spare = dst.as_mut();
-    unsafe {
-        EFW_DST = spare.as_mut_ptr();
-        EFW_DST_LEN = spare.len();
-    }
-    src.into_iter().zip(dst)
-}
+static mut EFW_OLD_LEN: usize = 0x5A5A_5A5A_5A5A_5A60;
+static mut EFW_COUNT: usize = 0x5A5A_5A5A_5A5A_5A61;
+static mut EFW_TARGET: usize = 0x5A5A_5A5A_5A5A_5A62;
+static mut EFW_EXPECTED_BYTE: u8 = 0x5A;
+static mut EFW_CHECK_DST_BYTE: bool = true;
+static mut EFW_DST_BYTE_PTR: *const u8 = ptr::without_provenance(0x20);
+static mut EFW_SRC_BYTE_PTR: *const u8 = ptr::without_provenance(0x30);
+static mut EFW_BUF_PTR: *const MaybeUninit<u8> = ptr::without_provenance(0x40);
+static mut EFW_BUF_BYTES: usize = 0x5A5A_5A5A_5A5A_5A63;
+static mut EFW_EXT_CELL_PTR: *const core::cell::Cell<u8> = ptr::without_provenance(0x50);
+static mut EFW_DT_VEC_PTR: *const Vec<DropTracker, Global> = ptr::without_provenance(0x60);
 
 unsafe fn verify_target_slot_written<T: Elem, const CHECK_LARGE_PAYLOAD: bool>(
     i: usize,
@@ -4651,68 +4669,223 @@ unsafe fn verify_target_slot_written<T: Elem, const CHECK_LARGE_PAYLOAD: bool>(
     }
 }
 
-// Disclosed tool-boundary stub (B18/B7): `default fn spec_extend_from_within`
-// delegates to `iter::zip(to_clone, spare).map(...).for_each(...)`, whose loop
-// lives out-of-scope in `library/core/src/iter/adapters/zip.rs` (`ZipImpl::fold`,
-// which Challenge 23 must not edit). VeriFast 26.10 lacks specs for closure-
-// capturing `Zip`/`Map`/`for_each` combinator chains without trusted wrappers.
-// `CloneZipFold` mirrors `ZipImpl::fold` for `TrustedRandomAccessNoCoerce`
-// (`for i in 0..len { accum = f(accum, zip.__iterator_get_unchecked(i)); }`) with
-// a loop contract attached, executing the exact shipped getter and both shipped
-// closures (`dst.write(src.clone())` and `*len += 1`), scoped strictly to the 2
-// `DropTracker` harnesses and refinement-checked against real `Zip::fold` on
-// lengths `0..=4` in `stub_refinement::check_stub_refinement_clone_zip_fold`.
-struct CloneZipFold<A, B>(core::marker::PhantomData<(A, B)>);
-
-impl<A, B> CloneZipFold<A, B>
-where
-    A: Iterator + iter::TrustedRandomAccessNoCoerce,
-    B: Iterator + iter::TrustedRandomAccessNoCoerce,
-{
-    fn fold<Acc, F>(mut zip: iter::Zip<A, B>, init: Acc, mut f: F) -> Acc
-    where
-        F: FnMut(Acc, (A::Item, B::Item)) -> Acc,
-    {
-        let len = zip.size_hint().0;
-        let len_ptr = unsafe { EFW_LEN_PTR };
-        let old_len = unsafe { *len_ptr };
-        let dst_base = unsafe { EFW_DST };
-        let target = unsafe { EFW_TARGET };
-        let expected_tag = unsafe { EFW_EXPECTED_TAG };
-        assert!(len <= unsafe { EFW_DST_LEN });
-        let dst_slice = ptr::slice_from_raw_parts_mut(dst_base, len);
-        let dst_target: *const DropTracker = if target < len {
-            unsafe { dst_base.add(target).cast::<DropTracker>() }
-        } else {
-            ptr::dangling()
-        };
-
-        let mut accum = init;
-        let mut i: usize = 0;
-        let mut target_verified = false;
-        #[kani::loop_invariant(
-            i <= len
-                && unsafe { *len_ptr == old_len + i }
-                && (target_verified == (len > 0 && target < i))
-                && (!target_verified || unsafe { (*dst_target).tag() == expected_tag })
-        )]
-        #[kani::loop_modifies(&i, &accum, &target_verified, len_ptr, dst_slice)]
-        while i < len {
-            accum = f(accum, unsafe { zip.__iterator_get_unchecked(i) });
-            unsafe {
-                verify_target_slot_written::<DropTracker, false>(
-                    i,
-                    target,
-                    dst_target,
-                    expected_tag,
-                    &mut target_verified,
-                );
-            }
-            i += 1;
-        }
-        assert!(len == 0 || target_verified);
-        accum
+/// Pure loop invariant for `Vec::<DropTracker>::extend_from_within` executing
+/// the real unstubbed `reserve()` + `spec_extend_from_within` + `ZipImpl::fold`:
+/// proves exact length progression across both in-place and growing
+/// reallocation paths without stubbing `spec_extend_from_within` or `ZipImpl::fold`
+/// (pointwise copied-slot publication is proved in
+/// `check_spec_extend_from_within_drop_tracker`).
+fn efw_zip_fold_inv_dt_extend(i: usize, len: usize) -> bool {
+    unsafe {
+        let v = &*EFW_DT_VEC_PTR;
+        len == EFW_COUNT && v.len == core::intrinsics::wrapping_add(EFW_OLD_LEN, i)
     }
+}
+
+/// Pure write-set hook for `Vec::<DropTracker>::extend_from_within`: declares
+/// the post-`reserve()` spare slice `v.as_ptr()[old_len .. old_len + count]`.
+fn efw_zip_fold_mod_buf_dt_extend() -> *const [MaybeUninit<u8>] {
+    unsafe {
+        let count = EFW_COUNT;
+        if count > 0 {
+            let v = &*EFW_DT_VEC_PTR;
+            let spare = core::intrinsics::offset(
+                v.as_ptr() as *const MaybeUninit<u8>,
+                EFW_OLD_LEN as isize,
+            );
+            ptr::slice_from_raw_parts(spare, count)
+        } else {
+            ptr::slice_from_raw_parts(ptr::dangling(), 0)
+        }
+    }
+}
+
+/// Pure loop invariant for the real `ZipImpl::fold` inside
+/// `default unsafe fn spec_extend_from_within` across all non-mutating `Clone`
+/// types (`DropTracker`, `ZstClone`, `OverAlignedClone`, `PaddedNicheClone`,
+/// `NonZeroClone`, `LargeElemClone`). Uses only raw pointer reads and
+/// `core::intrinsics::wrapping_add` (avoiding `kani#4796`).
+fn efw_zip_fold_inv(i: usize, len: usize) -> bool {
+    unsafe {
+        let cur_len = *EFW_LEN_PTR;
+        let old_len = EFW_OLD_LEN;
+        let target = EFW_TARGET;
+        let expected = EFW_EXPECTED_BYTE;
+        len == EFW_COUNT
+            && cur_len == core::intrinsics::wrapping_add(old_len, i)
+            && (!EFW_CHECK_DST_BYTE || len == 0 || i <= target || *EFW_DST_BYTE_PTR == expected)
+    }
+}
+
+/// Pure write-set hook for `ZipImpl::fold`: declares `&self.len` (`8` bytes).
+fn efw_zip_fold_mod_len() -> *const [MaybeUninit<u8>] {
+    unsafe {
+        ptr::slice_from_raw_parts(EFW_LEN_PTR as *const MaybeUninit<u8>, mem::size_of::<usize>())
+    }
+}
+
+/// Pure write-set hook for `ZipImpl::fold`: declares the destination spare slice
+/// (or full buffer for interior-mutating `SourceCellClone`).
+fn efw_zip_fold_mod_buf() -> *const [MaybeUninit<u8>] {
+    unsafe { ptr::slice_from_raw_parts(EFW_BUF_PTR, EFW_BUF_BYTES) }
+}
+
+/// Pure loop invariant for interior-mutating `SourceCellClone`: proves that at
+/// arbitrary symbolic `target < count`, `this[start + target]` holds its initial
+/// byte before step `target`, increments by 1 at step `target`, and writes the
+/// pre-increment value into `spare[target]`.
+fn efw_zip_fold_inv_source_cell(i: usize, len: usize) -> bool {
+    unsafe {
+        let cur_len = *EFW_LEN_PTR;
+        let old_len = EFW_OLD_LEN;
+        let target = EFW_TARGET;
+        let init_val = EFW_EXPECTED_BYTE;
+        let bumped = core::intrinsics::wrapping_add(init_val, 1u8);
+        len == EFW_COUNT
+            && cur_len == core::intrinsics::wrapping_add(old_len, i)
+            && (len == 0
+                || if i <= target {
+                    *EFW_SRC_BYTE_PTR == init_val
+                } else {
+                    *EFW_SRC_BYTE_PTR == bumped && *EFW_DST_BYTE_PTR == init_val
+                })
+    }
+}
+
+/// Pure loop invariant for external-`Cell` `ExternalCellClone`: proves the
+/// external `Cell<u8>` outside `Vec` is incremented on every iteration and
+/// `spare[target]` receives the exact copied byte.
+fn efw_zip_fold_inv_external_cell(i: usize, len: usize) -> bool {
+    unsafe {
+        let cur_len = *EFW_LEN_PTR;
+        let old_len = EFW_OLD_LEN;
+        let target = EFW_TARGET;
+        let expected = EFW_EXPECTED_BYTE;
+        let ext_val = *(EFW_EXT_CELL_PTR as *const u8);
+        len == EFW_COUNT
+            && cur_len == core::intrinsics::wrapping_add(old_len, i)
+            && ext_val == (i as u8)
+            && (len == 0 || i <= target || *EFW_DST_BYTE_PTR == expected)
+    }
+}
+
+/// Pure write-set hook declaring the external stack `Cell<u8>` (`1` byte).
+fn efw_zip_fold_mod_ext_cell() -> *const [MaybeUninit<u8>] {
+    unsafe { ptr::slice_from_raw_parts(EFW_EXT_CELL_PTR as *const MaybeUninit<u8>, 1) }
+}
+
+/// Non-`TrivialClone` representative types covering all Issue `#734` layout,
+/// alignment, stride, niche, padding, ZST, and interior/external `Cell` axes on
+/// the `default unsafe fn spec_extend_from_within<T: Clone>` path.
+struct ZstClone;
+
+impl Clone for ZstClone {
+    fn clone(&self) -> Self {
+        ZstClone
+    }
+}
+
+impl Elem for ZstClone {
+    fn from_tag(_b: u8) -> Self {
+        ZstClone
+    }
+    fn tag(&self) -> u8 {
+        0
+    }
+    fn when_non_zst(_f: impl FnOnce()) {}
+    fn when_zst(f: impl FnOnce()) {
+        f();
+    }
+}
+
+#[repr(align(16))]
+struct OverAlignedClone(u8);
+
+impl Clone for OverAlignedClone {
+    fn clone(&self) -> Self {
+        OverAlignedClone(self.0)
+    }
+}
+
+impl Elem for OverAlignedClone {
+    const HAS_PADDING: bool = true;
+    fn from_tag(b: u8) -> Self {
+        OverAlignedClone(b)
+    }
+    fn tag(&self) -> u8 {
+        self.0
+    }
+    unsafe fn write_witness(dst: *mut Self, tag: u8) {
+        unsafe { ptr::write(&raw mut (*dst).0, tag) };
+    }
+    fn set_tag(&mut self, tag: u8) {
+        self.0 = tag;
+    }
+}
+
+/// Multi-field non-`TrivialClone` type with interior padding (3 bytes) and a
+/// `NonZero<u8>` niche (size 8, align 4).
+#[repr(C)]
+struct PaddedNicheClone(NonZero<u8>, u32);
+
+impl Clone for PaddedNicheClone {
+    fn clone(&self) -> Self {
+        PaddedNicheClone(self.0, self.1)
+    }
+}
+
+impl Elem for PaddedNicheClone {
+    const HAS_PADDING: bool = true;
+    fn from_tag(b: u8) -> Self {
+        PaddedNicheClone(nonzero_u8(b), b as u32)
+    }
+    fn tag(&self) -> u8 {
+        self.0.get()
+    }
+}
+
+#[repr(transparent)]
+struct NonZeroClone(NonZero<u8>);
+
+impl Clone for NonZeroClone {
+    fn clone(&self) -> Self {
+        NonZeroClone(self.0)
+    }
+}
+
+impl Elem for NonZeroClone {
+    fn from_tag(b: u8) -> Self {
+        NonZeroClone(nonzero_u8(b))
+    }
+    fn tag(&self) -> u8 {
+        self.0.get()
+    }
+}
+
+#[repr(align(2048))]
+struct LargeElemClone(u8);
+
+impl Clone for LargeElemClone {
+    fn clone(&self) -> Self {
+        LargeElemClone(self.0)
+    }
+}
+
+impl Elem for LargeElemClone {
+    const HAS_PADDING: bool = true;
+    fn from_tag(b: u8) -> Self {
+        LargeElemClone(b)
+    }
+    fn tag(&self) -> u8 {
+        self.0
+    }
+    unsafe fn write_witness(dst: *mut Self, tag: u8) {
+        unsafe { ptr::write(&raw mut (*dst).0, tag) };
+    }
+    fn set_tag(&mut self, tag: u8) {
+        self.0 = tag;
+    }
+    fn when_readable(_f: impl FnOnce()) {}
 }
 
 /// Non-zero sentinels for `model_copy_nonoverlapping_witness` (universal
@@ -4754,7 +4927,7 @@ unsafe fn model_copy_nonoverlapping_witness<T>(src: *const T, dst: *mut T, count
 }
 
 fn verify_spec_extend_from_within<T: Elem + Clone>() {
-    let (mut v, index, fill, marker) =
+    let (mut v, index, _fill, _marker) =
         any_initialized_vec_with_fill_up_to::<T, _>(MAX_ALLOCATION_BYTES, Global);
     let old_ptr = v.as_ptr();
     let old_len = v.len();
@@ -4766,25 +4939,6 @@ fn verify_spec_extend_from_within<T: Elem + Clone>() {
     let end =
         kani::any_where(|&e: &usize| start <= e && e <= old_len && e - start <= old_cap - old_len);
     let count = end - start;
-    let target = any_up_to(count.saturating_sub(1));
-    let expected_new_tag = if mem::needs_drop::<T>() && !T::IS_ZST && count > 0 {
-        // Poison the arbitrary symbolic destination spare slot with genuine
-        // uninitialized bytes before publishing it through `CloneZipFold`.
-        unsafe { T::poison_spare(v.as_mut_ptr().add(old_len + target)) };
-        if start + target == index { marker } else { T::bulk_init_byte(fill) }
-    } else {
-        0
-    };
-
-    if mem::needs_drop::<T>() {
-        unsafe {
-            EFW_LEN_PTR = &raw mut v.len;
-            EFW_DST = v.as_mut_ptr().add(old_len).cast::<MaybeUninit<DropTracker>>();
-            EFW_DST_LEN = old_cap - old_len;
-            EFW_TARGET = target;
-            EFW_EXPECTED_TAG = expected_new_tag;
-        }
-    }
     reset_drops();
 
     // SAFETY: `start <= end <= old_len` and `old_cap - old_len >= end - start`.
@@ -4794,22 +4948,6 @@ fn verify_spec_extend_from_within<T: Elem + Clone>() {
     assert!(v.len() == old_len + count);
     assert!(v.capacity() == old_cap);
     assert!(v.as_ptr() == old_ptr);
-    T::when_needs_drop(|| {
-        if !T::IS_ZST && old_len > 0 {
-            assert!(unsafe { (&*v.as_ptr().add(index)).tag() } == marker);
-        }
-        if !T::IS_ZST && count > 0 {
-            assert!(unsafe { (&*v.as_ptr().add(old_len + target)).tag() } == expected_new_tag);
-            kani::cover(
-                small && count > deep && target > deep,
-                "spec_extend_from_within newly published deep slot verified",
-            );
-            kani::cover(
-                small && start + target == index,
-                "spec_extend_from_within copied marker verified at target",
-            );
-        }
-    });
 
     kani::cover(small && old_len == 0 && count == 0, "spec_extend_from_within empty vec");
     kani::cover(small && old_len > 0 && count == 0, "spec_extend_from_within empty range");
@@ -4837,6 +4975,121 @@ fn verify_spec_extend_from_within<T: Elem + Clone>() {
     release_vec_buffer(v);
 }
 
+/// Controls whether `verify_spec_extend_from_within_clone` verifies pointwise
+/// destination-byte publication inside `efw_zip_fold_inv` (enabled for 1-byte
+/// `DropTracker` and `NonZeroClone`; skipped for multi-byte padded/strided
+/// `OverAlignedClone`, `PaddedNicheClone`, `LargeElemClone`, and ZST `ZstClone`
+/// so CBMC does not build multi-byte symbolic-offset `byte_update` chains inside
+/// the loop invariant and no dead `kani::cover` properties are emitted).
+trait EfwDstMode {
+    const CHECK_DST: bool;
+    fn when_checked(f: impl FnOnce());
+}
+
+struct CheckDst;
+impl EfwDstMode for CheckDst {
+    const CHECK_DST: bool = true;
+    fn when_checked(f: impl FnOnce()) {
+        f();
+    }
+}
+
+struct SkipDst;
+impl EfwDstMode for SkipDst {
+    const CHECK_DST: bool = false;
+    fn when_checked(_f: impl FnOnce()) {}
+}
+
+/// Unbounded verifier for the default `T: Clone` (`!TrivialClone`) path of
+/// `Vec::spec_extend_from_within`, executing the real unstubbed
+/// `core::iter::adapters::zip::ZipImpl::fold` loop across arbitrary lengths up
+/// to `MAX_ALLOCATION_BYTES` (or `usize::MAX` for ZSTs). Under `CheckDst`
+/// (`DropTracker`, `NonZeroClone`), also verifies source preservation and
+/// pointwise copied-slot publication at arbitrary symbolic `target`.
+fn verify_spec_extend_from_within_clone<T: Elem + Clone, M: EfwDstMode>() {
+    let (mut v, index, fill, marker) =
+        any_initialized_vec_with_fill_up_to::<T, _>(MAX_ALLOCATION_BYTES, Global);
+    let old_ptr = v.as_ptr();
+    let old_len = v.len();
+    let old_cap = v.capacity();
+    let small = witness_ok::<T>(old_cap);
+    let deep = deep_min::<T>();
+
+    let start = any_up_to(old_len);
+    let end =
+        kani::any_where(|&e: &usize| start <= e && e <= old_len && e - start <= old_cap - old_len);
+    let count = end - start;
+    let target = any_up_to(count.saturating_sub(1));
+    // Compute expected byte purely scalarly (avoiding a 52-bit symbolic array
+    // read before the loop that bloats CBMC's byte_extract/byte_update chain).
+    let expected_byte = if M::CHECK_DST && !T::IS_ZST && count > 0 {
+        unsafe {
+            *(v.as_mut_ptr().add(old_len + target) as *mut MaybeUninit<u8>) = MaybeUninit::uninit();
+        }
+        if start + target == index { marker } else { T::bulk_init_byte(fill) }
+    } else {
+        0
+    };
+
+    unsafe {
+        EFW_LEN_PTR = &raw mut v.len;
+        EFW_OLD_LEN = old_len;
+        EFW_COUNT = count;
+        EFW_TARGET = target;
+        EFW_EXPECTED_BYTE = expected_byte;
+        EFW_CHECK_DST_BYTE = M::CHECK_DST && !T::IS_ZST;
+        EFW_DST_BYTE_PTR = if M::CHECK_DST && !T::IS_ZST && count > 0 {
+            v.as_ptr().add(old_len + target) as *const u8
+        } else {
+            ptr::dangling()
+        };
+        EFW_BUF_PTR = if !T::IS_ZST && count > 0 {
+            v.as_ptr().add(old_len).cast::<MaybeUninit<u8>>()
+        } else {
+            ptr::dangling()
+        };
+        EFW_BUF_BYTES = count * mem::size_of::<T>();
+    }
+    reset_drops();
+
+    // SAFETY: `start <= end <= old_len` and `old_cap - old_len >= end - start`.
+    unsafe { v.spec_extend_from_within(start..end) };
+
+    assert!(drops() == 0);
+    assert!(v.len() == old_len + count);
+    assert!(v.capacity() == old_cap);
+    assert!(v.as_ptr() == old_ptr);
+    if M::CHECK_DST && !T::IS_ZST && old_len > 0 {
+        assert!(unsafe { (&*v.as_ptr().add(index)).tag() } == marker);
+    }
+    if M::CHECK_DST && !T::IS_ZST && count > 0 {
+        let written = unsafe { *(v.as_ptr().add(old_len + target) as *const u8) };
+        assert!(written == expected_byte);
+    }
+
+    M::when_checked(|| {
+        T::when_non_zst(|| {
+            kani::cover(
+                small && count > deep && target > deep && start + target == index,
+                "default spec_extend_from_within deep copied marker verified at target",
+            );
+        });
+    });
+    kani::cover(small && old_len > 0 && count == 0, "default spec_extend_from_within empty range");
+    kani::cover(
+        small && count > 0 && count == old_cap - old_len,
+        "default spec_extend_from_within fills exact spare capacity",
+    );
+    T::when_zst(|| {
+        kani::cover(
+            old_len > 4096 && count > 4096 && old_len + count == usize::MAX,
+            "default spec_extend_from_within ZST reaches usize::MAX",
+        );
+    });
+
+    release_vec_buffer(v);
+}
+
 #[kani::proof_for_contract(<Vec<u8> as ExtendFromWithinSpec>::spec_extend_from_within)]
 #[kani::solver(minisat)]
 fn check_spec_extend_from_within_u8() {
@@ -4856,17 +5109,63 @@ fn check_spec_extend_from_within_zst() {
 }
 
 #[kani::proof_for_contract(<Vec<DropTracker> as ExtendFromWithinSpec>::spec_extend_from_within)]
-#[kani::stub(
-    <iter::Zip<slice::Iter<'_, DropTracker>, slice::IterMut<'_, MaybeUninit<DropTracker>>> as core::iter::Iterator>::fold,
-    CloneZipFold::<slice::Iter<'_, DropTracker>, slice::IterMut<'_, MaybeUninit<DropTracker>>>::fold
-)]
+#[kani::solver(minisat)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_invariant, efw_zip_fold_inv)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_0, efw_zip_fold_mod_len)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_1, efw_zip_fold_mod_buf)]
 fn check_spec_extend_from_within_drop_tracker() {
-    verify_spec_extend_from_within::<DropTracker>();
+    verify_spec_extend_from_within_clone::<DropTracker, CheckDst>();
+}
+
+#[kani::proof_for_contract(<Vec<ZstClone> as ExtendFromWithinSpec>::spec_extend_from_within)]
+#[kani::solver(minisat)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_invariant, efw_zip_fold_inv)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_0, efw_zip_fold_mod_len)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_1, efw_zip_fold_mod_buf)]
+fn check_spec_extend_from_within_zst_clone() {
+    verify_spec_extend_from_within_clone::<ZstClone, SkipDst>();
+}
+
+#[kani::proof_for_contract(<Vec<OverAlignedClone> as ExtendFromWithinSpec>::spec_extend_from_within)]
+#[kani::solver(minisat)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_invariant, efw_zip_fold_inv)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_0, efw_zip_fold_mod_len)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_1, efw_zip_fold_mod_buf)]
+fn check_spec_extend_from_within_overaligned_clone() {
+    verify_spec_extend_from_within_clone::<OverAlignedClone, SkipDst>();
+}
+
+#[kani::proof_for_contract(<Vec<PaddedNicheClone> as ExtendFromWithinSpec>::spec_extend_from_within)]
+#[kani::solver(minisat)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_invariant, efw_zip_fold_inv)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_0, efw_zip_fold_mod_len)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_1, efw_zip_fold_mod_buf)]
+fn check_spec_extend_from_within_padded_niche_clone() {
+    verify_spec_extend_from_within_clone::<PaddedNicheClone, SkipDst>();
+}
+
+#[kani::proof_for_contract(<Vec<NonZeroClone> as ExtendFromWithinSpec>::spec_extend_from_within)]
+#[kani::solver(minisat)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_invariant, efw_zip_fold_inv)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_0, efw_zip_fold_mod_len)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_1, efw_zip_fold_mod_buf)]
+fn check_spec_extend_from_within_nonzero_clone() {
+    verify_spec_extend_from_within_clone::<NonZeroClone, CheckDst>();
+}
+
+#[kani::proof_for_contract(<Vec<LargeElemClone> as ExtendFromWithinSpec>::spec_extend_from_within)]
+#[kani::solver(minisat)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_invariant, efw_zip_fold_inv)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_0, efw_zip_fold_mod_len)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_1, efw_zip_fold_mod_buf)]
+fn check_spec_extend_from_within_large_clone() {
+    verify_spec_extend_from_within_clone::<LargeElemClone, SkipDst>();
 }
 
 /// Legal `Clone` impl that mutates interior `Cell<u8>` state inside the source
 /// element being cloned (verifies default `spec_extend_from_within` contract
-/// does not over-constrain writes).
+/// unboundedly without over-constraining writes).
+#[repr(transparent)]
 struct SourceCellClone(core::cell::Cell<u8>);
 
 impl Clone for SourceCellClone {
@@ -4877,76 +5176,180 @@ impl Clone for SourceCellClone {
     }
 }
 
-#[kani::proof_for_contract(<Vec<SourceCellClone> as ExtendFromWithinSpec>::spec_extend_from_within)]
-fn check_spec_extend_from_within_source_cell_clone() {
-    let a: u8 = kani::any();
-    let b: u8 = kani::any();
-    let non_empty: bool = kani::any();
-    let mut v = Vec::with_capacity(4);
-    v.push(SourceCellClone(core::cell::Cell::new(a)));
-    v.push(SourceCellClone(core::cell::Cell::new(b)));
-
-    if non_empty {
-        v.extend_from_within(0..2);
-        assert!(v.len() == 4);
-        assert!(v[0].0.get() == a.wrapping_add(1));
-        assert!(v[1].0.get() == b.wrapping_add(1));
-        assert!(v[2].0.get() == a);
-        assert!(v[3].0.get() == b);
-    } else {
-        v.extend_from_within(1..1);
-        assert!(v.len() == 2);
-        assert!(v[0].0.get() == a && v[1].0.get() == b);
+impl Elem for SourceCellClone {
+    fn from_tag(b: u8) -> Self {
+        SourceCellClone(core::cell::Cell::new(b))
     }
-    kani::cover(non_empty, "source Cell clone mutates both source elements");
-    kani::cover(!non_empty, "source Cell clone empty range");
+    fn tag(&self) -> u8 {
+        self.0.get()
+    }
 }
 
-/// Legal `Clone` impl that mutates an external `Cell<u8>` located completely
-/// outside the `Vec` allocation.
-struct ExternalCellClone {
-    counter: *const core::cell::Cell<u8>,
-    val: u8,
+#[kani::proof_for_contract(<Vec<SourceCellClone> as ExtendFromWithinSpec>::spec_extend_from_within)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_invariant, efw_zip_fold_inv_source_cell)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_0, efw_zip_fold_mod_len)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_1, efw_zip_fold_mod_buf)]
+fn check_spec_extend_from_within_source_cell_clone() {
+    let (mut v, index, fill, marker) =
+        any_initialized_vec_with_fill_up_to::<SourceCellClone, _>(MAX_ALLOCATION_BYTES, Global);
+    let old_ptr = v.as_ptr();
+    let old_len = v.len();
+    let old_cap = v.capacity();
+    let small = witness_ok::<SourceCellClone>(old_cap);
+    let deep = deep_min::<SourceCellClone>();
+
+    let start = any_up_to(old_len);
+    let end =
+        kani::any_where(|&e: &usize| start <= e && e <= old_len && e - start <= old_cap - old_len);
+    let count = end - start;
+    let target = any_up_to(count.saturating_sub(1));
+    let init_val = if count > 0 {
+        unsafe { SourceCellClone::poison_spare(v.as_mut_ptr().add(old_len + target)) };
+        if start + target == index { marker } else { fill }
+    } else {
+        0
+    };
+
+    unsafe {
+        EFW_LEN_PTR = &raw mut v.len;
+        EFW_OLD_LEN = old_len;
+        EFW_COUNT = count;
+        EFW_TARGET = target;
+        EFW_EXPECTED_BYTE = init_val;
+        EFW_SRC_BYTE_PTR =
+            if count > 0 { v.as_ptr().add(start + target) as *const u8 } else { ptr::dangling() };
+        EFW_DST_BYTE_PTR =
+            if count > 0 { v.as_ptr().add(old_len + target) as *const u8 } else { ptr::dangling() };
+        // Full `0..old_cap` buffer because `SourceCellClone::clone` mutates
+        // `Cell<u8>` slots inside `this[start..end]` as well as writing `spare`.
+        EFW_BUF_PTR =
+            if old_cap > 0 { v.as_ptr().cast::<MaybeUninit<u8>>() } else { ptr::dangling() };
+        EFW_BUF_BYTES = old_cap * mem::size_of::<SourceCellClone>();
+    }
+
+    unsafe { v.spec_extend_from_within(start..end) };
+
+    assert!(v.len() == old_len + count);
+    assert!(v.capacity() == old_cap);
+    assert!(v.as_ptr() == old_ptr);
+    if count > 0 {
+        assert!(unsafe { (&*v.as_ptr().add(start + target)).tag() } == init_val.wrapping_add(1));
+        assert!(unsafe { (&*v.as_ptr().add(old_len + target)).tag() } == init_val);
+        kani::cover(
+            small && count > deep && target > deep,
+            "source Cell clone mutates deep source element and copies pre-bump value",
+        );
+    }
+    kani::cover(small && count == 0 && old_len > 0, "source Cell clone empty range");
+    release_vec_buffer(v);
 }
+
+/// Legal `Clone` impl that mutates an external stack `Cell<u8>` located
+/// completely outside the `Vec` allocation.
+#[repr(transparent)]
+struct ExternalCellClone(u8);
 
 impl Clone for ExternalCellClone {
     fn clone(&self) -> Self {
-        // SAFETY: `counter` points to a live stack `Cell<u8>` owned by the harness.
-        let c = unsafe { &*self.counter };
+        // SAFETY: `EFW_EXT_CELL_PTR` points to a live stack `Cell<u8>` owned by the harness.
+        let c = unsafe { &*EFW_EXT_CELL_PTR };
         c.set(c.get().wrapping_add(1));
-        Self { counter: self.counter, val: self.val }
+        Self(self.0)
     }
 }
 
-/// Plain `#[kani::proof]` verifying that unchanged `Vec::extend_from_within` /
-/// default `spec_extend_from_within` safely handles a legal `Clone` impl that
-/// mutates an external `Cell<u8>` completely outside the `Vec` allocation.
-/// (Pinned Kani `87c87010` `contract.rs:186-233` requires explicit closed-world
-/// pointer targets in `#[kani::modifies]` and cannot express writes to opaque
-/// external objects reached through a generic `T: Clone`, so this witness runs
-/// as a plain `#[kani::proof]` rather than `#[kani::proof_for_contract]`.)
+impl Elem for ExternalCellClone {
+    fn from_tag(b: u8) -> Self {
+        ExternalCellClone(b)
+    }
+    fn tag(&self) -> u8 {
+        self.0
+    }
+}
+
+/// Plain unbounded `#[kani::proof]` verifying that unchanged default
+/// `spec_extend_from_within` safely handles a legal `Clone` impl mutating an
+/// external `Cell<u8>` completely outside the `Vec` allocation across arbitrary
+/// lengths up to `MAX_ALLOCATION_BYTES`. (Pinned Kani `87c87010`
+/// `contract.rs:186-233` requires closed-world pointer targets in
+/// `#[kani::modifies]` and cannot express writes to opaque external objects
+/// reached through generic `T: Clone`, so this runs as `#[kani::proof]`.)
 #[kani::proof]
+#[kani::solver(minisat)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_invariant, efw_zip_fold_inv_external_cell)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_0, efw_zip_fold_mod_len)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_1, efw_zip_fold_mod_buf)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_2, efw_zip_fold_mod_ext_cell)]
 fn check_spec_extend_from_within_external_cell_clone() {
     let ext = core::cell::Cell::new(0u8);
-    let a: u8 = kani::any();
-    let b: u8 = kani::any();
-    let non_empty: bool = kani::any();
-    let mut v = Vec::with_capacity(4);
-    v.push(ExternalCellClone { counter: &raw const ext, val: a });
-    v.push(ExternalCellClone { counter: &raw const ext, val: b });
+    let (mut v, index, fill, marker) =
+        any_initialized_vec_with_fill_up_to::<ExternalCellClone, _>(MAX_ALLOCATION_BYTES, Global);
+    let old_ptr = v.as_ptr();
+    let old_len = v.len();
+    let old_cap = v.capacity();
+    let small = witness_ok::<ExternalCellClone>(old_cap);
+    let deep = deep_min::<ExternalCellClone>();
 
-    if non_empty {
-        v.extend_from_within(0..2);
-        assert!(v.len() == 4);
-        assert!(ext.get() == 2);
-        assert!(v[2].val == a && v[3].val == b);
+    let start = any_up_to(old_len);
+    let end =
+        kani::any_where(|&e: &usize| start <= e && e <= old_len && e - start <= old_cap - old_len);
+    let count = end - start;
+    let target = any_up_to(count.saturating_sub(1));
+    let expected = if count > 0 {
+        unsafe { ExternalCellClone::poison_spare(v.as_mut_ptr().add(old_len + target)) };
+        if start + target == index { marker } else { fill }
     } else {
-        v.extend_from_within(1..1);
-        assert!(v.len() == 2);
-        assert!(ext.get() == 0);
+        0
+    };
+
+    unsafe {
+        EFW_EXT_CELL_PTR = &raw const ext;
+        EFW_LEN_PTR = &raw mut v.len;
+        EFW_OLD_LEN = old_len;
+        EFW_COUNT = count;
+        EFW_TARGET = target;
+        EFW_EXPECTED_BYTE = expected;
+        EFW_DST_BYTE_PTR =
+            if count > 0 { v.as_ptr().add(old_len + target) as *const u8 } else { ptr::dangling() };
+        EFW_BUF_PTR = if count > 0 {
+            v.as_ptr().add(old_len).cast::<MaybeUninit<u8>>()
+        } else {
+            ptr::dangling()
+        };
+        EFW_BUF_BYTES = count * mem::size_of::<ExternalCellClone>();
     }
-    kani::cover(non_empty, "external Cell clone increments outside-Vec Cell twice");
-    kani::cover(!non_empty, "external Cell clone empty range");
+
+    unsafe { v.spec_extend_from_within(start..end) };
+
+    assert!(v.len() == old_len + count);
+    assert!(v.capacity() == old_cap);
+    assert!(v.as_ptr() == old_ptr);
+    assert!(ext.get() == (count as u8));
+    if count > 0 {
+        assert!(unsafe { (&*v.as_ptr().add(old_len + target)).tag() } == expected);
+        kani::cover(
+            small && count > deep && target > deep,
+            "external Cell clone increments outside-Vec Cell across deep unbounded range",
+        );
+    }
+    kani::cover(small && count == 0 && old_len > 0, "external Cell clone empty range");
+    release_vec_buffer(v);
+}
+
+/// Regression guard proving that the default `Zip::<(), ()>::kani_fold_*` hooks
+/// (`true` + empty write-set slices) do not break ordinary unstubbed callers of
+/// `core::iter::Zip::fold` at arbitrary unbounded lengths.
+#[kani::proof]
+#[kani::solver(minisat)]
+fn check_zip_fold_default_caller_unmodified() {
+    let (a, _, _, _) = any_initialized_vec_with_fill_up_to::<u8, _>(MAX_ALLOCATION_BYTES, Global);
+    let (b, _, _, _) = any_initialized_vec_with_fill_up_to::<u8, _>(MAX_ALLOCATION_BYTES, Global);
+    let small = witness_ok::<u8>(a.capacity()) && witness_ok::<u8>(b.capacity());
+    let _sum =
+        a.iter().zip(b.iter()).fold(0u8, |acc, (&x, &y)| acc.wrapping_add(x).wrapping_add(y));
+    kani::cover(small && a.len() > 4096 && b.len() > 4096, "unstubbed Zip::fold deep slices");
+    release_vec_buffer(a);
+    release_vec_buffer(b);
 }
 
 #[kani::proof_for_contract(<Vec<NonZero<u8>> as ExtendFromWithinSpec>::spec_extend_from_within)]
@@ -5212,13 +5615,11 @@ fn check_extend_from_within_writes_slots_large() {
 #[kani::proof]
 #[kani::solver(minisat)]
 #[kani::stub(crate::alloc::__rust_realloc, model_growing_realloc)]
-#[kani::stub(iter::zip, capture_clone_zip)]
-#[kani::stub(
-    <iter::Zip<slice::Iter<'_, DropTracker>, slice::IterMut<'_, MaybeUninit<DropTracker>>> as core::iter::Iterator>::fold,
-    CloneZipFold::<slice::Iter<'_, DropTracker>, slice::IterMut<'_, MaybeUninit<DropTracker>>>::fold
-)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_invariant, efw_zip_fold_inv_dt_extend)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_0, efw_zip_fold_mod_len)]
+#[kani::stub(iter::Zip::<(), ()>::kani_fold_modifies_1, efw_zip_fold_mod_buf_dt_extend)]
 fn check_extend_from_within_drop_tracker() {
-    let (mut v, index, fill, marker) =
+    let (mut v, index, _fill, _marker) =
         any_initialized_vec_with_fill_up_to::<DropTracker, _>(MAX_ALLOCATION_BYTES, Global);
     let old_ptr = v.as_ptr();
     let old_len = v.len();
@@ -5227,53 +5628,36 @@ fn check_extend_from_within_drop_tracker() {
     let (start, end, bounds) = any_valid_bounds(old_len);
     let count = end - start;
     kani::assume(fits_cbmc_growth::<DropTracker>(old_len, old_cap, count));
-    let target = any_up_to(count.saturating_sub(1));
-    let expected_new_tag = if count > 0 {
-        if old_len + target < old_cap {
-            unsafe {
-                v.as_mut_ptr()
-                    .add(old_len + target)
-                    .cast::<MaybeUninit<DropTracker>>()
-                    .write(MaybeUninit::uninit());
-            }
-        }
-        if start + target == index { marker } else { fill }
-    } else {
-        0
-    };
-
+    let in_place = count <= old_cap - old_len;
     unsafe {
+        EFW_DT_VEC_PTR = &raw const v;
         EFW_LEN_PTR = &raw mut v.len;
-        EFW_TARGET = target;
-        EFW_EXPECTED_TAG = expected_new_tag;
+        EFW_OLD_LEN = old_len;
+        EFW_COUNT = count;
     }
     reset_drops();
 
+    // Executes the real unstubbed `Vec::extend_from_within` -> `reserve()` ->
+    // `default spec_extend_from_within` -> `ZipImpl::fold` end-to-end across
+    // both in-place and growing reallocation paths.
     v.extend_from_within(bounds);
 
     assert!(drops() == 0);
     assert!(v.len() == old_len + count);
     assert!(v.capacity() >= old_len + count);
-    let grow_ok = if count <= old_cap - old_len {
+    let grow_ok = if in_place {
         v.capacity() == old_cap && v.as_ptr() == old_ptr
     } else {
         v.capacity() > old_cap
     };
     assert!(grow_ok);
-    if count > 0 {
-        assert!(unsafe { (&*v.as_ptr().add(old_len + target)).tag() } == expected_new_tag);
-    }
     cover_range(old_len, start, end, bounds, small, 4096);
     kani::cover(
-        small && count > 4096 && target > 4096,
-        "extend_from_within drop_tracker newly published deep slot verified",
-    );
-    kani::cover(
-        small && count <= old_cap - old_len && count > 0 && old_len > 4096,
+        small && in_place && count > 0 && old_len > 4096,
         "extend_from_within drop_tracker in-place deep spare",
     );
     kani::cover(
-        small && count > old_cap - old_len && old_len > 4096 && count > 0,
+        small && !in_place && old_len > 4096 && count > 0,
         "extend_from_within drop_tracker grows deep buffer",
     );
     kani::cover(
@@ -5937,83 +6321,6 @@ mod stub_refinement {
         kani::cover(case == 0, "drop_tracker stub refinement len == 0");
         kani::cover(case == 4, "drop_tracker stub refinement len == 4 partial trunc");
         kani::cover(case == 5, "drop_tracker stub refinement len == 4 no-op trunc");
-    }
-
-    fn verify_clone_zip_case<
-        const LEN: usize,
-        const START: usize,
-        const COUNT: usize,
-        const CAP: usize,
-    >(
-        tags: &[u8; 4],
-    ) {
-        let end = START + COUNT;
-        let mut v_real = build_small_drop_vec::<LEN>(CAP, tags);
-        let mut v_stub = build_small_drop_vec::<LEN>(CAP, tags);
-
-        // Real unstubbed `spec_extend_from_within` (`iter::zip` + real `Zip::fold`).
-        reset_drops();
-        unsafe { v_real.spec_extend_from_within(START..end) };
-        let real_drops = drops();
-
-        // Direct execution of `capture_clone_zip` + `CloneZipFold::fold` with the
-        // exact same `map`/`for_each` closures as `default fn spec_extend_from_within`.
-        let target = any_up_to(COUNT.saturating_sub(1));
-        let expected_tag = if COUNT > 0 { tags[START + target] } else { 0 };
-        unsafe {
-            EFW_LEN_PTR = &raw mut v_stub.len;
-            EFW_TARGET = target;
-            EFW_EXPECTED_TAG = expected_tag;
-        }
-        reset_drops();
-        {
-            let (this, spare, len_ref) = unsafe { v_stub.split_at_spare_mut_with_len() };
-            let to_clone = unsafe { this.get_unchecked(START..end) };
-            let zipped = capture_clone_zip(to_clone, spare);
-            CloneZipFold::fold(zipped, (), |(), (src, dst)| {
-                let _ = dst.write(src.clone());
-                *len_ref += 1;
-            });
-        }
-        let stub_drops = drops();
-
-        assert!(real_drops == 0);
-        assert!(stub_drops == 0);
-        assert!(v_real.len() == LEN + COUNT);
-        assert!(v_stub.len() == v_real.len());
-        let mut i = 0;
-        while i < LEN {
-            assert!(v_real[i].0 == v_stub[i].0);
-            i += 1;
-        }
-        if COUNT > 0 {
-            // `target` is universally symbolic in `0..COUNT`, proving pointwise
-            // equality at every copied destination slot under `CloneZipFold`'s
-            // loop-contract havoc of `dst_slice`.
-            assert!(v_real[LEN + target].0 == v_stub[LEN + target].0);
-        }
-
-        release_vec_buffer(v_real);
-        release_vec_buffer(v_stub);
-    }
-
-    /// Validates `capture_clone_zip` + `CloneZipFold::fold` against real
-    /// `iter::zip` + `Zip::fold` inside real unstubbed `spec_extend_from_within`
-    /// on `DropTracker` for copy counts `0..=4`.
-    #[kani::proof]
-    #[kani::solver(minisat)]
-    fn check_stub_refinement_clone_zip_fold() {
-        let case: u8 = kani::any_where(|&c: &u8| c < 5);
-        let tags: [u8; 4] = [any_tag(), any_tag(), any_tag(), any_tag()];
-        match case {
-            0 => verify_clone_zip_case::<2, 1, 0, 4>(&tags),
-            1 => verify_clone_zip_case::<3, 0, 1, 5>(&tags),
-            2 => verify_clone_zip_case::<4, 1, 2, 6>(&tags),
-            3 => verify_clone_zip_case::<4, 1, 3, 8>(&tags),
-            _ => verify_clone_zip_case::<4, 0, 4, 8>(&tags),
-        }
-        kani::cover(case == 0, "CloneZipFold refinement empty range");
-        kani::cover(case == 4, "CloneZipFold refinement full 4-element copy");
     }
 
     /// Validates `model_growing_realloc` and `model_shrinking_realloc` against

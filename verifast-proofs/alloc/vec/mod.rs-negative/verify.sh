@@ -63,9 +63,25 @@ cp ../mod.rs/verified/set_len_on_drop.rs "$STAGE/verified_base/vec/set_len_on_dr
 
 RUSTC_ARGS="--crate-name alloc --edition 2024 --extern safety=$STAGE/libsafety.$SO_EXT"
 
+assert_vf_nonzero() {
+  local log="$1"
+  local label="$2"
+  local min_stmts="$3"
+  python3 - "$log" "$label" "$min_stmts" << 'PY'
+import re, sys
+txt = open(sys.argv[1]).read()
+label, min_stmts = sys.argv[2], int(sys.argv[3])
+m = re.search(r"0 errors found \((\d+) statements verified\)", txt)
+assert m, f"[{label}] Missing '0 errors found (<N> statements verified)' in {sys.argv[1]}"
+n = int(m.group(1))
+assert n >= min_stmts and n > 0, f"[{label}] Verified statement count {n} < required minimum {min_stmts}"
+print(n)
+PY
+}
+
 # ---- Positive Control: Unmutated staged crate, non-vacuity client & companion MUST PASS ----
 verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified_base/lib.rs" > "$STAGE/vf_ctrl.log" 2>&1
-grep -q "0 errors found" "$STAGE/vf_ctrl.log"
+CTRL_BASE_STMTS="$(assert_vf_nonzero "$STAGE/vf_ctrl.log" "verified_base" 2000)"
 refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/verified_base/lib.rs" > "$STAGE/rc_ctrl.log" 2>&1
 
 cp -a "$STAGE/verified_base" "$STAGE/client_base"
@@ -81,12 +97,12 @@ assert marker in txt
 open(spec_ew, "w").write(txt[: txt.index(marker)] + "\n" + open(client_sew).read())
 PY
 verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client_base/lib.rs" > "$STAGE/vf_ctrl_client.log" 2>&1
-grep -q "0 errors found" "$STAGE/vf_ctrl_client.log"
+assert_vf_nonzero "$STAGE/vf_ctrl_client.log" "client_base" "$((CTRL_BASE_STMTS + 1))" > /dev/null
 
 cp -a "$STAGE/verified_base" "$STAGE/verified_trivial_base"
 cp ../mod.rs/verified/spec_extend_with_trivial.rs "$STAGE/verified_trivial_base/vec/spec_extend_with.rs"
 verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified_trivial_base/lib.rs" > "$STAGE/vf_ctrl_triv.log" 2>&1
-grep -q "0 errors found" "$STAGE/vf_ctrl_triv.log"
+CTRL_TRIV_STMTS="$(assert_vf_nonzero "$STAGE/vf_ctrl_triv.log" "verified_trivial_base" 2000)"
 refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/verified_trivial_base/lib.rs" > "$STAGE/rc_ctrl_triv.log" 2>&1
 
 cp -a "$STAGE/verified_trivial_base" "$STAGE/client_trivial_base"
@@ -97,10 +113,10 @@ with open(spec_ew, "a") as f:
     f.write("\n" + open(client_triv).read())
 PY
 verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client_trivial_base/lib.rs" > "$STAGE/vf_ctrl_client_triv.log" 2>&1
-grep -q "0 errors found" "$STAGE/vf_ctrl_client_triv.log"
+assert_vf_nonzero "$STAGE/vf_ctrl_client_triv.log" "client_trivial_base" "$((CTRL_TRIV_STMTS + 1))" > /dev/null
 
 verifast -rustc_args "--edition 2024" -ignore_unwind_paths ../mod.rs/set_len_on_drop_proof.rs > "$STAGE/vf_ctrl_slod.log" 2>&1
-grep -q "0 errors found" "$STAGE/vf_ctrl_slod.log"
+assert_vf_nonzero "$STAGE/vf_ctrl_slod.log" "set_len_on_drop_proof" 100 > /dev/null
 echo "POSITIVE CONTROL (unmutated staged crate + non-vacuity client + companion): OK"
 
 # ---- Negative Test 1: 1-line OOB UB mutant in Vec::extend_desugared ----

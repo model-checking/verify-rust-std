@@ -65,14 +65,40 @@ cp verified/set_len_on_drop.rs "$STAGE/verified/vec/set_len_on_drop.rs"
 
 RUSTC_ARGS="--crate-name alloc --edition 2024 --extern safety=$STAGE/libsafety.$SO_EXT"
 
-verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified/lib.rs"
+# Run VeriFast and enforce that verification succeeds with `0 errors found` AND
+# at least `min_stmts` statements verified (preventing silent passes on 0 statements).
+LAST_VF_STMTS=0
+run_vf_checked() {
+  local label="$1"
+  local min_stmts="$2"
+  shift 2
+  local log="$STAGE/vf_${label}.log"
+  verifast "$@" > "$log" 2>&1
+  cat "$log"
+  LAST_VF_STMTS="$(python3 - "$log" "$label" "$min_stmts" << 'PY'
+import re, sys
+txt = open(sys.argv[1]).read()
+label, min_stmts = sys.argv[2], int(sys.argv[3])
+m = re.search(r"0 errors found \((\d+) statements verified\)", txt)
+assert m, f"[{label}] Missing '0 errors found (<N> statements verified)' line in VeriFast output"
+n = int(m.group(1))
+assert n >= min_stmts and n > 0, f"[{label}] Verified statement count {n} < required minimum {min_stmts}"
+print(n)
+PY
+)"
+  echo "[verify.sh] $label: 0 errors found ($LAST_VF_STMTS statements verified >= $min_stmts)"
+}
+
+run_vf_checked "verified" 2000 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified/lib.rs"
+STMTS_VERIFIED="$LAST_VF_STMTS"
 
 # Verify the `T: TrivialClone` specialization of `SpecExtendWith::spec_extend_with`
 # separately (VeriFast 26.10 maps both Rust specializations to the same symbol name,
 # so annotating both in one crate triggers "Duplicate function prototype").
 cp -a "$STAGE/verified" "$STAGE/verified_trivial"
 cp verified/spec_extend_with_trivial.rs "$STAGE/verified_trivial/vec/spec_extend_with.rs"
-verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified_trivial/lib.rs"
+run_vf_checked "verified_trivial" 2000 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified_trivial/lib.rs"
+STMTS_TRIVIAL="$LAST_VF_STMTS"
 
 # Non-vacuity client proofs: verify that an ordinary safe-Rust caller starting
 # from `Vec::new_in(alloc)` (with only `thread_token(currentThread)` and `<A>.own`)
@@ -94,7 +120,7 @@ assert marker in txt, "Expected TrivialClone impl in spec_extend_with.rs"
 txt = txt[: txt.index(marker)] + "\n" + open(client_sew).read()
 open(spec_ew, "w").write(txt)
 PY
-verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client/lib.rs"
+run_vf_checked "client" "$((STMTS_VERIFIED + 1))" -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client/lib.rs"
 
 cp -a "$STAGE/verified_trivial" "$STAGE/client_trivial"
 python3 - "$STAGE/client_trivial/vec/spec_extend_with.rs" non_vacuity_client_trivial_spec_extend_with.rs << 'PY'
@@ -104,10 +130,10 @@ assert "assume(" not in open(client_triv).read(), "non_vacuity_client_trivial_sp
 with open(spec_ew, "a") as f:
     f.write("\n" + open(client_triv).read())
 PY
-verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client_trivial/lib.rs"
+run_vf_checked "client_trivial" "$((STMTS_TRIVIAL + 1))" -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client_trivial/lib.rs"
 
 # Companion zero-`assume` proof of `SetLenOnDrop::{new, increment_len, drop}` (no `-allow_assume`!):
-verifast -rustc_args "--edition 2024" -ignore_unwind_paths set_len_on_drop_proof.rs
+run_vf_checked "set_len_on_drop_proof" 100 -rustc_args "--edition 2024" -ignore_unwind_paths set_len_on_drop_proof.rs
 python3 - "$ALLOC_SRC/vec/set_len_on_drop.rs" set_len_on_drop_proof.rs << 'PY'
 import re, sys
 
@@ -198,3 +224,41 @@ if ! diff original/set_len_on_drop.rs "$ALLOC_SRC/vec/set_len_on_drop.rs"; then
   false
 fi
 python3 sync_raw_vec.py --check
+
+# Trust-boundary invariant check: prevent silent drift in `assume(false)`,
+# `//@ assume_correct`, or ghost `assume(...)` counts vs `README.md`.
+python3 - << 'PY'
+import glob, re
+
+proof_files = [
+    "verified/raw_vec_mod.rs",
+    "verified/set_len_on_drop.rs",
+    "verified/spec_extend_with.rs",
+    "verified/spec_extend_with_trivial.rs",
+    "verified/vec_mod.rs",
+    "set_len_on_drop_proof.rs",
+]
+client_files = sorted(glob.glob("non_vacuity_client*.rs"))
+
+ac_total = 0
+ag_total = 0
+for f in proof_files + client_files:
+    txt = open(f).read()
+    assert "assume(false)" not in txt, f"Forbidden assume(false) found in {f}"
+    ac = len(re.findall(r"//@\s*assume_correct\b", txt))
+    ag = sum(
+        1
+        for line in txt.splitlines()
+        if "assume(" in line
+        and "intrinsics::assume" not in line
+        and not line.strip().startswith(("// ", "/* "))
+    )
+    if f in client_files or f == "set_len_on_drop_proof.rs":
+        assert ac == 0 and ag == 0, f"{f} must have 0 assume_correct and 0 ghost assume (got {ac}, {ag})"
+    ac_total += ac
+    ag_total += ag
+
+assert ac_total == 12, f"Expected 12 local //@ assume_correct directives, found {ac_total}"
+assert ag_total == 9, f"Expected 9 local ghost assume(...) statements, found {ag_total}"
+print(f"Trust-boundary inventory check ({ac_total} assume_correct, {ag_total} ghost assume, 0 assume(false)): OK")
+PY
