@@ -1,6 +1,6 @@
 --- a/smallsort.rs
 +++ b/smallsort.rs
-@@ -809,6 +809,8 @@
+@@ -880,6 +880,8 @@
                  break;
              }
          }

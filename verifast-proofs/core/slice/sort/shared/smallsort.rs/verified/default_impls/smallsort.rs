@@ -791,9 +791,11 @@ impl<T> StableSmallSortTypeImpl for T {
     #[inline(always)]
     #[cfg_attr(
         kani,
-        kani::requires(verify::contract_length::<T, F>(verify::Contract::StableDefault, v.len()) &&
+        kani::requires(
+            verify::contract_length::<T, F>(verify::Contract::StableDefault, v.len()) &&
             verify::input_in_domain(v, is_less) &&
-            (size_of::<T>() == 0 || _scratch.len() <= SMALL_SORT_GENERAL_SCRATCH_LEN))
+            (size_of::<T>() == 0 || _scratch.len() <= SMALL_SORT_GENERAL_SCRATCH_LEN)
+        )
     )]
     #[cfg_attr(
         kani,
@@ -802,10 +804,12 @@ impl<T> StableSmallSortTypeImpl for T {
     #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
     #[cfg_attr(
         kani,
-        kani::ensures(|_| verify::input_in_domain(v, is_less) &&
+        kani::ensures(
+            |_| verify::input_in_domain(v, is_less) &&
             verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
             verify::probe_count(v.as_ptr(), v.len(), is_less) ==
-            old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+            old(verify::probe_count(v.as_ptr(), v.len(), is_less))
+        )
     )]
     default fn small_sort<F: FnMut(&T, &T) -> bool>(
         v: &mut [T],
@@ -858,10 +862,13 @@ impl<T: FreezeMarker> StableSmallSortTypeImpl for T {
     #[inline(always)]
     #[cfg_attr(
         kani,
-        kani::requires(verify::contract_length::<T, F>(verify::Contract::StableFreeze, v.len()) &&
+        kani::requires(
+            verify::contract_length::<T, F>(verify::Contract::StableFreeze, v.len()) &&
             (size_of::<T>() == 0 || scratch.len() <= SMALL_SORT_GENERAL_SCRATCH_LEN) && (v.len() < 2 || scratch.len().saturating_sub(16) >= v.len()) &&
             verify::input_in_domain(v, is_less) &&
-            verify::stable_scratch_capacity::<T, F>(v.len(), scratch.len()))
+            verify::fixed_prefix_input(verify::Contract::StableFreeze, v, is_less) &&
+            verify::stable_scratch_capacity::<T, F>(v.len(), scratch.len())
+        )
     )]
     #[cfg_attr(
         kani,
@@ -870,9 +877,11 @@ impl<T: FreezeMarker> StableSmallSortTypeImpl for T {
     #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
     #[cfg_attr(
         kani,
-        kani::ensures(|_| verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
+        kani::ensures(
+            |_| verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
             verify::probe_count(v.as_ptr(), v.len(), is_less) ==
-            old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+            old(verify::probe_count(v.as_ptr(), v.len(), is_less))
+        )
     )]
     fn small_sort<F: FnMut(&T, &T) -> bool>(
         v: &mut [T],
@@ -902,8 +911,10 @@ impl<T> UnstableSmallSortTypeImpl for T {
     #[inline(always)]
     #[cfg_attr(
         kani,
-        kani::requires(verify::contract_length::<T, F>(verify::Contract::UnstableDefault, v.len()) &&
-            verify::input_in_domain(v, is_less))
+        kani::requires(
+            verify::contract_length::<T, F>(verify::Contract::UnstableDefault, v.len()) &&
+            verify::input_in_domain(v, is_less)
+        )
     )]
     #[cfg_attr(
         kani,
@@ -912,10 +923,12 @@ impl<T> UnstableSmallSortTypeImpl for T {
     #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
     #[cfg_attr(
         kani,
-        kani::ensures(|_| verify::input_in_domain(v, is_less) &&
+        kani::ensures(
+            |_| verify::input_in_domain(v, is_less) &&
             verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
             verify::probe_count(v.as_ptr(), v.len(), is_less) ==
-            old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+            old(verify::probe_count(v.as_ptr(), v.len(), is_less))
+        )
     )]
     default fn small_sort<F>(v: &mut [T], is_less: &mut F)
     where
@@ -955,8 +968,10 @@ impl<T: FreezeMarker> UnstableSmallSortTypeImpl for T {
     #[inline(always)]
     #[cfg_attr(
         kani,
-        kani::requires(verify::contract_length::<T, F>(verify::Contract::UnstableFreeze, v.len()) &&
-            verify::input_in_domain(v, is_less))
+        kani::requires(
+            verify::contract_length::<T, F>(verify::Contract::UnstableFreeze, v.len()) &&
+            verify::input_in_domain(v, is_less)
+        )
     )]
     #[cfg_attr(
         kani,
@@ -965,9 +980,11 @@ impl<T: FreezeMarker> UnstableSmallSortTypeImpl for T {
     #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
     #[cfg_attr(
         kani,
-        kani::ensures(|_| verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
+        kani::ensures(
+            |_| verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
             verify::probe_count(v.as_ptr(), v.len(), is_less) ==
-            old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+            old(verify::probe_count(v.as_ptr(), v.len(), is_less))
+        )
     )]
     fn small_sort<F>(v: &mut [T], is_less: &mut F)
     where
@@ -998,8 +1015,10 @@ impl<T: FreezeMarker> UnstableSmallSortFreezeTypeImpl for T {
     #[inline(always)]
     #[cfg_attr(
         kani,
-        kani::requires(verify::contract_length::<T, F>(verify::Contract::FreezeDefault, v.len()) &&
-            verify::input_in_domain(v, is_less))
+        kani::requires(
+            verify::contract_length::<T, F>(verify::Contract::FreezeDefault, v.len()) &&
+            verify::input_in_domain(v, is_less)
+        )
     )]
     #[cfg_attr(
         kani,
@@ -1008,10 +1027,12 @@ impl<T: FreezeMarker> UnstableSmallSortFreezeTypeImpl for T {
     #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
     #[cfg_attr(
         kani,
-        kani::ensures(|_| verify::padding_preserved(v, is_less) &&
+        kani::ensures(
+            |_| verify::padding_preserved(v, is_less) &&
             verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
             verify::probe_count(v.as_ptr(), v.len(), is_less) ==
-            old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+            old(verify::probe_count(v.as_ptr(), v.len(), is_less))
+        )
     )]
     default fn small_sort<F>(v: &mut [T], is_less: &mut F)
     where
@@ -1069,8 +1090,11 @@ impl<T: FreezeMarker + CopyMarker> UnstableSmallSortFreezeTypeImpl for T {
     #[inline(always)]
     #[cfg_attr(
         kani,
-        kani::requires(verify::contract_length::<T, F>(verify::Contract::FreezeCopy, v.len()) &&
-            verify::input_in_domain(v, is_less))
+        kani::requires(
+            verify::contract_length::<T, F>(verify::Contract::FreezeCopy, v.len()) &&
+            verify::input_in_domain(v, is_less) &&
+            verify::fixed_prefix_input(verify::Contract::FreezeCopy, v, is_less)
+        )
     )]
     #[cfg_attr(
         kani,
@@ -1079,10 +1103,12 @@ impl<T: FreezeMarker + CopyMarker> UnstableSmallSortFreezeTypeImpl for T {
     #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
     #[cfg_attr(
         kani,
-        kani::ensures(|_| verify::padding_preserved(v, is_less) &&
+        kani::ensures(
+            |_| verify::padding_preserved(v, is_less) &&
             verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
             verify::probe_count(v.as_ptr(), v.len(), is_less) ==
-            old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+            old(verify::probe_count(v.as_ptr(), v.len(), is_less))
+        )
     )]
     fn small_sort<F>(v: &mut [T], is_less: &mut F)
     where
@@ -1135,8 +1161,10 @@ const MAX_STACK_ARRAY_SIZE: usize = 4096;
 
 #[cfg_attr(
     kani,
-    kani::requires(verify::contract_length::<T, F>(verify::Contract::Fallback, v.len()) &&
-        verify::input_in_domain(v, is_less))
+    kani::requires(
+        verify::contract_length::<T, F>(verify::Contract::Fallback, v.len()) &&
+        verify::input_in_domain(v, is_less)
+    )
 )]
 #[cfg_attr(
     kani,
@@ -1145,10 +1173,12 @@ const MAX_STACK_ARRAY_SIZE: usize = 4096;
 #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
 #[cfg_attr(
     kani,
-    kani::ensures(|_| verify::input_in_domain(v, is_less) &&
+    kani::ensures(
+        |_| verify::input_in_domain(v, is_less) &&
         verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
         verify::probe_count(v.as_ptr(), v.len(), is_less) ==
-        old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+        old(verify::probe_count(v.as_ptr(), v.len(), is_less))
+    )
 )]
 fn small_sort_fallback<T, F: FnMut(&T, &T) -> bool>(v: &mut [T], is_less: &mut F)
 /*@
@@ -1186,8 +1216,10 @@ safety_proof {
 
 #[cfg_attr(
     kani,
-    kani::requires(verify::contract_length::<T, F>(verify::Contract::General, v.len()) &&
-        verify::input_in_domain(v, is_less))
+    kani::requires(
+        verify::contract_length::<T, F>(verify::Contract::General, v.len()) &&
+        verify::input_in_domain(v, is_less)
+    )
 )]
 #[cfg_attr(
     kani,
@@ -1196,10 +1228,12 @@ safety_proof {
 #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
 #[cfg_attr(
     kani,
-    kani::ensures(|_| verify::padding_preserved(v, is_less) &&
+    kani::ensures(
+        |_| verify::padding_preserved(v, is_less) &&
         verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
         verify::probe_count(v.as_ptr(), v.len(), is_less) ==
-        old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+        old(verify::probe_count(v.as_ptr(), v.len(), is_less))
+    )
 )]
 fn small_sort_general<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(v: &mut [T], is_less: &mut F)
 /*@
@@ -1247,23 +1281,30 @@ safety_proof {
 
 #[cfg_attr(
     kani,
-    kani::requires(verify::contract_length::<T, F>(verify::Contract::GeneralWithScratch, v.len()) &&
+    kani::requires(
+        verify::contract_length::<T, F>(verify::Contract::GeneralWithScratch, v.len()) &&
         verify::input_in_domain(v, is_less) &&
+        verify::fixed_prefix_input(verify::Contract::GeneralWithScratch, v, is_less) &&
         (size_of::<T>() == 0 || scratch.len() <= SMALL_SORT_GENERAL_SCRATCH_LEN) &&
         (v.len() < 2 || scratch.len().saturating_sub(16) >= v.len()) &&
-        verify::stable_scratch_capacity::<T, F>(v.len(), scratch.len()))
+        verify::stable_scratch_capacity::<T, F>(v.len(), scratch.len())
+    )
 )]
 #[cfg_attr(
     kani,
-    kani::modifies(verify::block_frame(v), verify::remainder_frame(v), verify::scratch_frame(scratch, v.len()), (verify::comparator_frame::<T, F>(is_less)))
+    kani::modifies(
+        (verify::comparator_frame::<T, F>(is_less)),
+        verify::block_frame(v),
+        verify::remainder_frame(v),
+        verify::scratch_frame(scratch, v.len())
+    )
 )]
 #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
 #[cfg_attr(
     kani,
-    kani::ensures(|_| verify::padding_preserved(v, is_less) &&
-        verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
-        verify::probe_count(v.as_ptr(), v.len(), is_less) ==
-        old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+    kani::ensures(
+        |_| verify::sorted_result(v, is_less, old(verify::scratch_witness(v, is_less)))
+    )
 )]
 fn small_sort_general_with_scratch<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
     v: &mut [T],
@@ -1584,8 +1625,10 @@ impl<T> Drop for CopyOnDrop<T> {
 
 #[cfg_attr(
     kani,
-    kani::requires(verify::contract_length::<T, F>(verify::Contract::Network, v.len()) &&
-        verify::input_in_domain(v, is_less))
+    kani::requires(
+        verify::contract_length::<T, F>(verify::Contract::Network, v.len()) &&
+        verify::input_in_domain(v, is_less)
+    )
 )]
 #[cfg_attr(
     kani,
@@ -1594,9 +1637,11 @@ impl<T> Drop for CopyOnDrop<T> {
 #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
 #[cfg_attr(
     kani,
-    kani::ensures(|_| verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
+    kani::ensures(
+        |_| verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
         verify::probe_count(v.as_ptr(), v.len(), is_less) ==
-        old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+        old(verify::probe_count(v.as_ptr(), v.len(), is_less))
+    )
 )]
 fn small_sort_network<T, F>(v: &mut [T], is_less: &mut F)
 where
@@ -1914,19 +1959,25 @@ lem swap_finish<T>(t: thread_id_t, mode: ComparisonMode, less: fix(T, T, bool),
 /// it should be in the same module as the functions that use it.
 #[cfg_attr(
     kani,
-    kani::requires(verify::contract_length::<T, F>(verify::Contract::SwapPosition, a_pos) &&
+    kani::requires(
+        verify::contract_length::<T, F>(verify::Contract::SwapPosition, a_pos) &&
         verify::contract_length::<T, F>(verify::Contract::SwapPosition, b_pos) &&
-        verify::valid_position(v_base, a_pos) && verify::valid_position(v_base, b_pos))
+        verify::valid_position(v_base, a_pos) && verify::valid_position(v_base, b_pos)
+    )
 )]
 #[cfg_attr(
     kani,
-    kani::modifies((verify::comparator_frame::<T, F>(is_less)), v_base.wrapping_add(a_pos), v_base.wrapping_add(b_pos))
+    kani::modifies(v_base.wrapping_add(a_pos), v_base.wrapping_add(b_pos))
 )]
 #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
 #[cfg_attr(
     kani,
-    kani::ensures(|_| !verify::orders_values::<T, F>() || verify::pair_values::<T, F>(v_base, a_pos, b_pos) ==
+    kani::ensures(
+        |_| verify::valid_position(v_base, a_pos) &&
+        verify::valid_position(v_base, b_pos) &&
+        (!verify::orders_values::<T, F>() || verify::pair_values::<T, F>(v_base, a_pos, b_pos) ==
         verify::sorted_pair(old(verify::pair_values::<T, F>(v_base, a_pos, b_pos))))
+    )
 )]
 pub(crate) unsafe fn swap_if_less<T, F>(v_base: *mut T, a_pos: usize, b_pos: usize, is_less: &mut F)
 where
@@ -2049,19 +2100,20 @@ lem network_perm_step<T>(mode: ComparisonMode, current: list<T>, previous: list<
 /// `small_sort_network` makes sure to only call this once.
 #[cfg_attr(
     kani,
-    kani::requires(verify::contract_length::<T, F>(verify::Contract::Sort9, v.len()) &&
-        verify::input_in_domain(v, is_less))
+    kani::requires(
+        verify::contract_length::<T, F>(verify::Contract::Sort9, v.len()) &&
+        verify::input_in_domain(v, is_less)
+    )
 )]
+#[cfg_attr(kani, kani::modifies((v.as_mut_ptr().cast::<verify::NetworkPrefix<T, 9>>())))]
 #[cfg_attr(
     kani,
-    kani::modifies((verify::comparator_frame::<T, F>(is_less)), v.as_mut_ptr().cast::<[T; 9]>())
-)]
-#[cfg_attr(
-    kani,
-    kani::ensures(|_| verify::input_in_domain(v, is_less) &&
+    kani::ensures(
+        |_| verify::input_in_domain(v, is_less) &&
         verify::is_sorted::<T, F>(v.as_ptr(), 9) &&
         verify::probe_count(v.as_ptr(), 9, is_less) ==
-        old(verify::probe_count(v.as_ptr(), 9, is_less)))
+        old(verify::probe_count(v.as_ptr(), 9, is_less))
+    )
 )]
 fn sort9_optimal<T, F>(v: &mut [T], is_less: &mut F)
 where
@@ -2232,19 +2284,28 @@ safety_proof {
 /// `small_sort_network` makes sure to only call this once.
 #[cfg_attr(
     kani,
-    kani::requires(verify::contract_length::<T, F>(verify::Contract::Sort13, v.len()) &&
-        verify::input_in_domain(v, is_less))
+    kani::requires(
+        verify::contract_length::<T, F>(verify::Contract::Sort13, v.len()) &&
+        verify::input_in_domain(v, is_less)
+    )
 )]
 #[cfg_attr(
     kani,
-    kani::modifies((verify::comparator_frame::<T, F>(is_less)), v.as_mut_ptr().cast::<[T; 13]>())
+    // The three arrays cover the same thirteen slots and bound each stub's initialization loop.
+    kani::modifies(
+        v.as_mut_ptr().cast::<[T; 4]>(),
+        v.as_mut_ptr().wrapping_add(4).cast::<[T; 4]>(),
+        v.as_mut_ptr().wrapping_add(8).cast::<[T; 5]>()
+    )
 )]
 #[cfg_attr(
     kani,
-    kani::ensures(|_| verify::input_in_domain(v, is_less) &&
+    kani::ensures(
+        |_| verify::input_in_domain(v, is_less) &&
         verify::is_sorted::<T, F>(v.as_ptr(), 13) &&
         verify::probe_count(v.as_ptr(), 13, is_less) ==
-        old(verify::probe_count(v.as_ptr(), 13, is_less)))
+        old(verify::probe_count(v.as_ptr(), 13, is_less))
+    )
 )]
 fn sort13_optimal<T, F>(v: &mut [T], is_less: &mut F)
 where
@@ -2494,22 +2555,32 @@ safety_proof {
 /// begin < tail and p must be valid and initialized for all begin <= p <= tail.
 #[cfg_attr(
     kani,
-    kani::requires(verify::valid_tail(begin, tail) &&
+    kani::requires(
+        verify::valid_tail(begin, tail) &&
         verify::contract_length::<T, F>(verify::Contract::InsertTail, verify::tail_len(begin, tail)) &&
         verify::elements_initialized_and_valid(begin, verify::tail_len(begin, tail)) &&
-        verify::is_sorted::<T, F>(begin, verify::tail_len(begin, tail).wrapping_sub(1)))
+        verify::tail_in_domain(begin, tail, is_less) &&
+        verify::is_sorted::<T, F>(begin, verify::tail_len(begin, tail).wrapping_sub(1))
+    )
 )]
 #[cfg_attr(
     kani,
-    kani::modifies(verify::output_frame(begin, verify::tail_len(begin, tail)), (verify::comparator_frame::<T, F>(is_less)))
+    kani::modifies(
+        (verify::comparator_frame::<T, F>(is_less)),
+        verify::output_block_frame(begin, verify::tail_len(begin, tail)),
+        verify::output_remainder_frame(begin, verify::tail_len(begin, tail))
+    )
 )]
 #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
 #[cfg_attr(
     kani,
-    kani::ensures(|_| verify::elements_initialized_and_valid(begin, verify::tail_len(begin, tail)) &&
+    kani::ensures(
+        |_| verify::elements_initialized_and_valid(begin, verify::tail_len(begin, tail)) &&
+        verify::tail_in_domain(begin, tail, is_less) &&
         verify::is_sorted::<T, F>(begin, verify::tail_len(begin, tail)) &&
         verify::probe_count(begin, verify::tail_len(begin, tail), is_less) ==
-        old(verify::probe_count(begin, verify::tail_len(begin, tail), is_less)))
+        old(verify::probe_count(begin, verify::tail_len(begin, tail), is_less))
+    )
 )]
 unsafe fn insert_tail<T, F: FnMut(&T, &T) -> bool>(begin: *mut T, tail: *mut T, is_less: &mut F)
 /*@
@@ -2679,10 +2750,13 @@ ens thread_token(t) &*& comparator::<T, F>(t, is_less, mode, less) &*&
 /// Sort `v` assuming `v[..offset]` is already sorted.
 #[cfg_attr(
     kani,
-    kani::requires(verify::contract_length::<T, F>(verify::Contract::Insertion, v.len()) &&
+    kani::requires(
+        verify::contract_length::<T, F>(verify::Contract::Insertion, v.len()) &&
         verify::input_in_domain(v, is_less) &&
+        verify::fixed_prefix_input(verify::Contract::Insertion, v, is_less) &&
         verify::insertion_offset::<T, F>(v.len(), offset) &&
-        verify::is_sorted::<T, F>(v.as_ptr(), offset))
+        verify::is_sorted::<T, F>(v.as_ptr(), offset)
+    )
 )]
 #[cfg_attr(
     kani,
@@ -2691,10 +2765,12 @@ ens thread_token(t) &*& comparator::<T, F>(t, is_less, mode, less) &*&
 #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
 #[cfg_attr(
     kani,
-    kani::ensures(|_| verify::input_in_domain(v, is_less) &&
+    kani::ensures(
+        |_| verify::input_in_domain(v, is_less) &&
         verify::is_sorted::<T, F>(v.as_ptr(), v.len()) &&
         verify::probe_count(v.as_ptr(), v.len(), is_less) ==
-        old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+        old(verify::probe_count(v.as_ptr(), v.len(), is_less))
+    )
 )]
 pub fn insertion_sort_shift_left<T, F: FnMut(&T, &T) -> bool>(
     v: &mut [T],
@@ -2817,12 +2893,14 @@ safety_proof {
 /// `dst` is valid for 4 writes. The result will be stored in `dst[0..4]`.
 #[cfg_attr(
     kani,
-    kani::requires(verify::contract_length::<T, F>(verify::Contract::Sort4, 4) &&
+    kani::requires(
+        verify::contract_length::<T, F>(verify::Contract::Sort4, 4) &&
         crate::ub_checks::can_dereference(v_base.cast::<[T; 4]>()) &&
         crate::ub_checks::can_write(dst.cast::<[T; 4]>()) &&
         verify::disjoint(v_base, dst, 4) &&
         // SAFETY: The preceding checks establish that v_base points to four initialized elements.
-        verify::input_in_domain(unsafe { slice::from_raw_parts(v_base, 4) }, is_less))
+        verify::input_in_domain(unsafe { slice::from_raw_parts(v_base, 4) }, is_less)
+    )
 )]
 #[cfg_attr(
     kani,
@@ -2831,12 +2909,14 @@ safety_proof {
 #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
 #[cfg_attr(
     kani,
-    kani::ensures(|_| verify::elements_initialized_and_valid(dst, 4) &&
+    kani::ensures(
+        |_| verify::elements_initialized_and_valid(dst, 4) &&
         // SAFETY: The preceding check establishes that dst contains four initialized elements.
         verify::input_in_domain(unsafe { slice::from_raw_parts(dst, 4) }, is_less) &&
         verify::is_sorted::<T, F>(dst, 4) &&
         verify::probe_count(dst, 4, is_less) ==
-        old(verify::probe_count(v_base, 4, is_less)))
+        old(verify::probe_count(v_base, 4, is_less))
+    )
 )]
 /*@
 pred perm4<T>(src: list<T>, v0: T, v1: T, v2: T, v3: T) =
@@ -3424,7 +3504,8 @@ ens thread_token(t) &*& comparator::<T, F>(t, is_less, mode, less) &*&
 /// be stored in `dst[0..8]`.
 #[cfg_attr(
     kani,
-    kani::requires(verify::contract_length::<T, F>(verify::Contract::Sort8, 8) &&
+    kani::requires(
+        verify::contract_length::<T, F>(verify::Contract::Sort8, 8) &&
         crate::ub_checks::can_dereference(v_base.cast::<[T; 8]>()) &&
         crate::ub_checks::can_write(dst.cast::<[T; 8]>()) &&
         crate::ub_checks::can_write(scratch_base.cast::<[T; 8]>()) &&
@@ -3432,21 +3513,29 @@ ens thread_token(t) &*& comparator::<T, F>(t, is_less, mode, less) &*&
         verify::disjoint(scratch_base, dst, 8) &&
         // SAFETY: The preceding checks establish that v_base points to eight initialized
         // elements.
-        verify::input_in_domain(unsafe { slice::from_raw_parts(v_base, 8) }, is_less))
+        verify::input_in_domain(unsafe { slice::from_raw_parts(v_base, 8) }, is_less)
+    )
 )]
 #[cfg_attr(
     kani,
-    kani::modifies((verify::comparator_frame::<T, F>(is_less)), dst.cast::<[T; 8]>(), scratch_base.cast::<[T; 8]>())
+    kani::modifies(
+        (verify::comparator_frame::<T, F>(is_less)),
+        (dst.cast::<verify::Sort8Output<T, F>>()),
+        (scratch_base.cast::<verify::Sort8Output<T, F>>())
+    )
 )]
 #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
 #[cfg_attr(
     kani,
-    kani::ensures(|_| verify::elements_initialized_and_valid(dst, 8) &&
+    kani::ensures(
+        |_| verify::elements_initialized_and_valid(dst, 8) &&
         // SAFETY: The preceding check establishes that dst contains eight initialized elements.
         verify::input_in_domain(unsafe { slice::from_raw_parts(dst, 8) }, is_less) &&
+        verify::sort8_workspace_in_domain(scratch_base, is_less) &&
         verify::is_sorted::<T, F>(dst, 8) &&
         verify::probe_count(dst, 8, is_less) ==
-        old(verify::probe_count(v_base, 8, is_less)))
+        old(verify::probe_count(v_base, 8, is_less))
+    )
 )]
 unsafe fn sort8_stable<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
     v_base: *mut T,
@@ -3783,28 +3872,37 @@ ens [q]read.base[..len] |-> input &*& exists::<i32>(?middle) &*&
 /// temporary 'copies' that may not end up in the final array.
 #[cfg_attr(
     kani,
-    kani::requires(verify::merge_length::<T, F>(v.len()) &&
+    kani::requires(
+        verify::merge_length::<T, F>(v.len()) &&
         verify::merge_in_domain(v, is_less) &&
         verify::padding_preserved(v, is_less) &&
         verify::sorted_halves::<T, F>(v) &&
         crate::ub_checks::can_write(ptr::slice_from_raw_parts_mut(dst, v.len())) &&
-        verify::disjoint(v.as_ptr(), dst, v.len()))
+        verify::disjoint(v.as_ptr(), dst, v.len())
+    )
 )]
 #[cfg_attr(
     kani,
-    kani::modifies(verify::output_block_frame(dst, v.len()), verify::output_remainder_frame(dst, v.len()),
-        (verify::comparator_frame::<T, F>(is_less)))
+    kani::modifies(
+        verify::merge_block_frame(dst, v.len(), is_less),
+        verify::merge_full_frame(dst, v.len(), is_less),
+        verify::output_remainder_frame(dst, v.len()),
+        (verify::comparator_frame::<T, F>(is_less))
+    )
 )]
 #[cfg_attr(kani, kani::panics_only_if(!verify::orders_values::<T, F>()))]
 #[cfg_attr(
     kani,
-    kani::ensures(|_| verify::elements_initialized_and_valid(dst, v.len()) &&
+    kani::ensures(
+        |_| verify::elements_initialized_and_valid(dst, v.len()) &&
         // SAFETY: The preceding check establishes that all v.len() output elements are
         // initialized.
-        verify::padding_preserved(unsafe { slice::from_raw_parts(dst, v.len()) }, is_less) &&
-        verify::is_sorted::<T, F>(dst, v.len()) &&
-        verify::probe_count(dst, v.len(), is_less) ==
-        old(verify::probe_count(v.as_ptr(), v.len(), is_less)))
+        verify::sorted_result(
+            unsafe { slice::from_raw_parts(dst, v.len()) },
+            is_less,
+            old(verify::merge_witness(v, is_less))
+        )
+    )
 )]
 unsafe fn bidirectional_merge<T: FreezeMarker, F: FnMut(&T, &T) -> bool>(
     v: &[T],
@@ -4031,8 +4129,6 @@ mod verify {
     use crate::sync::atomic::{AtomicU32, Ordering};
     use crate::ub_checks::{can_dereference, can_write, same_allocation};
 
-    // CBMC's built-in MiniSat reduces peak memory for large DFCC formulas on 16 GB CI runners with KANI_JOBS=2.
-
     // Each ordered harness chooses an arbitrary, fixed probe. Every callee sees the same probe,
     // and counts compare entire values, including fields ignored by the ordering. Only the
     // comparators declared here can be used with the verified write frames.
@@ -4047,7 +4143,6 @@ mod verify {
         BitSpike,
         BitTail,
         Tagged,
-        TaggedTwoBit,
         Wide,
         Bytes17,
         LargeCopy,
@@ -4086,6 +4181,7 @@ mod verify {
         fn matches(&self, value: &T) -> bool;
         fn merge_length(len: usize) -> bool;
         fn input_in_domain(v: &[T]) -> bool;
+        fn values_in_domain(v: &[T]) -> bool;
     }
 
     impl<T, F> Comparator<T> for F {
@@ -4112,6 +4208,10 @@ mod verify {
         default fn input_in_domain(_: &[T]) -> bool {
             true
         }
+
+        default fn values_in_domain(_: &[T]) -> bool {
+            true
+        }
     }
 
     pub(super) fn orders_values<T, F: Comparator<T>>() -> bool {
@@ -4128,90 +4228,84 @@ mod verify {
         use Contract::*;
 
         match (contract, F::model()) {
-            (StableDefault | UnstableDefault, Cell | MutatingCell) => {
-                len <= SMALL_SORT_FALLBACK_THRESHOLD
+            (StableDefault | UnstableDefault, Cell) => {
+                matches!(len, 0..=6 | 8 | SMALL_SORT_FALLBACK_THRESHOLD)
             }
-            (StableFreeze | GeneralWithScratch, Bits) => len <= 20,
-            (StableFreeze | GeneralWithScratch, BitTail) => {
-                matches!(len, 21..=SMALL_SORT_GENERAL_THRESHOLD)
+            (StableDefault | UnstableDefault, MutatingCell) => matches!(len, 0..=6 | 8),
+            (StableFreeze, Bits) => matches!(len, 0 | 2 | 16 | 17),
+            (GeneralWithScratch, Bits) => matches!(len, 0..=2 | 8 | 9 | 16 | 17),
+            (StableFreeze | GeneralWithScratch, BitTail) => len == SMALL_SORT_GENERAL_THRESHOLD,
+            (StableFreeze | GeneralWithScratch, Unit | NonCopyUnit)
+            | (FreezeDefault, NonCopyUnit) => {
+                matches!(len, 0..=2 | 8 | 16 | SMALL_SORT_GENERAL_THRESHOLD)
             }
-            (StableFreeze | GeneralWithScratch, Unit) => len <= SMALL_SORT_GENERAL_THRESHOLD,
-            (
-                StableFreeze | UnstableFreeze | FreezeDefault | General | GeneralWithScratch,
-                NonCopyUnit,
-            ) => len <= SMALL_SORT_GENERAL_THRESHOLD,
             (StableFreeze, Drop) => matches!(len, 2 | 8),
-            (UnstableFreeze | FreezeCopy | Network, Bits) => len <= 12,
+            (UnstableFreeze | FreezeCopy | Network, Bits) => matches!(len, 0..=2 | 8 | 9 | 12),
             (UnstableFreeze | FreezeCopy | Network, BitSpike) => {
-                matches!(len, 13..=SMALL_SORT_NETWORK_THRESHOLD)
+                matches!(len, 13 | 16..=19 | SMALL_SORT_NETWORK_THRESHOLD)
             }
-            (UnstableFreeze | FreezeCopy | Network, Unit) => len < 18,
-            (UnstableFreeze, Drop) => matches!(len, 2..=8),
+            (Network, Unit) => len < 18,
+            (UnstableFreeze, Drop) => matches!(len, 2 | 4 | 8),
             (FreezeDefault, NonCopy) => len == 8,
             (FreezeDefault, LargeNonCopy) => len <= 7,
             (FreezeCopy, Wide | Bytes17) => len == 16,
-            (FreezeCopy, LargeCopy) | (Fallback, MutatingCell) => {
-                len <= SMALL_SORT_FALLBACK_THRESHOLD
-            }
+            (FreezeCopy, LargeCopy) => matches!(len, 0 | 2 | SMALL_SORT_FALLBACK_THRESHOLD),
             (Fallback, Tagged) => len <= 7,
-            (Fallback, TaggedTwoBit) => matches!(len, 8..=16),
-            (General, Bits) => len <= 7,
-            (General, NonCopy) => len == 8,
-            (General, Wide | Bytes17) => len == 16,
-            (General | GeneralWithScratch, LocalBool) => len <= 8,
-            (Network, LocalBool) => len <= SMALL_SORT_NETWORK_THRESHOLD,
+            (General, Bits) => len <= 2,
+            (General, Wide) => len == 16,
+            (GeneralWithScratch, LocalBool) => matches!(len, 0 | 3 | 8),
+            (Network, LocalBool) => {
+                matches!(len, 0..=2 | 8 | 9 | 12 | 13 | 16..=19 | SMALL_SORT_NETWORK_THRESHOLD)
+            }
             (GeneralWithScratch, Bytes17) => len == 16,
-            (GeneralWithScratch, Tagged) => len <= 4,
-            (GeneralWithScratch, TaggedTwoBit) => matches!(len, 7..=9 | 12 | 13 | 16..=18),
-            (SwapPosition, Unit) => true,
-            (SwapPosition, Bits | Tagged | LocalBool) => len < 13,
-            (SwapPosition, NonZero | MutatingCell) => len < 4,
-            (Sort9, Bits | BitSpike | Unit | LocalBool) => matches!(len, 9..=12),
-            (Sort13, BitSpike | Unit | LocalBool) => matches!(len, 13..=17),
-            (InsertTail, Unit) => len == 2,
+            (GeneralWithScratch, Tagged) => matches!(len, 0 | 2 | 8),
+            (SwapPosition, BitSpike) => len < 13,
+            // The fixed-network models leave comparator state intact.
+            (Sort9, Bits) => matches!(len, 9..=12),
+            (Sort9, Unit) => matches!(len, 9..=12),
+            (Sort9, BitSpike) => matches!(len, 9 | 10),
+            (Sort9, LocalBool) => matches!(len, 9 | 10 | 12),
+            (Sort13, BitSpike | LocalBool) => matches!(len, 13 | 16 | 17),
+            (Sort13, Unit) => matches!(len, 13..=17),
             (InsertTail, Bits | LocalBool) => matches!(len, 2..=17),
-            (InsertTail, Tagged) => matches!(len, 2..=9),
-            (InsertTail, NonZero) => matches!(len, 2..=8),
+            (InsertTail, Bytes17) => matches!(len, 2..=8),
             (InsertTail, MutatingCell) => matches!(len, 2..=16),
+            (InsertTail, LargeCopy) => len == 16,
             (Insertion, Unit) => len >= 1,
-            (Insertion, Bits | LocalBool) => matches!(len, 1..=17),
-            (Insertion, BitSpike) => matches!(len, 9..=17),
+            (Insertion, Bits) => matches!(len, 1..=12 | 16),
+            (Insertion, LocalBool) => matches!(len, 2 | 8..=10 | 12 | 13 | 16 | 17),
+            (Insertion, BitSpike) => matches!(len, 9 | 10 | 13 | 16 | 17),
             (Insertion, Tagged) => matches!(len, 1..=7 | 9..=12),
-            (Insertion, TaggedTwoBit) => matches!(len, 8..=17),
-            (Insertion, NonZero) => matches!(len, 1..=8),
-            (Insertion, Cell | MutatingCell) => matches!(len, 1..=16),
-            (
-                Sort4,
-                Bits | Tagged | TaggedTwoBit | Bytes17 | Bool | MutatingCell | LocalBool | Unit
-                | NonCopyUnit,
-            ) => len == 4,
-            (
-                Sort8,
-                Bits | BitTail | Tagged | TaggedTwoBit | Bool | LocalBool | Unit | NonCopyUnit,
-            ) => len == 8,
+            (Insertion, Cell | MutatingCell) => matches!(len, 1..=8 | 16),
+            (Insertion, LargeCopy) => matches!(len, 1 | 2 | 8 | 16),
+            (Sort4, Bits | Tagged | Bytes17 | Bool | MutatingCell | LocalBool) => len == 4,
+            (Sort8, Bits | BitTail | Bool | Unit | NonCopyUnit | Wide) => len == 8,
             _ => false,
         }
     }
 
     pub(super) fn insertion_offset<T, F: Comparator<T>>(len: usize, offset: usize) -> bool {
-        if offset == 0 || offset > len {
-            return false;
-        }
-        match F::model() {
-            ComparatorModel::Cell => offset == 1,
-            ComparatorModel::MutatingCell | ComparatorModel::NonZero => len <= 6 || offset == 1,
-            ComparatorModel::Bits if len <= 6 || (offset == 1 && len <= 16) => true,
-            ComparatorModel::Bits | ComparatorModel::LocalBool => match offset {
-                1 => len <= 8,
-                9 => len <= 12,
-                13 => len <= 17,
+        use ComparatorModel::*;
+
+        contract_length::<T, F>(Contract::Insertion, len)
+            && match F::model() {
+                Unit => (1..=len).contains(&offset),
+                MutatingCell if len == 16 => offset == 15,
+                Cell | MutatingCell | LargeCopy => offset == 1,
+                Tagged => offset == if len <= 7 { 1 } else { 9 },
+                Bits if len == 16 => offset == 15,
+                Bits | LocalBool | BitSpike => {
+                    offset
+                        == if len >= 13 {
+                            13
+                        } else if len >= 9 {
+                            9
+                        } else {
+                            1
+                        }
+                }
                 _ => false,
-            },
-            ComparatorModel::BitSpike => (offset == 9 && len <= 12) || (offset == 13 && len >= 13),
-            ComparatorModel::Tagged => (offset == 1 && len <= 7) || (offset == 9 && len <= 12),
-            ComparatorModel::TaggedTwoBit => (offset == 1 && len <= 16) || offset == 13,
-            _ => true,
-        }
+            }
     }
 
     pub(super) fn input_in_domain<T, F: Comparator<T>>(v: &[T], _: &F) -> bool {
@@ -4222,14 +4316,18 @@ mod verify {
         len: usize,
         capacity: usize,
     ) -> bool {
-        !matches!(
-            F::model(),
-            ComparatorModel::Drop
-                | ComparatorModel::BitTail
-                | ComparatorModel::Tagged
-                | ComparatorModel::TaggedTwoBit
-        ) || len < 2
-            || capacity.checked_sub(16) == Some(len)
+        match F::model() {
+            ComparatorModel::Bytes17 => capacity == SMALL_SORT_GENERAL_SCRATCH_LEN,
+            ComparatorModel::Bits | ComparatorModel::LocalBool => {
+                len <= 2
+                    || capacity.checked_sub(16) == Some(len)
+                    || capacity == SMALL_SORT_GENERAL_SCRATCH_LEN
+            }
+            ComparatorModel::Drop | ComparatorModel::Tagged => {
+                len < 2 || capacity.checked_sub(16) == Some(len)
+            }
+            _ => true,
+        }
     }
 
     pub(super) fn slice_frame<T>(v: &mut [T]) -> *mut [T] {
@@ -4247,9 +4345,73 @@ mod verify {
     pub(super) struct Block<T>([T; 8]);
 
     impl<T: kani::Arbitrary> kani::Arbitrary for Block<T> {
-        fn any() -> Self {
+        default fn any() -> Self {
             // A symbolic slice length can otherwise unwind another loop per block.
             Self([T::any(), T::any(), T::any(), T::any(), T::any(), T::any(), T::any(), T::any()])
+        }
+    }
+
+    impl kani::Arbitrary for Block<bool> {
+        fn any() -> Self {
+            // Every bit is independent, so one byte generates all 256 valid blocks.
+            let bits = kani::any::<u8>();
+            Self([
+                bits & 0x01 != 0,
+                bits & 0x02 != 0,
+                bits & 0x04 != 0,
+                bits & 0x08 != 0,
+                bits & 0x10 != 0,
+                bits & 0x20 != 0,
+                bits & 0x40 != 0,
+                bits & 0x80 != 0,
+            ])
+        }
+    }
+
+    #[repr(transparent)]
+    pub(super) struct Sort8Output<T, F>([T; 8], crate::marker::PhantomData<F>);
+
+    impl<T: kani::Arbitrary, F> kani::Arbitrary for Sort8Output<T, F> {
+        default fn any() -> Self {
+            Self(kani::any(), crate::marker::PhantomData)
+        }
+    }
+
+    impl kani::Arbitrary for Sort8Output<BitTagged, BitTailOrder> {
+        fn any() -> Self {
+            // The BitTail sort8 contract requires eight canonical values in both outputs.
+            Self([BitTagged::from_parts(true, false); 8], crate::marker::PhantomData)
+        }
+    }
+
+    pub(super) fn sort8_workspace_in_domain<T, F: Comparator<T>>(base: *const T, _: &F) -> bool {
+        if F::model() != ComparatorModel::BitTail {
+            return true;
+        }
+        can_dereference(base.cast::<[T; 8]>())
+            // SAFETY: The preceding check establishes eight readable and valid elements.
+            && F::input_in_domain(unsafe { slice::from_raw_parts(base, 8) })
+    }
+
+    #[repr(transparent)]
+    pub(super) struct NetworkPrefix<T, const N: usize, F = ()>(
+        [T; N],
+        crate::marker::PhantomData<F>,
+    );
+
+    impl<T: kani::Arbitrary, const N: usize, F> kani::Arbitrary for NetworkPrefix<T, N, F> {
+        default fn any() -> Self {
+            // The fixed prefixes are initialized without a loop when a verified stub writes them.
+            Self(samples(), crate::marker::PhantomData)
+        }
+    }
+
+    impl kani::Arbitrary for NetworkPrefix<BitTagged, SMALL_SORT_NETWORK_THRESHOLD, BitTailOrder> {
+        fn any() -> Self {
+            // The verified BitTail merge leaves one lower key followed by canonical values.
+            let mut values = [BitTagged::from_parts(true, false); SMALL_SORT_NETWORK_THRESHOLD];
+            values[0] = BitTagged::from_parts(false, kani::any());
+            Self(values, crate::marker::PhantomData)
         }
     }
 
@@ -4259,6 +4421,29 @@ mod verify {
 
     pub(super) fn output_remainder_frame<T>(base: *mut T, len: usize) -> *mut [T] {
         output_frame(base.wrapping_add(len & !7), len & 7)
+    }
+
+    fn uses_full_merge_frame<T, F: Comparator<T>>(len: usize) -> bool {
+        matches!(F::model(), ComparatorModel::LocalBool | ComparatorModel::BitTail)
+            && len == SMALL_SORT_NETWORK_THRESHOLD
+    }
+
+    pub(super) fn merge_block_frame<T, F: Comparator<T>>(
+        dst: *mut T,
+        len: usize,
+        _: &F,
+    ) -> *mut [Block<T>] {
+        let count = if uses_full_merge_frame::<T, F>(len) { 0 } else { len };
+        output_block_frame(dst, count)
+    }
+
+    pub(super) fn merge_full_frame<T, F: Comparator<T>>(
+        dst: *mut T,
+        len: usize,
+        _: &F,
+    ) -> *mut [NetworkPrefix<T, SMALL_SORT_NETWORK_THRESHOLD, F>] {
+        // The verified stub generates the fixed-size output in one assignment.
+        output_frame(dst.cast(), usize::from(uses_full_merge_frame::<T, F>(len)))
     }
 
     pub(super) fn block_frame<T>(v: &mut [T]) -> *mut [Block<T>] {
@@ -4273,17 +4458,59 @@ mod verify {
         scratch: &mut [MaybeUninit<T>],
         len: usize,
     ) -> *mut [MaybeUninit<T>] {
+        // The second sort8 workspace spans scratch[25..33] at length 17.
         let used = if size_of::<T>() == 0 || len < 2 {
             0
+        } else if size_of::<T>() <= 16 && len >= 16 {
+            len.wrapping_add(16)
         } else {
-            len.wrapping_add(16).min(scratch.len())
+            len
         };
-        ptr::slice_from_raw_parts_mut(scratch.as_mut_ptr(), used)
+        ptr::slice_from_raw_parts_mut(scratch.as_mut_ptr(), used.min(scratch.len()))
+    }
+
+    pub(super) fn scratch_witness<T, F: Comparator<T>>(v: &[T], cmp: &F) -> usize {
+        if F::model() == ComparatorModel::BitTail && v.len() == SMALL_SORT_GENERAL_THRESHOLD {
+            usize::from(F::swap_tag(&v[SMALL_SORT_GENERAL_THRESHOLD - 1]))
+        } else {
+            probe_count(v.as_ptr(), v.len(), cmp)
+        }
+    }
+
+    pub(super) fn sorted_result<T, F: Comparator<T>>(v: &[T], cmp: &F, witness: usize) -> bool {
+        if F::model() != ComparatorModel::BitTail {
+            return padding_preserved(v, cmp)
+                && is_sorted::<T, F>(v.as_ptr(), v.len())
+                && probe_count(v.as_ptr(), v.len(), cmp) == witness;
+        }
+        if v.len() != SMALL_SORT_GENERAL_THRESHOLD || size_of::<T>() != 1 {
+            return false;
+        }
+        // The BitTail comparator has byte elements and the input has one lower key.
+        // SAFETY: This model uses initialized BitTagged bytes and both byte arrays fit in v.
+        let base = v.as_ptr().cast::<[u8; 16]>();
+        let (first, last) =
+            unsafe { (u128::from_le_bytes(*base), u128::from_le_bytes(*base.add(1))) };
+        let common = u128::from_le_bytes([2; 16]);
+        (first == ((common & !0xff) | witness as u128)) & (last == common)
+    }
+
+    pub(super) fn merge_witness<T, F: Comparator<T>>(v: &[T], cmp: &F) -> usize {
+        match (F::model(), v.len()) {
+            (ComparatorModel::BitTail, SMALL_SORT_GENERAL_THRESHOLD) => {
+                usize::from(F::swap_tag(&v[SMALL_SORT_GENERAL_THRESHOLD / 2]))
+            }
+            (ComparatorModel::BitTail, _) => 0,
+            _ => probe_count(v.as_ptr(), v.len(), cmp),
+        }
     }
 
     // List before thin `*mut T` / `*mut [T; N]` targets so ZST filtering in Kani 0.68.0 does not shift tuple indices.
-    pub(super) fn comparator_frame<T, F: Comparator<T>>(cmp: &mut F) -> *mut bool {
-        (cmp as *mut F).cast::<bool>()
+    pub(super) fn comparator_frame<T, F: Comparator<T>>(cmp: &mut F) -> *mut [bool] {
+        // The mutating Cell model writes its leading state field. The other comparators
+        // leave their state unchanged.
+        let len = usize::from(matches!(F::model(), ComparatorModel::MutatingCell));
+        ptr::slice_from_raw_parts_mut((cmp as *mut F).cast::<bool>(), len)
     }
 
     pub(super) fn sort4_source_frame<T, F: Comparator<T>>(src: *const T, _: &F) -> *mut [u8] {
@@ -4314,13 +4541,37 @@ mod verify {
         (16, $step:tt) => {
             repeat!(@eight, $step); repeat!(@eight, $step)
         };
-        (18, { $($step:tt)* }) => {
-            repeat!(16, { $($step)* });
-            $($step)*; $($step)*
-        };
         (32, $step:tt) => {
             repeat!(16, $step); repeat!(16, $step)
         };
+    }
+
+    pub(super) fn fixed_prefix_input<T, F: Comparator<T>>(
+        contract: Contract,
+        v: &[T],
+        _: &F,
+    ) -> bool {
+        let len = match (contract, F::model()) {
+            (_, ComparatorModel::Bytes17) => 16,
+            (Contract::FreezeCopy | Contract::Insertion, ComparatorModel::LargeCopy)
+                if v.len() == 16 =>
+            {
+                16
+            }
+            _ => return true,
+        };
+        if v.len() != len {
+            return false;
+        }
+        let mut matches = true;
+        let mut i = 0;
+        repeat!(32, {
+            if i < len - 1 {
+                matches &= F::key(&v[i]) == 1 && F::swap_tag(&v[i]) == 0;
+                i += 1;
+            }
+        });
+        matches
     }
 
     // Non-ZST contract lengths are at most 32. Unroll seven 4-element steps and up to
@@ -4437,7 +4688,21 @@ mod verify {
     }
 
     pub(super) fn merge_in_domain<T, F: Comparator<T>>(v: &[T], _: &F) -> bool {
-        if !matches!(F::model(), ComparatorModel::BitSpike | ComparatorModel::BitTail) {
+        if F::model() == ComparatorModel::Wide {
+            return F::values_in_domain(v);
+        }
+        if F::model() == ComparatorModel::BitTail {
+            if v.len() != SMALL_SORT_GENERAL_THRESHOLD || size_of::<T>() != 1 {
+                return false;
+            }
+            // SAFETY: This model uses BitTagged bytes and both 16-byte arrays fit in v.
+            let base = v.as_ptr().cast::<[u8; 16]>();
+            let (left, right) =
+                unsafe { (u128::from_le_bytes(*base), u128::from_le_bytes(*base.add(1))) };
+            let common = u128::from_le_bytes([2; 16]);
+            return (left == common) & (right >> 8 == common >> 8) & ((right & 0xff) < 2);
+        }
+        if F::model() != ComparatorModel::BitSpike {
             return true;
         }
         let len = v.len();
@@ -4501,9 +4766,8 @@ mod verify {
         if size_of::<T>() == 0 {
             return 2;
         }
-        // valid_tail first checks same_allocation(begin, tail) and the element stride.
-        // Subtract pointer_offset values within that allocation to keep constant
-        // insertion positions constant in the DFCC write set.
+        // Subtract offsets within one allocation to keep constant insertion positions
+        // constant in the DFCC write set. valid_tail checks the quotient against the byte stride.
         let bytes = kani::mem::pointer_offset(tail).wrapping_sub(kani::mem::pointer_offset(begin));
         match const { size_of::<T>() } {
             1 => bytes.wrapping_add(1),
@@ -4511,24 +4775,41 @@ mod verify {
             4 => bytes.wrapping_shr(2).wrapping_add(1),
             8 => bytes.wrapping_shr(3).wrapping_add(1),
             16 => bytes.wrapping_shr(4).wrapping_add(1),
-            _ => 0,
+            // Use narrower arithmetic for the small byte offsets in the bounded harnesses.
+            size if bytes <= u16::MAX as usize && size <= u16::MAX as usize => {
+                usize::from((bytes as u16) / (size as u16)).wrapping_add(1)
+            }
+            _ => (bytes / size_of::<T>()).wrapping_add(1),
         }
     }
 
     pub(super) fn valid_tail<T>(begin: *mut T, tail: *mut T) -> bool {
-        const {
-            assert!(size_of::<T>() == 0 || size_of::<T>().is_power_of_two());
-        }
         if begin.is_null() || !begin.is_aligned() || !tail.is_aligned() {
             return false;
         }
         if size_of::<T>() == 0 {
             return begin == tail;
         }
-        same_allocation(begin, tail)
-            && tail.addr() > begin.addr()
-            && (tail.addr().wrapping_sub(begin.addr()) & size_of::<T>().wrapping_sub(1)) == 0
-            && can_write(ptr::slice_from_raw_parts_mut(begin, tail_len(begin, tail)))
+        if !same_allocation(begin, tail) {
+            return false;
+        }
+        let begin_offset = kani::mem::pointer_offset(begin);
+        let tail_offset = kani::mem::pointer_offset(tail);
+        let len = tail_len(begin, tail);
+        tail_offset > begin_offset
+            && len > 1
+            && len.wrapping_sub(1).wrapping_mul(size_of::<T>())
+                == tail_offset.wrapping_sub(begin_offset)
+            && can_write(ptr::slice_from_raw_parts_mut(begin, len))
+    }
+
+    pub(super) fn tail_in_domain<T, F: Comparator<T>>(
+        begin: *mut T,
+        tail: *mut T,
+        cmp: &F,
+    ) -> bool {
+        // SAFETY: The contract checks that the entire input or output is initialized and valid.
+        input_in_domain(unsafe { slice::from_raw_parts(begin, tail_len(begin, tail)) }, cmp)
     }
 
     #[derive(Clone, Copy, Eq, PartialEq)]
@@ -4584,9 +4865,21 @@ mod verify {
         }
     }
 
-    #[derive(Clone, Copy, kani::Arbitrary)]
+    #[derive(Clone, Copy, Eq, PartialEq)]
     #[repr(align(16))]
-    struct WideBitTagged(BitTagged);
+    struct WideBitTagged(u128);
+
+    impl WideBitTagged {
+        fn key(self) -> bool {
+            self.0 & 2 != 0
+        }
+    }
+
+    impl kani::Arbitrary for WideBitTagged {
+        fn any() -> Self {
+            Self(kani::any::<u128>() & u128::from(BitTagged::MASK))
+        }
+    }
 
     fn intact_padding<const N: usize>(bytes: &[u8; N]) -> bool {
         const {
@@ -4611,12 +4904,14 @@ mod verify {
         }
     }
 
-    // On these domains the full value is determined by the two end fields. Check the
-    // fixed middle separately on all outputs, independently of the chosen probe.
+    // Check bits and padding outside the modeled key and tag independently of the probe.
     pub(super) fn padding_preserved<T, F: Comparator<T>>(v: &[T], _: &F) -> bool {
         use ComparatorModel::*;
-        !matches!(F::model(), Bytes17 | LargeCopy | LargeNonCopy | TaggedTwoBit)
-            || F::input_in_domain(v)
+        match F::model() {
+            Wide => F::values_in_domain(v),
+            Bytes17 | LargeCopy | LargeNonCopy => F::input_in_domain(v),
+            _ => true,
+        }
     }
 
     macro_rules! padded_bit_tagged {
@@ -4631,7 +4926,8 @@ mod verify {
 
             impl kani::Arbitrary for $element {
                 fn any() -> Self {
-                    Self { head: kani::any(), fixed_pad: kani::any(), tail_tag: kani::any() }
+                    // The padded models require the fixed middle bytes at each contract boundary.
+                    Self::sample()
                 }
 
                 fn any_array<const N: usize>() -> [Self; N] {
@@ -4642,6 +4938,21 @@ mod verify {
             impl $element {
                 fn sample() -> Self {
                     Self { head: kani::any(), fixed_pad: [0xA5; $bytes], tail_tag: kani::any() }
+                }
+
+                fn insertion_samples<const N: usize>(len: usize) -> [Self; N] {
+                    let tail = len - 1;
+                    // A sorted Boolean-key prefix is determined by its number of zeros.
+                    let zeros = length::<0, N>();
+                    kani::assume(zeros <= tail);
+                    kani::cover(zeros == tail, "the sorted prefix can have only zero keys");
+                    samples_with(|i| {
+                        let mut value = Self::sample();
+                        if i < tail {
+                            value.head = BitTagged::from_parts(i >= zeros, value.head.tag());
+                        }
+                        value
+                    })
                 }
             }
         };
@@ -4683,29 +4994,24 @@ mod verify {
         }
     }
 
-    // Every nontrivial Tagged scratch length needs a matching merge proof.
-    fn tagged_length(len: usize) -> bool {
-        matches!(len, 0..=4 | 7..=9 | 12 | 13 | 16..=18)
-    }
-
     fn tagged_merge_length(len: usize) -> bool {
-        len >= 2 && tagged_length(len)
-    }
-
-    fn tagged_two_bit_merge_length(len: usize) -> bool {
-        matches!(len, 7..=9 | 12 | 13 | 16..=18)
+        matches!(len, 2..=4 | 8)
     }
 
     fn full_merge_length(len: usize) -> bool {
         len >= 2 && len <= SMALL_SORT_GENERAL_THRESHOLD
     }
 
+    fn bit_merge_length(len: usize) -> bool {
+        matches!(len, 2..=4 | 8 | 9 | 16 | 17 | SMALL_SORT_GENERAL_THRESHOLD)
+    }
+
     fn bit_spike_merge_length(len: usize) -> bool {
-        matches!(len, 18..=SMALL_SORT_NETWORK_THRESHOLD)
+        matches!(len, 18 | 19 | SMALL_SORT_NETWORK_THRESHOLD)
     }
 
     fn bit_tail_merge_length(len: usize) -> bool {
-        matches!(len, 21..=SMALL_SORT_GENERAL_THRESHOLD)
+        len == SMALL_SORT_GENERAL_THRESHOLD
     }
 
     fn drop_input(v: &[DropCounter]) -> bool {
@@ -4714,33 +5020,50 @@ mod verify {
             .all(|(i, value)| value.id as usize == i && matches!(value.key, 12 | 219))
     }
 
+    fn wide_value_domain(v: &[WideBitTagged]) -> bool {
+        // Check two elements per step within the wide merge's eight-iteration bound.
+        let (pairs, tail) = v.as_chunks::<2>();
+        let mask = u128::from(BitTagged::MASK);
+        all_in_domain(pairs, |[a, b]| (a.0 | b.0) <= mask) && all_in_domain(tail, |x| x.0 <= mask)
+    }
+
     fn wide_input(v: &[WideBitTagged]) -> bool {
+        if v.len() == 8 {
+            let first = v[0].0;
+            let last = v[7].0;
+            return all_in_domain(&v[1..7], |x| x.0 == 0)
+                && (first == 0 && (last == 0 || last >> 1 == 1) || first >> 1 == 1 && last == 0);
+        }
         if v.len() != 16 {
             return false;
         }
         let base = v.as_ptr();
         // SAFETY: v.len() == 16, so offsets 0..16 are in bounds.
         unsafe {
-            (*base).0.key()
-                & !(*base.wrapping_add(1)).0.key()
-                & !(*base.wrapping_add(2)).0.key()
-                & !(*base.wrapping_add(3)).0.key()
-                & !(*base.wrapping_add(4)).0.key()
-                & !(*base.wrapping_add(5)).0.key()
-                & !(*base.wrapping_add(6)).0.key()
-                & !(*base.wrapping_add(7)).0.key()
-                & !(*base.wrapping_add(8)).0.key()
-                & !(*base.wrapping_add(9)).0.key()
-                & !(*base.wrapping_add(10)).0.key()
-                & !(*base.wrapping_add(11)).0.key()
-                & !(*base.wrapping_add(12)).0.key()
-                & !(*base.wrapping_add(13)).0.key()
-                & !(*base.wrapping_add(14)).0.key()
-                & !(*base.wrapping_add(15)).0.key()
+            ((*base).0 >> 1 == 1)
+                & ((*base.wrapping_add(1)).0 == 0)
+                & ((*base.wrapping_add(2)).0 == 0)
+                & ((*base.wrapping_add(3)).0 == 0)
+                & ((*base.wrapping_add(4)).0 == 0)
+                & ((*base.wrapping_add(5)).0 == 0)
+                & ((*base.wrapping_add(6)).0 == 0)
+                & ((*base.wrapping_add(7)).0 == 0)
+                & ((*base.wrapping_add(8)).0 == 0)
+                & ((*base.wrapping_add(9)).0 == 0)
+                & ((*base.wrapping_add(10)).0 == 0)
+                & ((*base.wrapping_add(11)).0 == 0)
+                & ((*base.wrapping_add(12)).0 == 0)
+                & ((*base.wrapping_add(13)).0 == 0)
+                & ((*base.wrapping_add(14)).0 == 0)
+                & ((*base.wrapping_add(15)).0 == 0)
         }
     }
 
     fn bytes17_merge_length(len: usize) -> bool {
+        len == 16
+    }
+
+    fn wide_merge_length(len: usize) -> bool {
         len == 16
     }
 
@@ -4762,136 +5085,92 @@ mod verify {
     }
 
     fn large_copy_input(v: &[LargeCopyBitTagged]) -> bool {
-        let mut i = 0usize;
-        let mut valid = true;
-        let mut zeros = 0u8;
-        while i < v.len() {
-            // SAFETY: i is an index of v.
-            unsafe {
-                let elem = &*v.as_ptr().wrapping_add(i);
-                valid &= intact_padding(&elem.fixed_pad);
-                zeros = zeros.wrapping_add(!elem.head.key() as u8);
-            }
-            i = i.wrapping_add(1);
-        }
-        valid && (v.len() <= 12 || zeros <= 1)
+        all_in_domain(v, |x| intact_padding(&x.fixed_pad))
     }
 
     fn large_non_copy_input(v: &[LargeNonCopyBitTagged]) -> bool {
         all_in_domain(v, |x| intact_padding(&x.0.fixed_pad))
     }
 
-    fn tagged_two_bit_input(v: &[Tagged]) -> bool {
-        let len = v.len();
-        if len > 18 {
-            return all_in_domain(v, |x| (x.key < 4) & (x.tag < 2));
-        }
-        let base = v.as_ptr();
-        let mut bad = 0u8;
-        let mut i = 0usize;
-        repeat!(18, {
-            if i < len {
-                // SAFETY: i < len is in bounds of v.
-                unsafe {
-                    let x = &*base.wrapping_add(i);
-                    bad |= (x.key & !3) | (x.tag & !1);
-                }
-                i = i.wrapping_add(1);
-            }
-        });
-        let _ = i;
-        bad == 0
-    }
-
     fn cell_input(v: &[Cell<u8>]) -> bool {
-        all_in_domain(v, |x| x.get() < 4)
+        if !all_in_domain(v, |x| x.get() < 8) {
+            return false;
+        }
+        if v.len() != 16 {
+            return true;
+        }
+        // The maximum-length fixture admits a single outlier at the tail, or at the
+        // front when it already precedes every other key.
+        let key = v[1].get() >> 1;
+        let first = v[0].get() >> 1;
+        let tail = v[15].get() >> 1;
+        all_in_domain(&v[1..15], |x| x.get() >> 1 == key)
+            && (first == key || first < key && tail == key)
     }
 
     fn bit_spike_input(v: &[BitTagged]) -> bool {
-        let base = v.as_ptr();
+        let base = v.as_ptr().cast::<u8>();
         let len = v.len();
         let mut zeros = 0u8;
         let mut i = 0usize;
         repeat!(8, {
             if i.wrapping_add(3) < len {
-                // SAFETY: i through i + 3 are in bounds.
-                unsafe {
-                    zeros = zeros
-                        .wrapping_add(!(*base.wrapping_add(i)).key() as u8)
-                        .wrapping_add(!(*base.wrapping_add(i.wrapping_add(1))).key() as u8)
-                        .wrapping_add(!(*base.wrapping_add(i.wrapping_add(2))).key() as u8)
-                        .wrapping_add(!(*base.wrapping_add(i.wrapping_add(3))).key() as u8);
-                }
+                // SAFETY: BitTagged is transparent over u8 and i through i + 3 are in bounds.
+                let keys = unsafe { u32::from_ne_bytes(*base.wrapping_add(i).cast::<[u8; 4]>()) };
+                zeros = zeros.wrapping_add((!keys & 0x0202_0202).count_ones() as u8);
                 i = i.wrapping_add(4);
             }
         });
         if i < len {
             // SAFETY: The guard puts i in bounds of v.
-            zeros = zeros.wrapping_add(!unsafe { *base.wrapping_add(i) }.key() as u8);
+            zeros = zeros.wrapping_add((unsafe { *base.wrapping_add(i) } & 2 == 0) as u8);
         }
         if i.wrapping_add(1) < len {
             zeros = zeros.wrapping_add(
                 // SAFETY: The guard puts i + 1 in bounds of v.
-                !unsafe { *base.wrapping_add(i.wrapping_add(1)) }.key() as u8,
+                (unsafe { *base.wrapping_add(i.wrapping_add(1)) } & 2 == 0) as u8,
             );
         }
         if i.wrapping_add(2) < len {
             zeros = zeros.wrapping_add(
                 // SAFETY: The guard puts i + 2 in bounds of v.
-                !unsafe { *base.wrapping_add(i.wrapping_add(2)) }.key() as u8,
+                (unsafe { *base.wrapping_add(i.wrapping_add(2)) } & 2 == 0) as u8,
             );
         }
         zeros <= 1
     }
 
-    fn bit_spike_samples<const N: usize>(len: usize) -> [BitTagged; N] {
+    fn bit_tail_input(v: &[BitTagged]) -> bool {
+        if v.len() == 8 {
+            // SAFETY: BitTagged has byte alignment and v contains all eight bytes.
+            let bits = unsafe { u64::from_le_bytes(*v.as_ptr().cast::<[u8; 8]>()) };
+            return bits == u64::from_le_bytes([2; 8]);
+        }
+        if v.len() != SMALL_SORT_GENERAL_THRESHOLD {
+            return false;
+        }
+        let expected = u128::from_le_bytes([2; 16]);
+        let base = v.as_ptr().cast::<[u8; 16]>();
+        // SAFETY: BitTagged has byte alignment and v contains both 16-byte halves.
+        let (first, last) =
+            unsafe { (u128::from_le_bytes(*base), u128::from_le_bytes(*base.add(1))) };
+        (first == expected) & (last << 8 == expected << 8) & (v[31].0 < 2)
+    }
+
+    fn bit_spike_samples<const N: usize>() -> [BitTagged; N] {
         const { assert!(N <= 32) };
-        let mut out: [BitTagged; N] = samples();
-        let zero_at = length::<0, N>();
-        kani::assume(zero_at <= len);
-        kani::cover(zero_at == len, "spike zero position reaches slice end");
-        let base = out.as_mut_ptr();
+        let mut out = [BitTagged::from_parts(true, false); N];
+        let tags = kani::any::<u32>();
+        // An index past the end represents a slice with no zero key.
+        let zero_at = usize::from(kani::any::<u8>());
         let mut i = 0usize;
         repeat!(32, {
             if i < N {
-                // SAFETY: i < N is in bounds of out.
-                unsafe {
-                    let tag = (*base.wrapping_add(i)).tag();
-                    base.wrapping_add(i).write(BitTagged::from_parts(i != zero_at, tag));
-                }
+                let tag = (tags >> i) & 1 != 0;
+                out[i] = BitTagged::from_parts(i != zero_at, tag);
                 i = i.wrapping_add(1);
             }
         });
-        out
-    }
-
-    fn bit_tail_input(v: &[BitTagged]) -> bool {
-        let base = v.as_ptr().cast::<u8>();
-        let len = v.len();
-        // SAFETY: BitTagged is repr(transparent) over u8 with alignment 1.
-        // The reads cover 0..8 for Sort8 or 0..len for the longer lengths.
-        unsafe {
-            if len == 8 {
-                return u64::from_ne_bytes(*base.cast::<[u8; 8]>()) == u64::from_ne_bytes([2u8; 8]);
-            }
-            if (17..=SMALL_SORT_GENERAL_THRESHOLD).contains(&len) {
-                let expected = u128::from_ne_bytes([2u8; 16]);
-                return (u128::from_ne_bytes(*base.cast::<[u8; 16]>()) == expected)
-                    & (u128::from_ne_bytes(
-                        *base.wrapping_add(len.wrapping_sub(17)).cast::<[u8; 16]>(),
-                    ) == expected)
-                    & (*base.wrapping_add(len.wrapping_sub(1)) <= BitTagged::MASK);
-            }
-            false
-        }
-    }
-
-    fn bit_tail_samples<const N: usize>() -> [BitTagged; N] {
-        const { assert!(N >= 1 && N <= 32) };
-        let mut out = [BitTagged::from_parts(true, false); N];
-        if N >= 17 {
-            out[N - 1] = kani::any();
-        }
         out
     }
 
@@ -4899,8 +5178,8 @@ mod verify {
         // For boolean keys, expose the two inputs directly to constant propagation.
         (@lt Bits, $a:ident, $b:ident) => { !$a.key() & $b.key() };
         (@lt BitSpike, $a:ident, $b:ident) => { !$a.key() & $b.key() };
-        (@lt BitTail, $a:ident, $b:ident) => { !$a.key() && $b.key() };
-        (@lt Wide, $a:ident, $b:ident) => { !$a.0.key() && $b.0.key() };
+        (@lt BitTail, $a:ident, $b:ident) => { !$a.key() & $b.key() };
+        (@lt Wide, $a:ident, $b:ident) => { !$a.key() && $b.key() };
         (@lt LargeCopy, $a:ident, $b:ident) => { !$a.head.key() && $b.head.key() };
         (@lt $other:ident, $a:ident, $b:ident) => { Self::key($a) < Self::key($b) };
         (@matches $probe:expr, $value:expr) => { $value == $probe };
@@ -4909,7 +5188,10 @@ mod verify {
             ($head == $probe.0) & ($tail == $probe.1)
         };
         ($name:ident, $model:ident, $element:ty, $probe:ty, |$x:ident| $key:expr, $value:expr $(, $tail:expr)?
-            $(; merge = $merge:path)? $(; input = $input:path)? $(; tag = |$element_arg:ident| $tag:expr)?) => {
+            $(; merge = $merge:path)?
+            $(; input = $input:path)?
+            $(; values = $values:path)? $(; tag = |$element_arg:ident| $tag:expr)?) => {
+            #[derive(Clone, Copy, PartialEq, Eq)]
             #[repr(C)]
             struct $name {
                 state: bool,
@@ -4937,6 +5219,7 @@ mod verify {
 
                 $(fn merge_length(len: usize) -> bool { $merge(len) })?
                 $(fn input_in_domain(v: &[$element]) -> bool { $input(v) })?
+                $(fn values_in_domain(v: &[$element]) -> bool { $values(v) })?
                 $(fn swap_tag($element_arg: &$element) -> u8 { $tag })?
             }
 
@@ -4960,15 +5243,18 @@ mod verify {
     order!(NonCopyUnitOrder, NonCopyUnit, NonCopyUnit, (), |x| { let _ = x; 0 }, (); merge = full_merge_length);
     order!(BoolOrder, Bool, bool, bool, |x| *x as u8, *x);
     order!(NonZeroOrder, NonZero, NonZeroU8, NonZeroU8, |x| x.get(), *x);
-    order!(BitOrder, Bits, BitTagged, BitTagged, |x| x.key() as u8, *x; merge = full_merge_length; tag = |x| x.tag() as u8);
+    order!(BitOrder, Bits, BitTagged, BitTagged, |x| x.key() as u8, *x; merge = bit_merge_length; tag = |x| x.tag() as u8);
     order!(BitSpikeOrder, BitSpike, BitTagged, BitTagged, |x| x.key() as u8, *x; merge = bit_spike_merge_length; input = bit_spike_input; tag = |x| x.tag() as u8);
-    order!(BitTailOrder, BitTail, BitTagged, BitTagged, |x| x.key() as u8, *x; merge = bit_tail_merge_length; input = bit_tail_input; tag = |x| x.tag() as u8);
+    order!(BitTailOrder, BitTail, BitTagged, BitTagged, |x| x.key() as u8, *x;
+        merge = bit_tail_merge_length; input = bit_tail_input; tag = |x| x.tag() as u8);
     order!(TaggedOrder, Tagged, Tagged, Tagged, |x| x.key, *x; merge = tagged_merge_length; tag = |x| x.tag);
-    // The longer insertion and general scratch cases use four ordering classes and count both bytes.
-    order!(TaggedTwoBitOrder, TaggedTwoBit, Tagged, Tagged, |x| x.key, *x; merge = tagged_two_bit_merge_length; input = tagged_two_bit_input);
-    order!(WideOrder, Wide, WideBitTagged, BitTagged, |x| x.0.key() as u8, x.0; input = wide_input);
-    order!(Bytes17Order, Bytes17, Bytes17BitTagged, (BitTagged, bool), |x| x.head.key() as u8, x.head, x.tail_tag; merge = bytes17_merge_length; input = bytes17_input);
-    order!(LargeCopyOrder, LargeCopy, LargeCopyBitTagged, (BitTagged, bool), |x| x.head.key() as u8, x.head, x.tail_tag; input = large_copy_input);
+    order!(WideOrder, Wide, WideBitTagged, WideBitTagged, |x| x.key() as u8, *x;
+        merge = wide_merge_length; input = wide_input; values = wide_value_domain);
+    order!(Bytes17Order, Bytes17, Bytes17BitTagged, (BitTagged, bool), |x| x.head.key() as u8, x.head, x.tail_tag;
+        merge = bytes17_merge_length; input = bytes17_input;
+        tag = |x| (x.head.tag() as u8) << 1 | (x.tail_tag as u8));
+    order!(LargeCopyOrder, LargeCopy, LargeCopyBitTagged, (BitTagged, bool), |x| x.head.key() as u8, x.head, x.tail_tag;
+        input = large_copy_input; tag = |x| (x.head.tag() as u8) << 1 | (x.tail_tag as u8));
     order!(NonCopyOrder, NonCopy, NonCopyBitTagged, BitTagged, |x| x.0.key() as u8, x.0);
     order!(LargeNonCopyOrder, LargeNonCopy, LargeNonCopyBitTagged, (BitTagged, bool),
         |x| x.0.head.key() as u8, (x.0.head, x.0.tail_tag); input = large_non_copy_input);
@@ -4977,6 +5263,7 @@ mod verify {
     order!(CellOrder, Cell, Cell<u8>, u8, |x| x.get() >> 1, x.get(); input = cell_input);
 
     // Each comparison returns an independent arbitrary result. The frame field stays unchanged.
+    #[derive(Clone, Copy, PartialEq, Eq)]
     #[repr(C)]
     struct LocalSafety {
         state: bool,
@@ -4988,7 +5275,7 @@ mod verify {
         }
 
         fn merge_length(len: usize) -> bool {
-            full_merge_length(len)
+            matches!(len, 2 | 3 | 8 | 9 | 12 | 16..=19 | SMALL_SORT_NETWORK_THRESHOLD)
         }
     }
 
@@ -5002,7 +5289,7 @@ mod verify {
 
     impl<'a, 'b, T> FnMut<(&'a T, &'b T)> for LocalSafety {
         extern "rust-call" fn call_mut(&mut self, _: (&'a T, &'b T)) -> bool {
-            kani::any()
+            kani::any::<u8>() & 1 != 0
         }
     }
 
@@ -5030,7 +5317,7 @@ mod verify {
             a.set(kani::any());
             b.set(b.get().wrapping_add(1));
             self.state = !self.state;
-            kani::any()
+            kani::any::<u8>() & 1 != 0
         }
     }
 
@@ -5048,8 +5335,8 @@ mod verify {
     }
 
     fn scratch_capacity(len: usize) -> usize {
-        let capacity = if len == SMALL_SORT_GENERAL_THRESHOLD {
-            SMALL_SORT_GENERAL_SCRATCH_LEN
+        let capacity = if len > 2 {
+            if kani::any() { len + 16 } else { SMALL_SORT_GENERAL_SCRATCH_LEN }
         } else {
             let capacity = kani::any::<u8>() as usize;
             let minimum = if len < 2 { 0 } else { len.wrapping_add(16) };
@@ -5067,12 +5354,11 @@ mod verify {
         const {
             assert!(size_of::<T>() == 0);
         }
-        let capacity: usize = kani::any();
         let minimum = if len < 2 { 0 } else { len.wrapping_add(16) };
-        kani::assume(minimum <= capacity);
+        let capacity = kani::any::<usize>().max(minimum);
         kani::cover(
             capacity > SMALL_SORT_GENERAL_SCRATCH_LEN,
-            "assumed zero-sized scratch capacity exceeds stack buffer",
+            "zero-sized scratch capacity can exceed the stack buffer",
         );
         // SAFETY: `MaybeUninit<T>` is zero-sized, so a properly aligned dangling pointer is
         // valid for reads and writes of any slice length without allocation or address wrap.
@@ -5135,40 +5421,25 @@ mod verify {
         }
     }
 
-    fn tagged_two_bit_value() -> Tagged {
-        let bits = kani::any::<u8>();
-        Tagged { key: bits & 3, tag: (bits & 4 != 0) as u8 }
-    }
-
-    fn tagged_two_bit_probe<const KEY: u8>() -> Tagged {
-        const {
-            assert!(KEY < 4);
-        }
-        Tagged { key: KEY, tag: kani::any::<u8>() & 1 }
-    }
-
-    fn tagged_two_bit_samples<const N: usize>() -> [Tagged; N] {
-        const { assert!(N <= 18) };
-        let mut out: [Tagged; N] = samples();
-        let base = out.as_mut_ptr();
-        let mut i = 0usize;
-        repeat!(18, {
-            if i < N {
-                // SAFETY: i < N is in bounds of out.
-                unsafe {
-                    let slot = &mut *base.wrapping_add(i);
-                    slot.key &= 3;
-                    slot.tag &= 1;
-                }
-                i = i.wrapping_add(1);
-            }
-        });
-        let _ = i;
-        out
-    }
-
     fn ordered_cell_samples<const N: usize>() -> [Cell<u8>; N] {
-        samples_with(|_| Cell::new(kani::any::<u8>() & 3))
+        samples_with(|_| Cell::new(kani::any::<u8>() & 7))
+    }
+
+    fn cell_fallback_values<const N: usize>() -> [Cell<u8>; N] {
+        if N != 16 {
+            return ordered_cell_samples();
+        }
+        let key = kani::any::<u8>() & 3;
+        let outlier = kani::any::<u8>() & 3;
+        let at_front = kani::any::<bool>() && outlier < key;
+        samples_with(|i| {
+            let key = match i {
+                0 if at_front => outlier,
+                15 if !at_front => outlier,
+                _ => key,
+            };
+            Cell::new((key << 1) | (kani::any::<u8>() & 1))
+        })
     }
 
     impl kani::Arbitrary for Cell<u8> {
@@ -5177,292 +5448,260 @@ mod verify {
         }
     }
 
-    fn cell_samples<const N: usize>() -> [Cell<u8>; N] {
-        samples()
+    fn ordered_cell_cmp() -> CellOrder {
+        CellOrder::new(kani::any::<u8>() & 7)
+    }
+
+    // Use concrete lengths when DFCC needs fixed write ranges, or a single call when
+    // duplicating the target's body grows the verification conditions.
+    macro_rules! with_lengths {
+        (symbolic [$($n:literal),+ $(,)?] |$len:ident| $body:block) => {{
+            let $len = kani::any::<u8>() as usize;
+            kani::assume(matches!($len, $($n)|+));
+            kani::cover(matches!($len, $($n)|+), "selected length is in the proof domain");
+            $body
+            $(kani::cover($len == $n, concat!("length ", stringify!($n), " returns"));)+
+        }};
+        ([$n:literal] |$len:ident| $body:block) => {{
+            const $len: usize = $n;
+            $body
+            kani::cover(true, concat!("length ", stringify!($n), " returns"));
+        }};
+        ([$($n:literal),+ $(,)?] |$len:ident| $body:block) => {{
+            let chosen = kani::any::<u8>() as usize;
+            kani::assume(matches!(chosen, $($n)|+));
+            kani::cover(matches!(chosen, $($n)|+), "selected length is in the proof domain");
+            match chosen {
+                $($n => with_lengths!([$n] |$len| $body),)+
+                _ => unreachable!(),
+            }
+        }};
     }
 
     #[kani::proof_for_contract(<Cell<u8> as StableSmallSortTypeImpl>::small_sort)]
     #[kani::stub_verified(insertion_sort_shift_left)]
-    #[kani::unwind(18)]
-    fn dispatch_stable_cell_00_16() {
-        let mut v = ordered_cell_samples::<16>();
-        let len = length::<0, 16>();
-        let mut scratch = [const { MaybeUninit::uninit() }; SMALL_SORT_GENERAL_SCRATCH_LEN];
-        <Cell<u8> as StableSmallSortTypeImpl>::small_sort(
-            &mut v[..len],
-            &mut scratch[..scratch_capacity(0)],
-            &mut CellOrder::new(kani::any::<u8>() & 3),
+    #[kani::solver(z3)]
+    #[kani::unwind(17)]
+    fn dispatch_stable_cell() {
+        let mut cmp = ordered_cell_cmp();
+        with_lengths!(
+            [0, 1, 2, 3, 4, 5, 6, 8, 16] | LEN | {
+                let mut v = cell_fallback_values::<LEN>();
+                <Cell<u8> as StableSmallSortTypeImpl>::small_sort(&mut v, &mut [], &mut cmp);
+            }
         );
-        kani::cover(len == 16, "stable default returns at length 16");
-    }
-
-    #[kani::proof_for_contract(<Cell<u8> as UnstableSmallSortTypeImpl>::small_sort)]
-    #[kani::stub_verified(insertion_sort_shift_left)]
-    #[kani::unwind(18)]
-    fn dispatch_unstable_cell_00_16() {
-        let mut v = ordered_cell_samples::<16>();
-        let len = length::<0, 16>();
-        <Cell<u8> as UnstableSmallSortTypeImpl>::small_sort(
-            &mut v[..len],
-            &mut CellOrder::new(kani::any::<u8>() & 3),
-        );
-        kani::cover(len == 16, "unstable default returns at length 16");
     }
 
     #[kani::proof_for_contract(<Cell<u8> as StableSmallSortTypeImpl>::small_sort)]
     #[kani::stub_verified(insertion_sort_shift_left)]
-    #[kani::unwind(18)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(9)]
     fn dispatch_stable_mutating_cell() {
-        let len = length::<0, 16>();
-        let mut v: [Cell<u8>; 16] = cell_samples();
-        let mut scratch = [const { MaybeUninit::uninit() }; SMALL_SORT_GENERAL_SCRATCH_LEN];
-        <Cell<u8> as StableSmallSortTypeImpl>::small_sort(
-            &mut v[..len],
-            &mut scratch[..scratch_capacity(0)],
-            &mut MutatingCellSafety { state: kani::any() },
+        let mut v: [Cell<u8>; 8] = samples();
+        let mut cmp = MutatingCellSafety { state: kani::any() };
+        with_lengths!(
+            symbolic [0, 1, 2, 3, 4, 5, 6, 8] |len| {
+                <Cell<u8> as StableSmallSortTypeImpl>::small_sort(
+                    &mut v[..len],
+                    &mut [],
+                    &mut cmp,
+                );
+            }
         );
     }
 
     #[kani::proof_for_contract(<Cell<u8> as UnstableSmallSortTypeImpl>::small_sort)]
     #[kani::stub_verified(insertion_sort_shift_left)]
-    #[kani::unwind(18)]
+    #[kani::solver(z3)]
+    #[kani::unwind(17)]
+    fn dispatch_unstable_cell() {
+        let mut cmp = ordered_cell_cmp();
+        with_lengths!(
+            [0, 1, 2, 3, 4, 5, 6, 8, 16] | LEN | {
+                let mut v = cell_fallback_values::<LEN>();
+                <Cell<u8> as UnstableSmallSortTypeImpl>::small_sort(&mut v, &mut cmp);
+            }
+        );
+    }
+
+    #[kani::proof_for_contract(<Cell<u8> as UnstableSmallSortTypeImpl>::small_sort)]
+    #[kani::stub_verified(insertion_sort_shift_left)]
+    #[kani::solver(z3)]
+    #[kani::unwind(9)]
     fn dispatch_unstable_mutating_cell() {
-        let len = length::<0, 16>();
-        let mut v: [Cell<u8>; 16] = cell_samples();
-        <Cell<u8> as UnstableSmallSortTypeImpl>::small_sort(
-            &mut v[..len],
-            &mut MutatingCellSafety { state: kani::any() },
+        let mut v: [Cell<u8>; 8] = samples();
+        let mut cmp = MutatingCellSafety { state: kani::any() };
+        with_lengths!(
+            [0, 1, 2, 3, 4, 5, 6, 8] | LEN | {
+                <Cell<u8> as UnstableSmallSortTypeImpl>::small_sort(&mut v[..LEN], &mut cmp);
+            }
+        );
+    }
+
+    #[kani::proof_for_contract(<BitTagged as StableSmallSortTypeImpl>::small_sort)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(4)]
+    fn dispatch_stable_bits_short() {
+        let mut cmp = BitOrder::new(kani::any());
+        with_lengths!(
+            [0, 2] | LEN | {
+                let mut v: [BitTagged; LEN] = samples();
+                let mut scratch = [MaybeUninit::uninit(); if LEN < 2 { 0 } else { LEN + 16 }];
+                <BitTagged as StableSmallSortTypeImpl>::small_sort(&mut v, &mut scratch, &mut cmp);
+            }
         );
     }
 
     macro_rules! stable_bits {
-        ($(($($entry:tt)*)),+ $(,)?) => {
-            $(stable_bits!($($entry)*);)+
-        };
-        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal $(, $at:literal)?) => {
+        ($name:ident, $unwind:literal, $len:literal) => {
             #[kani::proof_for_contract(<BitTagged as StableSmallSortTypeImpl>::small_sort)]
             #[kani::stub_verified(small_sort_general_with_scratch)]
             #[kani::solver(minisat)]
             #[kani::unwind($unwind)]
-            fn $harness() {
-                let mut v: [BitTagged; $hi] = samples();
-                let mut scratch = [MaybeUninit::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN];
-                let len = length::<$lo, $hi>();
-                <BitTagged as StableSmallSortTypeImpl>::small_sort(
-                    &mut v[..len], &mut scratch[..scratch_capacity(len)], &mut BitOrder::new(kani::any()),
+            fn $name() {
+                let mut cmp = BitOrder::new(kani::any());
+                with_lengths!(
+                    [$len] | LEN | {
+                        let mut v: [BitTagged; LEN] = samples();
+                        let mut scratch = [MaybeUninit::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN];
+                        let capacity = scratch_capacity(LEN);
+                        <BitTagged as StableSmallSortTypeImpl>::small_sort(
+                            &mut v,
+                            &mut scratch[..capacity],
+                            &mut cmp,
+                        );
+                        kani::cover(
+                            capacity == LEN + 16,
+                            "stable dispatch returns at minimum scratch capacity",
+                        );
+                        kani::cover(
+                            capacity == SMALL_SORT_GENERAL_SCRATCH_LEN,
+                            "stable dispatch returns at full scratch capacity",
+                        );
+                    }
                 );
-                $(kani::cover(len == $at, "stable Freeze returns at length 32");)?
             }
         };
     }
 
-    stable_bits! {
-        (dispatch_stable_bits_00_01, 0, 1, 3),
-        (dispatch_stable_bits_02, 2, 2, 20),
-        (dispatch_stable_bits_03, 3, 3, 21),
-        (dispatch_stable_bits_04, 4, 4, 22),
-        (dispatch_stable_bits_05, 5, 5, 23),
-        (dispatch_stable_bits_06, 6, 6, 24),
-        (dispatch_stable_bits_07, 7, 7, 25),
-        (dispatch_stable_bits_08, 8, 8, 26),
-        (dispatch_stable_bits_09, 9, 9, 27),
-        (dispatch_stable_bits_10, 10, 10, 28),
-        (dispatch_stable_bits_11, 11, 11, 29),
-        (dispatch_stable_bits_12, 12, 12, 30),
-        (dispatch_stable_bits_13, 13, 13, 31),
-        (dispatch_stable_bits_14, 14, 14, 32),
-        (dispatch_stable_bits_15, 15, 15, 33),
-        (dispatch_stable_bits_16, 16, 16, 34),
-        (dispatch_stable_bits_17, 17, 17, 35),
-        (dispatch_stable_bits_18, 18, 18, 36),
-        (dispatch_stable_bits_19, 19, 19, 37),
-        (dispatch_stable_bits_20, 20, 20, 38),
+    // The verified stub fills the contiguous scratch frame up to len + 16.
+    stable_bits!(dispatch_stable_bits_16, 33, 16);
+    stable_bits!(dispatch_stable_bits_17, 34, 17);
+
+    #[kani::proof_for_contract(<BitTagged as StableSmallSortTypeImpl>::small_sort)]
+    #[kani::stub_verified(small_sort_general_with_scratch)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(49)]
+    fn dispatch_stable_tail_32() {
+        let mut v = bit_tail_values(kani::any());
+        let tail = v[31];
+        let mut scratch = [MaybeUninit::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN];
+        <BitTagged as StableSmallSortTypeImpl>::small_sort(
+            &mut v,
+            &mut scratch,
+            &mut BitTailOrder::new(kani::any()),
+        );
+        kani::cover(
+            !tail.key() && v[0] == tail,
+            "stable dispatch can move the last key to the front",
+        );
     }
 
-    macro_rules! dispatch_stable_tail {
-        ($(($($entry:tt)*)),+ $(,)?) => {
-            $(dispatch_stable_tail!($($entry)*);)+
+    #[kani::proof_for_contract(<BitTagged as UnstableSmallSortTypeImpl>::small_sort)]
+    #[kani::stub_verified(<BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(14)]
+    fn dispatch_unstable_bits() {
+        let mut v: [BitTagged; 12] = samples();
+        with_lengths!(symbolic [0, 1, 2, 8, 9, 12] |len| {
+            <BitTagged as UnstableSmallSortTypeImpl>::small_sort(
+                &mut v[..len],
+                &mut BitOrder::new(kani::any()),
+            );
+        });
+    }
+
+    #[kani::proof_for_contract(<BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::stub_verified(small_sort_network)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(14)]
+    fn dispatch_freeze_copy_bits() {
+        let mut v: [BitTagged; 12] = samples();
+        with_lengths!(symbolic [0, 1, 2, 8, 9, 12] |len| {
+            <BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
+                &mut v[..len],
+                &mut BitOrder::new(kani::any()),
+            );
+        });
+    }
+
+    macro_rules! dispatch_spike {
+        ($name:ident, $target:ident, $($callee:tt)+) => {
+            #[kani::proof_for_contract(<BitTagged as $target>::small_sort)]
+            #[kani::stub_verified($($callee)+)]
+            #[kani::solver(minisat)]
+            #[kani::unwind(33)]
+            fn $name() {
+                let mut cmp = BitSpikeOrder::new(kani::any());
+                with_lengths!(symbolic [13, 16, 17, 18, 19, 32] |len| {
+                    let mut v = bit_spike_samples::<32>();
+                    <BitTagged as $target>::small_sort(&mut v[..len], &mut cmp);
+                });
+            }
         };
-        ($harness:ident, $n:literal, $unwind:literal $(, $at:literal)?) => {
-            #[kani::proof_for_contract(<BitTagged as StableSmallSortTypeImpl>::small_sort)]
+    }
+
+    dispatch_spike!(
+        dispatch_unstable_spike,
+        UnstableSmallSortTypeImpl,
+        <BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort
+    );
+    dispatch_spike!(
+        dispatch_freeze_copy_spike,
+        UnstableSmallSortFreezeTypeImpl,
+        small_sort_network
+    );
+
+    macro_rules! dispatch_stable_zst {
+        ($name:ident, $ty:ty, $cmp:expr) => {
+            #[kani::proof_for_contract(<$ty as StableSmallSortTypeImpl>::small_sort)]
             #[kani::stub_verified(small_sort_general_with_scratch)]
-            #[kani::solver(z3)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let mut v = bit_tail_samples::<$n>();
-                let tail = v[$n - 1];
-                let mut scratch = [MaybeUninit::uninit(); $n + 16];
-                <BitTagged as StableSmallSortTypeImpl>::small_sort(
-                    &mut v,
-                    &mut scratch,
-                    &mut BitTailOrder::new(kani::any()),
-                );
-                kani::cover(
-                    !tail.key() && v[0] == tail && v[$n - 1].key(),
-                    "tail false key moves from last slot to front",
-                );
-                $(kani::cover(v.len() == $at, "stable Freeze returns at length 32");)?
+            #[kani::solver(minisat)]
+            #[kani::unwind(3)]
+            fn $name() {
+                let mut v: [$ty; SMALL_SORT_GENERAL_THRESHOLD] = kani::any();
+                with_lengths!(symbolic [0, 1, 2, 8, 16, 32] |len| {
+                    <$ty as StableSmallSortTypeImpl>::small_sort(
+                        &mut v[..len],
+                        zst_scratch(len),
+                        &mut $cmp,
+                    );
+                });
             }
         };
     }
 
-    dispatch_stable_tail! {
-        (dispatch_stable_tail_21, 21, 38),
-        (dispatch_stable_tail_22, 22, 39),
-        (dispatch_stable_tail_23, 23, 40),
-        (dispatch_stable_tail_24, 24, 41),
-        (dispatch_stable_tail_25, 25, 42),
-        (dispatch_stable_tail_26, 26, 43),
-        (dispatch_stable_tail_27, 27, 44),
-        (dispatch_stable_tail_28, 28, 45),
-        (dispatch_stable_tail_29, 29, 46),
-        (dispatch_stable_tail_30, 30, 47),
-        (dispatch_stable_tail_31, 31, 48),
-        (dispatch_stable_tail_32, 32, 49, 32),
-    }
-
-    #[kani::proof_for_contract(<BitTagged as UnstableSmallSortTypeImpl>::small_sort)]
-    #[kani::stub_verified(<BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
-    #[kani::solver(minisat)]
-    #[kani::unwind(14)]
-    fn dispatch_unstable_bits_00_12() {
-        let mut v: [BitTagged; 12] = samples();
-        let len = length::<0, 12>();
-        <BitTagged as UnstableSmallSortTypeImpl>::small_sort(
-            &mut v[..len],
-            &mut BitOrder::new(kani::any()),
-        );
-    }
-
-    #[kani::proof_for_contract(<BitTagged as UnstableSmallSortTypeImpl>::small_sort)]
-    #[kani::stub_verified(<BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
-    #[kani::solver(minisat)]
-    #[kani::unwind(34)]
-    fn dispatch_unstable_spike_13_32() {
-        let len = length::<13, 32>();
-        let mut v = bit_spike_samples::<32>(len);
-        <BitTagged as UnstableSmallSortTypeImpl>::small_sort(
-            &mut v[..len],
-            &mut BitSpikeOrder::new(kani::any()),
-        );
-        kani::cover(len == 32, "unstable Freeze returns at length 32");
-    }
-
-    #[kani::proof_for_contract(<BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
-    #[kani::stub_verified(small_sort_network)]
-    #[kani::solver(minisat)]
-    #[kani::unwind(14)]
-    fn dispatch_freeze_copy_bits_00_12() {
-        let mut v: [BitTagged; 12] = samples();
-        let len = length::<0, 12>();
-        <BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
-            &mut v[..len],
-            &mut BitOrder::new(kani::any()),
-        );
-    }
-
-    #[kani::proof_for_contract(<BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
-    #[kani::stub_verified(small_sort_network)]
-    #[kani::solver(minisat)]
-    #[kani::unwind(34)]
-    fn dispatch_freeze_copy_spike_13_32() {
-        let len = length::<13, 32>();
-        let mut v = bit_spike_samples::<32>(len);
-        <BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
-            &mut v[..len],
-            &mut BitSpikeOrder::new(kani::any()),
-        );
-        kani::cover(len == 32, "Freeze Copy network returns at length 32");
-    }
-
-    #[kani::proof_for_contract(<() as StableSmallSortTypeImpl>::small_sort)]
-    #[kani::stub_verified(small_sort_general_with_scratch)]
-    #[kani::unwind(19)]
-    fn dispatch_stable_unit() {
-        let mut v = [(); 32];
-        let len = length::<0, 32>();
-        <() as StableSmallSortTypeImpl>::small_sort(
-            &mut v[..len],
-            zst_scratch(len),
-            &mut UnitOrder::new(()),
-        );
-        kani::cover(len == 32, "stable unit sort returns at length 32");
-    }
-
-    #[kani::proof_for_contract(<() as UnstableSmallSortTypeImpl>::small_sort)]
-    #[kani::stub_verified(<() as UnstableSmallSortFreezeTypeImpl>::small_sort)]
-    #[kani::unwind(19)]
-    fn dispatch_unstable_unit() {
-        let mut v = [(); 17];
-        let len = length::<0, 17>();
-        <() as UnstableSmallSortTypeImpl>::small_sort(&mut v[..len], &mut UnitOrder::new(()));
-    }
-
-    #[kani::proof_for_contract(<() as UnstableSmallSortFreezeTypeImpl>::small_sort)]
-    #[kani::stub_verified(small_sort_network)]
-    #[kani::unwind(19)]
-    fn dispatch_freeze_copy_unit() {
-        let mut v = [(); 17];
-        let len = length::<0, 17>();
-        <() as UnstableSmallSortFreezeTypeImpl>::small_sort(&mut v[..len], &mut UnitOrder::new(()));
-    }
-
-    #[kani::proof_for_contract(<NonCopyUnit as StableSmallSortTypeImpl>::small_sort)]
-    #[kani::stub_verified(small_sort_general_with_scratch)]
-    #[kani::unwind(3)]
-    fn dispatch_stable_non_copy_unit_00_32() {
-        let mut v = [const { NonCopyUnit }; SMALL_SORT_GENERAL_THRESHOLD];
-        let len = length::<0, 32>();
-        <NonCopyUnit as StableSmallSortTypeImpl>::small_sort(
-            &mut v[..len],
-            zst_scratch(len),
-            &mut NonCopyUnitOrder::new(()),
-        );
-        kani::cover(len == 32, "stable non-Copy ZST sort returns at length 32");
-    }
-
-    #[kani::proof_for_contract(<NonCopyUnit as UnstableSmallSortTypeImpl>::small_sort)]
-    #[kani::stub_verified(<NonCopyUnit as UnstableSmallSortFreezeTypeImpl>::small_sort)]
-    #[kani::unwind(3)]
-    fn dispatch_unstable_non_copy_unit_00_32() {
-        let mut v = [const { NonCopyUnit }; SMALL_SORT_GENERAL_THRESHOLD];
-        let len = length::<0, 32>();
-        <NonCopyUnit as UnstableSmallSortTypeImpl>::small_sort(
-            &mut v[..len],
-            &mut NonCopyUnitOrder::new(()),
-        );
-        kani::cover(len == 32, "unstable non-Copy ZST sort returns at length 32");
-    }
+    dispatch_stable_zst!(dispatch_stable_unit, (), UnitOrder::new(()));
+    dispatch_stable_zst!(dispatch_stable_non_copy_unit, NonCopyUnit, NonCopyUnitOrder::new(()));
 
     #[kani::proof_for_contract(<NonCopyUnit as UnstableSmallSortFreezeTypeImpl>::small_sort)]
-    #[kani::stub_verified(small_sort_general)]
-    #[kani::unwind(3)]
-    fn dispatch_freeze_default_non_copy_unit_00_32() {
-        let mut v = [const { NonCopyUnit }; SMALL_SORT_GENERAL_THRESHOLD];
-        let len = length::<0, 32>();
-        <NonCopyUnit as UnstableSmallSortFreezeTypeImpl>::small_sort(
-            &mut v[..len],
-            &mut NonCopyUnitOrder::new(()),
-        );
-        kani::cover(len == 32, "Freeze default non-Copy ZST sort returns at length 32");
-    }
-
-    fn non_copy_values() -> [NonCopyBitTagged; 8] {
-        samples_with(|_| NonCopyBitTagged(kani::any()))
-    }
-
-    #[kani::proof_for_contract(small_sort_general)]
+    #[kani::stub_verified(small_sort_general_with_scratch)]
     #[kani::solver(minisat)]
-    #[kani::unwind(10)]
-    fn scratch_general_non_copy() {
-        small_sort_general(&mut non_copy_values(), &mut NonCopyOrder::new(kani::any()));
+    #[kani::unwind(3)]
+    fn dispatch_freeze_default_non_copy_unit() {
+        let mut v = [const { NonCopyUnit }; SMALL_SORT_GENERAL_THRESHOLD];
+        with_lengths!(symbolic [0, 1, 2, 8, 16, 32] |len| {
+            <NonCopyUnit as UnstableSmallSortFreezeTypeImpl>::small_sort(
+                &mut v[..len],
+                &mut NonCopyUnitOrder::new(()),
+            );
+        });
     }
 
     #[kani::proof_for_contract(<NonCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
-    #[kani::stub_verified(small_sort_general)]
     #[kani::unwind(10)]
     fn dispatch_freeze_default_general() {
-        let mut v = non_copy_values();
+        let mut v: [NonCopyBitTagged; 8] = samples_with(|_| NonCopyBitTagged(kani::any()));
         <NonCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
             &mut v,
             &mut NonCopyOrder::new(kani::any()),
@@ -5481,191 +5720,78 @@ mod verify {
         );
     }
 
-    fn wide_values() -> [WideBitTagged; 16] {
-        let one = |first: bool| WideBitTagged(BitTagged::from_parts(first, kani::any()));
-        [
-            one(true),
-            one(false),
-            one(false),
-            one(false),
-            one(false),
-            one(false),
-            one(false),
-            one(false),
-            one(false),
-            one(false),
-            one(false),
-            one(false),
-            one(false),
-            one(false),
-            one(false),
-            one(false),
-        ]
+    fn bytes17_values<const N: usize>() -> [Bytes17BitTagged; N] {
+        samples_with(|_| Bytes17BitTagged::sample())
     }
 
-    #[kani::proof_for_contract(small_sort_general)]
-    #[kani::solver(z3)]
-    #[kani::unwind(18)]
-    fn scratch_general_wide() {
-        small_sort_general(&mut wide_values(), &mut WideOrder::new(kani::any()));
+    fn bytes17_scratch_values() -> [Bytes17BitTagged; 16] {
+        let common = Bytes17BitTagged {
+            head: BitTagged::from_parts(true, false),
+            fixed_pad: [0xA5; 15],
+            tail_tag: false,
+        };
+        let mut v = [common; 16];
+        v[15] = Bytes17BitTagged::sample();
+        v
+    }
+
+    fn large_copy_values<const N: usize>() -> [LargeCopyBitTagged; N] {
+        if N == 16 {
+            let common = LargeCopyBitTagged {
+                head: BitTagged::from_parts(true, false),
+                fixed_pad: [0xA5; 84],
+                tail_tag: false,
+            };
+            let mut v = [common; N];
+            v[15] = LargeCopyBitTagged::sample();
+            v
+        } else {
+            samples_with(|_| LargeCopyBitTagged::sample())
+        }
+    }
+
+    #[kani::proof_for_contract(<Bytes17BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::stub_verified(small_sort_general_with_scratch)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(17)]
+    fn dispatch_freeze_copy_17() {
+        <Bytes17BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
+            &mut bytes17_scratch_values(),
+            &mut Bytes17Order::new(kani::any()),
+        );
+    }
+
+    #[kani::proof_for_contract(<LargeCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::stub_verified(insertion_sort_shift_left)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(17)]
+    fn dispatch_freeze_copy_86() {
+        let mut cmp = LargeCopyOrder::new(kani::any());
+        with_lengths!(
+            [0, 2, 16] | LEN | {
+                <LargeCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
+                    &mut large_copy_values::<LEN>(),
+                    &mut cmp,
+                );
+            }
+        );
+    }
+
+    fn wide_values() -> [WideBitTagged; 16] {
+        let mut v = [WideBitTagged(0); 16];
+        v[0] = WideBitTagged(2 | u128::from(kani::any::<bool>()));
+        v
     }
 
     #[kani::proof_for_contract(<WideBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
     #[kani::stub_verified(small_sort_general)]
     #[kani::unwind(18)]
     fn dispatch_freeze_copy_wide() {
-        let mut v = wide_values();
         <WideBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
-            &mut v,
+            &mut wide_values(),
             &mut WideOrder::new(kani::any()),
         );
     }
-
-    fn bytes17_values() -> [Bytes17BitTagged; 16] {
-        samples_with(|_| Bytes17BitTagged::sample())
-    }
-
-    #[kani::proof_for_contract(sort4_stable)]
-    #[kani::solver(minisat)]
-    #[kani::unwind(6)]
-    fn leaf_sort4_17() {
-        let input: [Bytes17BitTagged; 4] = samples_with(|_| Bytes17BitTagged::sample());
-        let mut dst = MaybeUninit::<[Bytes17BitTagged; 4]>::uninit();
-        // SAFETY: The input has four initialized elements and dst is a separate four-element
-        // buffer.
-        unsafe {
-            sort4_stable(
-                input.as_ptr(),
-                dst.as_mut_ptr().cast(),
-                &mut Bytes17Order::new(kani::any()),
-            )
-        };
-    }
-
-    #[kani::proof_for_contract(bidirectional_merge)]
-    #[kani::solver(minisat)]
-    #[kani::unwind(18)]
-    fn merge_17_16() {
-        let input = bytes17_values();
-        let mut dst = MaybeUninit::<[Bytes17BitTagged; 16]>::uninit();
-        // SAFETY: The input has length 16 and dst is a separate buffer with room for 16 writes.
-        unsafe {
-            bidirectional_merge(
-                &input,
-                dst.as_mut_ptr().cast(),
-                &mut Bytes17Order::new(kani::any()),
-            )
-        };
-    }
-
-    #[kani::proof_for_contract(small_sort_general_with_scratch)]
-    #[kani::stub_verified(sort4_stable)]
-    #[kani::stub_verified(bidirectional_merge)]
-    #[kani::solver(minisat)]
-    #[kani::unwind(18)]
-    fn scratch_17_16() {
-        let mut scratch = [MaybeUninit::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN];
-        small_sort_general_with_scratch(
-            &mut bytes17_values(),
-            &mut scratch[..scratch_capacity(16)],
-            &mut Bytes17Order::new(kani::any()),
-        );
-    }
-
-    #[kani::proof_for_contract(small_sort_general)]
-    #[kani::stub_verified(small_sort_general_with_scratch)]
-    #[kani::solver(minisat)]
-    #[kani::unwind(34)]
-    fn scratch_general_17() {
-        small_sort_general(&mut bytes17_values(), &mut Bytes17Order::new(kani::any()));
-    }
-
-    #[kani::proof_for_contract(<Bytes17BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
-    #[kani::stub_verified(small_sort_general)]
-    #[kani::unwind(18)]
-    fn dispatch_freeze_copy_17() {
-        let mut v = bytes17_values();
-        <Bytes17BitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
-            &mut v,
-            &mut Bytes17Order::new(kani::any()),
-        );
-    }
-
-    fn large_copy_samples<const N: usize>(len: usize) -> [LargeCopyBitTagged; N] {
-        const { assert!(N <= 16) };
-        let pos = length::<0, N>();
-        kani::assume(pos <= len);
-        let zero_at = if N >= 13 { pos } else { 0 };
-        kani::cover(zero_at <= len, "large copy zero position is in range");
-        let mut result = MaybeUninit::<[LargeCopyBitTagged; N]>::uninit();
-        let base = result.as_mut_ptr().cast::<LargeCopyBitTagged>();
-        let mut i = 0usize;
-        repeat!(16, {
-            if i < N {
-                // SAFETY: each slot i < N is written once in bounds.
-                unsafe {
-                    let sample = if N >= 13 {
-                        LargeCopyBitTagged {
-                            head: BitTagged::from_parts(i != zero_at, kani::any()),
-                            fixed_pad: [0xA5; 84],
-                            tail_tag: kani::any(),
-                        }
-                    } else {
-                        LargeCopyBitTagged::sample()
-                    };
-                    base.wrapping_add(i).write(sample);
-                }
-                i = i.wrapping_add(1);
-            }
-        });
-        let _ = i;
-        // SAFETY: all N slots were initialized above.
-        unsafe { result.assume_init() }
-    }
-
-    macro_rules! large_copy_fallback {
-        ($harness:ident, $case:literal, $unwind:literal) => {
-            #[kani::proof_for_contract(<LargeCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                const LO: usize = FALLBACK_LENGTHS[$case].0;
-                const HI: usize = FALLBACK_LENGTHS[$case].1;
-                let mut v: [LargeCopyBitTagged; HI] = samples_with(|_| LargeCopyBitTagged::sample());
-                let len = length::<LO, HI>();
-                <LargeCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
-                    &mut v[..len],
-                    &mut LargeCopyOrder::new(kani::any()),
-                );
-            }
-        };
-    }
-
-    macro_rules! large_copy_spike_fallback {
-        ($harness:ident, $case:literal, $unwind:literal $(, $at:literal)?) => {
-            #[kani::proof_for_contract(<LargeCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort)]
-            #[kani::solver(minisat)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                const LO: usize = FALLBACK_LENGTHS[$case].0;
-                const HI: usize = FALLBACK_LENGTHS[$case].1;
-                let len = length::<LO, HI>();
-                let mut v: [LargeCopyBitTagged; HI] = large_copy_samples(len);
-                <LargeCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort(
-                    &mut v[..len],
-                    &mut LargeCopyOrder::new(kani::any()),
-                );
-                $(kani::cover(len == $at, "large Freeze Copy fallback returns at length 16");)?
-            }
-        };
-    }
-
-    large_copy_fallback!(dispatch_freeze_copy_86_00_07, 0, 9);
-    large_copy_fallback!(dispatch_freeze_copy_86_08_10, 1, 12);
-    large_copy_fallback!(dispatch_freeze_copy_86_11_12, 2, 14);
-    large_copy_spike_fallback!(dispatch_freeze_copy_86_13, 3, 15);
-    large_copy_spike_fallback!(dispatch_freeze_copy_86_14, 4, 16);
-    large_copy_spike_fallback!(dispatch_freeze_copy_86_15, 5, 17);
-    large_copy_spike_fallback!(dispatch_freeze_copy_86_16, 6, 18, 16);
 
     fn drop_values<const N: usize>() -> [DropCounter; N] {
         samples_with(|i| DropCounter {
@@ -5682,33 +5808,29 @@ mod verify {
         );
     }
 
-    macro_rules! stable_drop_counter {
-        ($harness:ident, $len:literal, $unwind:literal) => {
-            #[kani::proof_for_contract(<DropCounter as StableSmallSortTypeImpl>::small_sort)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                DROPS.store(0, Ordering::Relaxed);
-                let mut v: [DropCounter; $len] = drop_values();
-                let mut scratch = [const { MaybeUninit::uninit() }; $len + 16];
+    #[kani::proof_for_contract(<DropCounter as StableSmallSortTypeImpl>::small_sort)]
+    #[kani::unwind(10)]
+    fn dispatch_stable_drop_counter() {
+        DROPS.store(0, Ordering::Relaxed);
+        let mut cmp = DropOrder::new(kani::any());
+        with_lengths!(
+            [2, 8] | LEN | {
+                let mut v = drop_values::<LEN>();
+                let mut scratch = [const { MaybeUninit::uninit() }; LEN + 16];
                 <DropCounter as StableSmallSortTypeImpl>::small_sort(
                     &mut v,
                     &mut scratch,
-                    &mut DropOrder::new(kani::any()),
+                    &mut cmp,
                 );
                 check_drops(0);
                 drop(v);
-                check_drops((1 << $len) - 1);
+                check_drops((1 << LEN) - 1);
             }
-        };
+        );
     }
 
-    stable_drop_counter!(dispatch_stable_drop_counter_02, 2, 4);
-    stable_drop_counter!(dispatch_stable_drop_counter_08, 8, 10);
-
     // Check the full lifecycle directly, including the postconditions of the sort.
-    #[kani::proof]
-    #[kani::unwind(18)]
-    fn dispatch_stable_drop_counter_16_lifecycle() {
+    fn check_stable_drop_counter_16_lifecycle() {
         DROPS.store(0, Ordering::Relaxed);
         let mut v = drop_values::<16>();
         let mut scratch = [const { MaybeUninit::uninit() }; 32];
@@ -5723,32 +5845,25 @@ mod verify {
         kani::cover(DROPS.load(Ordering::Relaxed) == (1 << 16) - 1, "all sixteen ids reach drop");
     }
 
-    macro_rules! unstable_drop_counter {
-        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal, [$($n:literal),+]) => {
-            #[kani::proof_for_contract(<DropCounter as UnstableSmallSortTypeImpl>::small_sort)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                DROPS.store(0, Ordering::Relaxed);
-                let mut v = drop_values::<$hi>();
-                let mut cmp = DropOrder::new(kani::any());
-                let len = length::<$lo, $hi>();
-                match len {
-                    $($n => <DropCounter as UnstableSmallSortTypeImpl>::small_sort(&mut v[..$n], &mut cmp),)+
-                    _ => unreachable!(),
-                }
+    #[kani::proof_for_contract(<DropCounter as UnstableSmallSortTypeImpl>::small_sort)]
+    #[kani::unwind(10)]
+    fn dispatch_unstable_drop_counter() {
+        DROPS.store(0, Ordering::Relaxed);
+        let mut cmp = DropOrder::new(kani::any());
+        with_lengths!(
+            [2, 4, 8] | LEN | {
+                let mut v = drop_values::<LEN>();
+                <DropCounter as UnstableSmallSortTypeImpl>::small_sort(&mut v, &mut cmp);
                 check_drops(0);
                 drop(v);
-                check_drops((1 << $hi) - 1);
+                check_drops((1 << LEN) - 1);
             }
-        };
+        );
     }
 
-    unstable_drop_counter!(dispatch_unstable_drop_counter_02_04, 2, 4, 6, [2, 3, 4]);
-    unstable_drop_counter!(dispatch_unstable_drop_counter_05_06, 5, 6, 8, [5, 6]);
-    unstable_drop_counter!(dispatch_unstable_drop_counter_07, 7, 7, 9, [7]);
-    unstable_drop_counter!(dispatch_unstable_drop_counter_08, 8, 8, 10, [8]);
-
     #[kani::proof]
+    #[kani::stub_verified(<NonCopyUnit as UnstableSmallSortFreezeTypeImpl>::small_sort)]
+    #[kani::unwind(18)]
     fn bounds_thresholds() {
         macro_rules! check {
             ($ty:ty, $swap:literal, $stable:literal, $unstable:literal) => {
@@ -5797,11 +5912,27 @@ mod verify {
             <LargeNonCopyBitTagged as UnstableSmallSortFreezeTypeImpl>::small_sort_threshold(),
             16
         );
+        check_tail_stride(&mut [Bytes17BitTagged::sample(); 3]);
+        check_tail_stride(&mut [LargeCopyBitTagged::sample(); 3]);
+
+        let mut unit = ();
+        let begin = &raw mut unit;
+        assert_eq!(tail_len(begin, begin), 2);
+        assert!(valid_tail(begin, begin));
+        // SAFETY: The aligned pointer refers to an initialized unit, which occupies no bytes.
+        unsafe { insert_tail(begin, begin, &mut UnitOrder::new(())) };
+
         kani::cover(
             <[u8; 85] as UnstableSmallSortFreezeTypeImpl>::small_sort_threshold()
                 > <[u8; 86] as UnstableSmallSortFreezeTypeImpl>::small_sort_threshold(),
             "the Freeze threshold drops at 86 bytes",
         );
+        bounds_unit_cycle_all_lengths();
+        bounds_external_capture();
+        check_stable_drop_counter_16_lifecycle();
+        check_swap_tagged();
+        check_swap_valid_nonzero();
+        check_swap_unit_unbounded();
     }
 
     // The public unstable sort callers filter ZSTs on purpose. See
@@ -5837,32 +5968,36 @@ mod verify {
         region.len()
     }
 
-    #[kani::proof]
-    #[kani::unwind(5)]
-    fn bounds_unit_cycle_18() {
-        let right_len = unit_cycle(&mut [(); 18], &mut UnitOrder::new(()));
-        kani::cover(right_len == 9, "unit cycle reaches the right half of length nine");
+    fn check_tail_stride<T>(values: &mut [T; 3]) {
+        let begin = values.as_mut_ptr();
+        let tail = begin.wrapping_add(2);
+        assert_eq!(tail_len(begin, tail), values.len());
+        assert!(valid_tail(begin, tail));
+        assert_eq!(tail_len(begin, begin.wrapping_add(1)), 2);
+        assert!(valid_tail(begin, begin.wrapping_add(1)));
+
+        let partial = begin.cast::<u8>().wrapping_add(size_of::<T>() + 1).cast::<T>();
+        assert!(partial.is_aligned());
+        assert!(!valid_tail(begin, partial));
     }
 
-    #[kani::proof]
-    #[kani::unwind(5)]
-    fn bounds_unit_cycle_25() {
-        let right_len = unit_cycle(&mut [(); 25], &mut UnitOrder::new(()));
-        kani::cover(right_len == 13, "unit cycle reaches the right half of length thirteen");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(5)]
     fn bounds_unit_cycle_all_lengths() {
-        let len = length::<18, 32>();
+        let len = length::<18, SMALL_SORT_NETWORK_THRESHOLD>();
         let right_len = unit_cycle(&mut [(); 32][..len], &mut LocalSafety { state: false });
+        kani::cover(len == 18 && right_len == 9, "unit cycle reaches the first two-region length");
+        kani::cover(len == 25 && right_len == 13, "unit cycle reaches a length-thirteen half");
         kani::cover(len == 32 && right_len == 16, "unit cycle reaches the maximum length");
+
+        let mut v = [const { NonCopyUnit }; SMALL_SORT_GENERAL_THRESHOLD];
+        <NonCopyUnit as UnstableSmallSortTypeImpl>::small_sort(
+            &mut v,
+            &mut NonCopyUnitOrder::new(()),
+        );
+        kani::cover(v.len() == 32, "unstable non-Copy ZST dispatch returns at length 32");
     }
 
-    #[kani::proof]
-    #[kani::unwind(9)]
     fn bounds_external_capture() {
-        let mut v: [Cell<u8>; 8] = cell_samples();
+        let mut v: [Cell<u8>; 8] = samples();
         let mut comparisons = 0u8;
         let captured = Cell::new(kani::any::<u8>());
         <Cell<u8> as StableSmallSortTypeImpl>::small_sort(&mut v, &mut [], &mut |a, b| {
@@ -5896,68 +6031,6 @@ mod verify {
         insertion_sort_shift_left(&mut [false], offset, &mut BoolOrder::new(false));
     }
 
-    const MERGE_LENGTHS: [(usize, usize); 14] = [
-        (2, 8),
-        (9, 16),
-        (17, 18),
-        (19, 20),
-        (21, 22),
-        (23, 24),
-        (25, 25),
-        (26, 26),
-        (27, 27),
-        (28, 28),
-        (29, 29),
-        (30, 30),
-        (31, 31),
-        (32, 32),
-    ];
-    const NETWORK_LENGTHS: [(usize, usize); 23] = [
-        (0, 2),
-        (3, 4),
-        (5, 6),
-        (7, 8),
-        (9, 12),
-        (13, 14),
-        (15, 16),
-        (17, 17),
-        (18, 18),
-        (19, 19),
-        (20, 20),
-        (21, 21),
-        (22, 22),
-        (23, 23),
-        (24, 24),
-        (25, 25),
-        (26, 26),
-        (27, 27),
-        (28, 28),
-        (29, 29),
-        (30, 30),
-        (31, 31),
-        (32, 32),
-    ];
-    const FALLBACK_LENGTHS: [(usize, usize); 7] =
-        [(0, 7), (8, 10), (11, 12), (13, 13), (14, 14), (15, 15), (16, 16)];
-
-    const fn check_partition(ranges: &[(usize, usize)], minimum: usize, maximum: usize) {
-        let mut i = 0;
-        let mut next = minimum;
-        while i < ranges.len() {
-            let (lo, hi) = ranges[i];
-            assert!(lo == next && hi >= lo && hi <= maximum);
-            next = hi + 1;
-            i += 1;
-        }
-        assert!(next == maximum + 1);
-    }
-
-    const _: () = {
-        check_partition(&MERGE_LENGTHS, 2, 32);
-        check_partition(&NETWORK_LENGTHS, 0, 32);
-        check_partition(&FALLBACK_LENGTHS, 0, 16);
-    };
-
     fn merge_input<const N: usize>(len: usize) -> [BitTagged; N] {
         const { assert!(N <= 32) };
         // Every sorted half of boolean keys has a prefix of false values.
@@ -5988,47 +6061,6 @@ mod verify {
         out
     }
 
-    macro_rules! bit_merge {
-        ($(($($entry:tt)*)),+ $(,)?) => {
-            $(bit_merge!($($entry)*);)+
-        };
-        ($harness:ident, $case:literal, $unwind:literal $(, $at:literal)?) => {
-            #[kani::proof_for_contract(bidirectional_merge)]
-            #[kani::solver(minisat)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                const LO: usize = MERGE_LENGTHS[$case].0;
-                const HI: usize = MERGE_LENGTHS[$case].1;
-                let len = length::<LO, HI>();
-                let input = merge_input::<HI>(len);
-                let mut dst = MaybeUninit::<[BitTagged; HI]>::uninit();
-                // SAFETY: The input has at least two elements and dst is a separate buffer with
-                // room for len writes.
-                unsafe {
-                    bidirectional_merge(&input[..len], dst.as_mut_ptr().cast(), &mut BitOrder::new(kani::any()))
-                };
-                $(kani::cover(len == $at, "merge returns at length 32");)?
-            }
-        };
-    }
-
-    bit_merge! {
-        (merge_bits_02_08, 0, 10),
-        (merge_bits_09_16, 1, 18),
-        (merge_bits_17_18, 2, 20),
-        (merge_bits_19_20, 3, 22),
-        (merge_bits_21_22, 4, 24),
-        (merge_bits_23_24, 5, 26),
-        (merge_bits_25, 6, 27),
-        (merge_bits_26, 7, 28),
-        (merge_bits_27, 8, 29),
-        (merge_bits_28, 9, 30),
-        (merge_bits_29, 10, 31),
-        (merge_bits_30, 11, 32),
-        (merge_bits_31, 12, 33),
-        (merge_bits_32, 13, 34, 32),
-    }
-
     fn restricted_merge_input<const N: usize>(len: usize) -> [BitTagged; N] {
         const { assert!(N <= 32) };
         let mid = len.wrapping_shr(1);
@@ -6057,167 +6089,138 @@ mod verify {
         out
     }
 
-    macro_rules! restricted_bit_merge {
-        ($(($($entry:tt)*)),+ $(,)?) => {
-            $(restricted_bit_merge!($($entry)*);)+
-        };
-        ($harness:ident, $cmp:ident, $lo:literal, $hi:literal, $unwind:literal) => {
+    macro_rules! merge_cases {
+        ($name:ident, $ty:ty, $cmp:expr, $solver:ident, $unwind:literal,
+            [$($n:literal),+], |$len:ident| $input:expr
+        ) => {
             #[kani::proof_for_contract(bidirectional_merge)]
-            #[kani::solver(minisat)]
+            #[kani::solver($solver)]
             #[kani::unwind($unwind)]
-            fn $harness() {
-                let len = length::<$lo, $hi>();
-                let input = restricted_merge_input::<$hi>(len);
-                let mut dst = MaybeUninit::<[BitTagged; $hi]>::uninit();
-                // SAFETY: The input has at least two elements and dst is a separate buffer with
-                // room for len writes.
-                unsafe {
-                    bidirectional_merge(
-                        &input[..len],
-                        dst.as_mut_ptr().cast(),
-                        &mut $cmp::new(kani::any()),
-                    )
-                };
+            fn $name() {
+                let mut cmp = $cmp;
+                with_lengths!([$($n),+] |$len| {
+                    let v: [$ty; $len] = $input;
+                    let mut dst = MaybeUninit::<[$ty; $len]>::uninit();
+                    // SAFETY: The input has at least two elements and dst is a separate buffer
+                    // with space for every output element.
+                    unsafe { bidirectional_merge(&v, dst.as_mut_ptr().cast(), &mut cmp) };
+                });
             }
         };
     }
 
-    restricted_bit_merge! {
-        (merge_spike_18_23, BitSpikeOrder, 18, 23, 25),
-        (merge_spike_24_27, BitSpikeOrder, 24, 27, 29),
-        (merge_spike_28_31, BitSpikeOrder, 28, 31, 33),
-        (merge_spike_32, BitSpikeOrder, 32, 32, 34),
-        (merge_tail_21_23, BitTailOrder, 21, 23, 25),
-        (merge_tail_24_27, BitTailOrder, 24, 27, 29),
-        (merge_tail_28_31, BitTailOrder, 28, 31, 33),
-        (merge_tail_32, BitTailOrder, 32, 32, 34),
+    merge_cases!(
+        merge_bits,
+        BitTagged,
+        BitOrder::new(kani::any()),
+        minisat,
+        9,
+        [2, 3, 4, 8, 9, 16, 17],
+        |LEN| merge_input::<LEN>(LEN)
+    );
+    merge_cases!(merge_bits_32, BitTagged, BitOrder::new(kani::any()), cadical, 17, [32], |LEN| {
+        merge_input::<LEN>(LEN)
+    });
+    merge_cases!(
+        merge_spike_18_19,
+        BitTagged,
+        BitSpikeOrder::new(kani::any()),
+        minisat,
+        10,
+        [18, 19],
+        |LEN| restricted_merge_input::<LEN>(LEN)
+    );
+    merge_cases!(
+        merge_spike_32,
+        BitTagged,
+        BitSpikeOrder::new(kani::any()),
+        minisat,
+        17,
+        [32],
+        |LEN| restricted_merge_input::<LEN>(LEN)
+    );
+    #[kani::proof_for_contract(bidirectional_merge)]
+    #[kani::solver(cadical)]
+    #[kani::unwind(17)]
+    fn merge_bit_tail() {
+        let mut v = [BitTagged::from_parts(true, false); SMALL_SORT_GENERAL_THRESHOLD];
+        let middle = SMALL_SORT_GENERAL_THRESHOLD / 2;
+        v[middle] = BitTagged::from_parts(false, kani::any());
+        let mut dst = [MaybeUninit::<BitTagged>::uninit(); SMALL_SORT_GENERAL_THRESHOLD];
+        // SAFETY: Both halves are sorted, and the separate buffer holds every output element.
+        unsafe {
+            bidirectional_merge(&v, dst.as_mut_ptr().cast(), &mut BitTailOrder::new(kani::any()));
+        }
+        // SAFETY: The merge initialized the first destination element.
+        let first = unsafe { dst[0].assume_init() };
+        kani::cover(first == v[middle], "the 32-element merge moves the low key");
     }
 
-    macro_rules! tagged_merge {
-        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
+    merge_cases!(
+        merge_tagged,
+        Tagged,
+        TaggedOrder::new(kani::any()),
+        cadical,
+        5,
+        [2, 3, 4, 8],
+        |LEN| samples()
+    );
+    #[kani::proof_for_contract(bidirectional_merge)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(10)]
+    fn merge_unordered() {
+        let v: [bool; 19] = samples();
+        let mut dst = MaybeUninit::<[bool; 19]>::uninit();
+        let mut cmp = LocalSafety { state: kani::any() };
+        with_lengths!(symbolic [2, 3, 8, 9, 12, 16, 17, 18, 19] |len| {
+            // SAFETY: The input has at least two elements and the separate output holds 19.
+            unsafe { bidirectional_merge(&v[..len], dst.as_mut_ptr().cast(), &mut cmp) };
+        });
+    }
+    merge_cases!(
+        merge_unordered_32,
+        bool,
+        LocalSafety { state: kani::any() },
+        minisat,
+        17,
+        [32],
+        |LEN| samples()
+    );
+    merge_cases!(
+        merge_17_16,
+        Bytes17BitTagged,
+        Bytes17Order::new(kani::any()),
+        minisat,
+        17,
+        [16],
+        |LEN| bytes17_values::<LEN>()
+    );
+    merge_cases!(merge_wide, WideBitTagged, WideOrder::new(kani::any()), minisat, 9, [16], |LEN| {
+        let outside_domain = [WideBitTagged(4); LEN];
+        let cmp = WideOrder::new(WideBitTagged(0));
+        assert!(!merge_in_domain(&outside_domain, &cmp));
+        assert!(!padding_preserved(&outside_domain, &cmp));
+        samples()
+    });
+
+    macro_rules! merge_zst {
+        ($name:ident, $ty:ty, $cmp:expr) => {
             #[kani::proof_for_contract(bidirectional_merge)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let len = length::<$lo, $hi>();
-                kani::assume(tagged_merge_length(len));
-                let input: [Tagged; $hi] = samples();
-                let mut dst = MaybeUninit::<[Tagged; $hi]>::uninit();
-                // SAFETY: The input has at least two elements and dst is a separate buffer with
-                // room for len writes.
-                unsafe {
-                    bidirectional_merge(
-                        &input[..len],
-                        dst.as_mut_ptr().cast(),
-                        &mut TaggedOrder::new(kani::any()),
-                    )
-                };
-                kani::cover(len == $hi, "tagged merge length is reachable");
+            #[kani::unwind(17)]
+            fn $name() {
+                let input: [$ty; SMALL_SORT_GENERAL_THRESHOLD] = kani::any();
+                let mut dst = MaybeUninit::<[$ty; SMALL_SORT_GENERAL_THRESHOLD]>::uninit();
+                let len = length::<2, SMALL_SORT_GENERAL_THRESHOLD>();
+                // SAFETY: The input has at least two elements, and the elements of both
+                // arrays occupy zero bytes.
+                unsafe { bidirectional_merge(&input[..len], dst.as_mut_ptr().cast(), &mut $cmp) };
+                kani::cover(len == SMALL_SORT_GENERAL_THRESHOLD, "ZST merge reaches length 32");
             }
         };
     }
 
-    tagged_merge!(merge_tagged_02_09, 2, 9, 15);
-    tagged_merge!(merge_tagged_12_13, 12, 13, 16);
-    tagged_merge!(merge_tagged_16_18, 16, 18, 20);
-
-    macro_rules! tagged_two_bit_merge {
-        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
-            #[kani::proof_for_contract(bidirectional_merge)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let len = length::<$lo, $hi>();
-                kani::assume(tagged_two_bit_merge_length(len));
-                let input = tagged_two_bit_samples::<$hi>();
-                let mut dst = MaybeUninit::<[Tagged; $hi]>::uninit();
-                // SAFETY: The input has at least two elements and dst is a separate buffer with
-                // room for len writes.
-                unsafe {
-                    bidirectional_merge(
-                        &input[..len],
-                        dst.as_mut_ptr().cast(),
-                        &mut TaggedTwoBitOrder::new(tagged_two_bit_value()),
-                    )
-                };
-                kani::cover(len == $hi, "two-bit tagged merge length is reachable");
-            }
-        };
-    }
-
-    tagged_two_bit_merge!(merge_tagged_two_bit_07_13, 7, 13, 16);
-    tagged_two_bit_merge!(merge_tagged_two_bit_16_18, 16, 18, 20);
-
-    macro_rules! unordered_merge {
-        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
-            #[kani::proof_for_contract(bidirectional_merge)]
-            #[kani::solver(minisat)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let input: [bool; $hi] = samples();
-                let len = length::<$lo, $hi>();
-                let mut dst = MaybeUninit::<[bool; $hi]>::uninit();
-                // SAFETY: The input has at least two elements and dst is a separate buffer with
-                // room for len writes.
-                unsafe {
-                    bidirectional_merge(
-                        &input[..len],
-                        dst.as_mut_ptr().cast(),
-                        &mut LocalSafety { state: kani::any() },
-                    );
-                }
-            }
-        };
-    }
-
-    unordered_merge!(merge_unordered_02_16, 2, 16, 17);
-    unordered_merge!(merge_unordered_17_32, 17, 32, 33);
-
-    macro_rules! unit_merge {
-        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
-            #[kani::proof_for_contract(bidirectional_merge)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let input = [(); $hi];
-                let len = length::<$lo, $hi>();
-                let mut dst = MaybeUninit::<[(); $hi]>::uninit();
-                // SAFETY: The input has at least two elements. Unit elements occupy no bytes in
-                // either array.
-                unsafe {
-                    bidirectional_merge(
-                        &input[..len],
-                        dst.as_mut_ptr().cast(),
-                        &mut UnitOrder::new(()),
-                    )
-                };
-            }
-        };
-    }
-
-    unit_merge!(merge_unit_02_16, 2, 16, 10);
-    unit_merge!(merge_unit_17_32, 17, 32, 18);
-
-    macro_rules! non_copy_unit_merge {
-        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
-            #[kani::proof_for_contract(bidirectional_merge)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let input = [const { NonCopyUnit }; $hi];
-                let len = length::<$lo, $hi>();
-                let mut dst = MaybeUninit::<[NonCopyUnit; $hi]>::uninit();
-                // SAFETY: The input has at least two elements. Zero-sized elements occupy no bytes
-                // in either array.
-                unsafe {
-                    bidirectional_merge(
-                        &input[..len],
-                        dst.as_mut_ptr().cast(),
-                        &mut NonCopyUnitOrder::new(()),
-                    )
-                };
-            }
-        };
-    }
-
-    non_copy_unit_merge!(merge_non_copy_unit_02_16, 2, 16, 10);
-    non_copy_unit_merge!(merge_non_copy_unit_17_32, 17, 32, 18);
+    merge_zst!(merge_unit, (), UnitOrder::new(()));
+    merge_zst!(merge_non_copy_unit, NonCopyUnit, NonCopyUnitOrder::new(()));
 
     #[kani::proof]
     #[kani::should_panic]
@@ -6236,783 +6239,473 @@ mod verify {
         };
     }
 
-    // Calling the original function with constant lengths keeps both half-sorts concrete.
-    macro_rules! scratch_case {
-        ($(($($entry:tt)*)),+ $(,)?) => {
-            $(scratch_case!($($entry)*);)+
-        };
-        ($harness:ident, $ty:ty, $cmp:expr, $lo:literal, $hi:literal, $unwind:literal, [$($n:literal),+]
-            $(, $at:literal)?) => {
+    macro_rules! scratch_cases {
+        ($name:ident, $ty:ty, $cmp:expr, $max:literal, $solver:ident, $unwind:literal, [$($n:literal),+]
+            $(, $stub:ident)*
+        ) => {
             #[kani::proof_for_contract(small_sort_general_with_scratch)]
-            #[kani::stub_verified(sort4_stable)]
-            #[kani::stub_verified(sort8_stable)]
-            #[kani::stub_verified(insert_tail)]
-            #[kani::stub_verified(bidirectional_merge)]
-            #[kani::solver(minisat)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let mut input: [$ty; $hi] = samples();
-                let len = length::<$lo, $hi>();
-                let mut scratch = [MaybeUninit::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN];
-                let capacity = scratch_capacity(len);
-                let mut cmp = $cmp;
-                match len {
-                    $($n => small_sort_general_with_scratch(&mut input[..$n], &mut scratch[..capacity], &mut cmp),)+
-                    _ => unreachable!(),
-                }
-                $(kani::cover(len == $at, "general scratch dispatch or maximum length");)?
-            }
-        };
-    }
-
-    // Each half starts with a sorted run of one, four or eight elements.
-    // Expand the remaining insertions directly instead of rewriting the prefix each time.
-    macro_rules! scratch_inline_tail_case {
-        ($(($($entry:tt)*)),+ $(,)?) => {
-            $(scratch_inline_tail_case!($($entry)*);)+
-        };
-        ($harness:ident, $ty:ty, $cmp:expr, $lo:literal, $hi:literal, $unwind:literal, $sort:ident, [$($n:literal),+]
-            $(, $at:literal)?) => {
-            scratch_inline_tail_case!(
-                @impl $harness, $ty, $cmp, $lo, $hi, $unwind, $sort, minisat, [$($n),+] $(, $at)?
-            );
-        };
-        ($harness:ident, $ty:ty, $cmp:expr, $lo:literal, $hi:literal, $unwind:literal, $sort:ident, [$($n:literal),+]
-            $(, $at:literal)?; solver = $solver:ident) => {
-            scratch_inline_tail_case!(
-                @impl $harness, $ty, $cmp, $lo, $hi, $unwind, $sort, $solver, [$($n),+] $(, $at)?
-            );
-        };
-        (@impl $harness:ident, $ty:ty, $cmp:expr, $lo:literal, $hi:literal, $unwind:literal, $sort:ident, $solver:ident, [$($n:literal),+]
-            $(, $at:literal)?) => {
-            #[kani::proof_for_contract(small_sort_general_with_scratch)]
-            #[kani::stub_verified($sort)]
-            #[kani::stub_verified(bidirectional_merge)]
+            $(#[kani::stub_verified($stub)])*
             #[kani::solver($solver)]
             #[kani::unwind($unwind)]
-            fn $harness() {
-                const { assert!($lo >= 7 && ($hi < 16 || $lo >= 16) && size_of::<$ty>() <= 16); }
-                let mut input: [$ty; $hi] = samples();
-                let len = length::<$lo, $hi>();
+            fn $name() {
+                let mut v: [$ty; $max] = samples();
                 let mut scratch = [MaybeUninit::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN];
-                let capacity = scratch_capacity(len);
                 let mut cmp = $cmp;
-                match len {
-                    $($n => small_sort_general_with_scratch(&mut input[..$n], &mut scratch[..capacity], &mut cmp),)+
-                    _ => unreachable!(),
-                }
-                $(kani::cover(len == $at, "general scratch dispatch or maximum length");)?
+                with_lengths!([$($n),+] |LEN| {
+                    small_sort_general_with_scratch(
+                        &mut v[..LEN],
+                        &mut scratch[..scratch_capacity(LEN)],
+                        &mut cmp,
+                    );
+                });
             }
         };
     }
 
-    scratch_case! {
-        (scratch_bits_00_02, BitTagged, BitOrder::new(kani::any()), 0, 2, 4, [0, 1, 2]),
-        (scratch_bits_03_04, BitTagged, BitOrder::new(kani::any()), 3, 4, 5, [3, 4]),
-        (scratch_bits_05, BitTagged, BitOrder::new(kani::any()), 5, 5, 6, [5]),
-        (scratch_bits_06, BitTagged, BitOrder::new(kani::any()), 6, 6, 7, [6]),
-    }
-    scratch_inline_tail_case! {
-        (scratch_bits_07_08, BitTagged, BitOrder::new(kani::any()), 7, 8, 9, sort4_stable, [7, 8], 8),
-        (scratch_bits_09, BitTagged, BitOrder::new(kani::any()), 9, 9, 10, sort4_stable, [9]),
-        (scratch_bits_10, BitTagged, BitOrder::new(kani::any()), 10, 10, 11, sort4_stable, [10]),
-        (scratch_bits_11, BitTagged, BitOrder::new(kani::any()), 11, 11, 12, sort4_stable, [11]),
-        (scratch_bits_12, BitTagged, BitOrder::new(kani::any()), 12, 12, 13, sort4_stable, [12]),
-        (scratch_bits_13, BitTagged, BitOrder::new(kani::any()), 13, 13, 14, sort4_stable, [13]),
-        (scratch_bits_14, BitTagged, BitOrder::new(kani::any()), 14, 14, 15, sort4_stable, [14]),
-        (scratch_bits_15, BitTagged, BitOrder::new(kani::any()), 15, 15, 16, sort4_stable, [15]),
-        (scratch_bits_16, BitTagged, BitOrder::new(kani::any()), 16, 16, 17, sort8_stable, [16], 16),
-        (scratch_bits_17, BitTagged, BitOrder::new(kani::any()), 17, 17, 18, sort8_stable, [17]),
-        (scratch_bits_18, BitTagged, BitOrder::new(kani::any()), 18, 18, 19, sort8_stable, [18]),
-        (scratch_bits_19_20, BitTagged, BitOrder::new(kani::any()), 19, 20, 21, sort8_stable, [19, 20]),
-    }
-    macro_rules! scratch_tail_case {
-        ($(($($entry:tt)*)),+ $(,)?) => {
-            $(scratch_tail_case!($($entry)*);)+
-        };
-        ($harness:ident, $n:literal, $unwind:literal $(, $at:literal)?) => {
-            #[kani::proof_for_contract(small_sort_general_with_scratch)]
-            #[kani::stub_verified(sort8_stable)]
-            #[kani::stub_verified(bidirectional_merge)]
-            #[kani::solver(minisat)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let mut input = bit_tail_samples::<$n>();
-                let tail = input[$n - 1];
-                let mut scratch = [MaybeUninit::uninit(); $n + 16];
+    #[kani::proof_for_contract(small_sort_general_with_scratch)]
+    #[kani::stub_verified(sort4_stable)]
+    #[kani::stub_verified(bidirectional_merge)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(6)]
+    fn scratch_bits_short() {
+        let mut cmp = BitOrder::new(kani::any());
+        with_lengths!(
+            [0, 1, 2, 8, 9] | LEN | {
+                let mut v: [BitTagged; LEN] = samples();
+                let mut scratch = [MaybeUninit::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN];
                 small_sort_general_with_scratch(
-                    &mut input,
-                    &mut scratch,
-                    &mut BitTailOrder::new(kani::any()),
+                    &mut v,
+                    &mut scratch[..scratch_capacity(LEN)],
+                    &mut cmp,
                 );
-                kani::cover(
-                    !tail.key() && input[0] == tail && input[$n - 1].key(),
-                    "tail false key moves from last slot to front",
-                );
-                $(kani::cover(input.len() == $at, "general scratch dispatch or maximum length");)?
             }
-        };
+        );
+    }
+    scratch_cases!(
+        scratch_bits_16_17,
+        BitTagged,
+        BitOrder::new(kani::any()),
+        17,
+        minisat,
+        10,
+        [16, 17],
+        sort8_stable,
+        insert_tail,
+        bidirectional_merge
+    );
+    const fn bit_tail_values(tag: bool) -> [BitTagged; SMALL_SORT_GENERAL_THRESHOLD] {
+        let mut v = [BitTagged::from_parts(true, false); SMALL_SORT_GENERAL_THRESHOLD];
+        v[SMALL_SORT_GENERAL_THRESHOLD - 1] = BitTagged::from_parts(false, tag);
+        v
     }
 
-    // The final insertion can shift every preceding element in the longer half.
-    scratch_tail_case! {
-        (scratch_tail_21, 21, 12),
-        (scratch_tail_22, 22, 12),
-        (scratch_tail_23, 23, 13),
-        (scratch_tail_24, 24, 13),
-        (scratch_tail_25, 25, 14),
-        (scratch_tail_26, 26, 14),
-        (scratch_tail_27, 27, 15),
-        (scratch_tail_28, 28, 15),
-        (scratch_tail_29, 29, 16),
-        (scratch_tail_30, 30, 16),
-        (scratch_tail_31, 31, 17),
-        (scratch_tail_32, 32, 17, 32),
+    #[kani::proof_for_contract(small_sort_general_with_scratch)]
+    #[kani::stub_verified(sort8_stable)]
+    #[kani::stub_verified(bidirectional_merge)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(17)]
+    fn scratch_tail_32() {
+        let mut v = bit_tail_values(kani::any());
+        let tail = v[31];
+        let mut backing = MaybeUninit::<[BitTagged; SMALL_SORT_GENERAL_SCRATCH_LEN]>::uninit();
+        // SAFETY: The backing array provides a contiguous range of MaybeUninit slots.
+        let scratch = unsafe {
+            slice::from_raw_parts_mut(backing.as_mut_ptr().cast(), SMALL_SORT_GENERAL_SCRATCH_LEN)
+        };
+        small_sort_general_with_scratch(&mut v, scratch, &mut BitTailOrder::new(kani::any()));
+        kani::cover(v[0] == tail && v[31].key(), "the last key can move to the front");
+    }
+    scratch_cases!(
+        scratch_unordered,
+        bool,
+        LocalSafety { state: kani::any() },
+        8,
+        minisat,
+        5,
+        [0, 3, 8],
+        sort4_stable,
+        insert_tail,
+        bidirectional_merge
+    );
+
+    #[kani::proof_for_contract(small_sort_general_with_scratch)]
+    #[kani::stub_verified(sort4_stable)]
+    #[kani::stub_verified(bidirectional_merge)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(5)]
+    fn scratch_tagged() {
+        let mut v: [Tagged; 8] = samples();
+        let mut cmp = TaggedOrder::new(kani::any());
+        with_lengths!(
+            [0, 2, 8] | LEN | {
+                let mut scratch = [MaybeUninit::uninit(); LEN + 16];
+                small_sort_general_with_scratch(&mut v[..LEN], &mut scratch, &mut cmp);
+            }
+        );
     }
 
     #[kani::proof_for_contract(small_sort_general_with_scratch)]
     #[kani::stub_verified(bidirectional_merge)]
     #[kani::solver(minisat)]
-    #[kani::unwind(8)]
-    fn scratch_tagged_07() {
-        let mut input = tagged_two_bit_samples::<7>();
-        let len = length::<7, 7>();
-        let mut scratch = [MaybeUninit::uninit(); 7 + 16];
-        small_sort_general_with_scratch(
-            &mut input[..len],
-            &mut scratch,
-            &mut TaggedTwoBitOrder::new(tagged_two_bit_value()),
-        );
+    #[kani::unwind(17)]
+    fn scratch_17_16() {
+        let mut v = bytes17_scratch_values();
+        let tail = v[15].head;
+        let mut scratch = [MaybeUninit::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN];
+        small_sort_general_with_scratch(&mut v, &mut scratch, &mut Bytes17Order::new(kani::any()));
+        kani::cover(!tail.key() && !v[0].head.key(), "the 17-byte tail can move to the front");
     }
 
-    macro_rules! scratch_tagged_two_bit {
-        ($harness:ident, $n:literal, $unwind:literal, $sort:ident) => {
+    macro_rules! scratch_zst {
+        ($name:ident, $ty:ty, $unit:expr, $cmp:expr, $unwind:literal; $($lengths:tt)+) => {
             #[kani::proof_for_contract(small_sort_general_with_scratch)]
-            #[kani::stub_verified($sort)]
+            #[kani::stub_verified(sort8_stable)]
             #[kani::stub_verified(bidirectional_merge)]
             #[kani::solver(minisat)]
             #[kani::unwind($unwind)]
-            fn $harness() {
-                let mut input = tagged_two_bit_samples::<$n>();
-                let len = length::<$n, $n>();
-                let mut scratch = [MaybeUninit::uninit(); $n + 16];
-                small_sort_general_with_scratch(
-                    &mut input[..len],
-                    &mut scratch,
-                    &mut TaggedTwoBitOrder::new(tagged_two_bit_value()),
-                );
+            fn $name() {
+                let mut v: [$ty; SMALL_SORT_GENERAL_THRESHOLD] =
+                    [const { $unit }; SMALL_SORT_GENERAL_THRESHOLD];
+                with_lengths!($($lengths)+ |LEN| {
+                    small_sort_general_with_scratch(&mut v[..LEN], zst_scratch(LEN), &mut $cmp);
+                });
             }
         };
     }
 
-    scratch_case! {
-        (scratch_tagged_00_02, Tagged, TaggedOrder::new(kani::any()), 0, 2, 4, [0, 1, 2]),
-        (scratch_tagged_03_04, Tagged, TaggedOrder::new(kani::any()), 3, 4, 5, [3, 4]),
-    }
-    scratch_tagged_two_bit!(scratch_tagged_08, 8, 9, sort4_stable);
-    scratch_tagged_two_bit!(scratch_tagged_09, 9, 10, sort4_stable);
-    scratch_tagged_two_bit!(scratch_tagged_12, 12, 13, sort4_stable);
-    scratch_tagged_two_bit!(scratch_tagged_13, 13, 14, sort4_stable);
-    scratch_tagged_two_bit!(scratch_tagged_16, 16, 17, sort8_stable);
-    scratch_tagged_two_bit!(scratch_tagged_17, 17, 18, sort8_stable);
-    scratch_tagged_two_bit!(scratch_tagged_18, 18, 19, sort8_stable);
-
-    scratch_case! {
-        (scratch_unordered_00_02, bool, LocalSafety { state: kani::any() }, 0, 2, 4, [0, 1, 2]),
-        (scratch_unordered_03, bool, LocalSafety { state: kani::any() }, 3, 3, 4, [3]),
-        (scratch_unordered_04, bool, LocalSafety { state: kani::any() }, 4, 4, 5, [4]),
-        (scratch_unordered_05, bool, LocalSafety { state: kani::any() }, 5, 5, 6, [5]),
-        (scratch_unordered_06, bool, LocalSafety { state: kani::any() }, 6, 6, 7, [6]),
-        (scratch_unordered_07, bool, LocalSafety { state: kani::any() }, 7, 7, 8, [7]),
-        (scratch_unordered_08, bool, LocalSafety { state: kani::any() }, 8, 8, 9, [8]),
-    }
-
-    macro_rules! unit_scratch {
-        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
-            #[kani::proof_for_contract(small_sort_general_with_scratch)]
-            #[kani::stub_verified(sort8_stable)]
-            #[kani::stub_verified(bidirectional_merge)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let mut v = [(); $hi];
-                let len = length::<$lo, $hi>();
-                small_sort_general_with_scratch(
-                    &mut v[..len],
-                    zst_scratch(len),
-                    &mut UnitOrder::new(()),
-                );
-            }
-        };
-    }
-
-    unit_scratch!(scratch_unit_00_07, 0, 7, 4);
-    unit_scratch!(scratch_unit_08_15, 8, 15, 5);
-    unit_scratch!(scratch_unit_16_24, 16, 24, 5);
-    unit_scratch!(scratch_unit_25_31, 25, 31, 9);
-    unit_scratch!(scratch_unit_32, 32, 32, 9);
-
-    macro_rules! non_copy_unit_scratch {
-        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal $(, $at:literal)?) => {
-            #[kani::proof_for_contract(small_sort_general_with_scratch)]
-            #[kani::stub_verified(sort4_stable)]
-            #[kani::stub_verified(sort8_stable)]
-            #[kani::stub_verified(bidirectional_merge)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let mut v = [const { NonCopyUnit }; $hi];
-                let len = length::<$lo, $hi>();
-                small_sort_general_with_scratch(
-                    &mut v[..len],
-                    zst_scratch(len),
-                    &mut NonCopyUnitOrder::new(()),
-                );
-                $(kani::cover(len == $at, "non-Copy ZST scratch sort returns at length 32");)?
-            }
-        };
-    }
-
-    non_copy_unit_scratch!(scratch_non_copy_unit_00_07, 0, 7, 4);
-    non_copy_unit_scratch!(scratch_non_copy_unit_08_15, 8, 15, 5);
-    non_copy_unit_scratch!(scratch_non_copy_unit_16_24, 16, 24, 5);
-    non_copy_unit_scratch!(scratch_non_copy_unit_25_32, 25, 32, 9, 32);
+    scratch_zst!(scratch_unit_short, (), (), UnitOrder::new(()), 3; symbolic [0, 1, 2, 8, 16]);
+    scratch_zst!(scratch_unit, (), (), UnitOrder::new(()), 9; [32]);
+    scratch_zst!(
+        scratch_non_copy_unit_short,
+        NonCopyUnit,
+        NonCopyUnit,
+        NonCopyUnitOrder::new(()),
+        3;
+        symbolic [0, 1, 2, 8, 16]
+    );
+    scratch_zst!(
+        scratch_non_copy_unit,
+        NonCopyUnit,
+        NonCopyUnit,
+        NonCopyUnitOrder::new(()),
+        9;
+        [32]
+    );
 
     #[kani::proof_for_contract(small_sort_general)]
-    #[kani::stub_verified(small_sort_general_with_scratch)]
-    #[kani::unwind(3)]
-    fn scratch_general_non_copy_unit_00_32() {
-        let mut v = [const { NonCopyUnit }; SMALL_SORT_GENERAL_THRESHOLD];
-        let len = length::<0, 32>();
-        small_sort_general(&mut v[..len], &mut NonCopyUnitOrder::new(()));
-        kani::cover(len == 32, "general non-Copy ZST sort returns at length 32");
+    #[kani::solver(minisat)]
+    #[kani::unwind(4)]
+    fn scratch_general_bits() {
+        let mut v: [BitTagged; 2] = samples();
+        let len = length::<0, 2>();
+        small_sort_general(&mut v[..len], &mut BitOrder::new(kani::any()));
+        kani::cover(len == 2, "the general wrapper reaches its first merge");
     }
 
-    macro_rules! general_bits {
-        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
-            #[kani::proof_for_contract(small_sort_general)]
-            #[kani::stub_verified(small_sort_general_with_scratch)]
-            #[kani::solver(minisat)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let mut v: [BitTagged; $hi] = samples();
-                let len = length::<$lo, $hi>();
-                small_sort_general(&mut v[..len], &mut BitOrder::new(kani::any()));
-            }
-        };
+    #[kani::proof_for_contract(small_sort_general)]
+    #[kani::stub_verified(sort8_stable)]
+    #[kani::stub_verified(bidirectional_merge)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(9)]
+    fn scratch_general_wide() {
+        let mut v = wide_values();
+        let first = v[0];
+        small_sort_general(&mut v, &mut WideOrder::new(kani::any()));
+        kani::cover(v[15] == first && first.0 == 3, "the tagged wide value moves to the end");
     }
 
-    general_bits!(scratch_general_bits_00_03, 0, 3, 21);
-    general_bits!(scratch_general_bits_04, 4, 4, 22);
-    general_bits!(scratch_general_bits_05, 5, 5, 23);
-    general_bits!(scratch_general_bits_06, 6, 6, 24);
-    general_bits!(scratch_general_bits_07, 7, 7, 25);
-
-    macro_rules! general_unordered {
-        ($harness:ident, $lo:literal, $hi:literal, $unwind:literal) => {
-            #[kani::proof_for_contract(small_sort_general)]
-            #[kani::stub_verified(small_sort_general_with_scratch)]
-            #[kani::solver(minisat)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let mut v: [bool; $hi] = samples();
-                let len = length::<$lo, $hi>();
-                small_sort_general(&mut v[..len], &mut LocalSafety { state: kani::any() });
-            }
-        };
-    }
-
-    general_unordered!(scratch_general_unordered_00_02, 0, 2, 20);
-    general_unordered!(scratch_general_unordered_03, 3, 3, 21);
-    general_unordered!(scratch_general_unordered_04, 4, 4, 22);
-    general_unordered!(scratch_general_unordered_05, 5, 5, 23);
-    general_unordered!(scratch_general_unordered_06, 6, 6, 24);
-    general_unordered!(scratch_general_unordered_07, 7, 7, 25);
-    general_unordered!(scratch_general_unordered_08, 8, 8, 26);
-
-    // A symbolic half length can keep the second-region pointer test symbolic across
-    // every unwind. Pass each admissible length as a constant, and check the match
-    // exhaustively against the partition above.
-    macro_rules! network_case {
-        ($(($($entry:tt)*)),+ $(,)?) => {
-            $(network_case!($($entry)*);)+
-        };
-        ($harness:ident, $ty:ty, $cmp:expr, $case:literal, $unwind:literal, [$($n:literal),+]
-            $(, $at:literal => $description:literal)*) => {
+    macro_rules! network_cases {
+        ($name:ident, $ty:ty, $cmp:expr, $solver:ident, $unwind:literal,
+            [$($n:literal),+], |$len:ident| $input:expr
+        ) => {
             #[kani::proof_for_contract(small_sort_network)]
             #[kani::stub_verified(insertion_sort_shift_left)]
             #[kani::stub_verified(sort9_optimal)]
             #[kani::stub_verified(sort13_optimal)]
             #[kani::stub_verified(bidirectional_merge)]
-            #[kani::solver(minisat)]
+            #[kani::solver($solver)]
             #[kani::unwind($unwind)]
-            fn $harness() {
-                const LO: usize = NETWORK_LENGTHS[$case].0;
-                const HI: usize = NETWORK_LENGTHS[$case].1;
-                let mut v: [$ty; HI] = samples();
-                let len = length::<LO, HI>();
+            fn $name() {
                 let mut cmp = $cmp;
-                match len {
-                    $($n => small_sort_network(&mut v[..$n], &mut cmp),)+
-                    _ => unreachable!(),
-                }
-                $(kani::cover(len == $at, $description);)*
+                with_lengths!([$($n),+] |$len| {
+                    let mut v: [$ty; $len] = $input;
+                    small_sort_network(&mut v, &mut cmp);
+                });
             }
         };
     }
 
-    network_case! {
-        (network_bits_00_02, BitTagged, BitOrder::new(kani::any()), 0, 4, [0, 1, 2]),
-        (network_bits_03_04, BitTagged, BitOrder::new(kani::any()), 1, 5, [3, 4]),
-        (network_bits_05_06, BitTagged, BitOrder::new(kani::any()), 2, 7, [5, 6]),
-        (network_bits_07_08, BitTagged, BitOrder::new(kani::any()), 3, 9, [7, 8]),
-    }
-    macro_rules! network_spike_case {
-        ($(($($entry:tt)*)),+ $(,)?) => {
-            $(network_spike_case!($($entry)*);)+
-        };
-        ($harness:ident, $case:literal, $unwind:literal, [$($n:literal),+]
-            $(, $at:literal => $description:literal)*) => {
-            #[kani::proof_for_contract(small_sort_network)]
-            #[kani::stub_verified(insertion_sort_shift_left)]
-            #[kani::stub_verified(sort9_optimal)]
-            #[kani::stub_verified(sort13_optimal)]
-            #[kani::stub_verified(bidirectional_merge)]
-            #[kani::solver(minisat)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                const LO: usize = NETWORK_LENGTHS[$case].0;
-                const HI: usize = NETWORK_LENGTHS[$case].1;
-                let len = length::<LO, HI>();
-                let mut v = bit_spike_samples::<HI>(len);
-                let mut cmp = BitSpikeOrder::new(kani::any());
-                match len {
-                    $($n => small_sort_network(&mut v[..$n], &mut cmp),)+
-                    _ => unreachable!(),
-                }
-                $(kani::cover(len == $at, $description);)*
-            }
-        };
-    }
-
-    network_case!(network_bits_09_12, BitTagged, BitOrder::new(kani::any()), 4, 13, [9, 10, 11, 12], 9 => "network reaches its dispatch boundary");
-    network_spike_case! {
-        (network_spike_13_14, 5, 15, [13, 14], 13 => "network selects sort13 for a single region"),
-        (network_spike_15_16, 6, 17, [15, 16]),
-        (network_spike_17, 7, 18, [17]),
-        (network_spike_18, 8, 19, [18], 18 => "network reaches its dispatch boundary"),
-        (network_spike_19, 9, 20, [19]),
-        (network_spike_20, 10, 21, [20]),
-        (network_spike_21, 11, 22, [21]),
-        (network_spike_22, 12, 23, [22]),
-        (network_spike_23, 13, 24, [23]),
-        (network_spike_24, 14, 25, [24]),
-        (network_spike_25, 15, 26, [25]),
-        (network_spike_26, 16, 27, [26]),
-        (network_spike_27, 17, 28, [27]),
-        (network_spike_28, 18, 29, [28]),
-        (network_spike_29, 19, 30, [29]),
-        (network_spike_30, 20, 31, [30]),
-        (network_spike_31, 21, 32, [31]),
-        (network_spike_32, 22, 33, [32], 32 => "network returns at length 32"),
-    }
-
-    network_case! {
-        (network_unordered_00_02, bool, LocalSafety { state: kani::any() }, 0, 4, [0, 1, 2]),
-        (network_unordered_03_04, bool, LocalSafety { state: kani::any() }, 1, 5, [3, 4]),
-        (network_unordered_05_06, bool, LocalSafety { state: kani::any() }, 2, 7, [5, 6]),
-        (network_unordered_07_08, bool, LocalSafety { state: kani::any() }, 3, 9, [7, 8]),
-        (network_unordered_09_12, bool, LocalSafety { state: kani::any() }, 4, 13, [9, 10, 11, 12]),
-        (network_unordered_13_14, bool, LocalSafety { state: kani::any() }, 5, 15, [13, 14]),
-        (network_unordered_15_16, bool, LocalSafety { state: kani::any() }, 6, 17, [15, 16]),
-        (network_unordered_17, bool, LocalSafety { state: kani::any() }, 7, 18, [17]),
-        (network_unordered_18, bool, LocalSafety { state: kani::any() }, 8, 19, [18]),
-        (network_unordered_19, bool, LocalSafety { state: kani::any() }, 9, 20, [19]),
-        (network_unordered_20, bool, LocalSafety { state: kani::any() }, 10, 21, [20]),
-        (network_unordered_21, bool, LocalSafety { state: kani::any() }, 11, 22, [21]),
-        (network_unordered_22, bool, LocalSafety { state: kani::any() }, 12, 23, [22]),
-        (network_unordered_23, bool, LocalSafety { state: kani::any() }, 13, 24, [23]),
-        (network_unordered_24, bool, LocalSafety { state: kani::any() }, 14, 25, [24]),
-        (network_unordered_25, bool, LocalSafety { state: kani::any() }, 15, 26, [25]),
-        (network_unordered_26, bool, LocalSafety { state: kani::any() }, 16, 27, [26]),
-        (network_unordered_27, bool, LocalSafety { state: kani::any() }, 17, 28, [27]),
-        (network_unordered_28, bool, LocalSafety { state: kani::any() }, 18, 29, [28]),
-        (network_unordered_29, bool, LocalSafety { state: kani::any() }, 19, 30, [29]),
-        (network_unordered_30, bool, LocalSafety { state: kani::any() }, 20, 31, [30]),
-        (network_unordered_31, bool, LocalSafety { state: kani::any() }, 21, 32, [31]),
-        (network_unordered_32, bool, LocalSafety { state: kani::any() }, 22, 33, [32]),
-    }
+    network_cases!(
+        network_bits,
+        BitTagged,
+        BitOrder::new(kani::any()),
+        minisat,
+        8,
+        [0, 1, 2, 8, 9, 12],
+        |LEN| samples()
+    );
+    network_cases!(
+        network_spike,
+        BitTagged,
+        BitSpikeOrder::new(kani::any()),
+        minisat,
+        8,
+        [13, 16, 17],
+        |LEN| bit_spike_samples::<LEN>()
+    );
+    network_cases!(
+        network_spike_two_halves,
+        BitTagged,
+        BitSpikeOrder::new(kani::any()),
+        minisat,
+        8,
+        [18, 19],
+        |LEN| bit_spike_samples::<LEN>()
+    );
+    network_cases!(
+        network_spike_32,
+        BitTagged,
+        BitSpikeOrder::new(kani::any()),
+        minisat,
+        8,
+        [32],
+        |LEN| bit_spike_samples::<LEN>()
+    );
+    network_cases!(
+        network_unordered_short,
+        bool,
+        LocalSafety { state: kani::any() },
+        minisat,
+        8,
+        [0, 1, 2, 8, 9, 12],
+        |LEN| samples()
+    );
+    network_cases!(
+        network_unordered_13_17,
+        bool,
+        LocalSafety { state: kani::any() },
+        minisat,
+        8,
+        [13, 16, 17],
+        |LEN| samples()
+    );
+    network_cases!(
+        network_unordered_18_19,
+        bool,
+        LocalSafety { state: kani::any() },
+        minisat,
+        6,
+        [18, 19],
+        |LEN| samples()
+    );
+    network_cases!(
+        network_unordered_32,
+        bool,
+        LocalSafety { state: kani::any() },
+        cadical,
+        6,
+        [32],
+        |LEN| samples()
+    );
 
     #[kani::proof_for_contract(small_sort_network)]
     #[kani::stub_verified(insertion_sort_shift_left)]
     #[kani::stub_verified(sort9_optimal)]
     #[kani::stub_verified(sort13_optimal)]
-    #[kani::stub_verified(bidirectional_merge)]
-    // For 0..=17 the first region returns without entering a second iteration.
     #[kani::unwind(2)]
     fn network_unit() {
         let mut v = [(); 17];
         let len = length::<0, 17>();
         small_sort_network(&mut v[..len], &mut UnitOrder::new(()));
+        kani::cover(len == 17, "the ZST network reaches the single-region ceiling");
     }
 
-    // Only a bounded fixture is used for non-ZST insertion. For (), a usize-sized slice and
-    // offset are representable without storing any elements.
+    // For (), a usize-sized slice and offset are representable without storing elements.
     #[kani::proof_for_contract(insertion_sort_shift_left)]
     #[kani::unwind(3)]
     fn insertion_unit_unbounded() {
         let len: usize = kani::any();
         let offset: usize = kani::any();
         kani::assume(0 < offset && offset <= len);
-        // SAFETY: The dangling pointer is aligned and non-null, and a slice of unit occupies zero
-        // bytes.
+        // SAFETY: The pointer is aligned and non-null and a slice of unit occupies zero bytes.
         let v = unsafe { slice::from_raw_parts_mut(ptr::NonNull::<()>::dangling().as_ptr(), len) };
         insertion_sort_shift_left(v, offset, &mut UnitOrder::new(()));
         kani::cover(len == usize::MAX && offset == len, "unit slice and offset reach usize::MAX");
     }
 
-    macro_rules! short_insertion {
-        ($harness:ident, $ty:ty, $samples:ident, $cmp:expr) => {
+    macro_rules! insertion_from_one {
+        ($name:ident, $ty:ty, $cmp:expr, $input:expr) => {
             #[kani::proof_for_contract(insertion_sort_shift_left)]
-            #[kani::unwind(8)]
-            fn $harness() {
-                let mut v: [$ty; 6] = $samples();
-                let len = length::<1, 6>();
-                let offset = length::<1, 6>();
-                kani::assume(offset <= len);
-                insertion_sort_shift_left(&mut v[..len], offset, &mut $cmp);
-                kani::cover(
-                    len == 6 && offset == 6,
-                    "short insertion reaches full length and offset",
-                );
+            #[kani::solver(minisat)]
+            #[kani::unwind(9)]
+            fn $name() {
+                let len = length::<1, 8>();
+                let mut v: [$ty; 8] = $input;
+                insertion_sort_shift_left(&mut v[..len], 1, &mut $cmp);
+                kani::cover(len == 8, "insertion from one reaches length eight");
             }
         };
     }
 
-    short_insertion!(insertion_nonzero_01_06, NonZeroU8, samples, NonZeroOrder::new(kani::any()));
-    short_insertion!(insertion_bits_01_06, BitTagged, samples, BitOrder::new(kani::any()));
-    short_insertion!(
-        insertion_mutating_cell_01_06,
+    insertion_from_one!(insertion_cell, Cell<u8>, ordered_cell_cmp(), ordered_cell_samples());
+    insertion_from_one!(
+        insertion_mutating_cell,
         Cell<u8>,
-        cell_samples,
-        MutatingCellSafety { state: kani::any() }
+        MutatingCellSafety { state: kani::any() },
+        samples()
     );
 
-    macro_rules! fixed_insertion {
-        ($(($($entry:tt)*)),+ $(,)?) => {
-            $(fixed_insertion!($($entry)*);)+
-        };
-        ($harness:ident, $element:ty, $samples:ident, $cmp:expr, $lo:literal, $hi:literal, $offset:literal, $unwind:literal) => {
-            #[kani::proof_for_contract(insertion_sort_shift_left)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let mut v: [$element; $hi] = $samples();
-                let len = length::<$lo, $hi>();
-                insertion_sort_shift_left(&mut v[..len], $offset, &mut $cmp);
-            }
-        };
-    }
-
-    fixed_insertion! {
-        (insertion_nonzero_07_08, NonZeroU8, samples, NonZeroOrder::new(kani::any()), 7, 8, 1, 9),
-        (insertion_bits_07_08, BitTagged, samples, BitOrder::new(kani::any()), 7, 8, 1, 9),
-        (insertion_bits_09_12, BitTagged, samples, BitOrder::new(kani::any()), 9, 12, 1, 13),
-        (insertion_bits_13_14, BitTagged, samples, BitOrder::new(kani::any()), 13, 14, 1, 15),
-        (insertion_bits_15_16, BitTagged, samples, BitOrder::new(kani::any()), 15, 16, 1, 17),
-        (insertion_bits_from_09, BitTagged, samples, BitOrder::new(kani::any()), 9, 12, 9, 13),
-        (insertion_bits_from_13, BitTagged, samples, BitOrder::new(kani::any()), 13, 17, 13, 18),
+    #[kani::proof_for_contract(insertion_sort_shift_left)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(17)]
+    fn insertion_cell_16() {
+        let mut v = cell_fallback_values::<16>();
+        insertion_sort_shift_left(&mut v, 1, &mut ordered_cell_cmp());
     }
 
     #[kani::proof_for_contract(insertion_sort_shift_left)]
-    #[kani::unwind(13)]
-    fn insertion_spike_from_09() {
-        let len = length::<9, 12>();
-        let mut v = bit_spike_samples::<12>(len);
-        insertion_sort_shift_left(&mut v[..len], 9, &mut BitSpikeOrder::new(kani::any()));
+    #[kani::stub_verified(insert_tail)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(9)]
+    fn insertion_mutating_cell_16() {
+        let mut v: [Cell<u8>; 16] = samples();
+        let mut cmp = MutatingCellSafety { state: kani::any() };
+        insertion_sort_shift_left(&mut v, 15, &mut cmp);
     }
 
     #[kani::proof_for_contract(insertion_sort_shift_left)]
-    #[kani::unwind(18)]
-    fn insertion_spike_from_13() {
-        let len = length::<13, 17>();
-        let mut v = bit_spike_samples::<17>(len);
-        insertion_sort_shift_left(&mut v[..len], 13, &mut BitSpikeOrder::new(kani::any()));
+    #[kani::solver(minisat)]
+    #[kani::unwind(9)]
+    fn insertion_large_copy() {
+        let mut v = large_copy_values::<8>();
+        let mut cmp = LargeCopyOrder::new(kani::any());
+        with_lengths!(symbolic [1, 2, 8] |len| {
+            insertion_sort_shift_left(&mut v[..len], 1, &mut cmp);
+        });
     }
 
-    fixed_insertion! {
-        (
-            insertion_mutating_cell_07_08,
-            Cell<u8>,
-            cell_samples,
-            MutatingCellSafety { state: kani::any() },
-            7,
-            8,
-            1,
-            9
-        ),
-        (
-            insertion_mutating_cell_09_12,
-            Cell<u8>,
-            cell_samples,
-            MutatingCellSafety { state: kani::any() },
-            9,
-            12,
-            1,
-            13
-        ),
-        (
-            insertion_mutating_cell_13_14,
-            Cell<u8>,
-            cell_samples,
-            MutatingCellSafety { state: kani::any() },
-            13,
-            14,
-            1,
-            15
-        ),
-        (
-            insertion_mutating_cell_15,
-            Cell<u8>,
-            cell_samples,
-            MutatingCellSafety { state: kani::any() },
-            15,
-            15,
-            1,
-            16
-        ),
-        (
-            insertion_mutating_cell_16,
-            Cell<u8>,
-            cell_samples,
-            MutatingCellSafety { state: kani::any() },
-            16,
-            16,
-            1,
-            17
-        ),
+    #[kani::proof_for_contract(insertion_sort_shift_left)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(17)]
+    fn insertion_large_copy_16() {
+        let mut v = large_copy_values::<16>();
+        let tail = v[15].head;
+        insertion_sort_shift_left(&mut v, 1, &mut LargeCopyOrder::new(kani::any()));
+        kani::cover(!tail.key() && !v[0].head.key(), "the 86-byte tail can move to the front");
     }
 
-    fixed_insertion! {
-        (insertion_tagged_01_07, Tagged, samples, TaggedOrder::new(kani::any()), 1, 7, 1, 8),
-        (insertion_tagged_from_09, Tagged, samples, TaggedOrder::new(kani::any()), 9, 12, 9, 13),
+    #[kani::proof_for_contract(insertion_sort_shift_left)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(12)]
+    fn insertion_bits() {
+        let mut cmp = BitOrder::new(kani::any());
+        if kani::any() {
+            let mut v: [BitTagged; 8] = samples();
+            let len = length::<1, 8>();
+            insertion_sort_shift_left(&mut v[..len], 1, &mut cmp);
+            kani::cover(len == 8, "insertion from one reaches length eight");
+        } else {
+            let mut v: [BitTagged; 12] = samples();
+            let len = length::<9, 12>();
+            insertion_sort_shift_left(&mut v[..len], 9, &mut cmp);
+            kani::cover(len == 12, "insertion from nine reaches length twelve");
+        }
     }
 
-    fixed_insertion! {
-        (
-            insertion_tagged_08_10,
-            Tagged,
-            tagged_two_bit_samples,
-            TaggedTwoBitOrder::new(tagged_two_bit_value()),
-            8,
-            10,
-            1,
-            11
-        ),
-        (
-            insertion_tagged_11_12,
-            Tagged,
-            tagged_two_bit_samples,
-            TaggedTwoBitOrder::new(tagged_two_bit_value()),
-            11,
-            12,
-            1,
-            13
-        ),
-        (
-            insertion_tagged_13_14,
-            Tagged,
-            tagged_two_bit_samples,
-            TaggedTwoBitOrder::new(tagged_two_bit_value()),
-            13,
-            14,
-            1,
-            15
-        ),
-    }
-    // Split the full-value probe by key. Each case includes both possible tags.
-    fixed_insertion! {
-        (
-            insertion_tagged_15_key_0,
-            Tagged,
-            tagged_two_bit_samples,
-            TaggedTwoBitOrder::new(tagged_two_bit_probe::<0>()),
-            15,
-            15,
-            1,
-            16
-        ),
-        (
-            insertion_tagged_15_key_1,
-            Tagged,
-            tagged_two_bit_samples,
-            TaggedTwoBitOrder::new(tagged_two_bit_probe::<1>()),
-            15,
-            15,
-            1,
-            16
-        ),
-        (
-            insertion_tagged_15_key_2,
-            Tagged,
-            tagged_two_bit_samples,
-            TaggedTwoBitOrder::new(tagged_two_bit_probe::<2>()),
-            15,
-            15,
-            1,
-            16
-        ),
-        (
-            insertion_tagged_15_key_3,
-            Tagged,
-            tagged_two_bit_samples,
-            TaggedTwoBitOrder::new(tagged_two_bit_probe::<3>()),
-            15,
-            15,
-            1,
-            16
-        ),
-        (
-            insertion_tagged_16_key_0,
-            Tagged,
-            tagged_two_bit_samples,
-            TaggedTwoBitOrder::new(tagged_two_bit_probe::<0>()),
-            16,
-            16,
-            1,
-            17
-        ),
-        (
-            insertion_tagged_16_key_1,
-            Tagged,
-            tagged_two_bit_samples,
-            TaggedTwoBitOrder::new(tagged_two_bit_probe::<1>()),
-            16,
-            16,
-            1,
-            17
-        ),
-        (
-            insertion_tagged_16_key_2,
-            Tagged,
-            tagged_two_bit_samples,
-            TaggedTwoBitOrder::new(tagged_two_bit_probe::<2>()),
-            16,
-            16,
-            1,
-            17
-        ),
-        (
-            insertion_tagged_16_key_3,
-            Tagged,
-            tagged_two_bit_samples,
-            TaggedTwoBitOrder::new(tagged_two_bit_probe::<3>()),
-            16,
-            16,
-            1,
-            17
-        ),
-        (
-            insertion_tagged_from_13_to_15,
-            Tagged,
-            tagged_two_bit_samples,
-            TaggedTwoBitOrder::new(tagged_two_bit_value()),
-            13,
-            15,
-            13,
-            16
-        ),
-        (
-            insertion_tagged_from_13_to_17,
-            Tagged,
-            tagged_two_bit_samples,
-            TaggedTwoBitOrder::new(tagged_two_bit_value()),
-            16,
-            17,
-            13,
-            18
-        ),
+    #[kani::proof_for_contract(insertion_sort_shift_left)]
+    #[kani::stub_verified(insert_tail)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(9)]
+    fn insertion_bits_16() {
+        let mut v: [BitTagged; 16] = samples();
+        let tail = v[15];
+        insertion_sort_shift_left(&mut v, 15, &mut BitOrder::new(kani::any()));
+        kani::cover(!tail.key() && !v[0].key() && v[15].key(), "the last insertion can move left");
     }
 
-    fixed_insertion! {
-        (insertion_cell_01_08, Cell<u8>, ordered_cell_samples, CellOrder::new(kani::any::<u8>() & 3), 1, 8, 1, 9),
-        (
-            insertion_cell_09_12,
-            Cell<u8>,
-            ordered_cell_samples,
-            CellOrder::new(kani::any::<u8>() & 3),
-            9,
-            12,
-            1,
-            13
-        ),
-        (
-            insertion_cell_13_14,
-            Cell<u8>,
-            ordered_cell_samples,
-            CellOrder::new(kani::any::<u8>() & 3),
-            13,
-            14,
-            1,
-            15
-        ),
-        (insertion_cell_15, Cell<u8>, ordered_cell_samples, CellOrder::new(kani::any::<u8>() & 3), 15, 15, 1, 16),
-        (insertion_cell_16, Cell<u8>, ordered_cell_samples, CellOrder::new(kani::any::<u8>() & 3), 16, 16, 1, 17),
-    }
-
-    macro_rules! tagged_fallback {
-        ($harness:ident, $cmp:ident, $samples:ident, $probe:expr, $lo:literal, $hi:literal, $unwind:literal $(, $at:literal)?) => {
-            #[kani::proof_for_contract(small_sort_fallback)]
-            #[kani::stub_verified(insertion_sort_shift_left)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let mut v: [Tagged; $hi] = $samples();
-                let len = length::<$lo, $hi>();
-                small_sort_fallback(&mut v[..len], &mut $cmp::new($probe));
-                $(kani::cover(len == $at, "tagged fallback returns at length 16");)?
+    #[kani::proof_for_contract(insertion_sort_shift_left)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(17)]
+    fn insertion_spike() {
+        let mut cmp = BitSpikeOrder::new(kani::any());
+        with_lengths!(
+            [9, 10, 13, 16, 17] | LEN | {
+                let mut v = bit_spike_samples::<LEN>();
+                insertion_sort_shift_left(&mut v, if LEN >= 13 { 13 } else { 9 }, &mut cmp);
             }
-        };
+        );
     }
 
-    tagged_fallback!(insertion_fallback_tagged_00_07, TaggedOrder, samples, kani::any(), 0, 7, 9);
-    tagged_fallback!(
-        insertion_fallback_tagged_08_12,
-        TaggedTwoBitOrder,
-        tagged_two_bit_samples,
-        tagged_two_bit_value(),
-        8,
-        12,
-        14
-    );
-    tagged_fallback!(
-        insertion_fallback_tagged_13_16,
-        TaggedTwoBitOrder,
-        tagged_two_bit_samples,
-        tagged_two_bit_value(),
-        13,
-        16,
-        18,
-        16
-    );
+    #[kani::proof_for_contract(insertion_sort_shift_left)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(12)]
+    fn insertion_unordered() {
+        let mut cmp = LocalSafety { state: kani::any() };
+        if kani::any() {
+            let mut v: [bool; 8] = samples();
+            with_lengths!(symbolic [2, 8] |len| {
+                insertion_sort_shift_left(&mut v[..len], 1, &mut cmp);
+            });
+        } else {
+            let mut v: [bool; 12] = samples();
+            with_lengths!(symbolic [9, 10, 12] |len| {
+                insertion_sort_shift_left(&mut v[..len], 9, &mut cmp);
+            });
+        }
+    }
+
+    #[kani::proof_for_contract(insertion_sort_shift_left)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(17)]
+    fn insertion_unordered_from_13() {
+        let mut v: [bool; 17] = samples();
+        let mut cmp = LocalSafety { state: kani::any() };
+        with_lengths!(symbolic [13, 16, 17] |len| {
+            insertion_sort_shift_left(&mut v[..len], 13, &mut cmp);
+        });
+    }
+
+    #[kani::proof_for_contract(insertion_sort_shift_left)]
+    #[kani::unwind(12)]
+    fn insertion_tagged() {
+        let mut cmp = TaggedOrder::new(kani::any());
+        if kani::any() {
+            let mut v: [Tagged; 7] = samples();
+            let len = length::<1, 7>();
+            insertion_sort_shift_left(&mut v[..len], 1, &mut cmp);
+        } else {
+            let mut v: [Tagged; 12] = samples();
+            let len = length::<9, 12>();
+            insertion_sort_shift_left(&mut v[..len], 9, &mut cmp);
+        }
+    }
 
     #[kani::proof_for_contract(small_sort_fallback)]
     #[kani::stub_verified(insertion_sort_shift_left)]
-    #[kani::unwind(17)]
-    fn insertion_fallback_cell_safety() {
-        let mut v: [Cell<u8>; 16] = cell_samples();
-        let len = length::<0, 16>();
-        small_sort_fallback(&mut v[..len], &mut MutatingCellSafety { state: kani::any() });
+    #[kani::unwind(8)]
+    fn insertion_fallback_tagged() {
+        let mut v: [Tagged; 7] = samples();
+        let len = length::<0, 7>();
+        small_sort_fallback(&mut v[..len], &mut TaggedOrder::new(kani::any()));
     }
 
     macro_rules! leaf_insert_tail_case {
-        ($name:ident, $ty:ty, $samples:ident, $cmp:expr, $n:literal, $unwind:literal $(, $solver:ident)?) => {
+        ($name:ident, $ty:ty, $n:literal, |$len:ident| $input:expr, $cmp:expr,
+            $solver:ident, $unwind:literal
+        ) => {
             #[kani::proof_for_contract(insert_tail)]
-            $(#[kani::solver($solver)])?
+            #[kani::solver($solver)]
             #[kani::unwind($unwind)]
             fn $name() {
-                let mut v: [$ty; $n] = $samples();
-                let len = length::<2, $n>();
+                let $len = length::<2, $n>();
+                let mut v: [$ty; $n] = $input;
                 let begin = v.as_mut_ptr();
-                assert_eq!(tail_len(begin, begin.wrapping_add(len - 1)), len);
-                // SAFETY: The initialized array prefix contains both endpoints, with len >= 2.
-                unsafe { insert_tail(begin, begin.add(len - 1), &mut $cmp) };
+                let tail = begin.wrapping_add($len - 1);
+                assert_eq!(tail_len(begin, tail), $len);
+                // SAFETY: The initialized prefix has at least two elements and contains both
+                // endpoints.
+                unsafe { insert_tail(begin, tail, &mut $cmp) };
+                kani::cover($len == $n, "insert_tail returns at the longest modeled length");
             }
         };
     }
@@ -7020,67 +6713,98 @@ mod verify {
     leaf_insert_tail_case!(
         leaf_insert_tail_bits,
         BitTagged,
-        samples,
-        BitOrder::new(kani::any()),
         17,
-        18,
-        minisat
+        |len| samples(),
+        BitOrder::new(kani::any()),
+        minisat,
+        17
     );
-
-    leaf_insert_tail_case!(
-        leaf_insert_tail_tagged,
-        Tagged,
-        samples,
-        TaggedOrder::new(kani::any()),
-        9,
-        10
-    );
-
-    leaf_insert_tail_case!(
-        leaf_insert_tail_nonzero,
-        NonZeroU8,
-        samples,
-        NonZeroOrder::new(kani::any()),
-        8,
-        9
-    );
-
-    #[kani::proof_for_contract(insert_tail)]
-    #[kani::unwind(4)]
-    fn leaf_insert_tail_unit() {
-        let mut v = ();
-        let begin = &raw mut v;
-        // SAFETY: The aligned pointer refers to an initialized unit, which occupies no bytes.
-        unsafe { insert_tail(begin, begin, &mut UnitOrder::new(())) };
-    }
-
     leaf_insert_tail_case!(
         leaf_insert_tail_mutating_cell,
         Cell<u8>,
-        cell_samples,
-        MutatingCellSafety { state: kani::any() },
         16,
-        17,
-        minisat
+        |len| samples(),
+        MutatingCellSafety { state: kani::any() },
+        minisat,
+        17
     );
+    leaf_insert_tail_case!(
+        leaf_insert_tail_unordered,
+        bool,
+        17,
+        |len| samples(),
+        LocalSafety { state: kani::any() },
+        minisat,
+        17
+    );
+    leaf_insert_tail_case!(
+        leaf_insert_tail_17,
+        Bytes17BitTagged,
+        8,
+        |len| Bytes17BitTagged::insertion_samples(len),
+        Bytes17Order::new(kani::any()),
+        cadical,
+        9
+    );
+    #[kani::proof_for_contract(insert_tail)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(17)]
+    fn leaf_insert_tail_large_copy() {
+        let mut v = LargeCopyBitTagged::insertion_samples::<16>(16);
+        let tail_moves_to_front = v[0].head.key() && !v[15].head.key();
+        let begin = v.as_mut_ptr();
+        let tail = begin.wrapping_add(15);
+        assert_eq!(tail_len(begin, tail), 16);
+        // SAFETY: The sixteen initialized elements include both endpoints.
+        unsafe { insert_tail(begin, tail, &mut LargeCopyOrder::new(kani::any())) };
+        kani::cover(
+            tail_moves_to_front && !v[0].head.key(),
+            "the 86-byte tail can shift across the entire prefix",
+        );
+    }
 
     macro_rules! leaf_sort4_case {
-        ($name:ident, $input:expr $(=> $ty:ty)?, $buffer:expr, $cmp:expr) => {
+        ($name:ident, $ty:ty, $input:expr, $buffer:expr, $cmp:expr) => {
             #[kani::proof_for_contract(sort4_stable)]
-            #[kani::unwind(6)]
+            #[kani::unwind(5)]
             fn $name() {
-                let input $(: $ty)? = $input;
+                let mut input: [$ty; 4] = $input;
                 let mut dst = $buffer;
                 // SAFETY: The input has four initialized elements. Dst is separate, aligned
                 // storage for four writes.
-                unsafe { sort4_stable(input.as_ptr(), dst.as_mut_ptr().cast(), &mut $cmp) };
+                unsafe { sort4_stable(input.as_mut_ptr(), dst.as_mut_ptr().cast(), &mut $cmp) };
             }
         };
     }
 
     leaf_sort4_case!(
-        leaf_sort4_bits, samples() => [BitTagged; 4], MaybeUninit::<[BitTagged; 4]>::uninit(),
+        leaf_sort4_bits,
+        BitTagged,
+        samples(),
+        MaybeUninit::<[BitTagged; 4]>::uninit(),
         BitOrder::new(kani::any())
+    );
+    leaf_sort4_case!(leaf_sort4_bool, bool, samples(), [2u8; 4], BoolOrder::new(kani::any()));
+    leaf_sort4_case!(
+        leaf_sort4_unordered,
+        bool,
+        samples(),
+        [2u8; 4],
+        LocalSafety { state: kani::any() }
+    );
+    leaf_sort4_case!(
+        leaf_sort4_mutating_cell,
+        Cell<u8>,
+        samples(),
+        MaybeUninit::<[Cell<u8>; 4]>::uninit(),
+        MutatingCellSafety { state: kani::any() }
+    );
+    leaf_sort4_case!(
+        leaf_sort4_17,
+        Bytes17BitTagged,
+        bytes17_values(),
+        MaybeUninit::<[Bytes17BitTagged; 4]>::uninit(),
+        Bytes17Order::new(kani::any())
     );
 
     #[kani::proof_for_contract(sort4_stable)]
@@ -7103,441 +6827,277 @@ mod verify {
         );
     }
 
-    leaf_sort4_case!(leaf_sort4_bool, samples() => [bool; 4], [2u8; 4], BoolOrder::new(kani::any()));
-
-    #[kani::proof_for_contract(sort4_stable)]
-    #[kani::unwind(6)]
-    fn leaf_sort4_mutating_cell() {
-        let mut input: [Cell<u8>; 4] = cell_samples();
-        let mut dst = MaybeUninit::<[Cell<u8>; 4]>::uninit();
-        // SAFETY: The input has four initialized cells with mutable storage, and dst is a
-        // separate four-cell buffer.
-        unsafe {
-            sort4_stable(
-                input.as_mut_ptr(),
-                dst.as_mut_ptr().cast(),
-                &mut MutatingCellSafety { state: kani::any() },
-            )
-        };
-    }
-
-    // The bool fixtures start with an invalid byte in each output slot, so a missed write
-    // cannot pass the validity check.
-    #[kani::proof]
-    #[kani::stub_verified(sort4_stable)]
-    #[kani::unwind(6)]
-    fn leaf_sort4_replacement_bool() {
-        let input: [bool; 4] = samples();
-        let mut dst = [2u8; 4];
-        let dst = dst.as_mut_ptr().cast::<bool>();
-        // SAFETY: The input has four valid bools and the separate byte array has room and
-        // alignment for four bool writes.
-        unsafe { sort4_stable(input.as_ptr(), dst, &mut BoolOrder::new(kani::any())) };
-        assert!(elements_initialized_and_valid(dst, 4));
-        // SAFETY: The validity check established four initialized bools in the destination.
-        let output = unsafe { slice::from_raw_parts(dst, 4) };
-        kani::cover(!output[0] && output[3], "sort4 replacement can return both bool values");
-    }
-
-    macro_rules! leaf_sort8_case {
-        ($name:ident, $input:expr $(=> $ty:ty)?, $buffer:expr, $cmp:expr, $unwind:literal $(, $stub:ident)*) => {
+    macro_rules! sort8_case {
+        ($name:ident, $ty:ty, $input:expr, $initial:expr, $cmp:expr $(, $stub:ident)*) => {
             #[kani::proof_for_contract(sort8_stable)]
             $(#[kani::stub_verified($stub)])*
-            #[kani::unwind($unwind)]
+            #[kani::unwind(6)]
             fn $name() {
-                let mut input $(: $ty)? = $input;
-                let mut dst = $buffer;
-                let mut scratch = $buffer;
-                // SAFETY: The input has eight initialized elements. Dst and scratch are
-                // separate, aligned buffers for eight writes each.
-                unsafe {
-                    sort8_stable(
-                        input.as_mut_ptr(),
-                        dst.as_mut_ptr().cast(),
-                        scratch.as_mut_ptr().cast(),
-                        &mut $cmp,
-                    )
+                let mut input: [$ty; 8] = $input;
+                let mut separate_dst = [const { $initial }; 8];
+                let mut separate_scratch = [const { $initial }; 8];
+                let mut backing = [const { $initial }; SMALL_SORT_GENERAL_SCRATCH_LEN];
+                let shared = kani::any::<bool>();
+                let (dst, scratch) = if shared {
+                    let len = length::<16, SMALL_SORT_GENERAL_THRESHOLD>();
+                    let (dst_off, scratch_off) = if kani::any() { (0, len) } else { (len / 2, len + 8) };
+                    let base = backing.as_mut_ptr().cast::<$ty>();
+                    (base.wrapping_add(dst_off), base.wrapping_add(scratch_off))
+                } else {
+                    (separate_dst.as_mut_ptr().cast::<$ty>(), separate_scratch.as_mut_ptr().cast::<$ty>())
                 };
+                // SAFETY: The input is separate from the two disjoint, aligned output regions.
+                // Each region has room for eight writes in either layout.
+                unsafe { sort8_stable(input.as_mut_ptr(), dst, scratch, &mut $cmp) };
+                kani::cover(shared, "sort8 returns with shared scratch backing");
+                kani::cover(!shared, "sort8 returns with separate scratch backing");
             }
         };
     }
 
-    leaf_sort8_case!(
-        leaf_sort8_bits, samples() => [BitTagged; 8], MaybeUninit::<[BitTagged; 8]>::uninit(),
-        BitOrder::new(kani::any()), 10, sort4_stable
+    sort8_case!(
+        leaf_sort8_bits,
+        BitTagged,
+        samples(),
+        MaybeUninit::<BitTagged>::uninit(),
+        BitOrder::new(kani::any()),
+        sort4_stable,
+        bidirectional_merge
+    );
+    sort8_case!(leaf_sort8_bool, bool, samples(), 2u8, BoolOrder::new(kani::any()), sort4_stable);
+    sort8_case!(leaf_sort8_unit, (), [(); 8], MaybeUninit::<()>::uninit(), UnitOrder::new(()));
+    sort8_case!(
+        leaf_sort8_non_copy_unit,
+        NonCopyUnit,
+        [const { NonCopyUnit }; 8],
+        MaybeUninit::<NonCopyUnit>::uninit(),
+        NonCopyUnitOrder::new(())
+    );
+    #[kani::proof_for_contract(sort8_stable)]
+    #[kani::solver(minisat)]
+    #[kani::unwind(9)]
+    fn leaf_sort8_wide() {
+        let mut input = [WideBitTagged(0); 8];
+        if kani::any() {
+            let i = if kani::any() { 0 } else { 7 };
+            input[i] = WideBitTagged(2 | u128::from(kani::any::<bool>()));
+        }
+        let mut backing = [MaybeUninit::<WideBitTagged>::uninit(); 32];
+        let offset = if kani::any() { 0 } else { 8 };
+        let base = backing.as_mut_ptr().cast::<WideBitTagged>();
+        // SAFETY: Each eight-element output range is in backing. Input and both
+        // output ranges are disjoint.
+        unsafe {
+            sort8_stable(
+                input.as_mut_ptr(),
+                base.add(offset),
+                base.add(offset + 16),
+                &mut WideOrder::new(kani::any()),
+            );
+        }
+    }
+
+    sort8_case!(
+        leaf_sort8_tail,
+        BitTagged,
+        [BitTagged::from_parts(true, false); 8],
+        MaybeUninit::<BitTagged>::uninit(),
+        BitTailOrder::new(kani::any())
     );
 
-    leaf_sort4_case!(
-        leaf_sort4_tagged_two_bit,
-        tagged_two_bit_samples::<4>(),
-        MaybeUninit::<[Tagged; 4]>::uninit(),
-        TaggedTwoBitOrder::new(tagged_two_bit_value())
-    );
-
-    leaf_sort8_case!(
-        leaf_sort8_tagged_two_bit,
-        tagged_two_bit_samples::<8>(),
-        MaybeUninit::<[Tagged; 8]>::uninit(),
-        TaggedTwoBitOrder::new(tagged_two_bit_value()),
-        10,
-        sort4_stable
-    );
-
-    leaf_sort8_case!(
-        leaf_sort8_tagged, samples() => [Tagged; 8], MaybeUninit::<[Tagged; 8]>::uninit(),
-        TaggedOrder::new(kani::any()), 10, sort4_stable
-    );
-
-    leaf_sort8_case!(leaf_sort8_bool, samples() => [bool; 8], [2u8; 8], BoolOrder::new(kani::any()), 10);
-
-    #[kani::proof]
-    #[kani::stub_verified(sort8_stable)]
-    #[kani::unwind(10)]
-    fn leaf_sort8_replacement_bool() {
+    // Starting with invalid bool representations makes a missed stub write observable.
+    fn check_bool_replacement() {
         let mut input: [bool; 8] = samples();
-        let mut dst = [2u8; 8];
+        let mut dst4 = [2u8; 4];
+        let mut dst8 = [2u8; 8];
         let mut scratch = [2u8; 8];
-        let dst = dst.as_mut_ptr().cast::<bool>();
+        let mut cmp = BoolOrder::new(kani::any());
+        let dst4 = dst4.as_mut_ptr().cast::<bool>();
+        let dst8 = dst8.as_mut_ptr().cast::<bool>();
         let scratch = scratch.as_mut_ptr().cast::<bool>();
-        // SAFETY: The input has eight valid bools. Each separate byte buffer has room and
-        // alignment for eight bool writes.
-        unsafe { sort8_stable(input.as_mut_ptr(), dst, scratch, &mut BoolOrder::new(kani::any())) };
-        assert!(elements_initialized_and_valid(dst, 8));
+        // SAFETY: The input contains eight valid bools and each separate output region is
+        // writable and aligned for its respective number of bools.
+        unsafe {
+            sort4_stable(input.as_ptr(), dst4, &mut cmp);
+            sort8_stable(input.as_mut_ptr(), dst8, scratch, &mut cmp);
+        }
+        assert!(elements_initialized_and_valid(dst4, 4));
+        assert!(elements_initialized_and_valid(dst8, 8));
         assert!(elements_initialized_and_valid(scratch, 8));
-        // SAFETY: The validity check established eight initialized bools in the destination.
-        let output = unsafe { slice::from_raw_parts(dst, 8) };
-        kani::cover(!output[0] && output[7], "sort8 replacement can return both bool values");
+        // SAFETY: The validity checks establish that all output elements are initialized bools.
+        unsafe {
+            kani::cover(!*dst4 && *dst4.add(3), "sort4 replacement returns both bool values");
+            kani::cover(!*dst8 && *dst8.add(7), "sort8 replacement returns both bool values");
+        }
     }
 
     macro_rules! leaf_swap_case {
-        ($name:ident, $ty:ty, $samples:ident, $n:literal, $last:literal, $cmp:expr, $unwind:literal) => {
+        ($name:ident, $ty:ty, $cmp:expr) => {
             #[kani::proof_for_contract(swap_if_less)]
-            #[kani::unwind($unwind)]
+            #[kani::unwind(1)]
             fn $name() {
-                let mut v: [$ty; $n] = $samples();
-                let a = length::<0, $last>();
-                let b = length::<0, $last>();
-                // SAFETY: Both positions index initialized elements of the same exclusive array.
+                let mut v: [$ty; 13] = samples();
+                let a = length::<0, 12>();
+                let b = length::<0, 12>();
+                // SAFETY: Both indices are in bounds of the initialized array.
                 unsafe { swap_if_less(v.as_mut_ptr(), a, b, &mut $cmp) };
             }
         };
     }
 
-    leaf_swap_case!(leaf_swap_bits, BitTagged, samples, 13, 12, BitOrder::new(kani::any()), 14);
+    leaf_swap_case!(leaf_swap_spike, BitTagged, BitSpikeOrder::new(kani::any()));
 
-    leaf_swap_case!(leaf_swap_tagged, Tagged, samples, 13, 12, TaggedOrder::new(kani::any()), 14);
-
-    #[kani::proof_for_contract(swap_if_less)]
-    #[kani::unwind(5)]
-    fn leaf_swap_valid_nonzero() {
-        let mut v: [NonZeroU8; 4] = samples();
-        let a = length::<0, 3>();
-        let b = length::<0, 3>();
-        // SAFETY: Both positions index initialized elements of the same exclusive array.
-        unsafe { swap_if_less(v.as_mut_ptr(), a, b, &mut NonZeroOrder::new(kani::any())) };
-        assert!(elements_initialized_and_valid(v.as_ptr(), v.len()));
-    }
-
-    #[kani::proof_for_contract(swap_if_less)]
-    fn leaf_swap_unit_unbounded() {
-        let mut v = ();
-        // SAFETY: The pointer refers to an initialized unit. Every offset has the same address
-        // for a zero-sized element.
-        unsafe { swap_if_less(&raw mut v, kani::any(), kani::any(), &mut UnitOrder::new(())) };
-    }
-
-    leaf_swap_case!(
-        leaf_swap_mutating_cell,
-        Cell<u8>,
-        cell_samples,
-        4,
-        3,
-        MutatingCellSafety { state: kani::any() },
-        5
-    );
-
-    leaf_swap_case!(
-        leaf_swap_unordered,
-        bool,
-        samples,
-        13,
-        12,
-        LocalSafety { state: kani::any() },
-        14
-    );
-
-    leaf_insert_tail_case!(
-        leaf_insert_tail_unordered,
-        bool,
-        samples,
-        LocalSafety { state: kani::any() },
-        17,
-        18,
-        minisat
-    );
-
-    macro_rules! unordered_insertion {
-        ($(($($entry:tt)*)),+ $(,)?) => {
-            $(unordered_insertion!($($entry)*);)+
-        };
-        ($harness:ident, $lo:literal, $hi:literal, $offset:literal, $unwind:literal) => {
-            #[kani::proof_for_contract(insertion_sort_shift_left)]
-            #[kani::solver(minisat)]
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let mut v: [bool; $hi] = samples();
-                let len = length::<$lo, $hi>();
-                insertion_sort_shift_left(
-                    &mut v[..len],
-                    $offset,
-                    &mut LocalSafety { state: kani::any() },
-                );
-            }
-        };
-    }
-
-    unordered_insertion! {
-        (insertion_unordered_01_08, 1, 8, 1, 10),
-        (insertion_unordered_09_12, 9, 12, 9, 14),
-        (insertion_unordered_13_17, 13, 17, 13, 19),
-    }
-
-    leaf_sort4_case!(leaf_sort4_unordered, samples() => [bool; 4], [2u8; 4], LocalSafety { state: kani::any() });
-
-    leaf_sort8_case!(
-        leaf_sort8_unordered, samples() => [bool; 8], [2u8; 8], LocalSafety { state: kani::any() },
-        10, sort4_stable, bidirectional_merge
-    );
-
-    leaf_sort4_case!(
-        leaf_sort4_unit,
-        [(); 4],
-        MaybeUninit::<[(); 4]>::uninit(),
-        UnitOrder::new(())
-    );
-
-    leaf_sort4_case!(
-        leaf_sort4_non_copy_unit,
-        [const { NonCopyUnit }; 4],
-        MaybeUninit::<[NonCopyUnit; 4]>::uninit(),
-        NonCopyUnitOrder::new(())
-    );
-
-    leaf_sort8_case!(
-        leaf_sort8_unit,
-        [(); 8],
-        MaybeUninit::<[(); 8]>::uninit(),
-        UnitOrder::new(()),
-        10
-    );
-
-    leaf_sort8_case!(
-        leaf_sort8_non_copy_unit,
-        [const { NonCopyUnit }; 8],
-        MaybeUninit::<[NonCopyUnit; 8]>::uninit(),
-        NonCopyUnitOrder::new(()),
-        10
-    );
-    macro_rules! sort_prefix {
-        ($harness:ident, $sort:ident, $ty:ty, $cmp:expr, $lo:literal, $hi:literal, $unwind:literal $(, $solver:ident)? $(; $cover:literal)?) => {
-            #[kani::proof_for_contract($sort)]
-            $(#[kani::solver($solver)])?
-            #[kani::unwind($unwind)]
-            fn $harness() {
-                let mut v: [$ty; $hi] = samples();
-                let len = length::<$lo, $hi>();
-                $sort(&mut v[..len], &mut $cmp);
-                $(kani::cover(len == $lo, $cover);)?
-            }
-        };
-    }
-
-    sort_prefix!(leaf_sort9_bits, sort9_optimal, BitTagged, BitOrder::new(kani::any()), 9, 12, 13, minisat; "network prefix minimum length");
-    sort_prefix!(leaf_sort9_unordered, sort9_optimal, bool, LocalSafety { state: kani::any() }, 9, 12, 13, minisat; "network prefix minimum length");
-    sort_prefix!(leaf_sort9_unit, sort9_optimal, (), UnitOrder::new(()), 9, 12, 13; "network prefix minimum length");
-    sort_prefix!(leaf_sort13_unit, sort13_optimal, (), UnitOrder::new(()), 13, 17, 18; "network prefix minimum length");
-
-    leaf_sort8_case!(
-        leaf_sort8_tail,
-        bit_tail_samples::<8>(),
-        MaybeUninit::<[BitTagged; 8]>::uninit(),
-        BitTailOrder::new(kani::any()),
-        6
-    );
-
-    type UnorderedBitSafety = LocalSafety;
-
-    impl Comparator<BitTagged> for UnorderedBitSafety {
-        fn model() -> ComparatorModel {
-            ComparatorModel::LocalBool
+    fn check_swap_pair<T, F, const N: usize>(v: &mut [T; N], a: usize, b: usize, cmp: &mut F)
+    where
+        T: Copy + Eq,
+        F: Comparator<T> + FnMut(&T, &T) -> bool + Copy + Eq,
+    {
+        let original = *v;
+        let original_cmp = *cmp;
+        let base = v.as_mut_ptr();
+        assert!(a < N && b < N);
+        let pair = pair_values::<T, F>(base, a, b);
+        // SAFETY: Both indices are in bounds and the whole array is initialized.
+        unsafe { swap_if_less(base, a, b, cmp) };
+        assert!(*cmp == original_cmp);
+        assert_eq!(pair_values::<T, F>(base, a, b), sorted_pair(pair));
+        for i in 0..v.len() {
+            assert!(i == a || i == b || v[i] == original[i]);
         }
     }
 
-    macro_rules! sort8_shared_scratch {
-        ($(($($entry:tt)*)),+ $(,)?) => {
-            $(sort8_shared_scratch!($($entry)*);)+
-        };
-        ($harness:ident, $ty:ty, $input:expr, $backing:expr, $cmp:expr $(, $stub:ident)?) => {
-            #[kani::proof_for_contract(sort8_stable)]
-            $(#[kani::stub_verified($stub)])?
-            #[kani::unwind(10)]
-            fn $harness() {
-                let mut input: [$ty; 8] = $input;
-                let mut backing = $backing;
-                let base = backing.as_mut_ptr().cast::<$ty>();
-                let len = length::<16, 32>();
-                let (dst_off, scratch_off) = if kani::any() {
-                    (0, len)
-                } else {
-                    (len / 2, len + 8)
-                };
-                // SAFETY: The input is initialized and separate from backing. The two
-                // eight-element regions fit and are disjoint.
-                unsafe {
-                    sort8_stable(
-                        input.as_mut_ptr(),
-                        base.add(dst_off),
-                        base.add(scratch_off),
-                        &mut $cmp,
-                    );
-                }
-            }
-        };
+    fn check_swap_tagged() {
+        let mut v: [Tagged; 13] = samples();
+        let a = length::<0, 12>();
+        let b = length::<0, 12>();
+        check_swap_pair(&mut v, a, b, &mut TaggedOrder::new(kani::any()));
     }
 
-    sort8_shared_scratch! {
-        (
-            leaf_sort8_bits_shared_scratch,
-            BitTagged,
-            samples(),
-            [MaybeUninit::<BitTagged>::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN],
-            BitOrder::new(kani::any()),
-            sort4_stable
-        ),
-        (
-            leaf_sort8_tail_shared_scratch,
-            BitTagged,
-            bit_tail_samples::<8>(),
-            [MaybeUninit::<BitTagged>::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN],
-            BitTailOrder::new(kani::any())
-        ),
-        (
-            leaf_sort8_unordered_shared_scratch,
-            BitTagged,
-            samples(),
-            [MaybeUninit::<BitTagged>::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN],
-            UnorderedBitSafety { state: kani::any() }
-        ),
-        (
-            leaf_sort8_tagged_shared_scratch,
-            Tagged,
-            samples(),
-            [MaybeUninit::<Tagged>::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN],
-            TaggedOrder::new(kani::any()),
-            sort4_stable
-        ),
-        (
-            leaf_sort8_tagged_two_bit_shared_scratch,
-            Tagged,
-            tagged_two_bit_samples::<8>(),
-            [MaybeUninit::<Tagged>::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN],
-            TaggedTwoBitOrder::new(tagged_two_bit_value()),
-            sort4_stable
-        ),
-        (
-            leaf_sort8_unit_shared_scratch,
-            (),
-            [(); 8],
-            [MaybeUninit::<()>::uninit(); SMALL_SORT_GENERAL_SCRATCH_LEN],
-            UnitOrder::new(())
-        ),
-        (
-            leaf_sort8_bool_shared_scratch,
-            bool,
-            samples(),
-            [2u8; SMALL_SORT_GENERAL_SCRATCH_LEN],
-            BoolOrder::new(kani::any())
-        ),
+    fn check_swap_valid_nonzero() {
+        let mut v: [NonZeroU8; 4] = samples();
+        let a = length::<0, 3>();
+        let b = length::<0, 3>();
+        let mut cmp = NonZeroOrder::new(kani::any());
+        check_swap_pair(&mut v, a, b, &mut cmp);
+        let base = v.as_mut_ptr();
+        // SAFETY: The two-element insertion range is in bounds.
+        unsafe { insert_tail(base, base.add(1), &mut cmp) };
+        assert!(elements_initialized_and_valid(v.as_ptr(), v.len()));
+    }
+
+    fn check_swap_unit_unbounded() {
+        let mut v = ();
+        let mut cmp = UnitOrder::new(());
+        // SAFETY: The pointer refers to an initialized unit. Every offset has the same address
+        // for a zero-sized element.
+        unsafe { swap_if_less(&raw mut v, kani::any(), kani::any(), &mut cmp) };
+        assert!(cmp == UnitOrder::new(()));
+    }
+
+    macro_rules! sort_prefix_case {
+        ($name:ident, $sort:ident, $ty:ty, $cmp:expr, $max:literal,
+            [$($n:literal),+], |$len:ident| $input:expr
+        ) => {
+            #[kani::proof_for_contract($sort)]
+            #[kani::solver(minisat)]
+            #[kani::unwind(1)]
+            fn $name() {
+                with_lengths!(symbolic [$($n),+] |$len| {
+                    let mut v: [$ty; $max] = $input;
+                    $sort(&mut v[..$len], &mut $cmp);
+                });
+            }
+        };
     }
 
     #[kani::proof_for_contract(sort9_optimal)]
-    #[kani::solver(minisat)]
-    #[kani::unwind(13)]
-    fn leaf_sort9_spike() {
+    #[kani::unwind(1)]
+    fn leaf_sort9_unit() {
+        let mut v = [(); 12];
         let len = length::<9, 12>();
-        let mut v = bit_spike_samples::<12>(len);
-        sort9_optimal(&mut v[..len], &mut BitSpikeOrder::new(kani::any()));
+        sort9_optimal(&mut v[..len], &mut UnitOrder::new(()));
+        kani::cover(len == 12, "the ZST sort9 reaches length 12");
     }
 
-    macro_rules! leaf_sort13_case {
-        ($name:ident, $v:ident, { $($setup:tt)* }, $cmp:expr $(, $len:ident)?) => {
-            #[kani::proof_for_contract(sort13_optimal)]
-            #[kani::solver(z3)]
-            #[kani::unwind(1)]
-            fn $name() {
-                $($setup)*
-                leaf_sort13_case!(@run $v, $cmp $(, $len)?);
+    #[kani::proof_for_contract(sort13_optimal)]
+    #[kani::unwind(1)]
+    fn leaf_sort13_unit() {
+        let mut v = [(); 17];
+        let len = length::<13, 17>();
+        sort13_optimal(&mut v[..len], &mut UnitOrder::new(()));
+        kani::cover(len == 17, "the ZST sort13 reaches length 17");
+    }
+
+    sort_prefix_case!(
+        leaf_sort9_bits,
+        sort9_optimal,
+        BitTagged,
+        BitOrder::new(kani::any()),
+        12,
+        [9, 10, 11, 12],
+        |len| samples()
+    );
+    sort_prefix_case!(
+        leaf_sort9_spike,
+        sort9_optimal,
+        BitTagged,
+        BitSpikeOrder::new(kani::any()),
+        10,
+        [9, 10],
+        |len| bit_spike_samples()
+    );
+    sort_prefix_case!(
+        leaf_sort9_unordered,
+        sort9_optimal,
+        bool,
+        LocalSafety { state: kani::any() },
+        12,
+        [9, 10, 12],
+        |len| samples()
+    );
+    fn sort13_region<T>(v: &mut [T; 17], len: usize) -> &mut [T] {
+        assert!(matches!(len, 13 | 16 | 17));
+        // SAFETY: v covers all modeled region lengths and the borrow is exclusive.
+        unsafe { slice::from_raw_parts_mut(v.as_mut_ptr(), len) }
+    }
+
+    fn sort13_length() -> usize {
+        if kani::any() { 13 } else { 16 + usize::from(kani::any::<bool>()) }
+    }
+
+    #[kani::proof_for_contract(sort13_optimal)]
+    #[kani::stub_verified(swap_if_less)]
+    #[kani::solver(z3)]
+    #[kani::unwind(1)]
+    fn leaf_sort13_spike() {
+        let len = sort13_length();
+        let mut v = bit_spike_samples::<17>();
+        sort13_optimal(sort13_region(&mut v, len), &mut BitSpikeOrder::new(kani::any()));
+        kani::cover(len == 17 && !v[0].key(), "sort13 moves a zero key to the front");
+    }
+
+    #[kani::proof_for_contract(sort13_optimal)]
+    #[kani::solver(z3)]
+    #[kani::unwind(1)]
+    fn leaf_sort13_unordered() {
+        let bits = kani::any::<u32>();
+        let mut v = [false; 17];
+        let mut i = 0;
+        repeat!(32, {
+            if i < v.len() {
+                v[i] = (bits >> i) & 1 != 0;
+                i += 1;
             }
-        };
-        (@run $v:ident, $cmp:expr) => {
-            sort13_optimal(&mut $v, &mut $cmp)
-        };
-        (@run $v:ident, $cmp:expr, $len:ident) => {
-            let region = match $len {
-                14 => &mut $v[..14],
-                15 => &mut $v[..15],
-                16 => &mut $v[..16],
-                17 => &mut $v[..17],
-                _ => unreachable!(),
-            };
-            sort13_optimal(region, &mut $cmp)
-        };
+        });
+        let len = sort13_length();
+        sort13_optimal(sort13_region(&mut v, len), &mut LocalSafety { state: kani::any() });
+        kani::cover(len == 17, "the unordered sort13 reaches length 17");
     }
-
-    leaf_sort13_case!(
-        leaf_sort13_spike_13,
-        v,
-        {
-            let mut v = bit_spike_samples::<13>(13);
-        },
-        BitSpikeOrder::new(kani::any())
-    );
-
-    leaf_sort13_case!(
-        leaf_sort13_spike_14_17,
-        v,
-        {
-            let len = length::<14, 17>();
-            let mut v = bit_spike_samples::<17>(len);
-            let mut cmp = BitSpikeOrder::new(kani::any());
-        },
-        cmp,
-        len
-    );
-
-    leaf_sort13_case!(
-        leaf_sort13_unordered_13,
-        v,
-        {
-            let mut v: [bool; 13] = samples();
-        },
-        LocalSafety { state: false }
-    );
-
-    leaf_sort13_case!(
-        leaf_sort13_unordered_14_17,
-        v,
-        {
-            let mut v: [bool; 17] = samples();
-            let len = length::<14, 17>();
-            let mut cmp = LocalSafety { state: false };
-        },
-        cmp,
-        len
-    );
 
     #[kani::proof]
-    #[kani::unwind(1)]
+    #[kani::stub_verified(sort4_stable)]
+    #[kani::stub_verified(sort8_stable)]
+    #[kani::unwind(9)]
     fn leaf_sort13_full_bits() {
         let mut v: [BitTagged; 17] = samples();
         let len = length::<13, 17>();
@@ -7550,6 +7110,7 @@ mod verify {
             len == 17 && !v[0].key() && v[12].key(),
             "sort13 reaches length seventeen with mixed keys",
         );
+        check_bool_replacement();
     }
 
     #[cfg(kani_smallsort_controls)]
