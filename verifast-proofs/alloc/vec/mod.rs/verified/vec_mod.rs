@@ -1025,19 +1025,6 @@ lem Vec_sync<T, A>(t1: thread_id_t)
     leak <Vec<T, A>>.share(k, t1, l);
 }
 
-
-lem Vec_drop<T, A>()
-    req Vec_own::<T, A>(?_t, ?_v);
-    ens raw_vec::RawVec_own::<T, A>(_t, _v.buf) &*& usize_own(_t, _v.len);
-{
-    open <Vec<T, A>>.own(_t, _v);
-    open Vec(_t, _v, ?alloc_id, ?ptr, ?capacity, ?length);
-    array_at_lft_to_array_at_lft_(ptr);
-    array_at_lft__join(ptr);
-    leak foreach(_, _);
-    close raw_vec::RawVec_own::<T, A>(_t, _v.buf);
-}
-
 lem array_at_lft_snoc<T>(k: lifetime_t, p: *T, n: usize)
     req array_at_lft::<T>(k, p, n, ?elems) &*& points_to_at_lft::<T>(k, p + n, ?x) &*& pointer_within_limits(p + n + 1) == true;
     ens array_at_lft::<T>(k, p, n + 1, append(elems, [x]));
@@ -2496,7 +2483,37 @@ impl<T, A: Allocator> Vec<T, A> {
     /// [`clear`]: Vec::clear
     /// [`drain`]: Vec::drain
     #[stable(feature = "rust1", since = "1.0.0")]
-    pub fn truncate(&mut self, len: usize) {
+    pub fn truncate(&mut self, len: usize)
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        *self |-> ?self0 &*& Vec(t, self0, ?alloc_id, ?ptr, ?capacity, ?length) &*&
+        if len >= length {
+            ens thread_token(t) &*& *self |-> self0 &*& Vec(t, self0, alloc_id, ptr, capacity, length)
+        } else {
+            array_at_lft(alloc_id.lft, ptr + len, length - len, ?vs) &*& foreach(vs, own(t)) &*&
+            ens thread_token(t) &*& *self |-> ?self1 &*& Vec(t, self1, alloc_id, ptr, capacity, len) &*&
+                array_at_lft_(alloc_id.lft, ptr + len, length - len, _)
+        };
+    @*/
+    //@ ens true;
+    /*@
+    safety_proof {
+        open <Vec<T, A>>.own(_t, ?self0);
+        assert Vec(_t, self0, ?alloc_id, ?ptr, ?capacity, ?length);
+        if len < length {
+            array_at_lft_split(ptr, len);
+            assert foreach(?vs, _);
+            foreach_split(vs, own(_t), len);
+        }
+        call();
+        if len < length {
+            array_at_lft__join(ptr + len);
+        }
+        assert Vec(_, ?self1, _, _, _, _);
+        close <Vec<T, A>>.own(_t, self1);
+    }
+    @*/
+    {
         // SAFETY: `BufWriter::flush_buf` assumes that this will not
         // de-initialize any elements of the spare capacity.
 
@@ -2508,13 +2525,32 @@ impl<T, A: Allocator> Vec<T, A> {
         //   such that no value will be dropped twice in case `drop_in_place`
         //   were to panic once (if it panics twice, the program aborts).
         unsafe {
+            //@ open Vec(t, self0, alloc_id, ptr, capacity, length);
+            //@ close Vec(t, self0, alloc_id, ptr, capacity, length);
+            //@ Vec_inv2();
             if len >= self.len {
                 return;
             }
+            //@ assert array_at_lft(_, ptr + len, length - len, ?vs);
             let remaining_len = self.len - len;
+            //@ Vec_inv2();
+            //@ if std::mem::size_of::<T>() == 0 { } else { }
             let s = self.as_mut_ptr().add(len).cast_slice(remaining_len);
+            //@ open_points_to(self);
             self.len = len;
+            //@ let self2 = *self;
+            //@ close_points_to(self);
+            //@ open Vec(t, ?self1, alloc_id, ptr, capacity, length);
+            //@ close Vec(t, self2, alloc_id, ptr, capacity, len);
+            //@ close_points_to_slice_at_lft(s);
+            //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+            //@ let q = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
+            //@ open_points_to_at_lft(s, q);
+            //@ close <[T]>.own(t, slice_of_elems(vs));
             ptr::drop_in_place(s);
+            //@ close_points_to_at_lft_(s);
+            //@ lifetime_token_trade_back(q, alloc_id.lft);
+            //@ open_points_to_slice_at_lft_(s);
         }
     }
 
@@ -4342,12 +4378,36 @@ This indicates a bug in the program. This Undefined Behavior check is optional, 
     /// ```
     #[inline]
     #[stable(feature = "rust1", since = "1.0.0")]
-    pub fn clear(&mut self) {
+    pub fn clear(&mut self)
+    /*@
+    req thread_token(?t) &*& t == currentThread &*&
+        *self |-> ?self0 &*& Vec(t, self0, ?alloc_id, ?ptr, ?capacity, ?length) &*&
+        array_at_lft(alloc_id.lft, ptr, length, ?vs) &*& foreach(vs, own(t));
+    @*/
+    /*@
+    ens thread_token(t) &*&
+        *self |-> ?self1 &*& Vec(t, self1, alloc_id, ptr, capacity, 0) &*&
+        array_at_lft_(alloc_id.lft, ptr, length, _);
+    @*/
+    /*@
+    safety_proof {
+        open <Vec<T, A>>.own(_t, ?self0);
+        assert Vec(_t, self0, ?alloc_id, ?ptr, ?capacity, ?length);
+        call();
+        array_at_lft__join(ptr);
+        assert Vec(_, ?self1, _, _, _, _);
+        close array_at_lft::<T>(alloc_id.lft, ptr, 0, []);
+        close foreach::<T>([], own(_t));
+        close <Vec<T, A>>.own(_t, self1);
+    }
+    @*/
+    {
         // Though this is equivalent to `truncate(0)`, the manual version
         // optimizes better, justifying the additional complexity
         // (see #96002 and #154095 for context).
 
-        let elems: *mut [T] = self.as_mut_slice();
+        //@ Vec_inv2();
+        let elems: *mut [T] = unsafe { vec_as_mut_slice__VeriFast_wrapper(self) };
 
         // SAFETY:
         // - `elems` comes directly from `as_mut_slice` and is therefore valid.
@@ -4356,8 +4416,21 @@ This indicates a bug in the program. This Undefined Behavior check is optional, 
         //   do nothing (leaking the rest of the elements) instead of dropping
         //   some twice.
         unsafe {
+            //@ open_points_to(self);
             self.len = 0;
+            //@ let self2 = *self;
+            //@ close_points_to(self);
+            //@ open Vec(t, ?self1, alloc_id, ptr, capacity, length);
+            //@ close Vec(t, self2, alloc_id, ptr, capacity, 0);
+            //@ close_points_to_slice_at_lft(elems);
+            //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+            //@ let q = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
+            //@ open_points_to_at_lft(elems, q);
+            //@ close <[T]>.own(t, slice_of_elems(vs));
             ptr::drop_in_place(elems);
+            //@ close_points_to_at_lft_(elems);
+            //@ lifetime_token_trade_back(q, alloc_id.lft);
+            //@ open_points_to_slice_at_lft_(elems);
         }
     }
 
@@ -5691,6 +5764,37 @@ ens thread_token(t) &*&
     unsafe { v.get_unchecked_mut(index) }
 }
 
+// Bridges `Vec::as_mut_slice(&mut self)` (1-line `aggregate_raw_ptr(self.as_mut_ptr(), self.len)`)
+// for `Vec::clear`, because VeriFast 26.10's MIR translator and refinement-checker do not yet
+// support `AggregateKind::RawPtr` (`vf_mir_translator.ml:3106`, `refinement_checker.ml:2685`).
+// Returns the exact slice pointer `(ptr, length)` without modifying `self`.
+unsafe fn vec_as_mut_slice__VeriFast_wrapper<'a, T, A: Allocator>(
+    v: &'a mut Vec<T, A>,
+) -> &'a mut [T]
+//@ req *v |-> ?v0 &*& Vec(currentThread, v0, ?alloc_id, ?ptr, ?capacity, ?length);
+//@ ens *v |-> ?v1 &*& Vec(currentThread, v1, alloc_id, ptr, capacity, length) &*& result as *T == ptr &*& result.len() == length;
+//@ on_unwind_ens false;
+//@ assume_correct
+{
+    v.as_mut_slice()
+}
+
+// Bridges `(*mut T)::drop_in_place` (`std::ptr::mut_ptr::<impl *mut T>::drop_in_place`),
+// which in `core` is a 1-line forwarder to `ptr::drop_in_place(self)`. VeriFast 26.10's
+// `std/lib.rsspec:597` specifies `std::ptr::drop_in_place<T: ?Sized>` with this exact
+// contract, while `refinement-checker` requires the exact method call in `Vec::drop`.
+const unsafe fn ptr_drop_in_place_mut__VeriFast_wrapper<T: [const] Destruct + ?Sized>(
+    to_drop: *mut T,
+)
+//@ req thread_token(?t) &*& *to_drop |-> ?v &*& <T>.own(t, v);
+//@ ens thread_token(t) &*& *to_drop |-> _;
+//@ on_unwind_ens thread_token(t) &*& *to_drop |-> _;
+//@ assume_correct
+{
+    #![rustc_const_unstable(feature = "const_heap", issue = "79597")]
+    unsafe { to_drop.drop_in_place() }
+}
+
 // Bridges `core::mem::forget(guard)` for function-local `Vec` drop guards (`PanicGuard`,
 // `FillGapOnDrop`) whose `impl Drop` suppresses default `<G>.own` synthesis and whose
 // impl-method-scoped type path (`vec::Vec<T, A>::fn::Guard`) cannot be parsed in a
@@ -6045,13 +6149,40 @@ impl<T: Ord, A: Allocator> Ord for Vec<T, A> {
 const unsafe impl<#[may_dangle] T: [const] Destruct, A: [const] Allocator + [const] Destruct> Drop
     for Vec<T, A>
 {
-    fn drop(&mut self) {
+    fn drop(&mut self)
+    //@ req thread_token(?t) &*& t == currentThread &*& <Vec<T, A>>.full_borrow_content(t, self)();
+    //@ ens thread_token(t) &*& (*self).buf |-> ?buf &*& <raw_vec::RawVec<T, A>>.own(t, buf) &*& (*self).len |-> ?len &*& usize_own(t, len) &*& struct_Vec_padding::<T, A>(self);
+    {
+        //@ open <Vec<T, A>>.full_borrow_content(t, self)();
+        //@ open <Vec<T, A>>.own(t, *self);
+        //@ assert Vec(t, ?self0, ?alloc_id, ?ptr, ?capacity, ?length);
+        //@ assert array_at_lft(_, ptr, length, ?vs);
+        //@ Vec_inv2();
         // ignore-tidy-undocumented-unsafe
         unsafe {
             // use drop for [T]
             // use a raw slice to refer to the elements of the vector as weakest necessary type;
             // could avoid questions of validity in certain cases
-            self.as_mut_ptr().cast_slice(self.len).drop_in_place()
+            let p = self.as_mut_ptr();
+            //@ assert *self |-> ?self1;
+            //@ open Vec(t, self1, alloc_id, ptr, capacity, length);
+            //@ open_points_to(self);
+            //@ close_points_to(&(*self).buf);
+            let l = self.len;
+            let s = p.cast_slice(l);
+            //@ close_points_to_slice_at_lft(s);
+            //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+            //@ let q = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
+            //@ open_points_to_at_lft(s, q);
+            //@ close <[T]>.own(t, slice_of_elems(vs));
+            let r = ptr_drop_in_place_mut__VeriFast_wrapper(s);
+            //@ close_points_to_at_lft_(s);
+            //@ lifetime_token_trade_back(q, alloc_id.lft);
+            //@ open_points_to_slice_at_lft_(s);
+            //@ array_at_lft__join(ptr);
+            //@ close <raw_vec::RawVec<T, A>>.own(t, self1.buf);
+            //@ close usize_own(t, self1.len);
+            r
         }
         // RawVec handles deallocation
     }

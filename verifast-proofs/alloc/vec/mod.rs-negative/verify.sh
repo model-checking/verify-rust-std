@@ -79,10 +79,37 @@ print(n)
 PY
 }
 
+run_ctrl_vf() {
+  local log="$1"
+  local label="$2"
+  local min_stmts="$3"
+  shift 3
+  local rc=0
+  verifast "$@" > "$log" 2>&1 || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    cat "$log"
+    echo "[mod.rs-negative/verify.sh] ERROR: positive control verifast '$label' failed (exit $rc)" >&2
+    return "$rc"
+  fi
+  assert_vf_nonzero "$log" "$label" "$min_stmts"
+}
+
+run_ctrl_rc() {
+  local log="$1"
+  local label="$2"
+  shift 2
+  local rc=0
+  refinement-checker "$@" > "$log" 2>&1 || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    cat "$log"
+    echo "[mod.rs-negative/verify.sh] ERROR: positive control refinement-checker '$label' failed (exit $rc)" >&2
+    return "$rc"
+  fi
+}
+
 # ---- Positive Control: Unmutated staged crate, non-vacuity client & companion MUST PASS ----
-verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified_base/lib.rs" > "$STAGE/vf_ctrl.log" 2>&1
-CTRL_BASE_STMTS="$(assert_vf_nonzero "$STAGE/vf_ctrl.log" "verified_base" 2000)"
-refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/verified_base/lib.rs" > "$STAGE/rc_ctrl.log" 2>&1
+CTRL_BASE_STMTS="$(run_ctrl_vf "$STAGE/vf_ctrl.log" "verified_base" 2000 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified_base/lib.rs")"
+run_ctrl_rc "$STAGE/rc_ctrl.log" "verified_base" --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/verified_base/lib.rs"
 
 cp -a "$STAGE/verified_base" "$STAGE/client_base"
 cp ../mod.rs/non_vacuity_client.rs "$STAGE/client_base/vec/non_vacuity_client.rs"
@@ -96,14 +123,12 @@ marker = "\nimpl<T: TrivialClone, A: Allocator> SpecExtendWith<T> for Vec<T, A> 
 assert marker in txt
 open(spec_ew, "w").write(txt[: txt.index(marker)] + "\n" + open(client_sew).read())
 PY
-verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client_base/lib.rs" > "$STAGE/vf_ctrl_client.log" 2>&1
-assert_vf_nonzero "$STAGE/vf_ctrl_client.log" "client_base" "$((CTRL_BASE_STMTS + 1))" > /dev/null
+run_ctrl_vf "$STAGE/vf_ctrl_client.log" "client_base" "$((CTRL_BASE_STMTS + 1))" -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client_base/lib.rs" > /dev/null
 
 cp -a "$STAGE/verified_base" "$STAGE/verified_trivial_base"
 cp ../mod.rs/verified/spec_extend_with_trivial.rs "$STAGE/verified_trivial_base/vec/spec_extend_with.rs"
-verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified_trivial_base/lib.rs" > "$STAGE/vf_ctrl_triv.log" 2>&1
-CTRL_TRIV_STMTS="$(assert_vf_nonzero "$STAGE/vf_ctrl_triv.log" "verified_trivial_base" 2000)"
-refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/verified_trivial_base/lib.rs" > "$STAGE/rc_ctrl_triv.log" 2>&1
+CTRL_TRIV_STMTS="$(run_ctrl_vf "$STAGE/vf_ctrl_triv.log" "verified_trivial_base" 2000 -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/verified_trivial_base/lib.rs")"
+run_ctrl_rc "$STAGE/rc_ctrl_triv.log" "verified_trivial_base" --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/verified_trivial_base/lib.rs"
 
 cp -a "$STAGE/verified_trivial_base" "$STAGE/client_trivial_base"
 python3 - "$STAGE/client_trivial_base/vec/spec_extend_with.rs" ../mod.rs/non_vacuity_client_trivial_spec_extend_with.rs << 'PY'
@@ -112,11 +137,9 @@ spec_ew, client_triv = sys.argv[1:3]
 with open(spec_ew, "a") as f:
     f.write("\n" + open(client_triv).read())
 PY
-verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client_trivial_base/lib.rs" > "$STAGE/vf_ctrl_client_triv.log" 2>&1
-assert_vf_nonzero "$STAGE/vf_ctrl_client_triv.log" "client_trivial_base" "$((CTRL_TRIV_STMTS + 1))" > /dev/null
+run_ctrl_vf "$STAGE/vf_ctrl_client_triv.log" "client_trivial_base" "$((CTRL_TRIV_STMTS + 1))" -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/client_trivial_base/lib.rs" > /dev/null
 
-verifast -rustc_args "--edition 2024" -ignore_unwind_paths ../mod.rs/set_len_on_drop_proof.rs > "$STAGE/vf_ctrl_slod.log" 2>&1
-assert_vf_nonzero "$STAGE/vf_ctrl_slod.log" "set_len_on_drop_proof" 100 > /dev/null
+run_ctrl_vf "$STAGE/vf_ctrl_slod.log" "set_len_on_drop_proof" 100 -rustc_args "--edition 2024" -ignore_unwind_paths ../mod.rs/set_len_on_drop_proof.rs > /dev/null
 echo "POSITIVE CONTROL (unmutated staged crate + non-vacuity client + companion): OK"
 
 # ---- Negative Test 1: 1-line OOB UB mutant in Vec::extend_desugared ----
@@ -290,6 +313,150 @@ fi
 cat "$STAGE/rc4.log"
 if grep -q "Fatal error" "$STAGE/rc4.log" || ! grep -qE "^ERROR: In function vec::Vec::<T, A>::dedup_tail" "$STAGE/rc4.log"; then
   echo "ERROR: dedup_tail refinement-checker failed for an unexpected reason!"
+  exit 1
+fi
+
+# ---- Negative Test 4b: 1-line OOB UB mutant in Vec::dedup_by ----
+cp -a "$STAGE/verified_base" "$STAGE/mut_dedup_by"
+python3 - "$STAGE/mut_dedup_by/vec/mod.rs" << 'PY'
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "pub fn dedup_by<F>"
+old = "let current = unsafe { start.add(first_duplicate_idx) };"
+new = "let current = unsafe { start.add(first_duplicate_idx + 1) };"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+txt = txt[:idx] + new + txt[idx + len(old):]
+open(p, "w").write(txt)
+PY
+
+if verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/mut_dedup_by/lib.rs" > "$STAGE/vf4b.log" 2>&1; then
+  cat "$STAGE/vf4b.log"
+  echo "ERROR: dedup_by UB mutant unexpectedly PASSED VeriFast!"
+  exit 1
+fi
+cat "$STAGE/vf4b.log"
+if ! grep -qE "No matching heap chunks:.*ptr_add_\(start, \(first_duplicate_idx \+ 1\)" "$STAGE/vf4b.log"; then
+  echo "ERROR: dedup_by UB mutant failed VeriFast for an unexpected reason!"
+  exit 1
+fi
+if refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/mut_dedup_by/lib.rs" > "$STAGE/rc4b.log" 2>&1; then
+  cat "$STAGE/rc4b.log"
+  echo "ERROR: dedup_by UB mutant unexpectedly PASSED refinement-checker!"
+  exit 1
+fi
+cat "$STAGE/rc4b.log"
+if grep -q "Fatal error" "$STAGE/rc4b.log" || ! grep -qE "^ERROR: In function vec::Vec::<T, A>::dedup_by" "$STAGE/rc4b.log"; then
+  echo "ERROR: dedup_by refinement-checker failed for an unexpected reason!"
+  exit 1
+fi
+
+# ---- Negative Test 6: 1-line OOB slice-drop UB mutant in Vec::truncate ----
+cp -a "$STAGE/verified_base" "$STAGE/mut_truncate"
+python3 - "$STAGE/mut_truncate/vec/mod.rs" << 'PY'
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "pub fn truncate(&mut self, len: usize)"
+old = "let s = self.as_mut_ptr().add(len).cast_slice(remaining_len);"
+new = "let s = self.as_mut_ptr().add(len + 1).cast_slice(remaining_len);"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+txt = txt[:idx] + new + txt[idx + len(old):]
+open(p, "w").write(txt)
+PY
+
+if verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/mut_truncate/lib.rs" > "$STAGE/vf6.log" 2>&1; then
+  cat "$STAGE/vf6.log"
+  echo "ERROR: truncate UB mutant unexpectedly PASSED VeriFast!"
+  exit 1
+fi
+cat "$STAGE/vf6.log"
+if ! grep -qE "Pointer may be out of bounds.*\(len \+ 1\)" "$STAGE/vf6.log"; then
+  echo "ERROR: truncate UB mutant failed VeriFast for an unexpected reason!"
+  exit 1
+fi
+if refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/mut_truncate/lib.rs" > "$STAGE/rc6.log" 2>&1; then
+  cat "$STAGE/rc6.log"
+  echo "ERROR: truncate UB mutant unexpectedly PASSED refinement-checker!"
+  exit 1
+fi
+cat "$STAGE/rc6.log"
+if grep -q "Fatal error" "$STAGE/rc6.log" || ! grep -qE "^ERROR: In function vec::Vec::<T, A>::truncate" "$STAGE/rc6.log"; then
+  echo "ERROR: truncate refinement-checker failed for an unexpected reason!"
+  exit 1
+fi
+
+# ---- Negative Test 7: 1-line double-drop UB mutant in Vec::clear ----
+cp -a "$STAGE/verified_base" "$STAGE/mut_clear"
+python3 - "$STAGE/mut_clear/vec/mod.rs" << 'PY'
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "pub fn clear(&mut self)"
+old = "self.len = 0;"
+new = "// MUTANT: self.len = 0 omitted"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+txt = txt[:idx] + new + txt[idx + len(old):]
+open(p, "w").write(txt)
+PY
+
+if verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/mut_clear/lib.rs" > "$STAGE/vf7.log" 2>&1; then
+  cat "$STAGE/vf7.log"
+  echo "ERROR: clear UB mutant unexpectedly PASSED VeriFast!"
+  exit 1
+fi
+cat "$STAGE/vf7.log"
+if ! grep -qE "Cannot prove condition\..*0 = get_vec::Vec_len" "$STAGE/vf7.log"; then
+  echo "ERROR: clear UB mutant failed VeriFast for an unexpected reason!"
+  exit 1
+fi
+if refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/mut_clear/lib.rs" > "$STAGE/rc7.log" 2>&1; then
+  cat "$STAGE/rc7.log"
+  echo "ERROR: clear UB mutant unexpectedly PASSED refinement-checker!"
+  exit 1
+fi
+cat "$STAGE/rc7.log"
+if grep -q "Fatal error" "$STAGE/rc7.log" || ! grep -qE "^ERROR: In function vec::Vec::<T, A>::clear" "$STAGE/rc7.log"; then
+  echo "ERROR: clear refinement-checker failed for an unexpected reason!"
+  exit 1
+fi
+
+# ---- Negative Test 8: 1-line non-overflowing OOB slice-drop UB mutant in Vec::drop ----
+cp -a "$STAGE/verified_base" "$STAGE/mut_drop"
+python3 - "$STAGE/mut_drop/vec/mod.rs" << 'PY'
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "const unsafe impl<#[may_dangle] T: [const] Destruct, A: [const] Allocator + [const] Destruct> Drop"
+old = "let l = self.len;"
+new = "let l = self.len | 1;"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+txt = txt[:idx] + new + txt[idx + len(old):]
+open(p, "w").write(txt)
+PY
+
+if verifast -rustc_args "$RUSTC_ARGS" -skip_specless_fns -ignore_unwind_paths -allow_assume "$STAGE/mut_drop/lib.rs" > "$STAGE/vf8.log" 2>&1; then
+  cat "$STAGE/vf8.log"
+  echo "ERROR: drop UB mutant unexpectedly PASSED VeriFast!"
+  exit 1
+fi
+cat "$STAGE/vf8.log"
+if ! grep -qE "No matching heap chunks:.*array_at_lft<T>\(_, strip_pointer_metadata\(s\), ptr_len\(s\)" "$STAGE/vf8.log"; then
+  echo "ERROR: drop UB mutant failed VeriFast for an unexpected reason!"
+  exit 1
+fi
+if refinement-checker --rustc-args "$RUSTC_ARGS" "$STAGE/with-directives/lib.rs" "$STAGE/mut_drop/lib.rs" > "$STAGE/rc8.log" 2>&1; then
+  cat "$STAGE/rc8.log"
+  echo "ERROR: drop UB mutant unexpectedly PASSED refinement-checker!"
+  exit 1
+fi
+cat "$STAGE/rc8.log"
+if grep -q "Fatal error" "$STAGE/rc8.log" || ! grep -qE "^ERROR: In function <vec::Vec<T, A> as core::ops::Drop>::drop" "$STAGE/rc8.log"; then
+  echo "ERROR: drop refinement-checker failed for an unexpected reason!"
   exit 1
 fi
 
@@ -503,6 +670,45 @@ if ! grep -qE "spec_extend_with\.rs\(.*Cannot prove false" "$STAGE/vf_vac_V4f.lo
 fi
 echo "VACUITY MUTANT V4f_req_trivial_spec_extend_with_false: REJECTED (OK)"
 
+# V4g: require `false` in `Vec::truncate`
+run_client_vacuity_mutant "V4g_req_truncate_false" "vec/mod.rs" '
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "pub fn truncate(&mut self, len: usize)"
+old = "req thread_token(?t)"
+new = "req false &*& thread_token(?t)"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+open(p, "w").write(txt[:idx] + new + txt[idx + len(old):])
+' "vec/mod\.rs\(.*Cannot prove false"
+
+# V4h: require `false` in `Vec::clear`
+run_client_vacuity_mutant "V4h_req_clear_false" "vec/mod.rs" '
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "pub fn clear(&mut self)"
+old = "req thread_token(?t)"
+new = "req false &*& thread_token(?t)"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+open(p, "w").write(txt[:idx] + new + txt[idx + len(old):])
+' "vec/mod\.rs\(.*Cannot prove false"
+
+# V4i: require `false` in `<Vec<T, A> as Drop>::drop`
+run_client_vacuity_mutant "V4i_req_drop_false" "vec/mod.rs" '
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "const unsafe impl<#[may_dangle] T: [const] Destruct, A: [const] Allocator + [const] Destruct> Drop"
+old = "//@ req thread_token(?t)"
+new = "//@ req false &*& thread_token(?t)"
+pos = txt.index(anchor)
+idx = txt.index(old, pos)
+open(p, "w").write(txt[:idx] + new + txt[idx + len(old):])
+' "vec/mod\.rs\(.*Cannot prove false"
+
 run_slod_vacuity_mutant() {
   local name="$1"
   local py_script="$2"
@@ -576,4 +782,4 @@ for pair in "vec_mod.rs:vec/mod.rs" "spec_extend_with.rs:vec/spec_extend_with.rs
     false
   fi
 done
-echo "CH23 VERIFAST NEGATIVE SUITE (5 staged-crate UB + 2 companion UB + 12 non-vacuity = 19/19 rejected): OK"
+echo "CH23 VERIFAST NEGATIVE SUITE (9 staged-crate UB + 2 companion UB + 15 non-vacuity = 26/26 rejected): OK"

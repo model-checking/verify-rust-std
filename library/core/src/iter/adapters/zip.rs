@@ -253,10 +253,16 @@ where
 
 impl Zip<(), ()> {
     /// Default loop-invariant hook for [`ZipImpl::fold`] under Kani loop-contract
-    /// verification. Returns `true` for all ordinary callers; harnesses whose
-    /// `fold` closure mutates external state (such as `Vec::spec_extend_from_within`
-    /// incrementing `*len`) may stub this pure predicate with their inductive
-    /// invariant while executing the real unstubbed `ZipImpl::fold` loop.
+    /// verification. Returns `true` by default, which suffices only for pure `Fn`
+    /// folds over immutable `TrustedRandomAccessNoCoerce` iterators that do not
+    /// assert on the folded `accum` return value (since `&accum` is in
+    /// `loop_modifies` with no strengthening invariant). Callers whose closure is
+    /// stateful (`FnMut`), mutates external targets (e.g., `for_each` or
+    /// `Vec::spec_extend_from_within`), zips a stateful `Map`, or inspects the
+    /// returned `accum` fail CBMC assigns/postcondition checks loudly unless they
+    /// stub this predicate and the write-set hooks below with their inductive
+    /// invariant and exact write targets while executing the real unstubbed
+    /// `ZipImpl::fold` loop.
     #[cfg(kani)]
     #[doc(hidden)]
     #[unstable(feature = "std_internals", issue = "none")]
@@ -266,9 +272,11 @@ impl Zip<(), ()> {
     }
 
     /// Optional write-set slice hooks for [`ZipImpl::fold`]'s Kani loop contract
-    /// (empty 0-byte slices by default; harnesses whose closure mutates captured
-    /// locations outside `accum` may stub these pure hooks to declare exact loop
-    /// write targets without replacing `ZipImpl::fold`).
+    /// (empty 0-byte slices by default; only `&accum` is assignable without
+    /// stubbing, so stateful `FnMut` closures, mutable-target `for_each`, or
+    /// stateful `Map` adapters fail CBMC assigns checks loudly unless the harness
+    /// stubs these pure hooks to declare exact loop write targets without replacing
+    /// `ZipImpl::fold`).
     #[cfg(kani)]
     #[doc(hidden)]
     #[unstable(feature = "std_internals", issue = "none")]

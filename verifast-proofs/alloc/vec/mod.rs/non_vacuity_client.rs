@@ -9,6 +9,9 @@
 //   3. `Vec::retain_mut`
 //   4. `Vec::dedup_by`
 //   5. `Vec::dedup_tail`
+//   6. `Vec::truncate`
+//   7. `Vec::clear`
+//   8. `<Vec<T, A> as Drop>::drop` (via `core::mem::drop(v)`)
 //
 // Staged into `$STAGE/client/vec/non_vacuity_client.rs` by `verify.sh` (outside
 // `$STAGE/verified/` so `refinement-checker` compares `verified/` byte-for-byte
@@ -157,4 +160,44 @@ pub(super) fn verifast_non_vacuity_client<A: Allocator>(alloc: A) -> Vec<Verifas
     //@ close <vec::Vec<vec::non_vacuity_client::VerifastClientElem, A>>.own(t, v_end);
     //@ open_points_to(&v);
     v
+}
+
+pub(super) fn verifast_non_vacuity_client_drop<A: Allocator>(alloc: A)
+//@ req thread_token(?t) &*& t == currentThread &*& <A>.own(t, alloc);
+//@ ens thread_token(t);
+{
+    //@ std::alloc::open_Allocator_own(alloc);
+    let mut v: Vec<VerifastClientElem, A> = Vec::new_in(alloc);
+    //@ close_points_to(&v);
+    //@ assert vec::Vec(t, ?v0, ?alloc_id0, ?base0, ?cap0, 0);
+    //@ close array_at_lft::<vec::non_vacuity_client::VerifastClientElem>(alloc_id0.lft, base0, 0, []);
+    //@ close foreach::<vec::non_vacuity_client::VerifastClientElem>([], own::<vec::non_vacuity_client::VerifastClientElem>(t));
+    //@ close <vec::Vec<vec::non_vacuity_client::VerifastClientElem, A>>.own(t, v0);
+
+    let iter = VerifastClientIter { remaining: 2 };
+    //@ close <vec::non_vacuity_client::VerifastClientIter>.own(t, vec::non_vacuity_client::VerifastClientIter { remaining: 2 });
+    v.extend_desugared(iter);
+
+    // 6. `Vec::truncate` (exercises both `len < length` drop path and `len >= length` no-op path).
+    //@ assert <vec::Vec<vec::non_vacuity_client::VerifastClientElem, A>>.own(t, ?v_tr);
+    //@ open <vec::Vec<vec::non_vacuity_client::VerifastClientElem, A>>.own(t, v_tr);
+    //@ assert vec::Vec(t, v_tr, ?alloc_id_tr, ?base_tr, ?cap_tr, ?len_tr);
+    //@ if 1 < len_tr { array_at_lft_split(base_tr, 1); assert foreach(?vs_tr, _); foreach_split(vs_tr, own(t), 1); }
+    v.truncate(1);
+    //@ if 1 < len_tr { array_at_lft__join(base_tr + 1); }
+
+    // 7. `Vec::clear`.
+    v.clear();
+    //@ array_at_lft__join(base_tr);
+    //@ assert vec::Vec(t, ?v_cl, alloc_id_tr, base_tr, cap_tr, 0);
+    //@ close array_at_lft::<vec::non_vacuity_client::VerifastClientElem>(alloc_id_tr.lft, base_tr, 0, []);
+    //@ close foreach::<vec::non_vacuity_client::VerifastClientElem>([], own::<vec::non_vacuity_client::VerifastClientElem>(t));
+    //@ close <vec::Vec<vec::non_vacuity_client::VerifastClientElem, A>>.own(t, v_cl);
+
+    // 8. Re-populate and drop `v` (`<Vec<T, A> as Drop>::drop` + `<RawVec<T, A> as Drop>::drop`).
+    let iter2 = VerifastClientIter { remaining: 2 };
+    //@ close <vec::non_vacuity_client::VerifastClientIter>.own(t, vec::non_vacuity_client::VerifastClientIter { remaining: 2 });
+    v.extend_desugared(iter2);
+    //@ open_points_to(&v);
+    core::mem::drop(v);
 }

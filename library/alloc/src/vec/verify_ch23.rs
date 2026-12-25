@@ -1,9 +1,12 @@
 //! Unbounded Kani verification harnesses for Challenge 23 (`Vec` part 1,
 //! `library/alloc/src/vec/mod.rs`).
 //!
-//! All Challenge 23 harnesses allocate symbolic capacities up to the CBMC
+//! Challenge 23 harnesses allocate symbolic capacities up to the CBMC
 //! object-model bound (`MAX_ALLOCATION_BYTES = (1 << 51) - 1` under
-//! `--object-bits 12`) with zero `#[kani::unwind]` annotations on data loops.
+//! `--object-bits 12`) with zero `#[kani::unwind]` annotations on data loops
+//! (except `check_append_same_arena_disjoint_blocks`, which uses a fixed 8-byte
+//! shared arena to exercise disjoint same-allocation sub-blocks, and the
+//! bounded `mod stub_refinement` checks).
 //!
 //! ## Generic-`T` Option A Coverage Argument (Issue `#734`)
 //! Every one of the 33 Kani-verified Challenge 23 functions is written generically
@@ -5337,8 +5340,11 @@ fn check_spec_extend_from_within_external_cell_clone() {
 }
 
 /// Regression guard proving that the default `Zip::<(), ()>::kani_fold_*` hooks
-/// (`true` + empty write-set slices) do not break ordinary unstubbed callers of
-/// `core::iter::Zip::fold` at arbitrary unbounded lengths.
+/// (`true` + empty write-set slices) verify an unstubbed pure `Fn` fold over
+/// immutable slices that does not assert on `accum` at arbitrary unbounded
+/// lengths (stateful `FnMut` closures, mutable targets, stateful `Map` adapters,
+/// and assertions on the returned `accum` fail assigns/postcondition checks
+/// loudly unless the hooks are stubbed).
 #[kani::proof]
 #[kani::solver(minisat)]
 fn check_zip_fold_default_caller_unmodified() {
@@ -6221,8 +6227,11 @@ fn check_extend_trusted_zst_capacity_overflow() {
 //
 // Each harness below compares one verification stub used above directly against
 // the real standard-library implementation on small lengths (zero `#[kani::unwind]`
-// annotations) to provide machine-checked evidence that no stub under-approximates
-// or diverges from real stdlib behavior (issue #596 / PR #741 bar).
+// annotations) to provide machine-checked evidence of stub/stdlib agreement on
+// modeled properties (note: the `ptr::copy` / `ptr::copy_nonoverlapping` witness
+// stubs check pointer/endpoint provenance and transfer a single witness byte
+// rather than copying every intermediate byte; primary unstubbed harnesses also
+// verify full copies directly where applicable).
 mod stub_refinement {
     use super::*;
 
