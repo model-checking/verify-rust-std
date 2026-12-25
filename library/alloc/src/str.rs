@@ -1077,10 +1077,15 @@ mod verify_str_iter {
 
         /// Allocates an arbitrary-length (`0..=CBMC_MAX_OBJECT_LEN`), fully initialized,
         /// valid UTF-8 byte buffer using only public `alloc` APIs (`alloc` + `write_bytes` +
-        /// `Box::from_raw`). Every byte starts filled with an arbitrary symbolic ASCII byte
-        /// (`0x00..=0x7F`, valid 1-byte UTF-8) and callers overwrite inspected positions with
-        /// arbitrary Unicode scalar values (`1..=4` UTF-8 bytes). Fully compatible with
-        /// `-Z uninit-checks` and `-Z valid-value-checks` and automatically freed on drop.
+        /// `Box::from_raw`). Initializes the buffer with one repeated symbolic ASCII byte
+        /// `bg` (`0x00..=0x7F`, valid 1-byte UTF-8) rather than independent per-index bytes;
+        /// callers then overwrite inspected cursor/boundary positions with independent
+        /// arbitrary Unicode scalar values (`1..=4` UTF-8 bytes). Because each single-step
+        /// target iterator inspects only a bounded number of boundary/cursor positions (at
+        /// most four haystack indices via `is_char_boundary` or leading/trailing UTF-8
+        /// decoding) and never scans uninspected background bytes, this locality model
+        /// exercises every reachable byte-class combination while staying fully compatible
+        /// with `-Z uninit-checks` and `-Z valid-value-checks` and automatically freed on drop.
         fn new_ascii_box(len: usize) -> Box<[u8]> {
             kani::assume(len <= CBMC_MAX_OBJECT_LEN);
             if len == 0 {
@@ -1563,21 +1568,24 @@ mod verify_str_iter {
 
         // =========================================================================
         // Arbitrary-reachable-state concrete searcher refinement harnesses
-        // (9 harnesses, zero stubs, zero `#[kani::unwind]`, full `0..=CBMC_MAX_OBJECT_LEN`)
+        // (11 harnesses, zero `#[kani::unwind]`, full `0..=CBMC_MAX_OBJECT_LEN`)
         // =========================================================================
         //
         // Note on Challenge 22 Assumptions 1 & 2 (`doc/src/challenges/0022-str-iter.md`):
-        // The 9 refinement harnesses below prove `CharSearcher::{next, next_back}`,
-        // `CharSliceSearcher::{next, next_back}`, `CharArraySearcher<'_, 2>::{next, next_back}`,
-        // `StrSearcher` (`EmptyNeedle` `{next, next_back}`), and `StrSearcher` (`ByteNeedle`
-        // `next_back`) satisfy every `SymbolicSearcher` postcondition and preserve internal
-        // invariants from arbitrary reachable states across `0..=CBMC_MAX_OBJECT_LEN` with
-        // zero stubs and zero `#[kani::unwind]`.
-        // `StrSearcherImpl::TwoWay` (`needle.len() >= 2`), `ByteNeedle::next`
-        // (`ceil_char_boundary` loop), `EmptyNeedle::{next_match, next_match_back}` (unbounded
-        // `loop`), and the `slice::memchr`/`memrchr`-backed `next_match`/`next_match_back`
-        // search loops are left to Challenge 22 Assumptions 1 (`core::slice`) and 2
-        // (`core::str::pattern`).
+        // - 9 zero-stub harnesses prove `CharSearcher::{next, next_back}`,
+        //   `CharSliceSearcher::{next, next_back}`, `CharArraySearcher<'_, 2>::{next, next_back}`,
+        //   `StrSearcher` (`EmptyNeedle` `{next, next_back}`), and `StrSearcher` (`ByteNeedle`
+        //   `next_back`) satisfy every `SymbolicSearcher` postcondition and preserve internal
+        //   invariants from arbitrary reachable states across `0..=CBMC_MAX_OBJECT_LEN`.
+        // - 2 harnesses prove `StrSearcher` (`ByteNeedle`) `{next_match, next_match_back}`
+        //   across `0..=CBMC_MAX_OBJECT_LEN` using an exact Challenge 22 Assumption 1
+        //   over-approximation of `core::slice::memchr::{memchr, memrchr}` (`kani_memchr_spec`).
+        // - `CharSliceSearcher` and `CharArraySearcher` inherit the default `Searcher::next_match`
+        //   / `ReverseSearcher::next_match_back` loops over their verified `next` / `next_back`
+        //   steps; `StrSearcherImpl::TwoWay` (`needle.len() >= 2`), `ByteNeedle::next`
+        //   (`ceil_char_boundary` loop), `EmptyNeedle::{next_match, next_match_back}` (enum
+        //   loop over verified `next`/`next_back`), and `CharSearcher::{next_match, next_match_back}`
+        //   remain under Challenge 22 Assumptions 1 (`core::slice`) and 2 (`core::str::pattern`).
 
         /// Unbounded refinement harness (zero stubs, zero unwind): proves
         /// `CharSearcher::{haystack, next}` for arbitrary Unicode `char` (`1..=4` byte
@@ -1871,6 +1879,94 @@ mod verify_str_iter {
                 "StrSearcher Byte bwd mid-state reject > 4096",
             );
             kani::cover(matches!(step, SearchStep::Done), "StrSearcher Byte bwd done");
+        }
+
+        /// Unbounded refinement harness (zero unwind): proves `StrSearcher`
+        /// (`ByteNeedle`, arbitrary 1-byte ASCII `&str`) `next_match` meets
+        /// `SymbolicSearcher::next_match` postconditions and preserves invariants
+        /// from any arbitrary reachable forward cursor `0 <= pos <= len` under
+        /// Challenge 22 Assumption 1 (`core::slice::memchr::memchr` modeled by
+        /// `kani_memchr_spec`).
+        #[kani::proof]
+        #[kani::stub(core::slice::memchr::memchr, core::str::pattern::verify::kani_memchr_spec)]
+        fn check_refinement_str_searcher_byte_next_match() {
+            let b_byte: u8 = kani::any();
+            kani::assume(b_byte < 0x80);
+            let ndl_arr = [b_byte];
+            // SAFETY: `b_byte < 0x80` is valid 1-byte ASCII UTF-8.
+            let ndl = unsafe { core::str::from_utf8_unchecked(&ndl_arr) };
+
+            let len: usize = kani::any();
+            let mut buf = new_ascii_box(len);
+            let pos: usize = kani::any();
+            kani::assume(pos <= len);
+            if pos < len {
+                let (bytes, w) = any_valid_utf8_bytes(len - pos);
+                poke_raw_utf8(&mut buf, pos, bytes, w);
+                if pos + w < len && kani::any() {
+                    let m: usize = kani::any();
+                    kani::assume(m >= pos + w && m < len);
+                    let (mbytes, mw) = any_valid_utf8_bytes(len - m);
+                    poke_raw_utf8(&mut buf, m, mbytes, mw);
+                }
+            }
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let h = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let res = pv::check_refinement_str_searcher_byte_next_match_on(h, ndl, pos);
+
+            kani::cover(
+                res.is_some() && pos > 0 && len > 4096,
+                "StrSearcher Byte next_match mid-state Some > 4096",
+            );
+            kani::cover(
+                res.is_none() && pos < len && len > 4096,
+                "StrSearcher Byte next_match mid-state None > 4096",
+            );
+            kani::cover(res.is_none() && pos == len, "StrSearcher Byte next_match at end");
+        }
+
+        /// Unbounded refinement harness (zero unwind): proves `StrSearcher`
+        /// (`ByteNeedle`, arbitrary 1-byte ASCII `&str`) `next_match_back` meets
+        /// `SymbolicSearcher::next_match_back` postconditions and preserves invariants
+        /// from any arbitrary reachable reverse cursor `0 <= end <= len` under
+        /// Challenge 22 Assumption 1 (`core::slice::memchr::memrchr` modeled by
+        /// `kani_memchr_spec`).
+        #[kani::proof]
+        #[kani::stub(core::slice::memchr::memrchr, core::str::pattern::verify::kani_memchr_spec)]
+        fn check_refinement_str_searcher_byte_next_match_back() {
+            let b_byte: u8 = kani::any();
+            kani::assume(b_byte < 0x80);
+            let ndl_arr = [b_byte];
+            // SAFETY: `b_byte < 0x80` is valid 1-byte ASCII UTF-8.
+            let ndl = unsafe { core::str::from_utf8_unchecked(&ndl_arr) };
+
+            let len: usize = kani::any();
+            let mut buf = new_ascii_box(len);
+            let end: usize = kani::any();
+            kani::assume(end <= len);
+            if end > 0 {
+                let (bytes, w) = any_valid_utf8_bytes(end);
+                poke_raw_utf8(&mut buf, end - w, bytes, w);
+                if end > w && kani::any() {
+                    let m: usize = kani::any();
+                    kani::assume(m < end - w);
+                    let (mbytes, mw) = any_valid_utf8_bytes(end - w - m);
+                    poke_raw_utf8(&mut buf, m, mbytes, mw);
+                }
+            }
+            // SAFETY: `buf` is valid UTF-8 by construction.
+            let h = unsafe { core::str::from_utf8_unchecked(&buf) };
+            let res = pv::check_refinement_str_searcher_byte_next_match_back_on(h, ndl, end);
+
+            kani::cover(
+                res.is_some() && end < len && len > 4096,
+                "StrSearcher Byte next_match_back mid-state Some > 4096",
+            );
+            kani::cover(
+                res.is_none() && end > 0 && len > 4096,
+                "StrSearcher Byte next_match_back mid-state None > 4096",
+            );
+            kani::cover(res.is_none() && end == 0, "StrSearcher Byte next_match_back at start");
         }
     }
 }

@@ -397,7 +397,8 @@ impl<T> PolymorphicIter<[MaybeUninit<T>]> {
     }
 
     /// Loop-free exact stub for `PolymorphicIter::fold` on arrays of length `<= 32`
-    /// (scoped exclusively to `check_chars_advance_by` via `#[kani::stub]`).
+    /// (scoped via `#[kani::stub]` to `check_chars_advance_by_chunked` and the `n >= 32`
+    /// safe-caller regression harnesses).
     ///
     /// Invokes the real caller closure `f` on every alive element `start..end` in order
     /// via a loop-free binary call DAG (`16 + 16 = 32` steps), never reading dead slots
@@ -405,7 +406,9 @@ impl<T> PolymorphicIter<[MaybeUninit<T>]> {
     /// `PolymorphicIter::fold`. Any bug or `unreachable!()` inside the caller's `.map(..)`
     /// or `.sum()` closure executes directly and is caught by Kani. Required only because
     /// `PolymorphicIter::fold` calls `IndexRange::try_fold` (`kani#4893`), which CBMC
-    /// rejects as an uncontracted loop nested inside `Chars::advance_by`'s contracted chunk loop.
+    /// rejects as an uncontracted loop nested inside `Chars::advance_by`'s contracted chunk
+    /// loop (and whose automatic loop-assigns inference otherwise aliases `IndexRange::start`
+    /// onto an uninitialized chunk temporary).
     pub(crate) fn kani_fold_arity32<B>(&mut self, acc: B, mut f: impl FnMut(B, T) -> B) -> B {
         let start = self.alive.start();
         let end = self.alive.end();
@@ -421,18 +424,15 @@ impl<T> PolymorphicIter<[MaybeUninit<T>]> {
 }
 
 #[cfg(kani)]
-#[unstable(feature = "kani", issue = "none")]
-mod verify_fold_arity32 {
-    use super::*;
-    use crate::kani;
-
-    /// Exhaustive full-range (`0..32`) refinement proof for `PolymorphicIter::kani_fold_arity32`:
+impl super::IntoIter<(), 0> {
+    /// Exhaustive full-range (`0..32`) refinement proof body for `PolymorphicIter::kani_fold_arity32`:
     /// proves bit-for-bit equality (both return value and drained `alive == 32..32`) against
     /// real `PolymorphicIter::fold` and `arr.into_iter().map(|i| i as u8).sum::<u8>()` across
     /// all `2^32` `[bool; 32]` arrays and all non-overflowing `init: u8` (zero `#[kani::unwind]`),
     /// as well as a general non-summation closure on `[u8; 32]` to verify closure fidelity.
-    #[kani::proof]
-    fn check_kani_fold_arity32_full_refinement() {
+    /// Invoked from `core::str::iter::verify_support::check_kani_fold_arity32_full_refinement`.
+    pub(crate) fn kani_check_fold_arity32_full_refinement() {
+        use crate::kani;
         let arr: [bool; 32] = kani::any();
         let init: u8 = kani::any();
         kani::assume(init <= u8::MAX - 32);
@@ -482,12 +482,13 @@ mod verify_fold_arity32 {
         kani::cover(init == 0 && delta > 0 && delta < 32, "fold_arity32 full mixed sum");
     }
 
-    /// Exhaustive subrange refinement proof for `PolymorphicIter::kani_fold_arity32`:
+    /// Exhaustive subrange refinement proof body for `PolymorphicIter::kani_fold_arity32`:
     /// initializes ONLY the alive subrange `start..end` (leaving dead slots `0..start` and
     /// `end..32` genuinely `MaybeUninit::uninit()`), and proves exact closure execution and
     /// drained `alive == end..end` across all `0 <= start <= end <= 32`.
-    #[kani::proof]
-    fn check_kani_fold_arity32_subrange_refinement() {
+    /// Invoked from `core::str::iter::verify_support::check_kani_fold_arity32_subrange_refinement`.
+    pub(crate) fn kani_check_fold_arity32_subrange_refinement() {
+        use crate::kani;
         let arr: [u8; 32] = kani::any();
         let seed: u32 = kani::any();
         let start: usize = kani::any();

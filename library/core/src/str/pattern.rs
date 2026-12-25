@@ -2192,7 +2192,7 @@ pub mod verify {
     // Challenge 22 arbitrary-reachable-state searcher refinement helpers.
     // Called by unbounded, zero-stub, zero-unwind harnesses in
     // `library/alloc/src/str.rs` (`verify_str_iter`) that allocate valid UTF-8
-    // haystacks via public `alloc` APIs (`alloc_zeroed` + `Box::from_raw`).
+    // haystacks via public `alloc` APIs (`alloc` + `write_bytes` + `Box::from_raw`).
     // -------------------------------------------------------------------------
 
     /// Proves `CharSearcher::{haystack, next}` satisfies every `SymbolicSearcher`
@@ -2563,5 +2563,95 @@ pub mod verify {
             }
         }
         step
+    }
+
+    /// Exact over-approximation of `core::slice::memchr::{memchr, memrchr}` under
+    /// Challenge 22 Assumption 1 (safety and functional correctness of `core::slice`):
+    /// returns either `None` or `Some(i)` with `i < text.len() && text[i] == x`.
+    pub fn kani_memchr_spec(x: u8, text: &[u8]) -> Option<usize> {
+        if text.is_empty() || crate::kani::any() {
+            None
+        } else {
+            let i: usize = crate::kani::any();
+            crate::kani::assume(i < text.len() && text[i] == x);
+            Some(i)
+        }
+    }
+
+    /// Proves `StrSearcher` (`ByteNeedle`, arbitrary 1-byte ASCII `&str`)
+    /// `next_match` satisfies every `SymbolicSearcher::next_match` postcondition
+    /// (including `is_char_boundary(a) && is_char_boundary(b)` and monotone cursor
+    /// progress) from an arbitrary reachable forward cursor `0 <= pos <= haystack.len()`.
+    pub fn check_refinement_str_searcher_byte_next_match_on(
+        haystack: &str,
+        needle: &str,
+        pos: usize,
+    ) -> Option<(usize, usize)> {
+        assert_eq!(needle.len(), 1);
+        assert!(pos <= haystack.len() && haystack.is_char_boundary(pos));
+
+        let mut s = needle.into_searcher(haystack);
+        if let StrSearcherImpl::Byte(ref mut bn) = s.searcher {
+            bn.position = pos;
+        }
+
+        assert_eq!(s.haystack().as_ptr(), haystack.as_ptr());
+        let res = s.next_match();
+        match res {
+            Some((a, b)) => {
+                assert!(pos <= a && a + 1 == b && b <= haystack.len());
+                assert_eq!(haystack.as_bytes()[a], needle.as_bytes()[0]);
+                assert!(haystack.is_char_boundary(a));
+                assert!(haystack.is_char_boundary(b));
+                if let StrSearcherImpl::Byte(ref bn) = s.searcher {
+                    assert_eq!(bn.position, b);
+                }
+            }
+            None => {
+                if let StrSearcherImpl::Byte(ref bn) = s.searcher {
+                    assert_eq!(bn.position, haystack.len());
+                }
+            }
+        }
+        res
+    }
+
+    /// Proves `StrSearcher` (`ByteNeedle`, arbitrary 1-byte ASCII `&str`)
+    /// `next_match_back` satisfies every `SymbolicSearcher::next_match_back`
+    /// postcondition (including `is_char_boundary(a) && is_char_boundary(b)` and
+    /// monotone cursor progress) from an arbitrary reachable reverse cursor
+    /// `0 <= end <= haystack.len()`.
+    pub fn check_refinement_str_searcher_byte_next_match_back_on(
+        haystack: &str,
+        needle: &str,
+        end: usize,
+    ) -> Option<(usize, usize)> {
+        assert_eq!(needle.len(), 1);
+        assert!(end <= haystack.len() && haystack.is_char_boundary(end));
+
+        let mut s = needle.into_searcher(haystack);
+        if let StrSearcherImpl::Byte(ref mut bn) = s.searcher {
+            bn.end = end;
+        }
+
+        assert_eq!(s.haystack().as_ptr(), haystack.as_ptr());
+        let res = s.next_match_back();
+        match res {
+            Some((a, b)) => {
+                assert!(a + 1 == b && b <= end && end <= haystack.len());
+                assert_eq!(haystack.as_bytes()[a], needle.as_bytes()[0]);
+                assert!(haystack.is_char_boundary(a));
+                assert!(haystack.is_char_boundary(b));
+                if let StrSearcherImpl::Byte(ref bn) = s.searcher {
+                    assert_eq!(bn.end, a);
+                }
+            }
+            None => {
+                if let StrSearcherImpl::Byte(ref bn) = s.searcher {
+                    assert_eq!(bn.end, 0);
+                }
+            }
+        }
+        res
     }
 }

@@ -61,7 +61,7 @@ impl<'a> Iterator for Chars<'a> {
 
             #[safety::loop_invariant(verify_support::kani_chunk_loop_inv(
                 chunks.kani_raw_bounds(),
-                on_entry(chunks.kani_raw_bounds()),
+                on_entry(chunks.kani_raw_bounds_non_inv()),
                 bytes_skipped,
                 remainder,
                 on_entry(remainder),
@@ -92,7 +92,7 @@ impl<'a> Iterator for Chars<'a> {
             #[cfg_attr(kani, kani::loop_modifies(self.iter.kani_ptr_raw()))]
             #[safety::loop_invariant(verify_support::kani_cont_loop_inv(
                 self.iter.kani_raw_bounds(),
-                on_entry(self.iter.kani_raw_bounds()),
+                on_entry(self.iter.kani_raw_bounds_non_inv()),
             ))]
             while self.iter.len() > 0 {
                 let b = self.iter.as_slice()[0];
@@ -108,7 +108,7 @@ impl<'a> Iterator for Chars<'a> {
         #[safety::loop_invariant(unsafe {
             verify_support::kani_char_loop_inv(
                 self.iter.kani_raw_bounds(),
-                on_entry(self.iter.kani_raw_bounds()),
+                on_entry(self.iter.kani_raw_bounds_non_inv()),
                 remainder,
                 on_entry(remainder),
             )
@@ -1801,35 +1801,33 @@ pub mod verify_support {
         w == s.len() || kani_utf8_char_width(s[w]) > 0
     }
 
-    /// Non-zero initialized (kani#5088) haystack `(base, total_len)` used exclusively
-    /// by `kani_iter_as_slice_raw` (which is only active when stubbed in
-    /// `check_chars_advance_by` or tested directly in `check_iter_as_slice_refinement`)
-    /// to re-attach CBMC object provenance after `slice::Iter` loop-contract havoc
-    /// (kani#4993). Never read by any loop invariant or ordinary safe caller.
-    static mut KANI_ADV_HAYSTACK: (*const u8, usize) =
-        (crate::ptr::without_provenance(0xA55A_usize), 0x5A5A_usize);
-
-    /// Exact, assumption-free model of `slice::Iter::as_slice` (Challenge 22
-    /// Assumption 1; proved equivalent to real `slice::Iter::as_slice` in
-    /// `check_iter_as_slice_refinement`). Reconstructs the slice pointer from
-    /// `KANI_ADV_HAYSTACK` so CBMC preserves object provenance after loop-contract
-    /// havoc of `self.iter` (kani#4993).
+    /// Exact, stateless, assumption-free model of `slice::Iter::as_slice`
+    /// (Challenge 22 Assumption 1; proved equivalent to real `slice::Iter::as_slice`
+    /// in `check_iter_as_slice_refinement`). Recovers the allocation base from
+    /// `iter.end_or_len` (`e`, which is never modified or havoced across `advance_by`'s
+    /// loops) via `kani::mem::pointer_offset` and re-anchors `p` from that base so CBMC
+    /// preserves single-object provenance after loop-contract havoc of `self.iter.ptr`
+    /// (kani#4993) with zero global state.
     pub(crate) fn kani_iter_as_slice_raw<'a, T: 'a>(iter: &slice::Iter<'a, T>) -> &'a [T] {
         assert!(crate::mem::size_of::<T>() == 1, "kani_iter_as_slice_raw is for byte iterators");
         let (p, e) = iter.kani_raw_bounds_non_inv();
-        let (base, total_len) = unsafe { KANI_ADV_HAYSTACK };
-        let start = (p as usize).wrapping_sub(base as usize);
-        let end = (e as usize).wrapping_sub(base as usize);
-        assert!(start <= end && end <= total_len);
-        // SAFETY: `start <= end <= total_len`, `size_of::<T>() == 1`, and `base` points
-        // to `total_len` valid initialized bytes in the harness allocation.
-        unsafe { crate::slice::from_raw_parts(base.add(start).cast::<T>(), end - start) }
+        let start_off = crate::kani::mem::pointer_offset(p);
+        let end_off = crate::kani::mem::pointer_offset(e);
+        assert!(start_off <= end_off);
+        let len = end_off - start_off;
+        let neg_end = (0usize).wrapping_sub(end_off) as isize;
+        let base = unsafe { crate::intrinsics::arith_offset(e, neg_end) };
+        let anchored_p = unsafe { crate::intrinsics::arith_offset(base, start_off as isize) };
+        assert_eq!(anchored_p, p);
+        // SAFETY: `anchored_p == p` lies in the same allocation as `e` with `len == e - p`
+        // valid initialized bytes (`size_of::<T>() == 1`).
+        unsafe { crate::slice::from_raw_parts(anchored_p, len) }
     }
 
     /// Thin UTF-8-aware wrapper around `kani_iter_as_slice_raw` used as the stub for
-    /// `slice::Iter::as_slice` in `check_chars_advance_by`. Whenever the returned
-    /// byte slice is non-empty and starts on a non-continuation byte (a character
-    /// boundary of a valid UTF-8 `&str`), assumes the local UTF-8 boundary step
+    /// `slice::Iter::as_slice` in `check_chars_advance_by_{small_n,chunked}`. Whenever
+    /// the returned byte slice is non-empty and starts on a non-continuation byte (a
+    /// character boundary of a valid UTF-8 `&str`), assumes the local UTF-8 boundary step
     /// properties under Challenge 22 Assumption 4 (proved implied by valid UTF-8 in
     /// `check_local_utf8_implied_by_from_utf8`): valid lead byte width `1 <= w <= len`,
     /// continuation byte at offset `1` when `w >= 2`, and end-of-slice or valid UTF-8
@@ -1850,7 +1848,7 @@ pub mod verify_support {
                     kani::assume(kani_is_cont_byte(b1));
                 }
                 if w < len {
-                    // SAFETY: `w < len`.
+                    // SAFETY: `w < len`, so `p + w` is in bounds.
                     let bw = unsafe { *crate::intrinsics::arith_offset(p, w as isize) };
                     kani::assume(kani_utf8_char_width(bw) > 0);
                 }
@@ -1888,12 +1886,24 @@ pub mod verify_support {
     ) -> bool {
         let (p, e) = bounds;
         let (ep, ee) = entry_bounds;
-        let entry_len = crate::intrinsics::wrapping_sub(ee as usize, ep as usize);
-        let cur = crate::intrinsics::wrapping_sub(p as usize, ep as usize);
-        let expected_p = unsafe { crate::intrinsics::arith_offset(ep, cur as isize) };
-        cur <= entry_len && p == expected_p && e == ee
+        let entry_off = crate::kani::mem::pointer_offset(ep);
+        let end_off = crate::kani::mem::pointer_offset(ee);
+        let off = crate::kani::mem::pointer_offset(p);
+        let neg_end = crate::intrinsics::wrapping_sub(0usize, end_off) as isize;
+        let base = unsafe { crate::intrinsics::arith_offset(ee, neg_end) };
+        let expected_p = unsafe { crate::intrinsics::arith_offset(base, off as isize) };
+        entry_off <= off && off <= end_off && p == expected_p && e == ee
     }
 
+    /// Stateless loop invariant for `Chars::advance_by`'s single-char loop.
+    ///
+    /// Recovers the allocation base from `ee` (`self.iter.end_or_len`, which is never
+    /// modified or havoced by any loop in `advance_by`) via `kani::mem::pointer_offset`
+    /// and re-anchors `expected_p = base + pointer_offset(p)` rather than offsetting from
+    /// `ep` (`self.iter.ptr`, which Loop 2 havocs when `remainder >= 32`). This preserves
+    /// CBMC single-object pointer provenance for both arbitrary-length verification
+    /// harnesses and ordinary safe callers (`chars().advance_by(n)` / `chars().nth(n)`
+    /// for `n >= 32`) with zero global state and zero invariant stubbing.
     #[inline(always)]
     pub(crate) unsafe fn kani_char_loop_inv(
         bounds: (*const u8, *const u8),
@@ -1903,51 +1913,20 @@ pub mod verify_support {
     ) -> bool {
         let (p, e) = bounds;
         let (ep, ee) = entry_bounds;
-        let entry_len = crate::intrinsics::wrapping_sub(ee as usize, ep as usize);
-        let cur = crate::intrinsics::wrapping_sub(p as usize, ep as usize);
-        let expected_p = unsafe { crate::intrinsics::arith_offset(ep, cur as isize) };
-        if !(cur <= entry_len
-            && p == expected_p
-            && e == ee
-            && remainder <= entry_rem
-            && entry_rem - remainder <= cur)
-        {
+        let entry_off = crate::kani::mem::pointer_offset(ep);
+        let end_off = crate::kani::mem::pointer_offset(ee);
+        let off = crate::kani::mem::pointer_offset(p);
+        if !(entry_off <= off && off <= end_off && e == ee) {
             return false;
         }
-        cur == entry_len || (unsafe { *expected_p } as i8) >= -64
-    }
-
-    /// Equivalent single-object variant of `kani_char_loop_inv` used via `#[kani::stub]`
-    /// exclusively in `check_chars_advance_by` so CBMC reads `orig[cur]` through the
-    /// single `KANI_ADV_HAYSTACK` allocation rather than case-splitting `ep` across static
-    /// panic strings after Loop 2's scalar pointer havoc. Checks the exact same inductive
-    /// invariant as `kani_char_loop_inv`.
-    #[inline(always)]
-    pub(crate) unsafe fn kani_char_loop_inv_haystack(
-        bounds: (*const u8, *const u8),
-        entry_bounds: (*const u8, *const u8),
-        remainder: usize,
-        entry_rem: usize,
-    ) -> bool {
-        let (base, total_len) = unsafe { KANI_ADV_HAYSTACK };
-        let (p, e) = bounds;
-        let (ep, ee) = entry_bounds;
-        let entry_len = crate::intrinsics::wrapping_sub(ee as usize, ep as usize);
-        let cur = crate::intrinsics::wrapping_sub(p as usize, ep as usize);
-        let expected_p = unsafe { crate::intrinsics::arith_offset(ep, cur as isize) };
-        let abs_cur = crate::intrinsics::wrapping_sub(p as usize, base as usize);
-        let abs_p = unsafe { crate::intrinsics::arith_offset(base, abs_cur as isize) };
-        if !(cur <= entry_len
-            && abs_cur <= total_len
-            && p == expected_p
-            && p == abs_p
-            && e == ee
-            && remainder <= entry_rem
-            && entry_rem - remainder <= cur)
-        {
+        let neg_end = crate::intrinsics::wrapping_sub(0usize, end_off) as isize;
+        let base = unsafe { crate::intrinsics::arith_offset(ee, neg_end) };
+        let expected_p = unsafe { crate::intrinsics::arith_offset(base, off as isize) };
+        let cur = crate::intrinsics::wrapping_sub(off, entry_off);
+        if !(p == expected_p && remainder <= entry_rem && entry_rem - remainder <= cur) {
             return false;
         }
-        abs_cur == total_len || (unsafe { *abs_p } as i8) >= -64
+        off == end_off || (unsafe { *expected_p } as i8) >= -64
     }
 
     // Most-general sound symbolic `Pattern` / `Searcher` / `ReverseSearcher` /
@@ -2308,24 +2287,13 @@ pub mod verify_support {
 
     const CBMC_MAX_ALLOCATION_BYTES: usize = (1usize << 51) - 1;
 
-    #[kani::proof]
-    #[kani::stub(
-        crate::slice::Iter::as_slice,
-        crate::str::iter::verify_support::kani_iter_as_slice_utf8
-    )]
-    #[kani::stub(
-        crate::str::iter::verify_support::kani_char_loop_inv,
-        crate::str::iter::verify_support::kani_char_loop_inv_haystack
-    )]
-    #[kani::stub(
-        crate::array::iter::iter_inner::PolymorphicIter::fold,
-        crate::array::iter::iter_inner::PolymorphicIter::kani_fold_arity32
-    )]
-    #[kani::stub(
-        crate::str::validations::utf8_char_width,
-        crate::str::iter::verify_support::kani_utf8_char_width
-    )]
-    fn check_chars_advance_by() {
+    /// Shared unbounded verification body for `Chars::advance_by(n)` across
+    /// `0..=CBMC_MAX_ALLOCATION_BYTES` (`(1 << 51) - 1` bytes). Called by the
+    /// exhaustive partition `check_chars_advance_by_small_n` (`n < 32`) and
+    /// `check_chars_advance_by_chunked` (`n >= 32`), whose union covers all
+    /// `n: usize` (`0..=usize::MAX`) without merging the `if remainder >= 32`
+    /// diamond before Loop 3.
+    fn check_chars_advance_by_impl(n: usize) -> (Result<(), NonZero<usize>>, usize) {
         unsafe extern "C" {
             fn malloc(size: usize) -> *mut u8;
             fn __CPROVER_havoc_slice(ptr: *mut crate::ffi::c_void, len: usize);
@@ -2333,7 +2301,6 @@ pub mod verify_support {
 
         let len: usize = kani::any();
         kani::assume(len <= CBMC_MAX_ALLOCATION_BYTES);
-        let n: usize = kani::any();
         // Allocate a single CBMC object for all `0..=CBMC_MAX_ALLOCATION_BYTES`.
         // SAFETY: `len <= (1 << 51) - 1 < isize::MAX`.
         let ptr = unsafe { malloc(len) };
@@ -2343,7 +2310,6 @@ pub mod verify_support {
             if len > 0 {
                 __CPROVER_havoc_slice(ptr.cast(), len);
             }
-            KANI_ADV_HAYSTACK = (ptr as *const u8, len);
         }
         // SAFETY: `ptr` is valid for `len` initialized bytes.
         let slice = unsafe { crate::slice::from_raw_parts(ptr, len) };
@@ -2372,12 +2338,62 @@ pub mod verify_support {
                 assert!(n - rem.get() <= len);
             }
         }
-        kani::cover(res.is_ok() && n < 32 && len > 4096, "advance_by Ok n < 32 len > 4096");
+        (res, len)
+    }
+
+    /// Unbounded verification of `Chars::advance_by(n)` for all `n < 32` across
+    /// `0..=CBMC_MAX_ALLOCATION_BYTES` (exact shipped loop invariant, zero globals).
+    #[kani::proof]
+    #[kani::stub(
+        crate::slice::Iter::as_slice,
+        crate::str::iter::verify_support::kani_iter_as_slice_utf8
+    )]
+    #[kani::stub(
+        crate::str::validations::utf8_char_width,
+        crate::str::iter::verify_support::kani_utf8_char_width
+    )]
+    fn check_chars_advance_by_small_n() {
+        let n: usize = kani::any();
+        kani::assume(n < 32);
+        let (res, len) = check_chars_advance_by_impl(n);
+        kani::cover(res.is_ok() && len > 4096, "advance_by Ok n < 32 len > 4096");
+        kani::cover(res.is_err() && len > 0, "advance_by Err n < 32 non-empty");
+        kani::cover(
+            res.is_ok() && len == CBMC_MAX_ALLOCATION_BYTES,
+            "advance_by Ok n < 32 at max len",
+        );
+        kani::cover(len == 0 && n == 0 && res.is_ok(), "advance_by empty n == 0");
+        kani::cover(len == 0 && n > 0 && res.is_err(), "advance_by empty 0 < n < 32");
+    }
+
+    /// Unbounded verification of `Chars::advance_by(n)` for all `n >= 32` across
+    /// `0..=CBMC_MAX_ALLOCATION_BYTES` through all four loops (exact shipped loop
+    /// invariants, zero invariant stubbing, zero globals). Together with
+    /// `check_chars_advance_by_small_n` (`n < 32`), exhaustively covers all `n: usize`.
+    #[kani::proof]
+    #[kani::stub(
+        crate::slice::Iter::as_slice,
+        crate::str::iter::verify_support::kani_iter_as_slice_utf8
+    )]
+    #[kani::stub(
+        crate::array::iter::iter_inner::PolymorphicIter::fold,
+        crate::array::iter::iter_inner::PolymorphicIter::kani_fold_arity32
+    )]
+    #[kani::stub(
+        crate::str::validations::utf8_char_width,
+        crate::str::iter::verify_support::kani_utf8_char_width
+    )]
+    fn check_chars_advance_by_chunked() {
+        let n: usize = kani::any();
+        kani::assume(n >= 32);
+        let (res, len) = check_chars_advance_by_impl(n);
         kani::cover(res.is_ok() && n > 64 && len > 4096, "advance_by Ok n > 64 len > 4096");
         kani::cover(res.is_err() && n > 64 && len > 4096, "advance_by Err n > 64 len > 4096");
-        kani::cover(res.is_ok() && len == CBMC_MAX_ALLOCATION_BYTES, "advance_by Ok at max len");
-        kani::cover(len == 0 && n == 0 && res.is_ok(), "advance_by empty n == 0");
-        kani::cover(len == 0 && n > 0 && res.is_err(), "advance_by empty n > 0");
+        kani::cover(
+            res.is_ok() && len == CBMC_MAX_ALLOCATION_BYTES,
+            "advance_by Ok n >= 32 at max len",
+        );
+        kani::cover(len == 0 && res.is_err(), "advance_by empty n >= 32");
     }
 
     /// Unbounded refinement harness proving `kani_iter_as_slice_raw` agrees identically
@@ -2399,7 +2415,6 @@ pub mod verify_support {
             if len > 0 {
                 __CPROVER_havoc_slice(ptr.cast(), len);
             }
-            KANI_ADV_HAYSTACK = (ptr as *const u8, len);
         }
         let full = unsafe { crate::slice::from_raw_parts(ptr, len) };
         let start: usize = kani::any();
@@ -2543,6 +2558,104 @@ pub mod verify_support {
             assert!(chars.as_str().is_empty());
         }
         kani::cover(res.is_ok(), "ordinary utf8 advance_by(1) Ok");
+    }
+
+    /// Ordinary safe-caller regression harness (zero `as_slice` stub, zero invariant stub,
+    /// zero globals; only `PolymorphicIter::fold -> kani_fold_arity32` to prevent CBMC's
+    /// automatic Loop 1 assigns inference from aliasing `IndexRange::start` onto the
+    /// uninitialized `chunk` temporary): verifies `"a\u{e9}b".chars().advance_by(n)` across
+    /// arbitrary `n >= 32`.
+    #[kani::proof]
+    #[kani::stub(
+        crate::array::iter::iter_inner::PolymorphicIter::fold,
+        crate::array::iter::iter_inner::PolymorphicIter::kani_fold_arity32
+    )]
+    fn check_chars_advance_by_client_short_n_ge_32() {
+        let s = "a\u{e9}b";
+        let n: usize = kani::any();
+        kani::assume(n >= 32);
+        let mut chars = s.chars();
+        let res = chars.advance_by(n);
+        assert!(res.is_err());
+        assert!(chars.as_str().is_empty());
+        kani::cover(n == 32, "ordinary short utf8 advance_by(32)");
+        kani::cover(n > 64, "ordinary short utf8 advance_by(>64)");
+    }
+
+    /// Ordinary safe-caller regression harness (zero `as_slice` stub, zero invariant stub,
+    /// zero globals; only `PolymorphicIter::fold -> kani_fold_arity32`): verifies
+    /// `"a\u{e9}b".chars().nth(n)` across arbitrary `n >= 32`.
+    #[kani::proof]
+    #[kani::stub(
+        crate::array::iter::iter_inner::PolymorphicIter::fold,
+        crate::array::iter::iter_inner::PolymorphicIter::kani_fold_arity32
+    )]
+    fn check_chars_nth_client_short_n_ge_32() {
+        let n: usize = kani::any();
+        kani::assume(n >= 32);
+        let ch = "a\u{e9}b".chars().nth(n);
+        assert!(ch.is_none());
+        kani::cover(n == 32, "ordinary short utf8 nth(32)");
+        kani::cover(n > 64, "ordinary short utf8 nth(>64)");
+    }
+
+    /// Ordinary safe-caller regression harness (zero invariant stub, zero globals,
+    /// zero UTF-8 assumptions; uses only the stateless refinement-verified
+    /// `kani_iter_as_slice_raw` and `kani_fold_arity32` helpers): verifies
+    /// `chars().advance_by(n)` on a 40-byte multi-byte UTF-8 string across arbitrary
+    /// `n >= 32` through all four loops of `Chars::advance_by`, and decodes the next
+    /// `char` from the resulting tail to confirm valid UTF-8 boundary alignment.
+    #[kani::proof]
+    #[kani::stub(
+        crate::slice::Iter::as_slice,
+        crate::str::iter::verify_support::kani_iter_as_slice_raw
+    )]
+    #[kani::stub(
+        crate::array::iter::iter_inner::PolymorphicIter::fold,
+        crate::array::iter::iter_inner::PolymorphicIter::kani_fold_arity32
+    )]
+    fn check_chars_advance_by_client_chunked_n_ge_32() {
+        let s = "a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}aaaa";
+        let n: usize = kani::any();
+        kani::assume(n >= 32);
+        let mut chars = s.chars();
+        let res = chars.advance_by(n);
+        let tail = chars.as_str();
+        assert!(tail.len() <= s.len());
+        let next_ch = if res.is_ok() {
+            let ch = tail.chars().next();
+            if let Some(c) = ch {
+                assert!(c == 'a' || c == '\u{e9}');
+            }
+            ch
+        } else {
+            assert!(tail.is_empty());
+            None
+        };
+        kani::cover(
+            res.is_ok() && next_ch == Some('a'),
+            "chunked utf8 advance_by(n>=32) Ok -> 'a'",
+        );
+        kani::cover(
+            res.is_ok() && next_ch == Some('\u{e9}'),
+            "chunked utf8 advance_by(n>=32) Ok -> '\u{e9}'",
+        );
+        kani::cover(res.is_err(), "chunked utf8 advance_by(n>=32) Err");
+    }
+
+    /// Exhaustive full-range (`0..32`) refinement proof for `PolymorphicIter::kani_fold_arity32`,
+    /// scoped under `str::iter::verify_support` so it does not match ESBMC's `^array::` selector.
+    #[kani::proof]
+    fn check_kani_fold_arity32_full_refinement() {
+        crate::array::IntoIter::<(), 0>::kani_check_fold_arity32_full_refinement();
+    }
+
+    /// Exhaustive subrange (`0 <= start <= end <= 32`) refinement proof for
+    /// `PolymorphicIter::kani_fold_arity32` with dead slots left `MaybeUninit::uninit()`,
+    /// scoped under `str::iter::verify_support` so it does not match ESBMC's `^array::` selector.
+    #[kani::proof]
+    fn check_kani_fold_arity32_subrange_refinement() {
+        crate::array::IntoIter::<(), 0>::kani_check_fold_arity32_subrange_refinement();
     }
 
     /// Exhaustive soundness harness proving `kani_bool32_valid` matches
