@@ -5217,3 +5217,132 @@ impl<T: ?Sized + Allocator, A: Allocator> AllocatorNightly for Arc<T, A> {}
 
 #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
 unsafe impl<T: Allocator + ?Sized, A: AllocatorClone> AllocatorClone for Arc<T, A> {}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify_raw_strong_count {
+    use core::kani;
+
+    use super::Arc;
+
+    #[kani::proof]
+    fn check_arc_strong_count_from_raw() {
+        let values: [u16; 2] = kani::any();
+        let owner: Arc<[u16]> = Arc::new(values);
+        let ptr = Arc::as_ptr(&owner);
+        let first = kani::any::<bool>().then(|| Arc::clone(&owner));
+        let second = kani::any::<bool>().then(|| Arc::clone(&owner));
+        let expected = 1 + usize::from(first.is_some()) + usize::from(second.is_some());
+
+        // SAFETY: The original owner is live and the pointer retains its slice metadata.
+        assert_eq!(unsafe { Arc::strong_count_from_raw(ptr) }, expected);
+
+        drop(first);
+        drop(second);
+        // SAFETY: The original owner still keeps the allocation alive.
+        assert_eq!(unsafe { Arc::strong_count_from_raw(ptr) }, 1);
+        assert_eq!(owner[0], values[0]);
+        assert_eq!(owner[1], values[1]);
+    }
+}
+
+#[cfg(kani)]
+mod verify_fv_arc_try_allocate_for_layout {
+
+    use core::kani;
+    use super::{AllocError, Allocator, Arc, ArcInner, Global, Layout};
+
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn check_arc_try_allocate_for_layout() {
+        let fail: bool = kani::any();
+        let input: u64 = kani::any();
+        let mut allocation_failed = false;
+        let mut shaped_pointer = false;
+        // SAFETY: On success Global provides the requested layout. The converter
+        // preserves the base address and supplies the required ArcInner type.
+        let allocation = unsafe {
+            Arc::<u64>::try_allocate_for_layout(
+                Layout::new::<u64>(),
+                |layout| {
+                    let result = if fail { Err(AllocError) } else { Global.allocate(layout) };
+                    allocation_failed = result.is_err();
+                    result
+                },
+                |ptr| {
+                    shaped_pointer = true;
+                    ptr.cast::<ArcInner<u64>>()
+                },
+            )
+        };
+        assert_eq!(allocation.is_err(), allocation_failed);
+        assert_eq!(shaped_pointer, !allocation_failed);
+        if let Ok(ptr) = allocation {
+            // SAFETY: The allocator initialized the Arc header and owns space for data.
+            // Initialize that field before transferring ownership to Arc.
+            let value = unsafe {
+                (&raw mut (*ptr).data).write(input);
+                Arc::from_ptr(ptr)
+            };
+            assert_eq!(*value, input);
+            assert_eq!(Arc::strong_count(&value), 1);
+            assert_eq!(Arc::weak_count(&value), 0);
+        }
+    }
+}
+
+#[cfg(all(kani, not(no_global_oom_handling)))]
+mod fv_unique_arc_from_inner_in {
+    use super::{Arc, UniqueArc};
+    use core::kani;
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn check_unique_arc_from_inner_in() {
+        let value: u16 = kani::any();
+        let initial = UniqueArc::new(value);
+        let payload = UniqueArc::as_ptr(&initial);
+        let weak = UniqueArc::downgrade(&initial);
+        assert!(weak.upgrade().is_none());
+        let (inner, allocator) = UniqueArc::into_inner_with_allocator(initial);
+        // SAFETY: The original allocation is still live and this transfers its ownership once.
+        let restored = unsafe { UniqueArc::from_inner_in(inner, allocator) };
+
+        assert!(core::ptr::eq(UniqueArc::as_ptr(&restored), payload));
+        assert_eq!(*restored, value);
+        let arc = UniqueArc::into_arc(restored);
+        assert_eq!(Arc::strong_count(&arc), 1);
+        assert_eq!(Arc::weak_count(&arc), 1);
+        assert_eq!(*weak.upgrade().unwrap(), value);
+        drop(arc);
+        assert!(weak.upgrade().is_none());
+    }
+}
+
+#[cfg(all(kani, not(no_global_oom_handling)))]
+mod fv_unique_arc_from_raw_with_allocator {
+    use super::{Arc, UniqueArc};
+    use core::kani;
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn check_unique_arc_from_raw_with_allocator() {
+        let value: u16 = kani::any();
+        let initial = UniqueArc::new(value);
+        let payload = UniqueArc::as_ptr(&initial);
+        let weak = UniqueArc::downgrade(&initial);
+        assert!(weak.upgrade().is_none());
+        let (raw, allocator) = UniqueArc::into_raw_with_allocator(initial);
+        // SAFETY: The original allocation is still live and this transfers its ownership once.
+        let restored = unsafe { UniqueArc::from_raw_with_allocator(raw, allocator) };
+
+        assert!(core::ptr::eq(UniqueArc::as_ptr(&restored), payload));
+        assert_eq!(*restored, value);
+        let arc = UniqueArc::into_arc(restored);
+        assert_eq!(Arc::strong_count(&arc), 1);
+        assert_eq!(Arc::weak_count(&arc), 1);
+        assert_eq!(*weak.upgrade().unwrap(), value);
+        drop(arc);
+        assert!(weak.upgrade().is_none());
+    }
+}
