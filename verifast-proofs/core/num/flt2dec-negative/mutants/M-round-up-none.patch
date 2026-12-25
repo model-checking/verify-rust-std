@@ -1,0 +1,17 @@
+Mutant: M-round-up-none
+Breaks: the postcondition of num::imp::flt2dec::round_up is made false (it can return Some): the proof must not prove it.
+Function: num::imp::flt2dec::round_up
+Focus: num/imp/flt2dec/mod.rs:152
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -152,7 +152,7 @@
+ pub fn round_up(d: &mut [u8]) -> Option<u8>
+ // The contract that VeriFast generates for this signature (the bytes of `d` and their ownership, in and out).
+ //@ req thread_token(?t) &*& slice_ptr_valid::<u8>(d as *u8, d.len()) == true &*& (d as *u8)[..d.len()] |-> ?vs &*& foreach(vs, own::<u8>(t));
+-//@ ens thread_token(t) &*& slice_ptr_valid::<u8>(d as *u8, d.len()) == true &*& (d as *u8)[..d.len()] |-> ?ws &*& foreach(ws, own::<u8>(t)) &*& <std::option::Option<u8>>.own(t, result);
++//@ ens thread_token(t) &*& slice_ptr_valid::<u8>(d as *u8, d.len()) == true &*& (d as *u8)[..d.len()] |-> ?ws &*& foreach(ws, own::<u8>(t)) &*& <std::option::Option<u8>>.own(t, result) &*& result == std::option::Option::None;
+ //@ on_unwind_ens thread_token(t) &*& slice_ptr_valid::<u8>(d as *u8, d.len()) == true &*& (d as *u8)[..d.len()] |-> ?ws &*& foreach(ws, own::<u8>(t));
+ {
+     // `d.iter()` is done by rposition__VeriFast_wrapper (the refinement checker inlines it), on a new shared slice r of d's bytes

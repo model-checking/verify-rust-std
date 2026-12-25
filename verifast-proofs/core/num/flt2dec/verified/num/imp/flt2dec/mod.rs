@@ -128,6 +128,7 @@ use crate::mem::MaybeUninit;
 //@ use std::mem::MaybeUninit;
 //@ use num::imp::fmt::Part;
 //@ use num::imp::flt2dec::decoder::{Decoded, FullDecoded};
+//@ use std::option::Option;
 
 pub mod decoder;
 pub mod estimator;
@@ -148,28 +149,185 @@ pub const MAX_SIG_DIGITS: usize = 17;
 /// When `d` contains decimal digits, increase the last digit and propagate carry.
 /// Returns a next digit when it causes the length to change.
 #[doc(hidden)]
-pub fn round_up(d: &mut [u8]) -> Option<u8> {
-    match d.iter().rposition(|&c| c != b'9') {
+pub fn round_up(d: &mut [u8]) -> Option<u8>
+// The contract that VeriFast generates for this signature (the bytes of `d` and their ownership, in and out).
+//@ req thread_token(?t) &*& slice_ptr_valid::<u8>(d as *u8, d.len()) == true &*& (d as *u8)[..d.len()] |-> ?vs &*& foreach(vs, own::<u8>(t));
+//@ ens thread_token(t) &*& slice_ptr_valid::<u8>(d as *u8, d.len()) == true &*& (d as *u8)[..d.len()] |-> ?ws &*& foreach(ws, own::<u8>(t)) &*& <std::option::Option<u8>>.own(t, result);
+//@ on_unwind_ens thread_token(t) &*& slice_ptr_valid::<u8>(d as *u8, d.len()) == true &*& (d as *u8)[..d.len()] |-> ?ws &*& foreach(ws, own::<u8>(t));
+{
+    // `d.iter()` is done by rposition__VeriFast_wrapper (the refinement checker inlines it), on a new shared slice r of d's bytes
+    // (create_slice_ref; ro_init), shared for a new lifetime k (round_up_share) that ends after the search; then
+    // ro_finish gives the bytes back to d. (The idea of a function of its own for the search is from
+    // model-checking/verify-rust-std#850.)
+    //@ leak foreach(vs, own::<u8>(t));
+    //@ let r = precreate_slice_ref::<u8>(d as *u8, d.len());
+    //@ ro_init::<u8>(r);
+    //@ let k = begin_lifetime();
+    //@ num::imp::flt2dec::round_up_share(k, t, r, d.len(), vs);
+    //@ close_closure_own::<{closure 0}>(t);
+    //@ std::iter::closure_is_verified::<{closure 0}>();
+    let pos;
+    {
+        //@ let_lft 'k = k;
+        // After a panic (in the closure): k ends, and the bytes come back to d, as after a return.
+        //@ on_unwind { end_lifetime(k); num::imp::flt2dec::round_up_unshare(k, r, d.len()); ro_finish::<u8>(r); foreach_u8_own(t, vs); }
+        pos = unsafe { rposition__VeriFast_wrapper/*@::<'k, std_closure_<{closure 0}>>@*/(d, |&c| c != b'9') };
+    }
+    //@ end_lifetime(k);
+    //@ num::imp::flt2dec::round_up_unshare(k, r, d.len());
+    //@ ro_finish::<u8>(r);
+    //@ open <std::option::Option<usize>>.own(t, pos);
+    // `d.is_empty()` reads d's length, with half of its bytes as evidence (G338).
+    //@ if d.len() == 0 { open array::<u8>(d as *u8, 0, vs); close array::<u8>(d as *u8, 0, vs); }
+    //@ close [1/2]std::slice::elems_or_empty::<u8>(d as *u8, d.len(), vs);
+    //@ close std::slice::slice_alive::<u8>(d as *u8, d.len(), std::slice::SliceRead(1/2, vs));
+    match pos {
         Some(i) => {
+            //@ open std::slice::slice_alive::<u8>(d as *u8, d.len(), _);
+            //@ open [1/2]std::slice::elems_or_empty::<u8>(d as *u8, d.len(), vs);
+            //@ merge_fractions array::<u8>(d as *u8, d.len(), _);
+            //@ produce_limits(i);
+            // The byte at i, for `d[i] += 1` (if i is not below the length, the index check panics).
+            //@ if i < d.len() { array_split(d as *u8, i); open array::<u8>(d as *u8 + i, d.len() - i, _); }
             // d[i+1..n] is all nines
+            //@ on_unwind { round_up_own_all(t, d as *u8, d.len()); }
             d[i] += 1;
-            d[i + 1..].fill(b'0');
+            //@ close array::<u8>(d as *u8 + i, d.len() - i, _);
+            //@ array_join(d as *u8);
+            // The tail `d[i + 1..]` gets its bytes (array_split), as `fill` asks; fill on bytes cannot panic.
+            // After a panic (the range check of the index), d's bytes are owned again.
+            //@ on_unwind { round_up_own_all(t, d as *u8, d.len()); }
+            let tail = &mut d[i + 1..];
+            //@ round_up_tail(t, d as *u8, d.len(), i + 1);
+            // After fill: d's bytes again, owned (round_up_end).
+            tail.fill(b'0');
+            //@ round_up_end(t, d as *u8, d.len(), i + 1);
+            //@ close <std::option::Option<u8>>.own(t, std::option::Option::None);
             None
         }
         None if d.is_empty() => {
+            //@ open std::slice::slice_alive::<u8>(d as *u8, d.len(), _);
+            //@ open [1/2]std::slice::elems_or_empty::<u8>(d as *u8, d.len(), vs);
+            //@ merge_fractions array::<u8>(d as *u8, d.len(), _);
+            //@ foreach_u8_own(t, vs);
+            //@ close u8_own(t, 49);
+            //@ close <std::option::Option<u8>>.own(t, std::option::Option::Some(49));
             // an empty buffer rounds up (a bit strange but reasonable)
             Some(b'1')
         }
         None => {
+            //@ open std::slice::slice_alive::<u8>(d as *u8, d.len(), _);
+            //@ open [1/2]std::slice::elems_or_empty::<u8>(d as *u8, d.len(), vs);
+            //@ merge_fractions array::<u8>(d as *u8, d.len(), _);
             // 999..999 rounds to 1000..000 with an increased exponent
             d[0] = b'1';
-            d[1..].fill(b'0');
+            //@ on_unwind { round_up_own_all(t, d as *u8, d.len()); }
+            let tail = &mut d[1..];
+            //@ round_up_tail(t, d as *u8, d.len(), 1);
+            // After fill: d's bytes again, owned (round_up_end).
+            tail.fill(b'0');
+            //@ round_up_end(t, d as *u8, d.len(), 1);
+            //@ close u8_own(t, 48);
+            //@ close <std::option::Option<u8>>.own(t, std::option::Option::Some(48));
             Some(b'0')
         }
     }
 }
 
+// `d.iter().rposition(predicate)` of `round_up`, in a function of its own so that the iterator's lifetime is this function's 'k
+// (the refinement checker inlines it). d's bytes are shared for 'k, so the iterator is owned (iter_own_from_share), as
+// rposition asks.
+unsafe fn rposition__VeriFast_wrapper<'k, P: FnMut(&'k u8) -> bool>(d: &'k [u8], predicate: P) -> Option<usize>
+//@ req thread_token(?t) &*& [?q]lifetime_token('k) &*& [_]array_share::<u8>('k, t, d as *u8, d.len()) &*& slice_ptr_valid::<u8>(d as *u8, d.len()) == true &*& <P>.own(t, predicate) &*& std::iter::is_verified_closure(typeid(P)) == true;
+//@ ens thread_token(t) &*& [q]lifetime_token('k) &*& <std::option::Option<usize>>.own(t, result);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('k);
+// Unsafe: P must be a closure whose body VeriFast verifies (is_verified_closure), as rposition asks; its type does not say so.
+// (A type of the program can implement FnMut, and its call_mut is not checked against a safe function's contract.)
+{
+    //@ assert [?f0]array_share::<u8>('k, t, d as *u8, d.len());
+    //@ close [f0]slice_share::<u8>()('k, t, d);
+    //@ close num::imp::bignum::slice_shared::<u8>('k, t, d);
+    //@ leak num::imp::bignum::slice_shared::<u8>('k, t, d);
+    //@ num::imp::bignum::digits_slice_alive('k, t, d, q/2);
+    let mut it = d.iter/*@::<u8, 'k>@*/();
+    //@ num::imp::bignum::digits_iter_own(t, it);
+    let r = it.rposition/*@::<'k, u8, P, 'static>@*/(predicate);
+    // An Option<usize> owns nothing.
+    //@ match r { Option::None => {} Option::Some(i) => { close usize_own(t, i); } }
+    //@ close <std::option::Option<usize>>.own(t, r);
+    r
+}
+
 /*@
+
+// For round_up: a quarter of the new shared slice's bytes is lent to k, so each byte is shared for k.
+lem round_up_share(k: lifetime_t, t: thread_id_t, r: *u8, n: i32, vs: list<u8>)
+    nonghost_callers_only
+    req [1/2]array::<u8>(r, n, vs);
+    ens [1/4]array::<u8>(r, n, vs) &*& [_]array_share::<u8>(k, t, r, n) &*& borrow_end_token(k, scaledp(1/4, num::imp::bignum::digits_at::<u8>(r, n)));
+{
+    close [1/4]num::imp::bignum::digits_at::<u8>(r, n)();
+    close scaledp(1/4, num::imp::bignum::digits_at::<u8>(r, n))();
+    borrow(k, scaledp(1/4, num::imp::bignum::digits_at::<u8>(r, n)));
+    full_borrow_into_frac(k, scaledp(1/4, num::imp::bignum::digits_at::<u8>(r, n)));
+    frac_borrow_implies_scaled(k, 1/4, num::imp::bignum::digits_at::<u8>(r, n));
+    num::imp::bignum::digits_share_u8(k, t, r, n, vs);
+}
+
+// Bytes own nothing. (As foreach_u8_own in lib.rs, which comes after these lemmas in the crate.)
+lem round_up_bytes_own(t: thread_id_t, vs: list<u8>)
+    req true;
+    ens foreach(vs, own::<u8>(t));
+{
+    match vs {
+        nil => { close foreach(nil, own::<u8>(t)); }
+        cons(v, vs0) => {
+            round_up_bytes_own(t, vs0);
+            close u8_own(t, v);
+            close own::<u8>(t)(v);
+            close foreach(vs, own::<u8>(t));
+        }
+    }
+}
+
+// Before `fill` on `d[s..]`: the tail's bytes (fill on bytes asks for nothing else).
+lem round_up_tail(t: thread_id_t, p: *u8, n: i32, s: i32)
+    req p[..n] |-> ?vs &*& 0 <= s &*& s <= n;
+    ens p[..s] |-> take(s, vs) &*& (p + s)[..n - s] |-> drop(s, vs);
+{
+    array_split(p, s);
+    // (t is not needed here; it is kept so that the call sites read as before.)
+    assert true;
+}
+
+// After `fill`: the bytes of d again, owned.
+lem round_up_end(t: thread_id_t, p: *u8, n: i32, s: i32)
+    req p[..s] |-> ?vs1 &*& (p + s)[..n - s] |-> ?vs2;
+    ens p[..n] |-> append(vs1, vs2) &*& foreach(append(vs1, vs2), own::<u8>(t));
+{
+    assert true;
+    array_join(p);
+    round_up_bytes_own(t, append(vs1, vs2));
+}
+
+// After a panic: the bytes of d, owned.
+lem round_up_own_all(t: thread_id_t, p: *u8, n: i32)
+    req p[..n] |-> ?vs;
+    ens p[..n] |-> vs &*& foreach(vs, own::<u8>(t));
+{
+    round_up_bytes_own(t, vs);
+}
+
+// After k: the quarter comes back.
+lem round_up_unshare(k: lifetime_t, r: *u8, n: i32)
+    nonghost_callers_only
+    req [1/4]array::<u8>(r, n, ?vs) &*& [_]lifetime_dead_token(k) &*& borrow_end_token(k, scaledp(1/4, num::imp::bignum::digits_at::<u8>(r, n)));
+    ens [1/2]array::<u8>(r, n, vs);
+{
+    borrow_end(k, scaledp(1/4, num::imp::bignum::digits_at::<u8>(r, n)));
+    open scaledp(1/4, num::imp::bignum::digits_at::<u8>(r, n))();
+    open [1/4]num::imp::bignum::digits_at::<u8>(r, n)();
+}
 
 // After a panic in digits_to_dec_str or digits_to_exp_str: `s` says in which part of the body it was, so which borrows were open.
 pred dts_at(s: i32) = true;

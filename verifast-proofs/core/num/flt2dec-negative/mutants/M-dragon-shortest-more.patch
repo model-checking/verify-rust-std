@@ -1,12 +1,12 @@
 Mutant: M-dragon-shortest-more
 Breaks: Dragon format_shortest hands out one digit more than it wrote.
 Function: num::imp::flt2dec::strategy::dragon::format_shortest
-Focus: num/imp/flt2dec/strategy/dragon.rs:815
+Focus: num/imp/flt2dec/strategy/dragon.rs:839
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -1322,7 +1322,7 @@
+@@ -1346,7 +1346,7 @@
      // (`buf1`, as for `round_up` above: `assume_init_ref`, which cannot panic, would share the line with the range check.)
      (unsafe {
          //@ on_unwind { leak exists::<list<u8>>(_); close num::imp::flt2dec::strategy::grisu::grisu_site(1); grisu_unwound_end(t, kd, qd, p, buf.len()); dragon_close_buf('a, t, buf); leak type_interp::<u8>(); }

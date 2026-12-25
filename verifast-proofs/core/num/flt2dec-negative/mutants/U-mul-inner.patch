@@ -1,13 +1,13 @@
 Mutant: U-mul-inner
 Breaks: mul_inner is claimed not to panic (an index of ret can be out of range): the second run must not prove it.
 Function: num::imp::bignum::Big64x20::mul_digits::mul_inner
-Focus: num/imp/bignum.rs:1007
+Focus: num/imp/bignum.rs:1142
 Run: panic
 Refused-by: verifast
 
 --- a/num/imp/bignum.rs
 +++ b/num/imp/bignum.rs
-@@ -1018,7 +1018,7 @@
+@@ -1153,7 +1153,7 @@
                  // After a panic (an index of ret out of range, or full_mul_add): ret's digits, and each slice's elements in the form
                  // in which the loops hold them (slice_read_unwound puts them together).
                  /*@

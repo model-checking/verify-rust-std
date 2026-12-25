@@ -1,12 +1,12 @@
 Mutant: P-mul-digits
 Breaks: the postcondition of mul_digits is made false (1 == 2): the proof must not prove it.
 Function: num::imp::bignum::Big64x20::mul_digits
-Focus: num/imp/bignum.rs:973
+Focus: num/imp/bignum.rs:1108
 Refused-by: verifast
 
 --- a/num/imp/bignum.rs
 +++ b/num/imp/bignum.rs
-@@ -977,7 +977,7 @@
+@@ -1112,7 +1112,7 @@
                  [?fo]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(other), other.len(), ?vo);
              @*/
              /*@

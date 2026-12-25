@@ -53,12 +53,20 @@ num::imp::bignum::tests::Big8x3::add
 num::imp::bignum::Big64x20::sub
 num::imp::bignum::tests::Big8x3::sub
 num::imp::flt2dec::strategy::dragon::sub__VeriFast_wrapper
+num::imp::bignum::Big64x20::digits
+num::imp::bignum::tests::Big8x3::digits
+num::imp::bignum::Big64x20::is_zero
+num::imp::bignum::tests::Big8x3::is_zero
+num::imp::bignum::Big64x20::is_zero::{closure#0}
+num::imp::bignum::tests::Big8x3::is_zero::{closure#0}
+num::imp::flt2dec::strategy::dragon::is_zero__VeriFast_wrapper
+num::imp::flt2dec::round_up
+num::imp::flt2dec::round_up::{closure#0}
+num::imp::flt2dec::rposition__VeriFast_wrapper
 num::imp::bignum::<u8 as num::imp::bignum::FullOps>::full_mul_add
 num::imp::bignum::<u16 as num::imp::bignum::FullOps>::full_mul_add
 num::imp::bignum::<u32 as num::imp::bignum::FullOps>::full_mul_add
 num::imp::bignum::<u64 as num::imp::bignum::FullOps>::full_mul_add
-num::imp::bignum::Big64x20::digits
-num::imp::bignum::tests::Big8x3::digits
 num::imp::bignum::Big64x20::mul_digits
 num::imp::bignum::tests::Big8x3::mul_digits
 num::imp::bignum::Big64x20::mul_digits::mul_inner

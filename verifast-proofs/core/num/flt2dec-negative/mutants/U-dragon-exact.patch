@@ -1,13 +1,13 @@
 Mutant: U-dragon-exact
 Breaks: the on_unwind_ens of num::imp::flt2dec::strategy::dragon::format_exact is made false (1 == 2): the second run must not prove it.
 Function: num::imp::flt2dec::strategy::dragon::format_exact
-Focus: num/imp/flt2dec/strategy/dragon.rs:1334
+Focus: num/imp/flt2dec/strategy/dragon.rs:1358
 Run: panic
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -1342,7 +1342,7 @@
+@@ -1366,7 +1366,7 @@
  // lent there, closes the buffer's borrow again and frees the big numbers' memory in the form VeriFast frees a local. A panic inside
  // a block with a contract leaves it with what its on_unwind_ens (G1) says: the thread token, the token of 'a, and the big numbers
  // in that form.

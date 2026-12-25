@@ -1,12 +1,12 @@
 Mutant: P-dragon-order-lt
 Breaks: the postcondition of num::imp::flt2dec::strategy::dragon::order_lt__VeriFast_wrapper is made false (1 == 2): the proof must not prove it.
 Function: num::imp::flt2dec::strategy::dragon::order_lt__VeriFast_wrapper
-Focus: num/imp/flt2dec/strategy/dragon.rs:787
+Focus: num/imp/flt2dec/strategy/dragon.rs:811
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -786,7 +786,7 @@
+@@ -810,7 +810,7 @@
  }
  fn order_lt__VeriFast_wrapper<'b>(x: &'b Ordering, y: &'b Ordering) -> bool
  //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]std::cmp::Ordering_share('b, t, x) &*& [_]std::cmp::Ordering_share('b, t, y);

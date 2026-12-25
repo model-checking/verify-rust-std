@@ -685,7 +685,31 @@ fn ge__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> bool
     //@ close_frac_borrow(fy, ref_initialized_(py));
     r
 }
-fn is_zero__VeriFast_wrapper<'b>(x: &'b Big) -> bool { x.is_zero() }
+fn is_zero__VeriFast_wrapper<'b>(x: &'b Big) -> bool
+//@ req thread_token(?t) &*& [?q]lifetime_token('b) &*& [_]Big64x20_share('b, t, x);
+//@ ens thread_token(t) &*& [q]lifetime_token('b);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('b);
+//@ safety_proof { call(); }
+{
+    // `x.is_zero()` passes a new shared reference (create_ref), shared for 'b as x is (as in ge__VeriFast_wrapper).
+    //@ lifetime_token_inv('b);
+    //@ let px = precreate_ref(x);
+    //@ produce_type_interp::<Big64x20>();
+    //@ init_ref_share::<Big64x20>('b, t, px);
+    //@ leak type_interp::<Big64x20>();
+    //@ let fx = open_frac_borrow('b, ref_initialized_(px), q/2);
+    //@ open [fx]ref_initialized_::<Big64x20>(px)();
+    /*@
+    on_unwind {
+        close [fx]ref_initialized_::<Big64x20>(px)();
+        close_frac_borrow(fx, ref_initialized_(px));
+    }
+    @*/
+    let r = x.is_zero/*@::<'b>@*/();
+    //@ close [fx]ref_initialized_::<Big64x20>(px)();
+    //@ close_frac_borrow(fx, ref_initialized_(px));
+    r
+}
 fn sub__VeriFast_wrapper<'b>(x: &mut Big, y: &'b Big)
 //@ req thread_token(?t) &*& t == currentThread &*& *x |-> ?v0 &*& Big64x20_own(t, v0) &*& [?q]lifetime_token('b) &*& [_]Big64x20_share('b, t, y);
 //@ ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1) &*& [q]lifetime_token('b);

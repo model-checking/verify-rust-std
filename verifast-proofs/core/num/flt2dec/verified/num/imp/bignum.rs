@@ -77,6 +77,91 @@ lem leak_pair_own<T>(t: thread_id_t, witness: T)
     leak <(T, T)>.own(t, v);
 }
 
+// For digits() and is_zero (see the comment before big64_rest below): each digit of an array that is borrowed for k is shared for k.
+pred_ctor digits_at<T>(p: *T, n: i32)(;) = p[..n] |-> ?_;
+
+// The share of a slice (a predicate of its own, so that the macro's text, written for both digit types, can name it).
+pred slice_shared<T>(k: lifetime_t, t: thread_id_t, s: *[T]) = [_](<[T]>.share)(k, t, s);
+
+// xs only bounds the recursion (its length is n).
+lem digits_share_u64<X>(k: lifetime_t, t: thread_id_t, p: *u64, n: i32, xs: list<X>)
+    req [_]frac_borrow(k, digits_at::<u64>(p, n)) &*& n == length(xs);
+    ens [_]array_share::<u64>(k, t, p, n);
+{
+    match xs {
+        nil => {
+            close array_share::<u64>(k, t, p, 0);
+            leak array_share::<u64>(k, t, p, 0);
+        }
+        cons(x0, xs0) => {
+            produce_lem_ptr_chunk implies_frac(digits_at::<u64>(p, n), sep_(u64_full_borrow_content(t, p), digits_at::<u64>(p + 1, n - 1)))() {
+                open [?f]digits_at::<u64>(p, n)();
+                open [f]array::<u64>(p, n, _);
+                close [f]u64_full_borrow_content(t, p)();
+                close [f]digits_at::<u64>(p + 1, n - 1)();
+                close [f]sep_(u64_full_borrow_content(t, p), digits_at::<u64>(p + 1, n - 1))();
+            } {
+                produce_lem_ptr_chunk implies_frac(sep_(u64_full_borrow_content(t, p), digits_at::<u64>(p + 1, n - 1)), digits_at::<u64>(p, n))() {
+                    open [?f]sep_(u64_full_borrow_content(t, p), digits_at::<u64>(p + 1, n - 1))();
+                    open [f]u64_full_borrow_content(t, p)();
+                    points_to_limits(p);
+                    open [f]digits_at::<u64>(p + 1, n - 1)();
+                    close [f]array::<u64>(p, n, _);
+                    close [f]digits_at::<u64>(p, n)();
+                } {
+                    frac_borrow_implies(k, digits_at::<u64>(p, n), sep_(u64_full_borrow_content(t, p), digits_at::<u64>(p + 1, n - 1)));
+                }
+            }
+            frac_borrow_split(k, u64_full_borrow_content(t, p), digits_at::<u64>(p + 1, n - 1));
+            close u64_share(k, t, p);
+            leak u64_share(k, t, p);
+            digits_share_u64(k, t, p + 1, n - 1, xs0);
+            close array_share::<u64>(k, t, p, n);
+            leak array_share::<u64>(k, t, p, n);
+        }
+    }
+}
+
+// The same for u8 (Big8x3).
+lem digits_share_u8<X>(k: lifetime_t, t: thread_id_t, p: *u8, n: i32, xs: list<X>)
+    req [_]frac_borrow(k, digits_at::<u8>(p, n)) &*& n == length(xs);
+    ens [_]array_share::<u8>(k, t, p, n);
+{
+    match xs {
+        nil => {
+            close array_share::<u8>(k, t, p, 0);
+            leak array_share::<u8>(k, t, p, 0);
+        }
+        cons(x0, xs0) => {
+            produce_lem_ptr_chunk implies_frac(digits_at::<u8>(p, n), sep_(u8_full_borrow_content(t, p), digits_at::<u8>(p + 1, n - 1)))() {
+                open [?f]digits_at::<u8>(p, n)();
+                open [f]array::<u8>(p, n, _);
+                close [f]u8_full_borrow_content(t, p)();
+                close [f]digits_at::<u8>(p + 1, n - 1)();
+                close [f]sep_(u8_full_borrow_content(t, p), digits_at::<u8>(p + 1, n - 1))();
+            } {
+                produce_lem_ptr_chunk implies_frac(sep_(u8_full_borrow_content(t, p), digits_at::<u8>(p + 1, n - 1)), digits_at::<u8>(p, n))() {
+                    open [?f]sep_(u8_full_borrow_content(t, p), digits_at::<u8>(p + 1, n - 1))();
+                    open [f]u8_full_borrow_content(t, p)();
+                    points_to_limits(p);
+                    open [f]digits_at::<u8>(p + 1, n - 1)();
+                    close [f]array::<u8>(p, n, _);
+                    close [f]digits_at::<u8>(p, n)();
+                } {
+                    frac_borrow_implies(k, digits_at::<u8>(p, n), sep_(u8_full_borrow_content(t, p), digits_at::<u8>(p + 1, n - 1)));
+                }
+            }
+            frac_borrow_split(k, u8_full_borrow_content(t, p), digits_at::<u8>(p + 1, n - 1));
+            close u8_share(k, t, p);
+            leak u8_share(k, t, p);
+            digits_share_u8(k, t, p + 1, n - 1, xs0);
+            close array_share::<u8>(k, t, p, n);
+            leak array_share::<u8>(k, t, p, n);
+        }
+    }
+}
+
+
 @*/
 
 macro_rules! impl_full_ops {
@@ -338,8 +423,58 @@ macro_rules! define_bignum {
             }
 
             /// Returns `true` if the bignum is zero.
-            pub fn is_zero(&self) -> bool {
-                self.digits().iter().all(|&v| v == 0)
+            pub fn is_zero<'a>(&'a self) -> bool
+            //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<Self>.share('a, t, self));
+            //@ ens thread_token(t) &*& [q]lifetime_token('a);
+            //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+            {
+                // `self.digits()` passes a new shared reference ps (create_ref), shared for 'a as self is (as in partial_cmp).
+                //@ lifetime_token_inv('a);
+                //@ let ps = precreate_ref(self);
+                //@ produce_type_interp::<Self>();
+                //@ init_ref_share::<Self>('a, t, ps);
+                //@ leak type_interp::<Self>();
+                //@ let fs = open_frac_borrow('a, ref_initialized_(ps), q/4);
+                //@ open [fs]ref_initialized_::<Self>(ps)();
+                // `.iter()` on the digits, shared for 'a (iter_own_from_share), and `.all(..)`, while this function holds 'a.
+                // After a panic (in `digits`, or in `all`) the reference's borrow is closed again.
+                /*@
+                on_unwind {
+                    if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                        open num::imp::bignum::u64_digits_out('a, t, _, _, _, _, false);
+                    } else {
+                        open num::imp::bignum::u8_digits_out('a, t, _, _, _, _, false);
+                    }
+                    close [fs]ref_initialized_::<Self>(ps)();
+                    close_frac_borrow(fs, ref_initialized_(ps));
+                }
+                @*/
+                let d = self.digits/*@::<'a>@*/();
+                // digits' contract (the one mul_digits needs) leaves the digits open for reading: the read token closes them
+                // again and gives back its part of 'a's token; the share of the result is the slice_shared that `.iter()` asks for.
+                /*@
+                if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                    open num::imp::bignum::u64_digits_out('a, t, _, _, _, _, true);
+                    num::imp::bignum::u64_read_end('a, t, num::imp::bignum::slice_ptr(d) as *u64, d.len());
+                    close num::imp::bignum::slice_shared::<u64>('a, t, d as *[u64]);
+                    leak num::imp::bignum::slice_shared::<u64>('a, t, d as *[u64]);
+                } else {
+                    open num::imp::bignum::u8_digits_out('a, t, _, _, _, _, true);
+                    num::imp::bignum::u8_read_end('a, t, num::imp::bignum::slice_ptr(d) as *u8, d.len());
+                    close num::imp::bignum::slice_shared::<u8>('a, t, d as *[u8]);
+                    leak num::imp::bignum::slice_shared::<u8>('a, t, d as *[u8]);
+                }
+                @*/
+                //@ num::imp::bignum::digits_slice_alive('a, t, d, q/4);
+                let mut it = d.iter/*@::<_, 'a>@*/();
+                //@ num::imp::bignum::digits_iter_own(t, it);
+                //@ close_closure_own::<{closure 0}>(t);
+                //@ std::iter::closure_is_verified::<{closure 0}>();
+                //@ on_unwind { close [fs]ref_initialized_::<Self>(ps)(); close_frac_borrow(fs, ref_initialized_(ps)); }
+                let r = it.all/*@::<'a, _, std_closure_<{closure 0}>, 'static>@*/(|&v| v == 0);
+                //@ close [fs]ref_initialized_::<Self>(ps)();
+                //@ close_frac_borrow(fs, ref_initialized_(ps));
+                r
             }
 
             /// Returns the number of bits necessary to represent this value. Note that zero
@@ -2803,6 +2938,187 @@ lem base_unlend_any<T, N>(x: *[T; N])
         array_to_Array(r);
         end_ref_readonly(r);
     }
+}
+
+// `is_zero` (Ch28, closures) takes the digits from `digits` (whose contract, above, is the one that `mul_digits` needs) and
+// calls `iter` and `all` on their share. No trusted text: only lemmas proved here from the definitions in VeriFast's spec files.
+
+// The digits' pointer is valid for N elements (as base_lend shows for its reference).
+lem base_ptr_valid<T, N>(x: *[T; N])
+    req [?f](*x |-> ?b) &*& 0 < int_of_const(typeid(N));
+    ens [f](*x |-> b) &*& slice_ptr_valid::<T>(x as *T, int_of_const(typeid(N))) == true;
+{
+    Array_to_array(x);
+    let P = x as *T;
+    let len = int_of_const(typeid(N));
+    let vs = Array_elems(b);
+    open [?g]array(P, len, vs);
+    points_to_limits(P);
+    open [g]points_to(P, ?v0);
+    to_u8s_(P);
+    from_u8s_(P);
+    close [g]points_to(P, v0);
+    close [g]array(P, len, vs);
+    array_to_Array(x);
+}
+
+// `&self.base` in `digits`: a new shared reference r to the digits, shared for k as they are (init_ref_share).
+lem base_share_ref<T, N>(k: lifetime_t, t: thread_id_t, x: *[T; N]) -> *[T; N]
+    nonghost_callers_only
+    req [_]array_share::<T>(k, t, x as *T, int_of_const(typeid(N))) &*& slice_ptr_valid::<T>(x as *T, int_of_const(typeid(N))) == true &*&
+        [?q]lifetime_token(k);
+    ens [q]lifetime_token(k) &*& ref_precreated_token(x, result) &*& [_]array_share::<T>(k, t, result as *T, int_of_const(typeid(N))) &*&
+        slice_ptr_valid::<T>(result as *T, int_of_const(typeid(N))) == true &*& [_]frac_borrow(k, ref_initialized_(result));
+{
+    assert [?fa]array_share::<T>(k, t, x as *T, int_of_const(typeid(N)));
+    close [fa]Array_share::<T, N>()(k, t, x);
+    leak [fa]Array_share::<T, N>()(k, t, x);
+    let r = precreate_ref(x);
+    produce_type_interp::<[T; N]>();
+    init_ref_share::<[T; N]>(k, t, r);
+    leak type_interp::<[T; N]>();
+    open [?fb]Array_share::<T, N>()(k, t, r);
+    return r;
+}
+
+// The reference r is initialized while k is alive; opened around the call that passes it.
+lem base_ref_open<T, N>(k: lifetime_t, r: *[T; N], q: real) -> real
+    nonghost_callers_only
+    req [_]frac_borrow(k, ref_initialized_::<[T; N]>(r)) &*& [q]lifetime_token(k);
+    ens [result]ref_initialized::<[T; N]>(r) &*& close_frac_borrow_token(result, ref_initialized_::<[T; N]>(r), q, k);
+{
+    let f = open_frac_borrow(k, ref_initialized_::<[T; N]>(r), q);
+    open [f]ref_initialized_::<[T; N]>(r)();
+    return f;
+}
+
+lem base_ref_close<T, N>(r: *[T; N], f: real)
+    nonghost_callers_only
+    req [f]ref_initialized::<[T; N]>(r) &*& close_frac_borrow_token(f, ref_initialized_::<[T; N]>(r), ?q, ?k);
+    ens [q]lifetime_token(k);
+{
+    close [f]ref_initialized_::<[T; N]>(r)();
+    close_frac_borrow(f, ref_initialized_::<[T; N]>(r));
+}
+
+// Read access to the digits of a shared Big64x20 while k is alive: lib.rs's lend_bytes, for u64.
+pred digits64_lent(k: lifetime_t, t: thread_id_t, p: *u64, n: i32, vs: list<u64>, f: real, q: real) =
+    match vs {
+        nil => n == 0 &*& [q]lifetime_token(k),
+        cons(v, vs0) =>
+            close_frac_borrow_token(?f1, u64_full_borrow_content(t, p), q/2, k) &*& f < f1 &*& [f1 - f](*p |-> v) &*&
+            digits64_lent(k, t, p + 1, n - 1, vs0, ?f2, q/2) &*& f < f2 &*& [f2 - f](p + 1)[..n - 1] |-> vs0
+    };
+
+lem digit64_fraction_pos(p: *u64)
+    req [?f](*p |-> ?v);
+    ens [f](*p |-> v) &*& 0 < f;
+{}
+
+lem lend_digits64(k: lifetime_t, t: thread_id_t, p: *u64, n: usize, q: real)
+    nonghost_callers_only
+    req [_]array_share::<u64>(k, t, p, n) &*& [q]lifetime_token(k) &*& 0 <= n &*& pointer_within_limits(p) == true;
+    ens [_]array_share::<u64>(k, t, p, n) &*& [?f]p[..n] |-> ?vs &*& 0 < f &*& digits64_lent(k, t, p, n, vs, f, q);
+{
+    if n == 0 {
+        close array::<u64>(p, 0, nil);
+        close digits64_lent(k, t, p, 0, nil, 1, q);
+    } else {
+        open array_share::<u64>(k, t, p, n);
+        open u64_share(k, t, p);
+        let f1 = open_frac_borrow(k, u64_full_borrow_content(t, p), q/2);
+        open [f1]u64_full_borrow_content(t, p)();
+        digit64_fraction_pos(p);
+        points_to_limits(p);
+        assert [f1](*p |-> ?v);
+        lend_digits64(k, t, p + 1, n - 1, q/2);
+        assert [?f2](p + 1)[..n - 1] |-> ?vs0 &*& digits64_lent(k, t, p + 1, n - 1, vs0, f2, q/2);
+        let f = if f1 < f2 { f1/2 } else { f2/2 };
+        close [f]array::<u64>(p, n, cons(v, vs0));
+        close digits64_lent(k, t, p, n, cons(v, vs0), f, q);
+        close array_share::<u64>(k, t, p, n);
+        leak array_share::<u64>(k, t, p, n);
+    }
+}
+
+lem end_lend_digits64(p: *u64)
+    nonghost_callers_only
+    req digits64_lent(?k, ?t, p, ?n, ?vs, ?f, ?q) &*& [f]p[..n] |-> vs;
+    ens [q]lifetime_token(k);
+{
+    open digits64_lent(k, t, p, n, vs, f, q);
+    open [f]array::<u64>(p, n, vs);
+    match vs {
+        nil => {}
+        cons(v, vs0) => {
+            assert close_frac_borrow_token(?f1, u64_full_borrow_content(t, p), q/2, k);
+            end_lend_digits64(p + 1);
+            close [f1]u64_full_borrow_content(t, p)();
+            close_frac_borrow(f1, u64_full_borrow_content(t, p));
+        }
+    }
+}
+
+// lib.rs's slice_ptr_valid_prefix and array_share_split, word for word (a lemma can call only lemmas that precede it, and the
+// crate root's come after this module's).
+lem digits_ptr_valid_prefix<T>(p: *T, n: usize, m: usize)
+    req slice_ptr_valid::<T>(p, n) == true &*& 0 <= m &*& m <= n;
+    ens slice_ptr_valid::<T>(p, m) == true;
+{
+    std::alloc::is_valid_layout_size_of_align_of::<T>();
+    mul_mono_l(m, n, std::mem::size_of::<T>());
+    mul_mono_l(0, m, std::mem::size_of::<T>());
+}
+
+lem digits_share_split<T>(k: lifetime_t, t: thread_id_t, p: *T, n: usize, i: usize)
+    req [_]array_share::<T>(k, t, p, n) &*& 0 <= i &*& i <= n;
+    ens [_]array_share::<T>(k, t, p, i) &*& [_]array_share::<T>(k, t, p + i, n - i);
+{
+    if i == 0 {
+        close array_share::<T>(k, t, p, 0);
+        leak array_share::<T>(k, t, p, 0);
+    } else {
+        open array_share::<T>(k, t, p, n);
+        digits_share_split(k, t, p + 1, n - 1, i - 1);
+        close array_share::<T>(k, t, p, i);
+        leak array_share::<T>(k, t, p, i);
+    }
+}
+
+// The result of `&self.base[..size]`: its first `size` digits, shared for k.
+lem close_slice_shared<T, N>(k: lifetime_t, t: thread_id_t, r: *[T; N], d: *[T])
+    req [_]array_share::<T>(k, t, r as *T, int_of_const(typeid(N))) &*& slice_ptr_valid::<T>(r as *T, int_of_const(typeid(N))) == true &*&
+        strip_pointer_metadata(d as pointer) as *T == r as *T &*& 0 <= d.len() &*& d.len() <= int_of_const(typeid(N));
+    ens [_]slice_shared::<T>(k, t, d);
+{
+    digits_share_split(k, t, r as *T, int_of_const(typeid(N)), d.len());
+    digits_ptr_valid_prefix::<T>(r as *T, int_of_const(typeid(N)), d.len());
+    assert [?fa]array_share::<T>(k, t, r as *T, d.len());
+    close [fa]slice_share::<T>()(k, t, d);
+    leak [fa]slice_share::<T>()(k, t, d);
+    close slice_shared::<T>(k, t, d);
+    leak slice_shared::<T>(k, t, d);
+}
+
+// The evidence that `d.iter()` asks for (G338): d's share for k and a part of k's token.
+lem digits_slice_alive<T>(k: lifetime_t, t: thread_id_t, d: *[T], q: real)
+    req [_]slice_shared::<T>(k, t, d) &*& [q]lifetime_token(k) &*& 0 < q;
+    ens std::slice::slice_alive::<T>(d as *T, d.len(), std::slice::SliceShared(k, t, q)) &*& [_]slice_shared::<T>(k, t, d);
+{
+    open slice_shared::<T>(k, t, d);
+    close std::slice::slice_alive::<T>(d as *T, d.len(), std::slice::SliceShared(k, t, q));
+    close slice_shared::<T>(k, t, d);
+    leak slice_shared::<T>(k, t, d);
+}
+
+// After `d.iter()`: the iterator is owned (iter_own_from_share, proved in lib.rsspec), as `all` asks; k's token part comes back.
+lem digits_iter_own<'a, T>(t: thread_id_t, it: std::slice::Iter<'a, T>)
+    req [_]slice_shared::<T>('a, t, it.as_slice()) &*& std::slice::slice_alive::<T>(?p, ?n, std::slice::SliceShared('a, t, ?q));
+    ens <std::slice::Iter<'a, T>>.own(t, it) &*& [q]lifetime_token('a);
+{
+    open std::slice::slice_alive::<T>(p, n, _);
+    open slice_shared::<T>('a, t, it.as_slice());
+    std::slice::iter_own_from_share::<'a, T>(it);
 }
 
 @*/

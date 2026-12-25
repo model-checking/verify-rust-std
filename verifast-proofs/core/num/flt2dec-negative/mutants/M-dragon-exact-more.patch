@@ -1,12 +1,12 @@
 Mutant: M-dragon-exact-more
 Breaks: Dragon format_exact hands out one digit more than it wrote.
 Function: num::imp::flt2dec::strategy::dragon::format_exact
-Focus: num/imp/flt2dec/strategy/dragon.rs:1334
+Focus: num/imp/flt2dec/strategy/dragon.rs:1358
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -1955,7 +1955,7 @@
+@@ -1979,7 +1979,7 @@
 
      //@ begin_ref_prefix::<u8>(p, len);
      // SAFETY: we initialized that memory above.

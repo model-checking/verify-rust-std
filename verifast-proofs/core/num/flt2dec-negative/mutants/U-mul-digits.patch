@@ -1,13 +1,13 @@
 Mutant: U-mul-digits
 Breaks: mul_digits is claimed not to panic (digits and mul_inner can): the second run must not prove it.
 Function: num::imp::bignum::Big64x20::mul_digits
-Focus: num/imp/bignum.rs:973
+Focus: num/imp/bignum.rs:1108
 Run: panic
 Refused-by: verifast
 
 --- a/num/imp/bignum.rs
 +++ b/num/imp/bignum.rs
-@@ -982,7 +982,7 @@
+@@ -1117,7 +1117,7 @@
              @*/
              // After a panic (in `digits`, when the size is more than the number of digits, or an index in mul_inner): the borrow of
              // *self is closed again and given up (on_unwind blocks), and other's elements are back.

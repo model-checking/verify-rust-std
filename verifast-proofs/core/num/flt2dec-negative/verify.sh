@@ -91,7 +91,8 @@ for M in $MUTANTS; do
       fi
       ERR=$(grep -m 1 ': error: ' "$TMP/out" | sed -e 's/^.*: error: //' | cut -c 1-100)
       # The error has to come while VeriFast verifies the function that the mutant changes, not from parsing or type checking.
-      LAST=$(awk '/: error: / { exit } /Verifying function / { l = $0 } END { print l }' "$TMP/out")
+      # Checking a function's safety proof ("Function '...': Function prototype implementation check") counts as verifying it.
+      LAST=$(awk '/: error: / { exit } /Verifying function |: Function prototype implementation check/ { l = $0 } END { print l }' "$TMP/out")
       if [ -z "$ERR" ] || ! printf '%s\n' "$LAST" | grep -qF -- "'$FN'"; then
         echo "FAIL $NAME: refused for another reason: ${ERR:-no error line}; last function: ${LAST:-none}"; tail -n 5 "$TMP/out"
         FAILED=$((FAILED + 1)); continue

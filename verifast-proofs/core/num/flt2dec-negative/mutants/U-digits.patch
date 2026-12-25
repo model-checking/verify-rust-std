@@ -1,13 +1,13 @@
 Mutant: U-digits
 Breaks: digits is claimed not to panic (the index panics when the size is more than the number of digits): the second run must not prove it.
 Function: num::imp::bignum::Big64x20::digits
-Focus: num/imp/bignum.rs:243
+Focus: num/imp/bignum.rs:328
 Run: panic
 Refused-by: verifast
 
 --- a/num/imp/bignum.rs
 +++ b/num/imp/bignum.rs
-@@ -257,7 +257,7 @@
+@@ -342,7 +342,7 @@
              @*/
              // It panics only when the size is more than the number of digits (the index); the on_unwind block ends the loans.
              /*@

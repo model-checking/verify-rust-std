@@ -4,7 +4,7 @@ Refused-by: refinement-checker
 
 --- a/num/imp/flt2dec/mod.rs
 +++ b/num/imp/flt2dec/mod.rs
-@@ -535,7 +535,7 @@
+@@ -693,7 +693,7 @@
      let exp = exp as i32 - 1; // avoid underflow when exp is i16::MIN
      //@ init_prefix_next::<Part<'a>>(p, n);
      if exp < 0 {

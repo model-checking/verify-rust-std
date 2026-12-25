@@ -1,13 +1,13 @@
 Mutant: W-dragon-exact-lent
 Breaks: after a panic in the first `>=` of Dragon format_exact's digit loop, scale8 is still lent (its loan is not ended): the path after that panic must be refused.
 Function: num::imp::flt2dec::strategy::dragon::format_exact
-Focus: num/imp/flt2dec/strategy/dragon.rs:1334
+Focus: num/imp/flt2dec/strategy/dragon.rs:1358
 Run: panic
 Refused-by: verifast
 
 --- a/num/imp/flt2dec/strategy/dragon.rs
 +++ b/num/imp/flt2dec/strategy/dragon.rs
-@@ -1652,7 +1652,7 @@
+@@ -1676,7 +1676,7 @@
                          //@ lend_Big(kg8, t, &scale8);
                          {
                              //@ let_lft 'b = kg8;
