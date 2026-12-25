@@ -251,6 +251,66 @@ where
     }
 }
 
+impl Zip<(), ()> {
+    /// Default loop-invariant hook for [`ZipImpl::fold`] under Kani loop-contract
+    /// verification. Returns `true` by default, which suffices only for pure `Fn`
+    /// folds over immutable `TrustedRandomAccessNoCoerce` iterators that do not
+    /// assert on the folded `accum` return value (since `&accum` is in
+    /// `loop_modifies` with no strengthening invariant). Callers whose closure is
+    /// stateful (`FnMut`), mutates external targets (e.g., `for_each` or
+    /// `Vec::spec_extend_from_within`), zips a stateful `Map`, or inspects the
+    /// returned `accum` fail CBMC assigns/postcondition checks loudly unless they
+    /// stub this predicate and the write-set hooks below with their inductive
+    /// invariant and exact write targets while executing the real unstubbed
+    /// `ZipImpl::fold` loop.
+    #[cfg(kani)]
+    #[doc(hidden)]
+    #[unstable(feature = "std_internals", issue = "none")]
+    #[inline(never)]
+    pub fn kani_fold_invariant(_index: usize, _len: usize) -> bool {
+        true
+    }
+
+    /// Optional write-set slice hooks for [`ZipImpl::fold`]'s Kani loop contract
+    /// (empty 0-byte slices by default; only `&accum` is assignable without
+    /// stubbing, so stateful `FnMut` closures, mutable-target `for_each`, or
+    /// stateful `Map` adapters fail CBMC assigns checks loudly unless the harness
+    /// stubs these pure hooks to declare exact loop write targets without replacing
+    /// `ZipImpl::fold`).
+    #[cfg(kani)]
+    #[doc(hidden)]
+    #[unstable(feature = "std_internals", issue = "none")]
+    #[inline(never)]
+    pub fn kani_fold_modifies_0() -> *const [crate::mem::MaybeUninit<u8>] {
+        crate::ptr::slice_from_raw_parts(
+            crate::ptr::NonNull::<crate::mem::MaybeUninit<u8>>::dangling().as_ptr(),
+            0,
+        )
+    }
+
+    #[cfg(kani)]
+    #[doc(hidden)]
+    #[unstable(feature = "std_internals", issue = "none")]
+    #[inline(never)]
+    pub fn kani_fold_modifies_1() -> *const [crate::mem::MaybeUninit<u8>] {
+        crate::ptr::slice_from_raw_parts(
+            crate::ptr::NonNull::<crate::mem::MaybeUninit<u8>>::dangling().as_ptr(),
+            0,
+        )
+    }
+
+    #[cfg(kani)]
+    #[doc(hidden)]
+    #[unstable(feature = "std_internals", issue = "none")]
+    #[inline(never)]
+    pub fn kani_fold_modifies_2() -> *const [crate::mem::MaybeUninit<u8>] {
+        crate::ptr::slice_from_raw_parts(
+            crate::ptr::NonNull::<crate::mem::MaybeUninit<u8>>::dangling().as_ptr(),
+            0,
+        )
+    }
+}
+
 impl<A, B> ZipImpl<A, B> for Zip<A, B>
 where
     A: TrustedRandomAccessNoCoerce + Iterator,
@@ -280,6 +340,21 @@ where
     {
         let mut accum = init;
         let len = ZipImpl::size_hint(&self).0;
+        #[cfg_attr(
+            kani,
+            kani::loop_invariant(
+                kani::index <= len && Zip::<(), ()>::kani_fold_invariant(kani::index, len)
+            )
+        )]
+        #[cfg_attr(
+            kani,
+            kani::loop_modifies(
+                &accum,
+                Zip::<(), ()>::kani_fold_modifies_0(),
+                Zip::<(), ()>::kani_fold_modifies_1(),
+                Zip::<(), ()>::kani_fold_modifies_2(),
+            )
+        )]
         for i in 0..len {
             // SAFETY: since Self: TrustedRandomAccessNoCoerce we can trust the size-hint to
             // calculate the length and then use that to do unchecked iteration.
