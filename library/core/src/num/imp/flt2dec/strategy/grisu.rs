@@ -781,6 +781,7 @@ pub fn format_exact<'a>(
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
+    use crate::kani;
     use crate::num::imp::flt2dec::{FullDecoded, decode};
 
     fn check_digits_slice(digits: &[u8], allow_empty: bool) {
@@ -800,7 +801,7 @@ mod verify {
 
     /// Unconstrained symbolic proof of `cached_power` over all IEEE-754 f32/f64 normalized exponents.
     #[kani::proof]
-    pub fn check_grisu_cached_power_all_ieee_exponents() {
+    fn check_grisu_cached_power_all_ieee_exponents() {
         let plus_e: i16 = kani::any();
         kani::assume(plus_e >= -1140 && plus_e <= 980);
         let alpha = ALPHA - plus_e - 64;
@@ -812,7 +813,7 @@ mod verify {
 
     /// Unconstrained symbolic proof of `max_pow10_no_more_than` over all `2^32 - 1` nonzero `u32` inputs.
     #[kani::proof]
-    pub fn check_grisu_max_pow10_all_u32() {
+    fn check_grisu_max_pow10_all_u32() {
         let x: u32 = kani::any();
         kani::assume(x > 0);
         let (k, ten_k) = max_pow10_no_more_than(x);
@@ -827,7 +828,7 @@ mod verify {
     // =========================================================================
     #[kani::proof]
     #[kani::unwind(12)]
-    pub fn check_grisu_format_shortest_opt_integral_and_fractional() {
+    fn check_grisu_format_shortest_opt_integral_and_fractional() {
         // Case A: Integral + fractional fast-path (`decode(1.25f32)`, symbolic `inclusive`)
         if let FullDecoded::Finite(mut d_frac) = decode(1.25f32).1 {
             d_frac.inclusive = kani::any();
@@ -857,7 +858,7 @@ mod verify {
     // =========================================================================
     #[kani::proof]
     #[kani::unwind(14)]
-    pub fn check_grisu_format_shortest_fast_path() {
+    fn check_grisu_format_shortest_fast_path() {
         if let FullDecoded::Finite(mut d) = decode(1.5f32).1 {
             d.inclusive = kani::any();
             let mut buf = [MaybeUninit::<u8>::new(0xFF); MAX_SIG_DIGITS];
@@ -869,7 +870,7 @@ mod verify {
 
     #[kani::proof]
     #[kani::unwind(6)]
-    pub fn check_grisu_format_shortest_lifetime_laundered_fallback_excl() {
+    fn check_grisu_format_shortest_lifetime_laundered_fallback_excl() {
         // Exact Grisu3 weeding-rejection boundary (`v = 9, plus = 10 = 1 * 10^1`, `inclusive = false`):
         // `format_shortest_opt` writes `buf[0] = b'1'` through the lifetime-laundered pointer
         // `unsafe { &mut *(buf as *mut _) }`, rejects at `2 * ulp <= plus1w` (`plus1rem = 1 < 2`),
@@ -883,7 +884,7 @@ mod verify {
 
     #[kani::proof]
     #[kani::unwind(6)]
-    pub fn check_grisu_format_shortest_lifetime_laundered_fallback_incl() {
+    fn check_grisu_format_shortest_lifetime_laundered_fallback_incl() {
         // Exact Grisu3 weeding-rejection boundary (`v = 9, plus = 10 = 1 * 10^1`, `inclusive = true`):
         // `format_shortest_opt` returns `None`, and `dragon::format_shortest` rounds up to `("1", 2)`
         // on the re-borrowed `buf` (non-vacuously proving Dragon fallback execution since Grisu ignores `inclusive`).
@@ -899,7 +900,7 @@ mod verify {
     // =========================================================================
     #[kani::proof]
     #[kani::unwind(5)]
-    pub fn check_grisu_format_exact_opt_empty_and_round_up() {
+    fn check_grisu_format_exact_opt_empty_and_round_up() {
         let inc: bool = kani::any();
 
         // Unsafe Site 1a (line 543): `exp <= limit` (`len = 0` empty slice into `possibly_round`, rounds down)
@@ -917,7 +918,7 @@ mod verify {
 
     #[kani::proof]
     #[kani::unwind(6)]
-    pub fn check_grisu_format_exact_opt_integral_and_fractional() {
+    fn check_grisu_format_exact_opt_integral_and_fractional() {
         let inc: bool = kani::any();
 
         // Unsafe Site 2 (lines 576 + 741..753): integral loop `i == len` + `round_up` length extension (`"9" -> "10"`)
@@ -936,7 +937,7 @@ mod verify {
     // =========================================================================
     #[kani::proof]
     #[kani::unwind(5)]
-    pub fn check_grisu_format_exact_lifetime_laundered_fallback() {
+    fn check_grisu_format_exact_lifetime_laundered_fallback() {
         let inc: bool = kani::any();
 
         // Fast-path (`Some` returned from `format_exact_opt` via laundered pointer):

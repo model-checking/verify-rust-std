@@ -426,6 +426,7 @@ pub fn format_exact<'a>(
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
+    use crate::kani;
 
     fn check_digits_slice(digits: &[u8], allow_empty: bool) {
         if !allow_empty {
@@ -444,7 +445,7 @@ mod verify {
     // =========================================================================
     #[kani::proof]
     #[kani::unwind(6)]
-    pub fn check_dragon_format_shortest_frac_excl() {
+    fn check_dragon_format_shortest_frac_excl() {
         // Multi-digit fractional (`2.5` = `5 * 2^-1`, exclusive rounding -> `"25"`):
         let d_excl = Decoded { mant: 5, minus: 1, plus: 1, exp: -1, inclusive: false };
         let mut buf = [MaybeUninit::<u8>::new(0xFF); MAX_SIG_DIGITS];
@@ -455,7 +456,7 @@ mod verify {
 
     #[kani::proof]
     #[kani::unwind(6)]
-    pub fn check_dragon_format_shortest_carry_fixup_incl() {
+    fn check_dragon_format_shortest_carry_fixup_incl() {
         // Positive exponent + `scale <= mant + plus` `k += 1` fixup + `up` round (`9.0`, `inclusive = true` -> `"1", 2`):
         let d_fixup = Decoded { mant: 9, minus: 1, plus: 1, exp: 0, inclusive: true };
         let mut buf = [MaybeUninit::<u8>::new(0xFF); MAX_SIG_DIGITS];
@@ -469,7 +470,7 @@ mod verify {
     // =========================================================================
     #[kani::proof]
     #[kani::unwind(5)]
-    pub fn check_dragon_format_exact_zerofill_and_empty() {
+    fn check_dragon_format_exact_zerofill_and_empty() {
         let inc: bool = kani::any();
 
         // Site 1 (line 370): `mant.is_zero()` trailing-zero fill -> `unsafe { buf[..len].assume_init_ref() }`
@@ -485,7 +486,7 @@ mod verify {
 
     #[kani::proof]
     #[kani::unwind(6)]
-    pub fn check_dragon_format_exact_tie_even() {
+    fn check_dragon_format_exact_tie_even() {
         let inc: bool = kani::any();
 
         // Site 2a (line 404): tie-to-even parity read `unsafe { buf[len - 1].assume_init() } & 1 == 1` (even `'8'` -> stays `"8"`)
@@ -496,7 +497,7 @@ mod verify {
 
     #[kani::proof]
     #[kani::unwind(6)]
-    pub fn check_dragon_format_exact_tie_odd_round_up() {
+    fn check_dragon_format_exact_tie_odd_round_up() {
         let inc: bool = kani::any();
 
         // Site 2b (line 404 + 409): tie-to-even parity read (odd `'7'` -> `round_up` in-place to `"8"`)
@@ -507,7 +508,7 @@ mod verify {
 
     #[kani::proof]
     #[kani::unwind(6)]
-    pub fn check_dragon_format_exact_carry_growth() {
+    fn check_dragon_format_exact_carry_growth() {
         let inc: bool = kani::any();
 
         // Site 3 (lines 409..417): `9.5` -> `round_up(unsafe { buf[..len].assume_init_mut() })` extends `len` `1 -> 2`
