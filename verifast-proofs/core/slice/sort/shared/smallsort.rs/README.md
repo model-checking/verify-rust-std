@@ -16,17 +16,18 @@ With the [caveats and trust base](#caveats) documented below, this proof verifie
 
 ### Challenge 8 targets (7 / 7)
 
-| Target | Normal-return UB-freedom (arbitrary `T`, `FnMut`, ZST) | Partial functional correctness (`sorted_by` + `is_perm` on return) | Where verified |
+| Target | Normal-return UB-freedom (arbitrary `T`, `FnMut`, ZST†) | Partial functional correctness (`sorted_by` + `is_perm` on return) | Where verified |
 |---|---|---|---|
-| `<T as StableSmallSortTypeImpl>::small_sort` (+ `small_sort_threshold`) | Verified (`safety_proof`) | Verified (`T: FreezeMarker` and default `T`) | `verified/` (specialized), `verified-defaults/` (default) |
-| `<T as UnstableSmallSortTypeImpl>::small_sort` (+ `small_sort_threshold`) | Verified (`safety_proof`) | Verified (`T: FreezeMarker` and default `T`)\* | `verified/` (specialized), `verified-defaults/` (default) |
-| `<T as UnstableSmallSortFreezeTypeImpl>::small_sort` (+ `small_sort_threshold`) | Verified (`safety_proof`) | Verified (`T: FreezeMarker + CopyMarker` and default `T: FreezeMarker`)\* | `verified/` (specialized), `verified-defaults/` (default) |
+| `<T as StableSmallSortTypeImpl>::small_sort` (+ `small_sort_threshold`) | Verified (`safety_proof`)† | Verified (`T: FreezeMarker` and default `T`)† | `verified/` (specialized), `verified-defaults/` (default) |
+| `<T as UnstableSmallSortTypeImpl>::small_sort` (+ `small_sort_threshold`) | Verified (`safety_proof`)† | Verified (`T: FreezeMarker` and default `T`)\*† | `verified/` (specialized), `verified-defaults/` (default) |
+| `<T as UnstableSmallSortFreezeTypeImpl>::small_sort` (+ `small_sort_threshold`) | Verified (`safety_proof`)† | Verified (`T: FreezeMarker + CopyMarker` and default `T: FreezeMarker`)\*† | `verified/` (specialized), `verified-defaults/` (default) |
 | `swap_if_less` | Verified | Verified (2-element conditional swap) | `verified/` |
 | `insertion_sort_shift_left` | Verified (`safety_proof`) | Verified (arbitrary `offset`, arbitrary `T`, including interior-mutable types) | `verified/` |
 | `sort4_stable` | Verified | Verified (4-element sorting network into disjoint `dst`) | `verified/` |
 | `has_efficient_in_place_swap` | Verified | Verified (`result == (size_of::<T>() <= 8)`) | `verified/` |
 
 \* *For ZST slices of length `18..=32`, the specialized `CopyMarker` path enters `small_sort_network` and diverges safely without UB (so the sorting postcondition holds vacuously on that non-terminating path; see [Stdlib edge cases](#stdlib-edge-cases-uncovered-during-verification)).*
+† *All proofs are non-vacuous for every non-ZST `T` (`size_of::<T>() > 0`), and all non-`MaybeUninit<T>` functions (`insertion_sort_shift_left`, `swap_if_less`, `sort4_stable`, `small_sort_fallback`, `bidirectional_merge`, `small_sort_network`) are non-vacuous for ZSTs as well; on the `size_of::<T>() == 0` branch, functions taking or creating `&mut [MaybeUninit<T>]` (`StableSmallSortTypeImpl::small_sort`, `small_sort_general_with_scratch`, and the `small_sort_general` path) are affected by upstream VeriFast 26.10 issue [verifast#1045](https://github.com/verifast/verifast/issues/1045) (see [General VeriFast caveats](#general-verifast-caveats)).*
 
 ### Internal helpers & drivers (all verified in `verified/`)
 
@@ -185,7 +186,7 @@ safety_proof {
 
 First of all, this proof was performed with the following VeriFast command-line flags (aliasing and overflow checks remain **enabled**):
 - `-skip_specless_fns`: VeriFast ignores functions that do not have a `req` or `ens` clause (used here to split specialized vs. default trait impls across `verified/` and `verified-defaults/` and to skip body-less trait method declarations).
-- `-ignore_unwind_paths`: This proof ignores code that is reachable only when unwinding (`CopyOnDrop::drop` itself is verified independently).
+- `-ignore_unwind_paths`: This proof ignores code that is reachable only when unwinding (sound for `-C panic=abort`; `CopyOnDrop::drop` itself is verified independently).
 - `-allow_assume`: This proof uses `assume` ghost statements and `assume_correct` clauses (enumerated in full in the [trust base table](#complete-trust-base) below). These must be carefully audited.
 
 Secondly, since VeriFast uses the `rustc` frontend, which assumes a particular target architecture and particular [configuration options](https://doc.rust-lang.org/reference/conditional-compilation.html#set-configuration-options) (such as [`debug_assertions`](https://doc.rust-lang.org/reference/conditional-compilation.html#debug_assertions) and `overflow-checks`), VeriFast's results are **not** architecture- or configuration-independent: they hold only for the used Rust toolchain's target architecture and configuration options. When VeriFast reports "0 errors found", it reports the targeted architecture as well (e.g. `0 errors found (3034 statements verified) (target: x86_64-unknown-linux-gnu (LP64))`).
@@ -193,6 +194,8 @@ Secondly, since VeriFast uses the `rustc` frontend, which assumes a particular t
 Thirdly, VeriFast has a number of [known unsoundnesses](https://github.com/verifast/verifast/issues?q=is%3Aissue+is%3Aopen+label%3Aunsoundness) (reasons why VeriFast might in some cases incorrectly accept a program), including the following:
 - VeriFast does not yet fully verify compliance with Rust's [pointer aliasing rules](https://doc.rust-lang.org/reference/behavior-considered-undefined.html).
 - VeriFast does not yet properly verify compliance of custom type interpretations with Rust's [variance](https://doc.rust-lang.org/reference/subtyping.html#variance) rules.
+- **Zero-sized `MaybeUninit<T>` vacuity ([verifast/verifast#1045](https://github.com/verifast/verifast/issues/1045)):** VeriFast 26.10 emits a C-style `0 < size_of::<S>()` axiom for struct types including `MaybeUninit<T>`. Together with `size_of::<MaybeUninit<T>>() == size_of::<T>()`, paths that mention `size_of::<MaybeUninit<T>>()` become vacuous on the `size_of::<T>() == 0` branch. In this proof, all functions are non-vacuous for all non-ZST `T` (`size_of::<T>() > 0`), and `insertion_sort_shift_left`, `swap_if_less`, `sort4_stable`, `small_sort_fallback`, `bidirectional_merge`, and `small_sort_network` are non-vacuous for ZSTs as well; only `small_sort_general_with_scratch`, `StableSmallSortTypeImpl::small_sort`, and `small_sort_general` (once `&mut [MaybeUninit<T>]` is constructed) are affected on the ZST branch (upstream `core::slice::sort` returns early for ZSTs before entering `smallsort`).
+- **`/*@~mut@*/` annotations ([verifast/verifast#837](https://github.com/verifast/verifast/issues/837)):** VeriFast does not yet verify that `/*@~mut@*/` on non-`mut` locals is applied only when sound (`with-directives/smallsort.rs` uses two `/*@~mut@*/` directives: `v_b_swap_tmp` in `swap_if_less` and `tmp` in `insert_tail`, neither of which is mutated through `&mut`).
 
 Fourthly, unlike foundational tools such as [RefinedRust](https://plv.mpi-sws.org/refinedrust/), VeriFast has not itself been verified, so there are undoubtedly also unknown unsoundnesses. Such unsoundnesses might exist in VeriFast's [symbolic execution engine](https://github.com/model-checking/verify-rust-std/issues/213#issuecomment-2531006855) [itself](https://github.com/model-checking/verify-rust-std/issues/213#issuecomment-2534922580), in its [prelude](https://github.com/verifast/verifast/tree/master/bin/rust), or in the [specifications](https://github.com/verifast/verifast/blob/master/bin/rust/std/lib.rsspec) it uses for Rust standard library functions.
 
