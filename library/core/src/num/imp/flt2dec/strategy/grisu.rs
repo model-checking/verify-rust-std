@@ -776,3 +776,179 @@ pub fn format_exact<'a>(
         None => fallback(d, buf, limit),
     }
 }
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::kani;
+    use crate::num::imp::flt2dec::{FullDecoded, decode};
+
+    fn check_digits_slice(digits: &[u8], allow_empty: bool) {
+        if !allow_empty {
+            assert!(!digits.is_empty());
+        }
+        assert!(digits.len() <= MAX_SIG_DIGITS);
+        if !digits.is_empty() {
+            assert!(digits[0] >= b'0' && digits[0] <= b'9');
+            let last = digits[digits.len() - 1];
+            assert!(last >= b'0' && last <= b'9');
+        }
+        if digits.len() > 1 {
+            assert!(digits[1] >= b'0' && digits[1] <= b'9');
+        }
+    }
+
+    /// Unconstrained symbolic proof of `cached_power` over all IEEE-754 f32/f64 normalized exponents.
+    #[kani::proof]
+    fn check_grisu_cached_power_all_ieee_exponents() {
+        let plus_e: i16 = kani::any();
+        kani::assume(plus_e >= -1140 && plus_e <= 980);
+        let alpha = ALPHA - plus_e - 64;
+        let gamma = GAMMA - plus_e - 64;
+        let (_k, fp) = cached_power(alpha, gamma);
+        assert!(alpha <= fp.e && fp.e <= gamma);
+        assert!(fp.f >= (1u64 << 63));
+    }
+
+    /// Unconstrained symbolic proof of `max_pow10_no_more_than` over all `2^32 - 1` nonzero `u32` inputs.
+    #[kani::proof]
+    fn check_grisu_max_pow10_all_u32() {
+        let x: u32 = kani::any();
+        kani::assume(x > 0);
+        let (k, ten_k) = max_pow10_no_more_than(x);
+        assert!(k <= 9 && ten_k <= x);
+        if k < 9 {
+            assert!(x < ten_k * 10);
+        }
+    }
+
+    // =========================================================================
+    // 7. Target: `grisu::format_shortest_opt` (Zero stubs, 0xFF-poisoned uninit check)
+    // =========================================================================
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn check_grisu_format_shortest_opt_integral_and_fractional() {
+        // Case A: Integral + fractional fast-path (`decode(1.25f32)`, symbolic `inclusive`)
+        if let FullDecoded::Finite(mut d_frac) = decode(1.25f32).1 {
+            d_frac.inclusive = kani::any();
+            let mut buf1 = [MaybeUninit::<u8>::new(0xFF); MAX_SIG_DIGITS];
+            let res1 = format_shortest_opt(&d_frac, &mut buf1);
+            assert!(res1.is_some());
+            let (digs1, exp1) = res1.unwrap();
+            check_digits_slice(digs1, false);
+            assert!(digs1[0] > b'0');
+            assert_eq!((digs1, exp1), (&b"125"[..], 1));
+        }
+
+        // Case B: Power-of-two asymmetric boundary (`decode(1.0f32)`: `plus = 2, minus = 1`, symbolic `inclusive`)
+        if let FullDecoded::Finite(mut d_pow2) = decode(1.0f32).1 {
+            d_pow2.inclusive = kani::any();
+            let mut buf2 = [MaybeUninit::<u8>::new(0xFF); MAX_SIG_DIGITS];
+            let res2 = format_shortest_opt(&d_pow2, &mut buf2);
+            if let Some((digs2, exp2)) = res2 {
+                check_digits_slice(digs2, false);
+                assert_eq!((digs2, exp2), (&b"1"[..], 1));
+            }
+        }
+    }
+
+    // =========================================================================
+    // 8. Target: `grisu::format_shortest` (Fast path + Lifetime-laundered Dragon fallback)
+    // =========================================================================
+    #[kani::proof]
+    #[kani::unwind(14)]
+    fn check_grisu_format_shortest_fast_path() {
+        if let FullDecoded::Finite(mut d) = decode(1.5f32).1 {
+            d.inclusive = kani::any();
+            let mut buf = [MaybeUninit::<u8>::new(0xFF); MAX_SIG_DIGITS];
+            let (digits, exp) = format_shortest(&d, &mut buf);
+            check_digits_slice(digits, false);
+            assert_eq!((digits, exp), (&b"15"[..], 1));
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn check_grisu_format_shortest_lifetime_laundered_fallback_excl() {
+        // Exact Grisu3 weeding-rejection boundary (`v = 9, plus = 10 = 1 * 10^1`, `inclusive = false`):
+        // `format_shortest_opt` writes `buf[0] = b'1'` through the lifetime-laundered pointer
+        // `unsafe { &mut *(buf as *mut _) }`, rejects at `2 * ulp <= plus1w` (`plus1rem = 1 < 2`),
+        // returns `None`, and `format_shortest` safely re-uses `buf` in `dragon::format_shortest`.
+        let d_excl = Decoded { mant: 9, minus: 1, plus: 1, exp: 0, inclusive: false };
+        let mut buf_excl = [MaybeUninit::<u8>::new(0xFF); MAX_SIG_DIGITS];
+        let (digs_excl, exp_excl) = format_shortest(&d_excl, &mut buf_excl);
+        check_digits_slice(digs_excl, false);
+        assert_eq!((digs_excl, exp_excl), (&b"9"[..], 1));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn check_grisu_format_shortest_lifetime_laundered_fallback_incl() {
+        // Exact Grisu3 weeding-rejection boundary (`v = 9, plus = 10 = 1 * 10^1`, `inclusive = true`):
+        // `format_shortest_opt` returns `None`, and `dragon::format_shortest` rounds up to `("1", 2)`
+        // on the re-borrowed `buf` (non-vacuously proving Dragon fallback execution since Grisu ignores `inclusive`).
+        let d_incl = Decoded { mant: 9, minus: 1, plus: 1, exp: 0, inclusive: true };
+        let mut buf_incl = [MaybeUninit::<u8>::new(0xFF); MAX_SIG_DIGITS];
+        let (digs_incl, exp_incl) = format_shortest(&d_incl, &mut buf_incl);
+        check_digits_slice(digs_incl, false);
+        assert_eq!((digs_incl, exp_incl), (&b"1"[..], 2));
+    }
+
+    // =========================================================================
+    // 9. Target: `grisu::format_exact_opt` (All 3 unsafe `possibly_round` sites + carry growth)
+    // =========================================================================
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_grisu_format_exact_opt_empty_and_round_up() {
+        let inc: bool = kani::any();
+
+        // Unsafe Site 1a (line 543): `exp <= limit` (`len = 0` empty slice into `possibly_round`, rounds down)
+        let d_empty = Decoded { mant: 9, minus: 1, plus: 1, exp: -2, inclusive: inc };
+        let mut b1 = [MaybeUninit::<u8>::new(0xFF); 2];
+        assert_eq!(format_exact_opt(&d_empty, &mut b1, 2), Some((&[][..], 1)));
+
+        // Unsafe Site 1b (lines 543 + 741..753): `99.5` (`199 * 2^-1`, `exp = 2 <= limit = 2`)
+        // enters `possibly_round` with `len = 0`, `round_up(&mut buf[..0])` returns `Some(b'1')`,
+        // `exp` increments `2 -> 3 > limit`, writes `buf[0] = b'1'`, extends `len` `0 -> 1`.
+        let d_grow0 = Decoded { mant: 199, minus: 1, plus: 1, exp: -1, inclusive: inc };
+        let mut b2 = [MaybeUninit::<u8>::new(0xFF); 2];
+        assert_eq!(format_exact_opt(&d_grow0, &mut b2, 2), Some((&b"1"[..], 3)));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn check_grisu_format_exact_opt_integral_and_fractional() {
+        let inc: bool = kani::any();
+
+        // Unsafe Site 2 (lines 576 + 741..753): integral loop `i == len` + `round_up` length extension (`"9" -> "10"`)
+        let d_int = Decoded { mant: 97, minus: 1, plus: 1, exp: 0, inclusive: inc };
+        let mut b_int = [MaybeUninit::<u8>::new(0xFF); 2];
+        assert_eq!(format_exact_opt(&d_int, &mut b_int, 1), Some((&b"10"[..], 3)));
+
+        // Unsafe Site 3 (line 628): fractional loop `i == len` -> `possibly_round(buf, len, ...)`
+        let d_frac = Decoded { mant: 9, minus: 1, plus: 1, exp: -2, inclusive: inc };
+        let mut b_frac = [MaybeUninit::<u8>::new(0xFF); 3];
+        assert_eq!(format_exact_opt(&d_frac, &mut b_frac, -4), Some((&b"225"[..], 1)));
+    }
+
+    // =========================================================================
+    // 10. Target: `grisu::format_exact` (Fast path + Lifetime-laundered Dragon fallback)
+    // =========================================================================
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_grisu_format_exact_lifetime_laundered_fallback() {
+        let inc: bool = kani::any();
+
+        // Fast-path (`Some` returned from `format_exact_opt` via laundered pointer):
+        let d_fast = Decoded { mant: 25, minus: 1, plus: 1, exp: 0, inclusive: inc };
+        let mut b_fast = [MaybeUninit::<u8>::new(0xFF); 2];
+        assert_eq!(format_exact(&d_fast, &mut b_fast, -2), (&b"25"[..], 2));
+
+        // Fallback (`vfrac == 0 && vint < 10^(req-1)` returns `None` from `format_exact_opt`,
+        // then `dragon::format_exact` safely re-uses `buf` and fills trailing zeroes):
+        let d_fb = Decoded { mant: 8, minus: 1, plus: 1, exp: -2, inclusive: inc };
+        let mut b_fb = [MaybeUninit::<u8>::new(0xFF); 3];
+        assert_eq!(format_exact(&d_fb, &mut b_fb, -2), (&b"200"[..], 1));
+    }
+}

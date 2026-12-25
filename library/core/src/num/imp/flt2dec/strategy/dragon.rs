@@ -421,3 +421,99 @@ pub fn format_exact<'a>(
     // SAFETY: we initialized that memory above.
     (unsafe { buf[..len].assume_init_ref() }, k)
 }
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::kani;
+
+    fn check_digits_slice(digits: &[u8], allow_empty: bool) {
+        if !allow_empty {
+            assert!(!digits.is_empty());
+        }
+        assert!(digits.len() <= MAX_SIG_DIGITS);
+        if !digits.is_empty() {
+            assert!(digits[0] >= b'0' && digits[0] <= b'9');
+            let last = digits[digits.len() - 1];
+            assert!(last >= b'0' && last <= b'9');
+        }
+    }
+
+    // =========================================================================
+    // 11. Target: `dragon::format_shortest` (Zero stubs, real Big64x20, 0xFF poison)
+    // =========================================================================
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn check_dragon_format_shortest_frac_excl() {
+        // Multi-digit fractional (`2.5` = `5 * 2^-1`, exclusive rounding -> `"25"`):
+        let d_excl = Decoded { mant: 5, minus: 1, plus: 1, exp: -1, inclusive: false };
+        let mut buf = [MaybeUninit::<u8>::new(0xFF); MAX_SIG_DIGITS];
+        let (digs, k) = format_shortest(&d_excl, &mut buf);
+        check_digits_slice(digs, false);
+        assert_eq!((digs, k), (&b"25"[..], 1));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn check_dragon_format_shortest_carry_fixup_incl() {
+        // Positive exponent + `scale <= mant + plus` `k += 1` fixup + `up` round (`9.0`, `inclusive = true` -> `"1", 2`):
+        let d_fixup = Decoded { mant: 9, minus: 1, plus: 1, exp: 0, inclusive: true };
+        let mut buf = [MaybeUninit::<u8>::new(0xFF); MAX_SIG_DIGITS];
+        let (digs, k) = format_shortest(&d_fixup, &mut buf);
+        check_digits_slice(digs, false);
+        assert_eq!((digs, k), (&b"1"[..], 2));
+    }
+
+    // =========================================================================
+    // 12. Target: `dragon::format_exact` (All 4 unsafe sites + 0xFF poison)
+    // =========================================================================
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_dragon_format_exact_zerofill_and_empty() {
+        let inc: bool = kani::any();
+
+        // Site 1 (line 370): `mant.is_zero()` trailing-zero fill -> `unsafe { buf[..len].assume_init_ref() }`
+        let d = Decoded { mant: 16, minus: 1, plus: 1, exp: -1, inclusive: inc };
+        let mut b = [MaybeUninit::<u8>::new(0xFF); 3];
+        assert_eq!(format_exact(&d, &mut b, -2), (&b"800"[..], 1));
+
+        // Site 4 (line 422): `k < limit` -> `len = 0` empty slice `unsafe { buf[..0].assume_init_ref() }`
+        let d_empty = Decoded { mant: 1, minus: 1, plus: 1, exp: 0, inclusive: inc };
+        let mut b_empty = [MaybeUninit::<u8>::new(0xFF); 2];
+        assert_eq!(format_exact(&d_empty, &mut b_empty, 2), (&[][..], 1));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn check_dragon_format_exact_tie_even() {
+        let inc: bool = kani::any();
+
+        // Site 2a (line 404): tie-to-even parity read `unsafe { buf[len - 1].assume_init() } & 1 == 1` (even `'8'` -> stays `"8"`)
+        let d_even = Decoded { mant: 17, minus: 1, plus: 1, exp: -1, inclusive: inc };
+        let mut b1 = [MaybeUninit::<u8>::new(0xFF); 2];
+        assert_eq!(format_exact(&d_even, &mut b1, 0), (&b"8"[..], 1));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn check_dragon_format_exact_tie_odd_round_up() {
+        let inc: bool = kani::any();
+
+        // Site 2b (line 404 + 409): tie-to-even parity read (odd `'7'` -> `round_up` in-place to `"8"`)
+        let d_odd = Decoded { mant: 15, minus: 1, plus: 1, exp: -1, inclusive: inc };
+        let mut b2 = [MaybeUninit::<u8>::new(0xFF); 2];
+        assert_eq!(format_exact(&d_odd, &mut b2, 0), (&b"8"[..], 1));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn check_dragon_format_exact_carry_growth() {
+        let inc: bool = kani::any();
+
+        // Site 3 (lines 409..417): `9.5` -> `round_up(unsafe { buf[..len].assume_init_mut() })` extends `len` `1 -> 2`
+        let d_carry = Decoded { mant: 19, minus: 1, plus: 1, exp: -1, inclusive: inc };
+        let mut b3 = [MaybeUninit::<u8>::new(0xFF); 2];
+        assert_eq!(format_exact(&d_carry, &mut b3, 0), (&b"10"[..], 2));
+    }
+}

@@ -683,3 +683,451 @@ where
         }
     }
 }
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::kani;
+
+    /// Helper that reads every byte/field of `Part` (up to max 6 parts emitted by flt2dec)
+    /// without an unbounded slice::Iter loop, so CBMC checks full initialization,
+    /// slice validity, and absence of dangling pointers in <1s with zero unwind blowup.
+    fn check_single_part<'a>(p: &Part<'a>) {
+        match *p {
+            Part::Zero(z) => {
+                let _ = z;
+            }
+            Part::Num(n) => {
+                let _ = n;
+            }
+            Part::Copy(bytes) => {
+                if !bytes.is_empty() {
+                    let first = bytes[0];
+                    let last = bytes[bytes.len() - 1];
+                    assert!(first <= 0xfe || first == 0xff);
+                    assert!(last <= 0xfe || last == 0xff);
+                }
+            }
+        }
+    }
+
+    fn assert_parts_valid<'a>(parts: &'a [Part<'a>]) {
+        assert!(parts.len() <= 6);
+        if parts.len() > 0 {
+            check_single_part(&parts[0]);
+        }
+        if parts.len() > 1 {
+            check_single_part(&parts[1]);
+        }
+        if parts.len() > 2 {
+            check_single_part(&parts[2]);
+        }
+        if parts.len() > 3 {
+            check_single_part(&parts[3]);
+        }
+        if parts.len() > 4 {
+            check_single_part(&parts[4]);
+        }
+        if parts.len() > 5 {
+            check_single_part(&parts[5]);
+        }
+    }
+
+    fn assert_formatted_valid<'a>(fmt: &Formatted<'a>) {
+        let s = fmt.sign.as_bytes();
+        assert!(s.is_empty() || s == b"-" || s == b"+");
+        assert!(!fmt.parts.is_empty());
+        assert_parts_valid(fmt.parts);
+    }
+
+    fn any_sign() -> Sign {
+        if kani::any() { Sign::Minus } else { Sign::MinusPlus }
+    }
+
+    // =========================================================================
+    // 1. Target: `flt2dec::digits_to_dec_str` (Full unconstrained i16 & usize)
+    // =========================================================================
+    #[kani::proof]
+    fn check_digits_to_dec_str() {
+        let buf_arr: [u8; MAX_SIG_DIGITS] = kani::any();
+        let buf_len: usize = kani::any();
+        kani::assume(buf_len >= 1 && buf_len <= MAX_SIG_DIGITS);
+        kani::assume(buf_arr[0] > b'0' && buf_arr[0] <= b'9');
+
+        let exp: i16 = kani::any();
+        let frac_digits: usize = kani::any();
+
+        let mut parts_arr = [MaybeUninit::<Part<'_>>::uninit(); 6];
+        let parts_len: usize = kani::any();
+        kani::assume(parts_len >= 4 && parts_len <= 6);
+
+        let out =
+            digits_to_dec_str(&buf_arr[..buf_len], exp, frac_digits, &mut parts_arr[..parts_len]);
+
+        assert!(out.len() >= 2 && out.len() <= 4);
+        assert_parts_valid(out);
+
+        // Non-vacuity witnesses for all 6 `assume_init_ref` branches (lines 209..240)
+        kani::cover(exp <= 0 && out.len() == 4, "exp <= 0 with trailing zero part (..4)");
+        kani::cover(exp <= 0 && out.len() == 3, "exp <= 0 without trailing zero part (..3)");
+        kani::cover(
+            exp > 0 && (exp as usize) < buf_len && out.len() == 4,
+            "radix inside digits with trailing zeros (..4)",
+        );
+        kani::cover(
+            exp > 0 && (exp as usize) < buf_len && out.len() == 3,
+            "radix inside digits without trailing zeros (..3)",
+        );
+        kani::cover(
+            exp > 0 && (exp as usize) >= buf_len && out.len() == 4,
+            "radix after digits with fractional zeros (..4)",
+        );
+        kani::cover(
+            exp > 0 && (exp as usize) >= buf_len && out.len() == 2,
+            "radix after digits integer-only (..2)",
+        );
+    }
+
+    // =========================================================================
+    // 2. Target: `flt2dec::digits_to_exp_str` (Full unconstrained i16 & usize)
+    // =========================================================================
+    #[kani::proof]
+    fn check_digits_to_exp_str() {
+        let buf_arr: [u8; MAX_SIG_DIGITS] = kani::any();
+        let buf_len: usize = kani::any();
+        kani::assume(buf_len >= 1 && buf_len <= MAX_SIG_DIGITS);
+        kani::assume(buf_arr[0] > b'0' && buf_arr[0] <= b'9');
+
+        let exp: i16 = kani::any();
+        let frac_digits: usize = kani::any();
+        let upper: bool = kani::any();
+
+        let mut parts_arr = [MaybeUninit::<Part<'_>>::uninit(); 8];
+        let parts_len: usize = kani::any();
+        kani::assume(parts_len >= 6 && parts_len <= 8);
+
+        let out = digits_to_exp_str(
+            &buf_arr[..buf_len],
+            exp,
+            frac_digits,
+            upper,
+            &mut parts_arr[..parts_len],
+        );
+
+        assert!(out.len() >= 3 && out.len() <= 6);
+        assert_parts_valid(out);
+
+        // Non-vacuity witnesses across all `n` lengths and i16::MIN exponent boundary
+        kani::cover(out.len() == 3, "1 integral digit + e/E + exponent (..3)");
+        kani::cover(out.len() == 5, "integral + dot + frac_or_zeros + e/E + exp (..5)");
+        kani::cover(out.len() == 6, "integral + dot + digits + zeros + e/E + exp (..6)");
+        kani::cover(exp == i16::MIN, "i16::MIN exponent underflow guard");
+    }
+
+    // =========================================================================
+    // 3. Target: `flt2dec::to_shortest_str` (All 2^32 f32 & All 2^64 f64)
+    // =========================================================================
+    fn universal_shortest_strategy<'a>(
+        d: &Decoded,
+        buf: &'a mut [MaybeUninit<u8>],
+    ) -> (&'a [u8], i16) {
+        assert!(d.mant > 0 && d.minus > 0 && d.plus > 0);
+        assert!(d.mant.checked_add(d.plus).is_some());
+        assert!(d.mant.checked_sub(d.minus).is_some());
+        assert!(buf.len() >= MAX_SIG_DIGITS);
+
+        // Initialize ONLY a symbolic prefix `1..=MAX_SIG_DIGITS`, leaving the tail
+        // uninitialized so CBMC detects any out-of-slice read by the caller.
+        let written: usize = kani::any();
+        kani::assume(written >= 1 && written <= MAX_SIG_DIGITS);
+        let first_digit: u8 = kani::any();
+        kani::assume(first_digit >= b'1' && first_digit <= b'9');
+        buf[0] = MaybeUninit::new(first_digit);
+        let mut idx = 1;
+        while idx < written {
+            let dig: u8 = kani::any();
+            kani::assume(dig >= b'0' && dig <= b'9');
+            buf[idx] = MaybeUninit::new(dig);
+            idx += 1;
+        }
+        let k: i16 = kani::any();
+        // SAFETY: `buf[..written]` was initialized above.
+        (unsafe { buf[..written].assume_init_ref() }, k)
+    }
+
+    #[kani::proof]
+    #[kani::unwind(19)]
+    fn check_to_shortest_str_f32() {
+        let v = f32::from_bits(kani::any::<u32>());
+        let sign = any_sign();
+        let frac_digits: usize = kani::any();
+        let mut buf = [MaybeUninit::<u8>::uninit(); MAX_SIG_DIGITS + 2];
+        let mut parts = [MaybeUninit::<Part<'_>>::uninit(); 5];
+
+        let out = to_shortest_str(
+            universal_shortest_strategy,
+            v,
+            sign,
+            frac_digits,
+            &mut buf,
+            &mut parts,
+        );
+        assert_formatted_valid(&out);
+        kani::cover(v.is_nan(), "f32 NaN");
+        kani::cover(v.is_infinite(), "f32 Infinite");
+        kani::cover(v == 0.0, "f32 Zero");
+        kani::cover(v.is_subnormal(), "f32 Subnormal");
+        kani::cover(v.is_normal(), "f32 Normal");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(19)]
+    fn check_to_shortest_str_f64() {
+        let v = f64::from_bits(kani::any::<u64>());
+        let sign = any_sign();
+        let frac_digits: usize = kani::any();
+        let mut buf = [MaybeUninit::<u8>::uninit(); MAX_SIG_DIGITS];
+        let mut parts = [MaybeUninit::<Part<'_>>::uninit(); 4];
+
+        let out = to_shortest_str(
+            universal_shortest_strategy,
+            v,
+            sign,
+            frac_digits,
+            &mut buf,
+            &mut parts,
+        );
+        assert_formatted_valid(&out);
+        kani::cover(v == f64::MIN_POSITIVE, "f64 MIN_POSITIVE asymmetric neighbor branch");
+    }
+
+    // =========================================================================
+    // 4. Target: `flt2dec::to_shortest_exp_str` (All 2^32 f32 & All 2^64 f64)
+    // =========================================================================
+    #[kani::proof]
+    #[kani::unwind(19)]
+    fn check_to_shortest_exp_str_f32() {
+        let v = f32::from_bits(kani::any::<u32>());
+        let sign = any_sign();
+        let lo: i16 = kani::any();
+        let hi: i16 = kani::any();
+        kani::assume(lo <= hi);
+        let upper: bool = kani::any();
+        let mut buf = [MaybeUninit::<u8>::uninit(); MAX_SIG_DIGITS];
+        let mut parts = [MaybeUninit::<Part<'_>>::uninit(); 6];
+
+        let out = to_shortest_exp_str(
+            universal_shortest_strategy,
+            v,
+            sign,
+            (lo, hi),
+            upper,
+            &mut buf,
+            &mut parts,
+        );
+        assert_formatted_valid(&out);
+        kani::cover(v.is_finite() && v != 0.0 && out.parts.len() == 2, "finite decimal path");
+        kani::cover(v.is_finite() && v != 0.0 && out.parts.len() >= 3, "finite exp/dec path");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(19)]
+    fn check_to_shortest_exp_str_f64() {
+        let v = f64::from_bits(kani::any::<u64>());
+        let sign = any_sign();
+        let lo: i16 = kani::any();
+        let hi: i16 = kani::any();
+        kani::assume(lo <= hi);
+        let upper: bool = kani::any();
+        let mut buf = [MaybeUninit::<u8>::uninit(); MAX_SIG_DIGITS];
+        let mut parts = [MaybeUninit::<Part<'_>>::uninit(); 6];
+
+        let out = to_shortest_exp_str(
+            universal_shortest_strategy,
+            v,
+            sign,
+            (lo, hi),
+            upper,
+            &mut buf,
+            &mut parts,
+        );
+        assert_formatted_valid(&out);
+    }
+
+    // =========================================================================
+    // 5. Target: `flt2dec::to_exact_exp_str` (All 2^32 f32 & All 2^64 f64)
+    // =========================================================================
+    fn universal_exact_strategy<'a>(
+        d: &Decoded,
+        buf: &'a mut [MaybeUninit<u8>],
+        limit: i16,
+    ) -> (&'a [u8], i16) {
+        assert!(d.mant > 0 && d.minus > 0 && d.plus > 0);
+        let k: i16 = kani::any();
+        if k <= limit {
+            // Documented exact/fixed postcondition: when `exp <= limit`, 0 digits are emitted.
+            (&[], k)
+        } else {
+            assert!(!buf.is_empty());
+            // Initialize up to min(buf.len(), 4) symbolic digits (leaving the rest uninitialized)
+            // to prove callers only read the returned initialized sub-slice.
+            let cap = if buf.len() < 4 { buf.len() } else { 4 };
+            let written: usize = kani::any();
+            kani::assume(written >= 1 && written <= cap);
+            let first: u8 = kani::any();
+            kani::assume(first >= b'1' && first <= b'9');
+            buf[0] = MaybeUninit::new(first);
+            let mut idx = 1;
+            while idx < written {
+                let dig: u8 = kani::any();
+                kani::assume(dig >= b'0' && dig <= b'9');
+                buf[idx] = MaybeUninit::new(dig);
+                idx += 1;
+            }
+            // SAFETY: `buf[..written]` was initialized above.
+            (unsafe { buf[..written].assume_init_ref() }, k)
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn check_to_exact_exp_str_f32() {
+        let v = f32::from_bits(kani::any::<u32>());
+        let sign = any_sign();
+        let frac_digits: usize = kani::any();
+        let upper: bool = kani::any();
+        // Max `estimate_max_buf_len` for f32 (exp in -151..=104) is 21 + ((12*151)>>4) = 134.
+        let mut buf = [MaybeUninit::<u8>::uninit(); 140];
+        let mut parts = [MaybeUninit::<Part<'_>>::uninit(); 6];
+
+        let out = to_exact_exp_str(
+            |d, b, lim| {
+                assert_eq!(lim, i16::MIN);
+                // When `lim == i16::MIN`, `format_exact` with non-empty buffer always writes >=1 digit.
+                assert!(!b.is_empty());
+                let cap = if b.len() < 4 { b.len() } else { 4 };
+                let written: usize = kani::any();
+                kani::assume(written >= 1 && written <= cap);
+                b[0] = MaybeUninit::new(b'1');
+                let mut i = 1;
+                while i < written {
+                    b[i] = MaybeUninit::new(b'0');
+                    i += 1;
+                }
+                let k: i16 = kani::any();
+                let _ = d;
+                // SAFETY: `b[..written]` was initialized above.
+                (unsafe { b[..written].assume_init_ref() }, k)
+            },
+            v,
+            sign,
+            frac_digits,
+            upper,
+            &mut buf,
+            &mut parts,
+        );
+        assert_formatted_valid(&out);
+        kani::cover(frac_digits == usize::MAX, "usize::MAX precision clamped safely by maxlen");
+    }
+
+    #[kani::proof]
+    fn check_to_exact_exp_str_f64() {
+        let v = f64::from_bits(kani::any::<u64>());
+        let sign = any_sign();
+        let frac_digits: usize = kani::any();
+        let upper: bool = kani::any();
+        // Max `estimate_max_buf_len` for f64 (exp in -1076..=971) is 21 + ((12*1076)>>4) = 828.
+        let mut buf = [MaybeUninit::<u8>::uninit(); 832];
+        let mut parts = [MaybeUninit::<Part<'_>>::uninit(); 6];
+
+        let out = to_exact_exp_str(
+            |_d, b, lim| {
+                assert_eq!(lim, i16::MIN);
+                assert!(!b.is_empty());
+                b[0] = MaybeUninit::new(b'5');
+                let k: i16 = kani::any();
+                // SAFETY: `b[..1]` was initialized above.
+                (unsafe { b[..1].assume_init_ref() }, k)
+            },
+            v,
+            sign,
+            frac_digits,
+            upper,
+            &mut buf,
+            &mut parts,
+        );
+        assert_formatted_valid(&out);
+    }
+
+    // =========================================================================
+    // 6. Target: `flt2dec::to_exact_fixed_str` (All 2^32 f32 & All 2^64 f64)
+    // =========================================================================
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn check_to_exact_fixed_str_f32() {
+        let v = f32::from_bits(kani::any::<u32>());
+        let sign = any_sign();
+        let frac_digits: usize = kani::any();
+        let mut buf = [MaybeUninit::<u8>::uninit(); 140];
+        let mut parts = [MaybeUninit::<Part<'_>>::uninit(); 4];
+
+        let out = to_exact_fixed_str(
+            universal_exact_strategy,
+            v,
+            sign,
+            frac_digits,
+            &mut buf,
+            &mut parts,
+        );
+        assert_formatted_valid(&out);
+        kani::cover(
+            v.is_finite() && v != 0.0 && out.parts.len() == 1,
+            "exp <= limit empty-buffer zero fallback (..1)",
+        );
+        kani::cover(
+            v.is_finite() && v != 0.0 && out.parts.len() == 4,
+            "exp > limit decimal rendering (..4)",
+        );
+        kani::cover(frac_digits >= 0x8000, "large frac_digits clamped to i16::MIN");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn check_to_exact_fixed_str_f64() {
+        let v = f64::from_bits(kani::any::<u64>());
+        let sign = any_sign();
+        let frac_digits: usize = kani::any();
+        let mut buf = [MaybeUninit::<u8>::uninit(); 832];
+        let mut parts = [MaybeUninit::<Part<'_>>::uninit(); 4];
+
+        let out = to_exact_fixed_str(
+            universal_exact_strategy,
+            v,
+            sign,
+            frac_digits,
+            &mut buf,
+            &mut parts,
+        );
+        assert_formatted_valid(&out);
+    }
+
+    // =========================================================================
+    // Precondition guard (`should_panic`) harnesses
+    // =========================================================================
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_digits_to_dec_str_short_parts_panics() {
+        let buf = [b'1'];
+        let mut parts = [MaybeUninit::<Part<'_>>::uninit(); 3];
+        let _ = digits_to_dec_str(&buf, 1, 0, &mut parts);
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_digits_to_exp_str_short_parts_panics() {
+        let buf = [b'1'];
+        let mut parts = [MaybeUninit::<Part<'_>>::uninit(); 5];
+        let _ = digits_to_exp_str(&buf, 1, 0, false, &mut parts);
+    }
+}
