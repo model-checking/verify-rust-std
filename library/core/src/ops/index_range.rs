@@ -50,6 +50,12 @@ impl IndexRange {
         self.end
     }
 
+    #[cfg(kani)]
+    #[inline]
+    pub(crate) const fn kani_inv_bounds(&self) -> (usize, usize) {
+        (self.start, self.end)
+    }
+
     #[inline]
     pub(crate) const fn len(&self) -> usize {
         // SAFETY: By invariant, this cannot wrap
