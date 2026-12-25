@@ -1,0 +1,19 @@
+Mutant: L-char-utf8-facts-lead
+Breaks: char_utf8_facts claims the lead byte of an encoding gives one byte more than its length.
+Copy: verified
+Focus: str/pattern.rs:969
+Options: 
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -969,7 +969,7 @@
+ lem char_utf8_facts(c: char)
+     req is_unicode_scalar_value(c) == true;
+     ens length(char_utf8(c)) == char_len_utf8(c) &*& 1 <= char_len_utf8(c) &*& char_len_utf8(c) <= 4 &*&
+-        is_valid_utf8(char_utf8(c)) == true &*& utf8_seq_len(head(char_utf8(c))) == char_len_utf8(c);
++        is_valid_utf8(char_utf8(c)) == true &*& utf8_seq_len(head(char_utf8(c))) == char_len_utf8(c) + 1;
+ {
+     let x = c as u32;
+     utf8_div64(x);

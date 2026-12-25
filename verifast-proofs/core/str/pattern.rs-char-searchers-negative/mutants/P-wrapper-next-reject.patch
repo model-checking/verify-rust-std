@@ -1,0 +1,19 @@
+Mutant: P-wrapper-next-reject
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Copy: verified
+Focus: str/pattern.rs:2142
+Options: 
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -2142,7 +2142,7 @@
+         fn next_reject(&mut self) -> Option<(usize, usize)>
+         //@ req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a) &*& *self |-> ?s0 &*& <Self>.own(t, s0);
+         /*@
+-        ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& <std::option::Option<(usize, usize)>>.own(t, result) &*&
++        ens 1 == 2 &*& thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*& <std::option::Option<(usize, usize)>>.own(t, result) &*&
+             (<Self>.hay)(s1) == (<Self>.hay)(s0) &*& [_](<Self>.hay)(s0)(?hb) &*&
+             match result {
+                 Option::None => true,

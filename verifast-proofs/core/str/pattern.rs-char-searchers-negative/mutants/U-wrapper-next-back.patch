@@ -1,0 +1,19 @@
+Mutant: U-wrapper-next-back
+Breaks: a false postcondition after a panic of the wrappers' next_back (searcher_methods!), now checked in verified/.
+Copy: verified
+Focus: str/pattern.rs:2165
+Options: 
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -2172,7 +2172,7 @@
+         /*@
+         on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1) &*&
+             (s1.0).haystack == (s0.0).haystack &*& [_]str_bytes('a, (s0.0).haystack, ?hb) &*&
+-            back_moved_one_char(s0.0, s1.0, hb) == true;
++            back_moved_one_char(s0.0, s1.0, hb) == true &*& 1 == 2;
+         @*/
+         {
+             //@ open <Self>.own(t, s0);

@@ -1,0 +1,19 @@
+Mutant: M-char-next-match-back-byte
+Breaks: CharSearcher::next_match_back reads the byte after the needle's last byte, unchecked.
+Copy: verified
+Focus: str/pattern.rs:1484
+Options: 
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove i < ptr_len(
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -1526,7 +1526,7 @@
+             //@ array_open_elem(er as *u8, 4, n - 1);
+             // the last byte of the utf8 encoded needle
+             // SAFETY: we have an invariant that `utf8_size < 5`
+-            let last_byte = unsafe { *self.utf8_encoded.get_unchecked(self.utf8_size() - 1) };
++            let last_byte = unsafe { *self.utf8_encoded.get_unchecked(self.utf8_size()) };
+             //@ array_close_elem(er as *u8, 4, n - 1);
+             //@ array_to_Array(er);
+             //@ end_ref_readonly(er);

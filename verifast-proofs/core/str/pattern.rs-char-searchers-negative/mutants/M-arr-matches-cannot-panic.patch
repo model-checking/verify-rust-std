@@ -1,0 +1,19 @@
+Mutant: M-arr-matches-cannot-panic
+Breaks: the matches of [char; N] claims that it cannot panic (on_unwind_ens false); <[T]>::contains may panic (it calls T::eq).
+Copy: verified-unwind
+Focus: str/pattern.rs:1767
+Options:
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove false.)
+
+--- a/verified-unwind/str/pattern.rs
++++ b/verified-unwind/str/pattern.rs
+@@ -1770,7 +1770,7 @@
+     // ends after the call, also if `contains` panics. The array is then given back.
+     //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <[char; N]>.own(t, v0) &*& char_own(t, c);
+     //@ ens thread_token(t) &*& *self |-> ?v1 &*& <[char; N]>.own(t, v1);
+-    //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <[char; N]>.own(t, v1);
++    //@ on_unwind_ens false;
+     {
+         //@ let k = begin_lifetime();
+         //@ close_full_borrow_content::<[char; N]>(t, self);

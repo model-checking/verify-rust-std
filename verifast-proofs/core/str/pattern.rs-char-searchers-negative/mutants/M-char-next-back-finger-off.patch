@@ -1,0 +1,19 @@
+Mutant: M-char-next-back-finger-off
+Breaks: CharSearcher::next_back moves its back finger one byte too far, off a char boundary.
+Copy: verified
+Focus: str/pattern.rs:1419
+Options: 
+Refused-by: verifast
+Expect: Potential arithmetic underflow.
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -1450,7 +1450,7 @@
+             //@ char_back_valid(ch, take(old_finger - f0, drop(f0, hb)), m);
+             //@ char_back_boundary(hb, f0, old_finger, m);
+             //@ array_split_n(slice as *u8, old_finger - f0, m);
+-            self.finger_back -= old_len - iter.as_str().len();
++            self.finger_back -= old_len - iter.as_str().len() + 1;
+             //@ array_join_two(slice as *u8, m, old_finger - f0 - m);
+             //@ append_take_drop_n(take(old_finger - f0, drop(f0, hb)), m);
+             //@ end_ref_readonly(r1);

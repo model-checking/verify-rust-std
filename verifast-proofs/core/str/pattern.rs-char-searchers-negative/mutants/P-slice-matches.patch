@@ -1,0 +1,19 @@
+Mutant: P-slice-matches
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Copy: verified-unwind
+Focus: str/pattern.rs:1885
+Options:
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified-unwind/str/pattern.rs
++++ b/verified-unwind/str/pattern.rs
+@@ -1889,7 +1889,7 @@
+     // kk by slice_ref_own_share_mono). On both paths after the call, k ends, `c` is taken back, and the token is given
+     // back.
+     //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <&'_0 [char]>.own(t, v0) &*& char_own(t, c);
+-    //@ ens thread_token(t) &*& *self |-> ?v1 &*& <&'_0 [char]>.own(t, v1);
++    //@ ens 1 == 2 &*& thread_token(t) &*& *self |-> ?v1 &*& <&'_0 [char]>.own(t, v1);
+     //@ on_unwind_ens thread_token(t) &*& *self |-> ?v1 &*& <&'_0 [char]>.own(t, v1);
+     {
+         //@ let qb = lifetime_token_trade(func_lft, 1/2, '_0);

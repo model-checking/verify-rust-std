@@ -1,0 +1,19 @@
+Mutant: L-char-back-valid-lead
+Breaks: char_back_valid claims the byte where the last char starts gives one byte more than its length.
+Copy: verified
+Focus: str/pattern.rs:998
+Options: 
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -998,7 +998,7 @@
+ lem char_back_valid(c: char, w: list<u8>, m: i32)
+     req is_valid_utf8(w) == true &*& is_unicode_scalar_value(c) == true &*& 0 <= m &*& m <= length(w) &*&
+         drop(m, w) == char_utf8(c);
+-    ens is_valid_utf8(take(m, w)) == true &*& utf8_seq_len(nth(m, w)) == char_len_utf8(c) &*&
++    ens is_valid_utf8(take(m, w)) == true &*& utf8_seq_len(nth(m, w)) == char_len_utf8(c) + 1 &*&
+         m + char_len_utf8(c) == length(w) &*& is_char_boundary(w, m) == true;
+ {
+     char_utf8_facts(c);

@@ -1,0 +1,19 @@
+Mutant: U-multi-next
+Breaks: a false postcondition after a panic of MultiCharEqSearcher::next, now checked in verified/.
+Copy: verified
+Focus: str/pattern.rs:1873
+Options: 
+Refused-by: verifast
+Expect: Cannot prove condition.
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -1880,7 +1880,7 @@
+     /*@
+     // If `matches` panics, C holds again and the char it was testing has been taken off the front (README.md, "Panics").
+     on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <MultiCharEqSearcher<'a, C>>.own(t, s1) &*&
+-        s1.haystack == s0.haystack &*& [_]str_bytes('a, s0.haystack, ?hb) &*& front_moved_one_char::<'a, C>(s0, s1, hb) == true;
++        s1.haystack == s0.haystack &*& [_]str_bytes('a, s0.haystack, ?hb) &*& front_moved_one_char::<'a, C>(s0, s1, hb) == true &*& 1 == 2;
+     @*/
+     {
+         //@ open <MultiCharEqSearcher<'a, C>>.own(t, s0);

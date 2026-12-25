@@ -1,0 +1,18 @@
+Mutant: M-arr-matches-negated
+Breaks: the matches of [char; N] returns the opposite of contains. Safe, so only the refinement checker sees it. (The copy in verified-unwind/, where the body is proved, has the same code: verify.sh compares the two as text.)
+Copy: verified
+Focus: str/pattern.rs:1758
+Options:
+Refused-by: refinement-checker
+
+--- a/verified/str/pattern.rs
++++ b/verified/str/pattern.rs
+@@ -1756,7 +1756,7 @@
+ impl<const N: usize> MultiCharEq for [char; N] {
+     #[inline]
+     fn matches(&mut self, c: char) -> bool {
+-        self.contains(&c)
++        !self.contains(&c)
+     }
+ }
+
