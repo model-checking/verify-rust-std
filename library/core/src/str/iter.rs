@@ -2323,11 +2323,15 @@ pub mod verify_support {
         kani::assume(is_valid_last_utf8_char(slice));
         let mut chars = Chars { iter: slice.iter() };
         let res = chars.advance_by(n);
-        let tail = chars.iter.as_slice();
+        let tail = kani_iter_as_slice_raw(&chars.iter);
         assert!(tail.len() <= len);
         let consumed = len - tail.len();
         assert_eq!(tail.as_ptr(), slice.as_ptr().wrapping_add(consumed));
-        assert!(tail.is_empty() || kani_utf8_char_width(tail[0]) > 0);
+        // On a valid UTF-8 slice (Challenge 22 Assumption 4), a position is a UTF-8
+        // character boundary iff it is at the end or not a continuation byte (`0x80..=0xBF`),
+        // matching `u8::is_utf8_char_boundary`. Read directly via assumption-free
+        // `kani_iter_as_slice_raw` so no `kani::assume` executes in this post-check.
+        assert!(tail.is_empty() || !kani_is_cont_byte(tail[0]));
         match res {
             Ok(()) => {
                 assert!(n <= consumed);
@@ -2535,7 +2539,7 @@ pub mod verify_support {
     }
 
     /// Ordinary safe-caller regression harness (zero stubs, zero globals):
-    /// verifies `"abc".chars().advance_by(1)` succeeds cleanly under `-Z loop-contracts`
+    /// verifies `"abc".chars().advance_by(1)` safety cleanly under `-Z loop-contracts`
     /// without initializing any harness globals or stubs.
     #[kani::proof]
     fn check_chars_advance_by_client_ascii() {
@@ -2548,7 +2552,7 @@ pub mod verify_support {
     }
 
     /// Ordinary safe-caller regression harness (zero stubs, zero globals):
-    /// verifies `"a\u{e9}b".chars().advance_by(1)` succeeds cleanly under `-Z loop-contracts`
+    /// verifies `"a\u{e9}b".chars().advance_by(1)` safety cleanly under `-Z loop-contracts`
     /// without initializing any harness globals or stubs.
     #[kani::proof]
     fn check_chars_advance_by_client_utf8() {
@@ -2602,9 +2606,11 @@ pub mod verify_support {
     /// Ordinary safe-caller regression harness (zero invariant stub, zero globals,
     /// zero UTF-8 assumptions; uses only the stateless refinement-verified
     /// `kani_iter_as_slice_raw` and `kani_fold_arity32` helpers): verifies
-    /// `chars().advance_by(n)` on a 40-byte multi-byte UTF-8 string across arbitrary
-    /// `n >= 32` through all four loops of `Chars::advance_by`, and decodes the next
-    /// `char` from the resulting tail to confirm valid UTF-8 boundary alignment.
+    /// `chars().advance_by(n)` on a 44-byte, 36-char multi-byte UTF-8 string across
+    /// arbitrary `n >= 32` through all four loops of `Chars::advance_by`, and decodes
+    /// the next `char` from the resulting tail to confirm valid UTF-8 boundary alignment
+    /// (both `Ok -> 'a'` at `n = 32, 34`, `Ok -> '\u{e9}'` at `n = 33, 35`, and `Err`
+    /// at `n >= 37` are genuinely reachable in concrete Rust execution).
     #[kani::proof]
     #[kani::stub(
         crate::slice::Iter::as_slice,
@@ -2615,7 +2621,7 @@ pub mod verify_support {
         crate::array::iter::iter_inner::PolymorphicIter::kani_fold_arity32
     )]
     fn check_chars_advance_by_client_chunked_n_ge_32() {
-        let s = "a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}aaaa";
+        let s = "a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}a\u{e9}aaaaaaaaaaaaaaaaaaaaa\u{e9}a\u{e9}";
         let n: usize = kani::any();
         kani::assume(n >= 32);
         let mut chars = s.chars();

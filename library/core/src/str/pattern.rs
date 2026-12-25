@@ -2190,9 +2190,11 @@ pub mod verify {
 
     // -------------------------------------------------------------------------
     // Challenge 22 arbitrary-reachable-state searcher refinement helpers.
-    // Called by unbounded, zero-stub, zero-unwind harnesses in
-    // `library/alloc/src/str.rs` (`verify_str_iter`) that allocate valid UTF-8
-    // haystacks via public `alloc` APIs (`alloc` + `write_bytes` + `Box::from_raw`).
+    // Called by unbounded, zero-unwind harnesses in `library/alloc/src/str.rs`
+    // (`verify_str_iter`, zero-stub except the two `ByteNeedle` `next_match` /
+    // `next_match_back` harnesses, which stub `memchr` / `memrchr`) that allocate
+    // valid UTF-8 haystacks via public `alloc` APIs (`alloc` + `write_bytes` +
+    // `Box::from_raw`).
     // -------------------------------------------------------------------------
 
     /// Proves `CharSearcher::{haystack, next}` satisfies every `SymbolicSearcher`
