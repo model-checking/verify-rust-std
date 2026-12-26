@@ -86,14 +86,17 @@ use crate::ops;
 // https://rust-lang.github.io/rfcs/3058-try-trait-v2.html#traits-for-controlflow
 #[derive(Copy, Debug, Hash)]
 #[derive_const(Clone, PartialEq, Eq)]
+#[cfg_attr(flux, flux::refined_by(is_continue: bool))]
 pub enum ControlFlow<B, C = ()> {
     /// Move on to the next phase of the operation as normal.
     #[stable(feature = "control_flow_enum_type", since = "1.55.0")]
     #[lang = "Continue"]
+    #[cfg_attr(flux, flux::variant((C) -> ControlFlow<B, C>[true]))]
     Continue(C),
     /// Exit the operation without running subsequent phases.
     #[stable(feature = "control_flow_enum_type", since = "1.55.0")]
     #[lang = "Break"]
+    #[cfg_attr(flux, flux::variant((B) -> ControlFlow<B, C>[false]))]
     Break(B),
     // Yes, the order of the variants doesn't match the type parameters.
     // They're in this order so that `ControlFlow<A, B>` <-> `Result<B, A>`

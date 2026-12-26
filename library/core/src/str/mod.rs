@@ -6,6 +6,12 @@
 
 #![stable(feature = "rust1", since = "1.0.0")]
 
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::is_char_boundary;
+}]
+const _: () = {};
+
 mod converts;
 mod count;
 mod error;
@@ -152,6 +158,7 @@ impl str {
     #[must_use]
     #[inline]
     #[allow(clippy::needless_as_bytes)]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s]) -> usize{v: v == str_len(s) && is_char_boundary(s, 0) && is_char_boundary(s, v)}))]
     pub const fn len(&self) -> usize {
         self.as_bytes().len()
     }
@@ -512,6 +519,7 @@ impl str {
     #[rustc_const_stable(feature = "str_as_bytes", since = "1.39.0")]
     #[must_use]
     #[inline(always)]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s]) -> &[u8][str_len(s)]))]
     pub const fn as_bytes(&self) -> &[u8] {
         // SAFETY: const sound because we transmute two types with the same layout
         unsafe { mem::transmute(self) }
@@ -698,6 +706,7 @@ impl str {
     /// ```
     #[stable(feature = "str_checked_slicing", since = "1.20.0")]
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s], {I[@idx] | <I as SliceIndex<str>>::in_bounds(idx, s)}) -> &I::Output{out: <I as SliceIndex<str>>::output_pred(idx, s, out)}))]
     pub unsafe fn get_unchecked<I: SliceIndex<str>>(&self, i: I) -> &I::Output {
         // SAFETY: the caller must uphold the safety contract for `get_unchecked`;
         // the slice is dereferenceable because `self` is a safe reference.
@@ -1096,6 +1105,7 @@ impl str {
     #[stable(feature = "rust1", since = "1.0.0")]
     #[inline]
     #[rustc_diagnostic_item = "str_chars"]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s]) -> Chars[s, 0, str_len(s)]))]
     pub fn chars(&self) -> Chars<'_> {
         Chars { iter: self.as_bytes().iter() }
     }
@@ -1153,6 +1163,7 @@ impl str {
     /// ```
     #[stable(feature = "rust1", since = "1.0.0")]
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s]) -> CharIndices[s, 0, str_len(s)]))]
     pub fn char_indices(&self) -> CharIndices<'_> {
         CharIndices { front_offset: 0, iter: self.chars() }
     }

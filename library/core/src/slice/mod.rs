@@ -119,6 +119,7 @@ impl<T> [T] {
     #[rustc_no_implicit_autorefs]
     #[inline]
     #[must_use]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@n]) -> usize[n]))]
     pub const fn len(&self) -> usize {
         ptr::metadata(self)
     }
@@ -603,6 +604,7 @@ impl<T> [T] {
     #[inline]
     #[must_use]
     #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@n], I[@idx]) -> Option<&I::Output{out: <I as SliceIndex<[T]>>::output_pred(idx, n, out)}>{is_some: <I as SliceIndex<[T]>>::get_is_some(idx, n, is_some)}))]
     pub const fn get<I>(&self, index: I) -> Option<&I::Output>
     where
         I: [const] SliceIndex<Self>,
@@ -673,6 +675,7 @@ impl<T> [T] {
     #[rustc_const_unstable(feature = "const_index", issue = "143775")]
     #[cfg_attr(rapx, rapx::verify)]
     #[cfg_attr(rapx, rapx::requires(InBound(self, index)))]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@n], {I[@idx] | <I as SliceIndex<[T]>>::in_bounds(idx, n)}) -> &I::Output{out: <I as SliceIndex<[T]>>::output_pred(idx, n, out)}))]
     pub const unsafe fn get_unchecked<I>(&self, index: I) -> &I::Output
     where
         I: [const] SliceIndex<Self>,
@@ -1085,6 +1088,7 @@ impl<T> [T] {
     #[rustc_const_unstable(feature = "const_slice_make_iter", issue = "137737")]
     #[inline]
     #[rustc_diagnostic_item = "slice_iter"]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@n]) -> Iter<T>{it: it.end - it.pos == n}))]
     pub const fn iter(&self) -> Iter<'_, T> {
         Iter::new(self)
     }

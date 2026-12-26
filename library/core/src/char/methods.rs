@@ -8,6 +8,12 @@ use crate::kani;
 use crate::panic::const_panic;
 use crate::slice;
 use crate::str::from_utf8_unchecked_mut;
+
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::char_len_utf8;
+}]
+const _: () = {};
 use crate::ub_checks::assert_unsafe_precondition;
 use crate::unicode::{self, conversions};
 
@@ -733,6 +739,7 @@ impl char {
     #[stable(feature = "unicode_encode_char", since = "1.15.0")]
     #[rustc_const_stable(feature = "const_char_encode_utf8", since = "1.83.0")]
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: char[@c], dst: &mut [u8]{n: n >= char_len_utf8(c)}) -> &mut str{r: str_len(r) == char_len_utf8(c)}))]
     pub const fn encode_utf8(self, dst: &mut [u8]) -> &mut str {
         // SAFETY: `char` is not a surrogate, so this is valid UTF-8.
         unsafe { from_utf8_unchecked_mut(encode_utf8_raw(self as u32, dst)) }
