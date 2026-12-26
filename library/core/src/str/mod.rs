@@ -13,9 +13,14 @@ mod iter;
 mod traits;
 mod validations;
 
+#[cfg(kani)]
+use safety::{ensures, requires};
+
 use self::pattern::{DoubleEndedSearcher, Pattern, ReverseSearcher, Searcher};
 use crate::char::{self, EscapeDebugExtArgs};
 use crate::hint::assert_unchecked;
+#[cfg(kani)]
+use crate::kani;
 use crate::range::Range;
 use crate::slice::{self, SliceIndex};
 use crate::ub_checks::assert_unsafe_precondition;
@@ -698,6 +703,16 @@ impl str {
     /// ```
     #[stable(feature = "str_checked_slicing", since = "1.20.0")]
     #[inline]
+    #[cfg_attr(kani, requires(
+        traits::kani_spec::kani_str_slice_range(&i, self.len()).is_some_and(|(s, e)| {
+            self.is_char_boundary(s) && self.is_char_boundary(e)
+        })
+    ))]
+    #[cfg_attr(kani, ensures(|result| {
+        let (s, e) = old(traits::kani_spec::kani_str_slice_range(&i, self.len())).unwrap();
+        crate::ptr::from_ref(&**result).cast::<u8>() == old(self.as_ptr()).wrapping_add(s)
+            && crate::mem::size_of_val(&**result) == e - s
+    }))]
     pub unsafe fn get_unchecked<I: SliceIndex<str>>(&self, i: I) -> &I::Output {
         // SAFETY: the caller must uphold the safety contract for `get_unchecked`;
         // the slice is dereferenceable because `self` is a safe reference.
@@ -733,6 +748,16 @@ impl str {
     /// ```
     #[stable(feature = "str_checked_slicing", since = "1.20.0")]
     #[inline]
+    #[cfg_attr(kani, requires(
+        traits::kani_spec::kani_str_slice_range(&i, self.len()).is_some_and(|(s, e)| {
+            self.is_char_boundary(s) && self.is_char_boundary(e)
+        })
+    ))]
+    #[cfg_attr(kani, ensures(|result| {
+        let (s, e) = old(traits::kani_spec::kani_str_slice_range(&i, self.len())).unwrap();
+        crate::ptr::from_ref(&**result).cast::<u8>() == old(self.as_ptr()).wrapping_add(s)
+            && crate::mem::size_of_val(&**result) == e - s
+    }))]
     pub unsafe fn get_unchecked_mut<I: SliceIndex<str>>(&mut self, i: I) -> &mut I::Output {
         // SAFETY: the caller must uphold the safety contract for `get_unchecked_mut`;
         // the slice is dereferenceable because `self` is a safe reference.
@@ -784,6 +809,16 @@ impl str {
     #[deprecated(since = "1.29.0", note = "use `get_unchecked(begin..end)` instead")]
     #[must_use]
     #[inline]
+    #[cfg_attr(kani, requires(
+        begin <= end
+            && end <= self.len()
+            && self.is_char_boundary(begin)
+            && self.is_char_boundary(end)
+    ))]
+    #[cfg_attr(kani, ensures(|result|
+        result.as_ptr() == old(self.as_ptr()).wrapping_add(begin)
+            && result.len() == end - begin
+    ))]
     pub unsafe fn slice_unchecked(&self, begin: usize, end: usize) -> &str {
         // SAFETY: the caller must uphold the safety contract for `get_unchecked`;
         // the slice is dereferenceable because `self` is a safe reference.
@@ -818,6 +853,16 @@ impl str {
     #[stable(feature = "str_slice_mut", since = "1.5.0")]
     #[deprecated(since = "1.29.0", note = "use `get_unchecked_mut(begin..end)` instead")]
     #[inline]
+    #[cfg_attr(kani, requires(
+        begin <= end
+            && end <= self.len()
+            && self.is_char_boundary(begin)
+            && self.is_char_boundary(end)
+    ))]
+    #[cfg_attr(kani, ensures(|result|
+        result.as_ptr() == old(self.as_ptr()).wrapping_add(begin)
+            && result.len() == end - begin
+    ))]
     pub unsafe fn slice_mut_unchecked(&mut self, begin: usize, end: usize) -> &mut str {
         // SAFETY: the caller must uphold the safety contract for `get_unchecked_mut`;
         // the slice is dereferenceable because `self` is a safe reference.
@@ -999,6 +1044,13 @@ impl str {
     #[inline]
     #[must_use]
     #[unstable(feature = "str_split_at_unchecked", issue = "165545")]
+    #[cfg_attr(kani, requires(self.is_char_boundary(mid)))]
+    #[cfg_attr(kani, ensures(|result|
+        result.0.as_ptr() == old(self.as_ptr())
+            && result.0.len() == mid
+            && result.1.as_ptr() == old(self.as_ptr()).wrapping_add(mid)
+            && result.1.len() == old(self.len()) - mid
+    ))]
     pub const unsafe fn split_at_unchecked(&self, mid: usize) -> (&str, &str) {
         let len = self.len();
         let ptr = self.as_ptr();
@@ -1027,6 +1079,13 @@ impl str {
     #[inline]
     #[must_use]
     #[unstable(feature = "str_split_at_unchecked", issue = "165545")]
+    #[cfg_attr(kani, requires(self.is_char_boundary(mid)))]
+    #[cfg_attr(kani, ensures(|result|
+        result.0.as_ptr() == old(self.as_ptr())
+            && result.0.len() == mid
+            && result.1.as_ptr() == old(self.as_ptr()).wrapping_add(mid)
+            && result.1.len() == old(self.len()) - mid
+    ))]
     pub const unsafe fn split_at_mut_unchecked(&mut self, mid: usize) -> (&mut str, &mut str) {
         let len = self.len();
         let ptr = self.as_mut_ptr();
@@ -3375,3 +3434,547 @@ impl_fn_for_zst! {
 // This is required to make `impl From<&str> for Box<dyn Error>` and `impl<E> From<E> for Box<dyn Error>` not overlap.
 #[stable(feature = "error_in_core_neg_impl", since = "1.65.0")]
 impl !crate::error::Error for &str {}
+
+#[cfg(kani)]
+mod verify_pr757 {
+    use super::traits::kani_spec::{
+        any_str_mut, any_str_with_one_utf8_window, init_any_byte, is_boundary_byte,
+        is_boundary_spec, kani_str_slice_range, slice_error_fail_precond,
+    };
+    use super::*;
+    use crate::{kani, ops, range};
+
+    fn any_bound() -> ops::Bound<usize> {
+        match kani::any::<u8>() % 3 {
+            0 => ops::Bound::Unbounded,
+            1 => ops::Bound::Included(kani::any()),
+            _ => ops::Bound::Excluded(kani::any()),
+        }
+    }
+
+    fn any_ops_range_inclusive() -> ops::RangeInclusive<usize> {
+        ops::RangeInclusive { start: kani::any(), end: kani::any(), exhausted: kani::any() }
+    }
+
+    fn any_new_range_inclusive() -> range::RangeInclusive<usize> {
+        range::RangeInclusive { start: kani::any(), last: kani::any() }
+    }
+
+    fn init_str_for_index<I>(s: &mut str, idx: &I) -> Option<(usize, usize)> {
+        let r = kani_str_slice_range(idx, s.len());
+        if let Some((a, b)) = r {
+            init_any_byte(s, a);
+            init_any_byte(s, b);
+        }
+        r
+    }
+
+    // ------------------------------------------------------------------------
+    // Char-boundary safe functions (NO loop contract on ceil_char_boundary!)
+    // ------------------------------------------------------------------------
+
+    #[kani::proof]
+    fn check_is_char_boundary() {
+        let len: usize = kani::any();
+        let s = unsafe { any_str_mut(len) };
+        let idx: usize = kani::any();
+        init_any_byte(s, idx);
+        let got = s.is_char_boundary(idx);
+        let exp = is_boundary_spec(s.as_bytes(), idx);
+        assert_eq!(got, exp);
+        kani::cover(idx == 0, "idx == 0");
+        kani::cover(idx == len && len > 0, "idx == len");
+        kani::cover(idx > len, "idx > len");
+        kani::cover(idx == usize::MAX, "idx == usize::MAX");
+        kani::cover(idx > 0 && idx < len && got, "interior boundary");
+        kani::cover(idx > 0 && idx < len && !got, "continuation byte");
+    }
+
+    #[kani::proof]
+    fn check_floor_char_boundary() {
+        let len: usize = kani::any();
+        let idx: usize = kani::any();
+        let (s, _, _) = unsafe { any_str_with_one_utf8_window(len, idx) };
+        let res = s.floor_char_boundary(idx);
+        if idx >= len {
+            // Settles rust-lang/rust#165295
+            assert_eq!(res, len);
+            kani::cover(len == 0, "empty OOB");
+            kani::cover(len > 0 && idx > len, "non-empty strictly OOB");
+        } else {
+            assert!(res <= idx);
+            assert!(idx - res <= 3);
+            assert!(s.is_char_boundary(res));
+            // Greatest boundary <= idx: every byte strictly between `res` and `idx` is continuation
+            let d = idx - res;
+            if d >= 1 {
+                assert!(!s.is_char_boundary(res + 1));
+            }
+            if d >= 2 {
+                assert!(!s.is_char_boundary(res + 2));
+            }
+            if d >= 3 {
+                assert!(!s.is_char_boundary(res + 3));
+            }
+            kani::cover(d == 0, "already a boundary");
+            kani::cover(d == 1, "step back 1");
+            kani::cover(d == 2, "step back 2");
+            kani::cover(d == 3, "step back 3");
+            kani::cover(len > (1usize << 40), "huge string near 2^51 - 1");
+        }
+    }
+
+    // CRITICAL: NO loop contract on `ceil_char_boundary` (avoids breaking `core::ffi::c_str`).
+    // Unwinding bound proves the loop terminates in at most 3 increments on valid UTF-8.
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_ceil_char_boundary() {
+        let len: usize = kani::any();
+        let idx: usize = kani::any();
+        let (s, _, _) = unsafe { any_str_with_one_utf8_window(len, idx) };
+        let res = s.ceil_char_boundary(idx);
+        if idx >= len {
+            // Settles rust-lang/rust#165295
+            assert_eq!(res, len);
+            kani::cover(len == 0, "empty OOB");
+            kani::cover(len > 0 && idx > len, "non-empty strictly OOB");
+        } else {
+            assert!(idx <= res && res <= len);
+            assert!(res - idx <= 3);
+            assert!(s.is_char_boundary(res));
+            // Least boundary >= idx: every byte in `[idx, res)` is continuation
+            let d = res - idx;
+            if d >= 1 {
+                assert!(!s.is_char_boundary(idx));
+            }
+            if d >= 2 {
+                assert!(!s.is_char_boundary(idx + 1));
+            }
+            if d >= 3 {
+                assert!(!s.is_char_boundary(idx + 2));
+            }
+            kani::cover(d == 0, "already a boundary");
+            kani::cover(d == 1, "step fwd 1");
+            kani::cover(d == 2, "step fwd 2");
+            kani::cover(d == 3, "step fwd 3");
+            kani::cover(res == len && idx < len, "clamps up to len");
+            kani::cover(len > (1usize << 40), "huge string near 2^51 - 1");
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Generic str::get_unchecked / str::get_unchecked_mut (one contract each,
+    // proved for all 11 SliceIndex<str> implementations)
+    // ------------------------------------------------------------------------
+
+    macro_rules! verify_str_get_unchecked_for {
+        ($mod_name:ident, $mk_idx:expr, $can_be_empty:expr) => {
+            mod $mod_name {
+                use super::*;
+
+                #[kani::proof_for_contract(str::get_unchecked)]
+                fn check_get_unchecked() {
+                    let len: usize = kani::any();
+                    let s = unsafe { any_str_mut(len) };
+                    let idx = $mk_idx;
+                    let r = init_str_for_index(s, &idx);
+                    let _ = unsafe { (&*s).get_unchecked(idx) };
+                    if $can_be_empty {
+                        kani::cover(r.is_some_and(|(a, b)| a == b), "empty valid subslice");
+                        kani::cover(r.is_some_and(|(a, b)| a < b), "non-empty valid subslice");
+                    } else {
+                        kani::cover(
+                            r.is_some_and(|(a, b)| a == 0 && b == 1),
+                            "single-byte subslice",
+                        );
+                        kani::cover(r.is_some_and(|(a, b)| a == 0 && b > 1), "multi-byte subslice");
+                    }
+                }
+
+                #[kani::proof_for_contract(str::get_unchecked_mut)]
+                fn check_get_unchecked_mut() {
+                    let len: usize = kani::any();
+                    let s = unsafe { any_str_mut(len) };
+                    let idx = $mk_idx;
+                    let r = init_str_for_index(s, &idx);
+                    let _ = unsafe { s.get_unchecked_mut(idx) };
+                    if $can_be_empty {
+                        kani::cover(r.is_some_and(|(a, b)| a == b), "empty valid subslice");
+                        kani::cover(r.is_some_and(|(a, b)| a < b), "non-empty valid subslice");
+                    } else {
+                        kani::cover(
+                            r.is_some_and(|(a, b)| a == 0 && b == 1),
+                            "single-byte subslice",
+                        );
+                        kani::cover(r.is_some_and(|(a, b)| a == 0 && b > 1), "multi-byte subslice");
+                    }
+                }
+
+                #[kani::proof]
+                fn check_str_get_and_mut() {
+                    let len: usize = kani::any();
+                    let s = unsafe { any_str_mut(len) };
+                    let base = s.as_ptr();
+                    let idx = $mk_idx;
+                    let r = init_str_for_index(s, &idx);
+                    let exp_ok = r.is_some_and(|(a, b)| {
+                        let bytes = s.as_bytes();
+                        is_boundary_spec(bytes, a) && is_boundary_spec(bytes, b)
+                    });
+                    let got = (&*s).get(idx.clone());
+                    assert_eq!(got.is_some(), exp_ok);
+                    if let Some(sub) = got {
+                        let (a, b) = r.unwrap();
+                        assert_eq!(sub.as_ptr(), base.wrapping_add(a));
+                        assert_eq!(sub.len(), b - a);
+                    }
+                    let got_mut = s.get_mut(idx);
+                    assert_eq!(got_mut.is_some(), exp_ok);
+                    if let Some(sub) = got_mut {
+                        let (a, b) = r.unwrap();
+                        assert_eq!(sub.as_ptr(), base.wrapping_add(a));
+                        assert_eq!(sub.len(), b - a);
+                    }
+                    kani::cover(exp_ok, "str::get/get_mut Some");
+                }
+            }
+        };
+    }
+
+    verify_str_get_unchecked_for!(gu_range_full, .., true);
+    verify_str_get_unchecked_for!(
+        gu_ops_range,
+        ops::Range { start: kani::any(), end: kani::any() },
+        true
+    );
+    verify_str_get_unchecked_for!(
+        gu_new_range,
+        range::Range { start: kani::any(), end: kani::any() },
+        true
+    );
+    verify_str_get_unchecked_for!(gu_bound_pair, (any_bound(), any_bound()), true);
+    verify_str_get_unchecked_for!(gu_range_to, ops::RangeTo { end: kani::any() }, true);
+    verify_str_get_unchecked_for!(gu_ops_range_from, ops::RangeFrom { start: kani::any() }, true);
+    verify_str_get_unchecked_for!(gu_new_range_from, range::RangeFrom { start: kani::any() }, true);
+    verify_str_get_unchecked_for!(gu_ops_range_inclusive, any_ops_range_inclusive(), true);
+    verify_str_get_unchecked_for!(gu_new_range_inclusive, any_new_range_inclusive(), true);
+    verify_str_get_unchecked_for!(
+        gu_ops_range_to_inclusive,
+        ops::RangeToInclusive { end: kani::any() },
+        false
+    );
+    verify_str_get_unchecked_for!(
+        gu_new_range_to_inclusive,
+        range::RangeToInclusive { last: kani::any() },
+        false
+    );
+
+    // ------------------------------------------------------------------------
+    // str::slice_unchecked / str::slice_mut_unchecked
+    // ------------------------------------------------------------------------
+
+    #[allow(deprecated)]
+    #[kani::proof_for_contract(str::slice_unchecked)]
+    fn check_slice_unchecked() {
+        let len: usize = kani::any();
+        let s = unsafe { any_str_mut(len) };
+        let begin: usize = kani::any();
+        let end: usize = kani::any();
+        init_any_byte(s, begin);
+        init_any_byte(s, end);
+        let _ = unsafe { (&*s).slice_unchecked(begin, end) };
+        kani::cover(begin == end, "empty slice_unchecked");
+        kani::cover(begin < end, "non-empty slice_unchecked");
+        kani::cover(len > (1usize << 40), "huge string near 2^51 - 1");
+    }
+
+    #[allow(deprecated)]
+    #[kani::proof_for_contract(str::slice_mut_unchecked)]
+    fn check_slice_mut_unchecked() {
+        let len: usize = kani::any();
+        let s = unsafe { any_str_mut(len) };
+        let begin: usize = kani::any();
+        let end: usize = kani::any();
+        init_any_byte(s, begin);
+        init_any_byte(s, end);
+        let _ = unsafe { s.slice_mut_unchecked(begin, end) };
+        kani::cover(begin == end, "empty slice_mut_unchecked");
+        kani::cover(begin < end, "non-empty slice_mut_unchecked");
+    }
+
+    // ------------------------------------------------------------------------
+    // str::split_at*
+    // ------------------------------------------------------------------------
+
+    #[kani::proof_for_contract(str::split_at_unchecked)]
+    fn check_split_at_unchecked() {
+        let len: usize = kani::any();
+        let s = unsafe { any_str_mut(len) };
+        let mid: usize = kani::any();
+        init_any_byte(s, mid);
+        let res = unsafe { (&*s).split_at_unchecked(mid) };
+        if mid < len {
+            assert!(is_boundary_byte(res.1.as_bytes()[0]));
+        }
+        kani::cover(mid == 0, "mid == 0");
+        kani::cover(mid == len && len > 0, "mid == len");
+        kani::cover(mid > 0 && mid < len, "interior split");
+        kani::cover(len > (1usize << 40), "huge string near 2^51 - 1");
+    }
+
+    #[kani::proof_for_contract(str::split_at_mut_unchecked)]
+    fn check_split_at_mut_unchecked() {
+        let len: usize = kani::any();
+        let s = unsafe { any_str_mut(len) };
+        let mid: usize = kani::any();
+        init_any_byte(s, mid);
+        let res = unsafe { s.split_at_mut_unchecked(mid) };
+        if mid < len {
+            assert!(is_boundary_byte(res.1.as_bytes()[0]));
+        }
+        kani::cover(mid == 0, "mid == 0");
+        kani::cover(mid == len && len > 0, "mid == len");
+        kani::cover(mid > 0 && mid < len, "interior split");
+    }
+
+    #[kani::proof]
+    fn check_split_at_checked() {
+        let len: usize = kani::any();
+        let s = unsafe { any_str_mut(len) };
+        let base = s.as_ptr();
+        let mid: usize = kani::any();
+        init_any_byte(s, mid);
+        let exp_ok = is_boundary_spec(s.as_bytes(), mid);
+        let res = (&*s).split_at_checked(mid);
+        assert_eq!(res.is_some(), exp_ok);
+        if let Some((l, r)) = res {
+            assert_eq!(l.as_ptr(), base);
+            assert_eq!(l.len(), mid);
+            assert_eq!(r.as_ptr(), base.wrapping_add(mid));
+            assert_eq!(r.len(), len - mid);
+        }
+        kani::cover(res.is_some(), "Some");
+        kani::cover(res.is_none(), "None");
+    }
+
+    #[kani::proof]
+    fn check_split_at_mut_checked() {
+        let len: usize = kani::any();
+        let s = unsafe { any_str_mut(len) };
+        let base = s.as_ptr();
+        let mid: usize = kani::any();
+        init_any_byte(s, mid);
+        let exp_ok = is_boundary_spec(s.as_bytes(), mid);
+        let res = s.split_at_mut_checked(mid);
+        let is_some = res.is_some();
+        assert_eq!(is_some, exp_ok);
+        if let Some((l, r)) = res {
+            assert_eq!(l.as_ptr(), base);
+            assert_eq!(l.len(), mid);
+            assert_eq!(r.as_ptr(), base.wrapping_add(mid));
+            assert_eq!(r.len(), len - mid);
+        }
+        kani::cover(is_some, "Some");
+        kani::cover(!is_some, "None");
+    }
+
+    #[kani::proof]
+    fn check_split_at_ok() {
+        let len: usize = kani::any();
+        let s = unsafe { any_str_mut(len) };
+        let base = s.as_ptr();
+        let mid: usize = kani::any();
+        init_any_byte(s, mid);
+        kani::assume(is_boundary_spec(s.as_bytes(), mid));
+        let (l, r) = (&*s).split_at(mid);
+        assert_eq!(l.as_ptr(), base);
+        assert_eq!(l.len(), mid);
+        assert_eq!(r.as_ptr(), base.wrapping_add(mid));
+        assert_eq!(r.len(), len - mid);
+        kani::cover(mid > 0 && mid < len, "interior split_at");
+    }
+
+    #[kani::proof]
+    fn check_split_at_mut_ok() {
+        let len: usize = kani::any();
+        let s = unsafe { any_str_mut(len) };
+        let base = s.as_ptr();
+        let mid: usize = kani::any();
+        init_any_byte(s, mid);
+        kani::assume(is_boundary_spec(s.as_bytes(), mid));
+        let (l, r) = s.split_at_mut(mid);
+        assert_eq!(l.as_ptr(), base);
+        assert_eq!(l.len(), mid);
+        assert_eq!(r.as_ptr(), base.wrapping_add(mid));
+        assert_eq!(r.len(), len - mid);
+        kani::cover(mid > 0 && mid < len, "interior split_at_mut");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_split_at_panics() {
+        let len: usize = kani::any();
+        let s = unsafe { any_str_mut(len) };
+        let mid: usize = kani::any();
+        init_any_byte(s, mid);
+        kani::assume(!is_boundary_spec(s.as_bytes(), mid));
+        let _ = (&*s).split_at(mid);
+        kani::assert(false, "expected panic for all invalid mid");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_split_at_mut_panics() {
+        let len: usize = kani::any();
+        let s = unsafe { any_str_mut(len) };
+        let mid: usize = kani::any();
+        init_any_byte(s, mid);
+        kani::assume(!is_boundary_spec(s.as_bytes(), mid));
+        let _ = s.split_at_mut(mid);
+        kani::assert(false, "expected panic for all invalid mid");
+    }
+
+    // ------------------------------------------------------------------------
+    // slice_error_fail_rt: non-panicking decode/second-slice proof (#733)
+    // and direct #[kani::should_panic] execution proof
+    // ------------------------------------------------------------------------
+
+    fn check_char_slice_and_decode(s: &str, idx: usize) {
+        let len = s.len();
+        let floor = s.floor_char_boundary(idx);
+        let ceil = s.ceil_char_boundary(idx);
+        assert!(floor < idx && idx < ceil && ceil <= len);
+        let width = ceil - floor;
+        assert!((2..=4).contains(&width));
+        assert!(s.is_char_boundary(floor) && s.is_char_boundary(ceil));
+
+        // Second slicing MUST succeed (never re-enters slice_error_fail).
+        let sub = s.get(floor..ceil);
+        assert!(sub.is_some());
+        let sub = sub.unwrap();
+        assert_eq!(sub.len(), width);
+
+        // Decoded scalar value MUST be Some and a valid Unicode scalar value (#733).
+        let mut it = sub.as_bytes().iter();
+        let cp = unsafe { next_code_point(&mut it) };
+        assert!(cp.is_some());
+        let v = cp.unwrap();
+        assert!(v <= 0x10FFFF && !(0xD800..=0xDFFF).contains(&v));
+        assert!(char::from_u32(v).is_some());
+        assert!(it.next().is_none());
+
+        kani::cover(width == 2, "2-byte char decoded");
+        kani::cover(width == 3, "3-byte char decoded");
+        kani::cover(width == 4, "4-byte char decoded");
+    }
+
+    #[kani::proof]
+    fn check_slice_error_fail_rt_branches_123_6() {
+        let len: usize = kani::any();
+        let begin: usize = kani::any();
+        let end: usize = kani::any();
+        let s = unsafe { any_str_mut(len) };
+        let oob_or_back = begin > len || end > len || begin > end;
+        if !oob_or_back {
+            init_any_byte(s, begin);
+        }
+        kani::assume(oob_or_back || (s.is_char_boundary(begin) && end == len));
+        kani::assume(slice_error_fail_precond(s, begin, end));
+        if begin > len {
+            kani::cover(true, "branch 1: begin > len");
+        } else if end > len {
+            kani::cover(true, "branch 2: end > len");
+        } else if begin > end {
+            kani::cover(true, "branch 3: begin > end");
+        } else {
+            assert!(s.is_char_boundary(begin) && s.is_char_boundary(end));
+            assert_eq!(end, len);
+            kani::cover(true, "branch 6: inclusive end == len");
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_slice_error_fail_rt_branch_4_begin() {
+        let len: usize = kani::any();
+        let begin: usize = kani::any();
+        let end: usize = kani::any();
+        kani::assume(begin <= end && end <= len);
+        let (s, _, _) = unsafe { any_str_with_one_utf8_window(len, begin) };
+        kani::assume(!s.is_char_boundary(begin));
+        assert!(slice_error_fail_precond(s, begin, end));
+        check_char_slice_and_decode(s, begin);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_slice_error_fail_rt_branch_5_end() {
+        let len: usize = kani::any();
+        let begin: usize = kani::any();
+        let end: usize = kani::any();
+        kani::assume(begin <= end && end <= len);
+        let (s, p, w) = unsafe { any_str_with_one_utf8_window(len, end) };
+        if begin > 0 && begin < len && (begin < p || begin > p + w) {
+            let b: u8 = kani::any_where(|&b| is_boundary_byte(b));
+            unsafe { s.as_mut_ptr().add(begin).write(b) };
+        }
+        kani::assume(s.is_char_boundary(begin) && !s.is_char_boundary(end));
+        assert!(slice_error_fail_precond(s, begin, end));
+        check_char_slice_and_decode(s, end);
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    #[kani::unwind(5)]
+    fn check_slice_error_fail_rt_panics_b123() {
+        let len: usize = kani::any();
+        let begin: usize = kani::any();
+        let end: usize = kani::any();
+        let s = unsafe { any_str_mut(len) };
+        kani::assume(begin > len || end > len || begin > end);
+        slice_error_fail_rt(s, begin, end);
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    #[kani::unwind(5)]
+    fn check_slice_error_fail_rt_panics_b6() {
+        let len: usize = kani::any();
+        let begin: usize = kani::any();
+        let s = unsafe { any_str_mut(len) };
+        kani::assume(begin <= len);
+        init_any_byte(s, begin);
+        kani::assume(s.is_char_boundary(begin));
+        slice_error_fail_rt(s, begin, len);
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    #[kani::unwind(5)]
+    fn check_slice_error_fail_rt_panics_b4() {
+        let len: usize = kani::any();
+        let begin: usize = kani::any();
+        let end: usize = kani::any();
+        kani::assume(begin <= end && end <= len);
+        let (s, _, _) = unsafe { any_str_with_one_utf8_window(len, begin) };
+        kani::assume(!s.is_char_boundary(begin));
+        slice_error_fail_rt(s, begin, end);
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    #[kani::unwind(5)]
+    fn check_slice_error_fail_rt_panics_b5() {
+        let len: usize = kani::any();
+        let begin: usize = kani::any();
+        let end: usize = kani::any();
+        kani::assume(begin <= end && end <= len);
+        let (s, p, w) = unsafe { any_str_with_one_utf8_window(len, end) };
+        if begin > 0 && begin < len && (begin < p || begin > p + w) {
+            let b: u8 = kani::any_where(|&b| is_boundary_byte(b));
+            unsafe { s.as_mut_ptr().add(begin).write(b) };
+        }
+        kani::assume(s.is_char_boundary(begin) && !s.is_char_boundary(end));
+        slice_error_fail_rt(s, begin, end);
+    }
+}
