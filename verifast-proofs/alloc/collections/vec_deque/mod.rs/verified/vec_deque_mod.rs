@@ -431,10 +431,10 @@ lem collections::vec_deque::VecDeque_own_mono<T0, T1, A0, A1>()
     raw_vec::u8s_to_buf_mem::<T1>(ptr as *T1, cap);
     assert raw_vec::buf_mem::<T1>(alloc_id.lft, ptr as *T1, cap, ?slots1);
     foreach_own_mono::<T0, T1>(t, elems);
-    // Rust subtyping preserves WrappedIndex, usize, RawVec fieldwise upcast, and bitwise representation of initialized elements (verifast#610).
+    // Rust subtyping preserves WrappedIndex, usize, and bitwise representation of initialized elements (verifast#610).
+    raw_vec::RawVec_upcast::<T0, T1, A0, A1>(v.buf);
     assume(upcast::<WrappedIndex, WrappedIndex>(v.head) == v.head);
     assume(upcast::<usize, usize>(v.len) == v.len);
-    assume(upcast::<raw_vec::RawVec<T0, A0>, raw_vec::RawVec<T1, A1>>(v.buf) == raw_vec::RawVec::<T1, A1> { inner: upcast(v.buf.inner) });
     assume(ring_slots_valid::<T1>(slots1, cap, head, len, map_upcast::<T0, T1>(elems)) == true);
     let v1 = collections::vec_deque::VecDeque::<T1, A1> { head: upcast(v.head), len: upcast(v.len), buf: upcast(v.buf) };
     close VecDeque_::<T1, A1>(t, v1, alloc_id, ptr as *T1, cap, head, len);
@@ -4211,27 +4211,6 @@ unsafe fn ptr_swap__VeriFast_wrapper<T>(x: *mut T, y: *mut T)
     unsafe { ptr::swap(x, y) }
 }
 
-// Narrow 1-line wrapper for `core::ptr::copy_nonoverlapping` on maybe-uninit bytes (`|-?->`),
-// matching Rust's documented semantics and VeriFast 26.10's `ptr::copy` spec (`std/lib.rsspec:551`),
-// since `std/lib.rsspec:577` overly restricts `copy_nonoverlapping` to initialized `|->` values.
-unsafe fn ptr_copy_nonoverlapping_bytes__VeriFast_wrapper<T>(src: *const T, dst: *mut T, count: usize)
-/*@
-req [?f](src as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*&
-    (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> _ &*&
-    src != 0 &*& dst != 0 &*&
-    src as usize % std::mem::align_of::<T>() == 0 &*&
-    dst as usize % std::mem::align_of::<T>() == 0 &*&
-    count * std::mem::size_of::<T>() <= isize::MAX;
-@*/
-/*@
-ens [f](src as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs &*&
-    (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs;
-@*/
-//@ assume_correct
-{
-    unsafe { ptr::copy_nonoverlapping(src, dst, count) }
-}
-
 unsafe fn slice_range__VeriFast_wrapper<R: RangeBounds<usize>>(range: R, len: usize) -> Range<usize>
 /*@
 req thread_token(?t) &*& <R>.own(t, range);
@@ -5536,7 +5515,8 @@ impl<T, A: Allocator> VecDeque<T, A> {
         [?qa]lifetime_token(alloc_id.lft) &*&
         0 <= src.0 &*& 0 <= dst.0 &*& 0 <= len &*& src.0 + len <= cap &*& dst.0 + len <= cap &*&
         (len == 0 || std::mem::size_of::<T>() == 0 || src.0 + len <= dst.0 || dst.0 + len <= src.0) &*&
-        raw_vec::buf_mem(alloc_id.lft, ptr, cap, ?slots0);
+        raw_vec::buf_mem(alloc_id.lft, ptr, cap, ?slots0) &*&
+        (len == 0 || all_some(take(len, drop(src.0, slots0))) == true);
     @*/
     /*@
     ens [q]lifetime_token(k) &*& [qa]lifetime_token(alloc_id.lft) &*&
@@ -5570,23 +5550,37 @@ impl<T, A: Allocator> VecDeque<T, A> {
         open raw_vec::buf_mem(alloc_id.lft, ptr, cap, slots0);
         ptr_add_aligned(ptr, src.0);
         ptr_add_aligned(ptr, dst.0);
-        if sz == 0 || len == 0 {
+        if len == 0 {
             if sz != 0 {
                 array_at_lft__inv();
                 mul_mono_l(0, src.0, sz);
                 mul_mono_l(0, dst.0, sz);
-                mul_mono_l(src.0 + len, cap, sz);
-                mul_mono_l(dst.0 + len, cap, sz);
                 ptr_within_limits_range(ptr, cap, src.0);
                 ptr_within_limits_range(ptr, cap, dst.0);
                 ptr_add_nonnull(ptr, src.0);
                 ptr_add_nonnull(ptr, dst.0);
                 close hide_array_at_lft_(alloc_id.lft, ptr, cap, slots0);
             }
-            close array_at_lft_(alloc_id.lft, (ptr + src.0) as *u8, 0, nil);
-            open_array_at_lft_((ptr + src.0) as *u8, qa/2);
-            close array_at_lft_(alloc_id.lft, (ptr + dst.0) as *u8, 0, nil);
-            open_array_at_lft_((ptr + dst.0) as *u8, qa/4);
+            close array_at_lft::<T>(alloc_id.lft, ptr + src.0, 0, nil);
+            open_array_at_lft(ptr + src.0, qa/2);
+            close array_at_lft_::<T>(alloc_id.lft, ptr + dst.0, 0, nil);
+            open_array_at_lft_(ptr + dst.0, qa/4);
+        } else if sz == 0 {
+            let z = of_u8s_::<T>(nil);
+            all_eq_rv_to_all_eq(slots0, z);
+            all_eq_drop(slots0, z, src.0);
+            all_eq_take(drop(src.0, slots0), z, len);
+            length_drop(src.0, slots0);
+            length_take(len, drop(src.0, slots0));
+            all_some_map_some(take(len, drop(src.0, slots0)));
+            let vs_z = unwrap_somes(take(len, drop(src.0, slots0)));
+            length_map_eq(some, vs_z);
+            all_eq_to_all_eq_rv(map(some, vs_z), z);
+            zst_map_some_all_eq_to_array_at_lft::<T>(alloc_id.lft, ptr + src.0, vs_z);
+            open_array_at_lft(ptr + src.0, qa/2);
+            close array_at_lft_::<u8>(alloc_id.lft, (ptr + dst.0) as *u8, 0, nil);
+            u8s_at_lft__to_array_at_lft_::<T>(ptr + dst.0, len);
+            open_array_at_lft_(ptr + dst.0, qa/4);
         } else if src.0 + len <= dst.0 {
             array_at_lft__inv();
             mul_mono_l(0, src.0, sz);
@@ -5599,15 +5593,16 @@ impl<T, A: Allocator> VecDeque<T, A> {
             close hide_array_at_lft_(alloc_id.lft, ptr, src.0, take(src.0, slots0));
             array_at_lft__split_exact(alloc_id.lft, ptr + src.0, len, cap - src.0 - len);
             close hide_array_at_lft_(alloc_id.lft, ptr + src.0 + len, cap - src.0 - len, drop(len, drop(src.0, slots0)));
-            array_at_lft__to_u8s_at_lft_(ptr + src.0, len);
-            open_array_at_lft_((ptr + src.0) as *u8, qa/2);
+            all_some_map_some(take(len, drop(src.0, slots0)));
+            let vs_src = unwrap_somes(take(len, drop(src.0, slots0)));
+            array_at_lft__to_array_at_lft(ptr + src.0, vs_src);
+            open_array_at_lft(ptr + src.0, qa/2);
             open hide_array_at_lft_(alloc_id.lft, ptr + src.0 + len, cap - src.0 - len, _);
             array_at_lft__split_exact(alloc_id.lft, ptr + src.0 + len, dst.0 - (src.0 + len), cap - dst.0);
             close hide_array_at_lft_(alloc_id.lft, ptr + src.0 + len, dst.0 - (src.0 + len), _);
             array_at_lft__split_exact(alloc_id.lft, ptr + dst.0, len, cap - (dst.0 + len));
             close hide_array_at_lft_(alloc_id.lft, ptr + dst.0 + len, cap - (dst.0 + len), _);
-            array_at_lft__to_u8s_at_lft_(ptr + dst.0, len);
-            open_array_at_lft_((ptr + dst.0) as *u8, qa/4);
+            open_array_at_lft_(ptr + dst.0, qa/4);
         } else {
             array_at_lft__inv();
             mul_mono_l(0, src.0, sz);
@@ -5626,11 +5621,12 @@ impl<T, A: Allocator> VecDeque<T, A> {
             close hide_array_at_lft_(alloc_id.lft, ptr + src.0 + len, cap - (src.0 + len), _);
             drop_drop_add(slots0, dst.0, len);
             drop_drop_add(slots0, dst.0 + len, src.0 - (dst.0 + len));
-            array_at_lft__to_u8s_at_lft_(ptr + src.0, len);
-            open_array_at_lft_((ptr + src.0) as *u8, qa/2);
+            all_some_map_some(take(len, drop(src.0, slots0)));
+            let vs_src = unwrap_somes(take(len, drop(src.0, slots0)));
+            array_at_lft__to_array_at_lft(ptr + src.0, vs_src);
+            open_array_at_lft(ptr + src.0, qa/2);
             open hide_array_at_lft_(alloc_id.lft, ptr + dst.0, len, take(len, drop(dst.0, slots0)));
-            array_at_lft__to_u8s_at_lft_(ptr + dst.0, len);
-            open_array_at_lft_((ptr + dst.0) as *u8, qa/4);
+            open_array_at_lft_(ptr + dst.0, qa/4);
         }
         } @*/
         //@ let rp1 = precreate_ref(self);
@@ -5639,7 +5635,7 @@ impl<T, A: Allocator> VecDeque<T, A> {
         //@ open_ref_VecDeque(rp2, q/4);
         // SAFETY: Upheld by caller.
         unsafe {
-            ptr_copy_nonoverlapping_bytes__VeriFast_wrapper(
+            ptr::copy_nonoverlapping(
                 self.ptr().add(src.as_index()),
                 self.ptr().add(dst.as_index()),
                 len,
@@ -5648,32 +5644,32 @@ impl<T, A: Allocator> VecDeque<T, A> {
         /*@ {
         close_ref_VecDeque(rp2);
         close_ref_VecDeque(rp1);
-        if sz == 0 || len == 0 {
-            close_array_at_lft_((ptr + src.0) as *u8);
-            open array_at_lft_(alloc_id.lft, (ptr + src.0) as *u8, 0, _);
-            close_array_at_lft_((ptr + dst.0) as *u8);
-            open array_at_lft_(alloc_id.lft, (ptr + dst.0) as *u8, 0, _);
-            if sz == 0 {
-                let z = of_u8s_::<T>(nil);
-                all_eq_rv_to_all_eq(slots0, z);
-                all_eq_drop(slots0, z, src.0);
-                all_eq_take(drop(src.0, slots0), z, len);
-                all_eq_drop(slots0, z, dst.0);
-                all_eq_take(drop(dst.0, slots0), z, len);
-                length_drop(src.0, slots0);
-                length_take(len, drop(src.0, slots0));
-                length_drop(dst.0, slots0);
-                length_take(len, drop(dst.0, slots0));
-                all_eq_same(take(len, drop(dst.0, slots0)), take(len, drop(src.0, slots0)), z);
-            } else {
+        if len == 0 {
+            close_array_at_lft(ptr + src.0);
+            open array_at_lft::<T>(alloc_id.lft, ptr + src.0, 0, _);
+            close_array_at_lft(ptr + dst.0);
+            open array_at_lft::<T>(alloc_id.lft, ptr + dst.0, 0, _);
+            if sz != 0 {
                 open hide_array_at_lft_(alloc_id.lft, ptr, cap, slots0);
             }
             close raw_vec::buf_mem(alloc_id.lft, ptr, cap, slots0);
+        } else if sz == 0 {
+            close_array_at_lft(ptr + src.0);
+            leak array_at_lft::<T>(alloc_id.lft, ptr + src.0, len, _);
+            close_array_at_lft(ptr + dst.0);
+            leak array_at_lft::<T>(alloc_id.lft, ptr + dst.0, len, _);
+            let z = of_u8s_::<T>(nil);
+            all_eq_drop(slots0, z, dst.0);
+            all_eq_take(drop(dst.0, slots0), z, len);
+            length_drop(dst.0, slots0);
+            length_take(len, drop(dst.0, slots0));
+            all_eq_same(take(len, drop(dst.0, slots0)), take(len, drop(src.0, slots0)), z);
+            close raw_vec::buf_mem(alloc_id.lft, ptr, cap, slots0);
         } else if src.0 + len <= dst.0 {
-            close_array_at_lft_((ptr + src.0) as *u8);
-            close_array_at_lft_((ptr + dst.0) as *u8);
-            u8s_at_lft__to_array_at_lft_(ptr + src.0, len);
-            u8s_at_lft__to_array_at_lft_(ptr + dst.0, len);
+            close_array_at_lft(ptr + src.0);
+            array_at_lft_to_array_at_lft_(ptr + src.0);
+            close_array_at_lft(ptr + dst.0);
+            array_at_lft_to_array_at_lft_(ptr + dst.0);
             open hide_array_at_lft_(alloc_id.lft, ptr, src.0, ?p0);
             open hide_array_at_lft_(alloc_id.lft, ptr + src.0 + len, dst.0 - (src.0 + len), ?p2);
             open hide_array_at_lft_(alloc_id.lft, ptr + dst.0 + len, cap - (dst.0 + len), ?p4);
@@ -5705,10 +5701,10 @@ impl<T, A: Allocator> VecDeque<T, A> {
             append_assoc(p1, p2, append(p3, p4));
             close raw_vec::buf_mem(alloc_id.lft, ptr, cap, slots1);
         } else {
-            close_array_at_lft_((ptr + src.0) as *u8);
-            close_array_at_lft_((ptr + dst.0) as *u8);
-            u8s_at_lft__to_array_at_lft_(ptr + src.0, len);
-            u8s_at_lft__to_array_at_lft_(ptr + dst.0, len);
+            close_array_at_lft(ptr + src.0);
+            array_at_lft_to_array_at_lft_(ptr + src.0);
+            close_array_at_lft(ptr + dst.0);
+            array_at_lft_to_array_at_lft_(ptr + dst.0);
             open hide_array_at_lft_(alloc_id.lft, ptr, dst.0, ?p0);
             open hide_array_at_lft_(alloc_id.lft, ptr + dst.0 + len, src.0 - (dst.0 + len), ?p2);
             open hide_array_at_lft_(alloc_id.lft, ptr + src.0 + len, cap - (src.0 + len), ?p4);

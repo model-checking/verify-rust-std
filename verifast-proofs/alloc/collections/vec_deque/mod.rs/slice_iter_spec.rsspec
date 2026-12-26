@@ -14,14 +14,8 @@ lem slice_iter_send<T, I>(t0: thread_id_t, t1: thread_id_t, v: I);
     ens type_interp::<T>() &*& <I>.own(t1, v);
 
 lem slice_iter_own_mono<T0, T1, I0, I1>(t: thread_id_t, v: I0);
-    req type_interp::<T0>() &*& type_interp::<T1>() &*&
+    req [1/2]type_interp::<T0>() &*& [1/2]type_interp::<T1>() &*&
         is_subtype_of::<I0, I1>() == true &*& <I0>.own(t, v);
-    ens type_interp::<T0>() &*& type_interp::<T1>() &*&
-        <I1>.own(t, upcast::<I0, I1>(v));
-
-lem slice_iter_mut_own_mono<T, I0, I1>(t: thread_id_t, v: I0);
-    req type_interp::<T>() &*&
-        is_subtype_of::<I0, I1>() == true &*& <I0>.own(t, v);
-    ens type_interp::<T>() &*&
+    ens [1/2]type_interp::<T0>() &*& [1/2]type_interp::<T1>() &*&
         <I1>.own(t, upcast::<I0, I1>(v));
 @*/

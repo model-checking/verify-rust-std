@@ -23,6 +23,22 @@ impl<I> Take<I> {
     pub(in crate::iter) const fn new(iter: I, n: usize) -> Take<I> {
         Take { iter, n }
     }
+
+    #[cfg(kani)]
+    #[doc(hidden)]
+    #[unstable(feature = "std_internals", issue = "none")]
+    #[inline(always)]
+    pub const fn kani_inv_parts(&self) -> (&I, usize) {
+        (&self.iter, self.n)
+    }
+
+    #[cfg(kani)]
+    #[doc(hidden)]
+    #[unstable(feature = "std_internals", issue = "none")]
+    #[inline(always)]
+    pub fn kani_parts_mut(&mut self) -> (&mut I, *mut usize) {
+        (&mut self.iter, &raw mut self.n)
+    }
 }
 
 #[stable(feature = "rust1", since = "1.0.0")]

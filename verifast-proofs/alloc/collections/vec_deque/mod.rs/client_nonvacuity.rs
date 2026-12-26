@@ -627,16 +627,30 @@ ens thread_token(t) &*&
         // copy (len 0 valid for any cap)
         dq.copy(WrappedIndex::zero(), WrappedIndex::zero(), 0);
         //@ open copy_result_p(_, _, _, _, _);
-        // copy_nonoverlapping: non-zero count!
-        // - For ZST: overlapping non-zero copy (dst == src == 0, len == 2)
-        // - For non-ZST: disjoint non-zero copy of maybe-uninit slot (src == 1, dst == 0, len == 1)
+        // buffer_write + copy_nonoverlapping (non-zero count on initialized slot!) + buffer_read
+        // - For ZST: overlapping non-zero copy (dst == src == 0, len == 1)
+        // - For non-ZST: disjoint non-zero copy (src == 0, dst == 1, len == 1)
+        let w0 = WrappedIndex::zero();
+        //@ buf_mem_extract_slot(aid.lft, ptr, cap, 0);
+        let _bw_ref = dq.buffer_write(w0, v2);
+        //@ buf_mem_replace_slot(aid.lft, ptr, cap, 0);
+        //@ assert raw_vec::buf_mem(aid.lft, ptr, cap, ?slots_bw);
+        //@ match slots_bw { nil => {} cons(h_, tl_) => {} }
         if core::mem::size_of::<T>() == 0 {
-            dq.copy_nonoverlapping(WrappedIndex::zero(), WrappedIndex::zero(), 2);
+            dq.copy_nonoverlapping(w0, w0, 1);
             //@ open copy_result_p(_, _, _, _, _);
+            //@ buf_mem_extract_slot(aid.lft, ptr, cap, 0);
+            let v2_back = dq.buffer_read(w0);
+            //@ buf_mem_replace_slot(aid.lft, ptr, cap, 0);
+            drop(v2_back);
         } else {
             let w1 = WrappedIndex::zero().add(1);
-            dq.copy_nonoverlapping(WrappedIndex::zero(), w1, 1);
-            //@ open copy_result_p(_, _, _, _, _);
+            dq.copy_nonoverlapping(w0, w1, 1);
+            //@ open copy_result_p(slots_bw, 0, 1, 1, ?slots_cno);
+            //@ buf_mem_extract_slot(aid.lft, ptr, cap, 1);
+            let v2_back = dq.buffer_read(w1);
+            //@ buf_mem_replace_slot(aid.lft, ptr, cap, 1);
+            drop(v2_back);
         }
         // wrap_copy (len 0 valid for any cap)
         //@ close wrap_copy_keep(k1, 0, 0);
@@ -647,14 +661,6 @@ ens thread_token(t) &*&
         dq.wrap_copy(WrappedIndex::zero(), WrappedIndex::zero(), 0);
         // copy_slice (empty slice valid for any cap)
         dq.copy_slice(WrappedIndex::zero(), empty_s);
-
-        // buffer_write + buffer_read on slot 0 (cap >= 4)
-        let w0 = WrappedIndex::zero();
-        //@ buf_mem_extract_slot(aid.lft, ptr, cap, 0);
-        let _bw_ref = dq.buffer_write(w0, v2);
-        let v2_back = dq.buffer_read(w0);
-        //@ buf_mem_replace_slot(aid.lft, ptr, cap, 0);
-        drop(v2_back);
     }
     //@ end_lifetime(k1);
     //@ end_share_VecDeque(&dq);

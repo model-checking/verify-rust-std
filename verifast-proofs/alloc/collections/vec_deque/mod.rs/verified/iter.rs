@@ -31,13 +31,11 @@ lem collections::vec_deque::iter::Iter_drop<'a, T>()
 }
 
 lem collections::vec_deque::iter::Iter_send<'a, T>(t1: thread_id_t)
-    req type_interp::<T>() &*& is_Send(typeid(collections::vec_deque::iter::Iter<'a, T>)) == true &*&
+    req type_interp::<T>() &*& is_Send(typeid(std::slice::Iter<'a, T>)) == true &*&
         <collections::vec_deque::iter::Iter<'a, T>>.own(?t0, ?v);
     ens type_interp::<T>() &*& <collections::vec_deque::iter::Iter<'a, T>>.own(t1, v);
 {
     open <collections::vec_deque::iter::Iter<'a, T>>.own(t0, v);
-    // Auto-trait Send on struct Iter<'a, T> { i1: slice::Iter<'a, T>, i2: slice::Iter<'a, T> } implies slice::Iter<'a, T>: Send.
-    assume(is_Send(typeid(std::slice::Iter<'a, T>)) == true);
     slice_iter_spec::slice_iter_send::<T, std::slice::Iter<'a, T>>(t0, t1, v.i1);
     slice_iter_spec::slice_iter_send::<T, std::slice::Iter<'a, T>>(t0, t1, v.i2);
     close <collections::vec_deque::iter::Iter<'a, T>>.own(t1, v);

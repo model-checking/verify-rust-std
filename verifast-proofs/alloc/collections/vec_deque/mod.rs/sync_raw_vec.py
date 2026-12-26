@@ -63,8 +63,10 @@ def transform(src: str) -> str:
     open RawVecInner_own::<A0>(t, v);
     open RawVecInner0::<A0>(v, ?elemLayout, ?ptr, ?capacity);
     own_mono::<A0, A1>(t, v.alloc);
-    // Rust subtyping preserves RawVecInner's non-covariant layout/pointer/cap fields (verifast#610).
-    assume(upcast::<NonNull<u8>, NonNull<u8>>(v.ptr) == v.ptr);
+    std::ptr::NonNull_upcast::<u8, u8>(v.ptr);
+    std::ptr::NonNull_new_as_ptr::<u8>(v.ptr);
+    std::ptr::NonNull_new_as_ptr::<u8>(upcast::<NonNull<u8>, NonNull<u8>>(v.ptr));
+    // Rust subtyping preserves RawVecInner's non-covariant UsizeNoHighBit cap field (verifast#610).
     assume(upcast::<UsizeNoHighBit, UsizeNoHighBit>(v.cap) == v.cap);
     let v1 = RawVecInner::<A1> { ptr: upcast(v.ptr), cap: upcast(v.cap), alloc: upcast(v.alloc) };
     close RawVecInner0::<A1>(v1, elemLayout, ptr, capacity);
@@ -91,10 +93,12 @@ def transform(src: str) -> str:
     open RawVec::<T0, A0>(t, v, alloc_id, ptr, capacity);
     open RawVecInner::<A0>(t, v.inner, Layout::new::<T0>(), alloc_id, ?ptr_, capacity);
     std::alloc::Allocator_upcast::<A0, A1>(v.inner.alloc);
-    // Rust subtyping preserves layout and upcasts RawVecInner fields componentwise (verifast#610).
+    RawVecInner_upcast::<A0, A1>(v.inner);
+    std::ptr::NonNull_upcast::<u8, u8>(v.inner.ptr);
+    std::ptr::NonNull_new_as_ptr::<u8>(v.inner.ptr);
+    std::ptr::NonNull_new_as_ptr::<u8>(upcast::<NonNull<u8>, NonNull<u8>>(v.inner.ptr));
+    // Rust subtyping preserves layout and non-covariant UsizeNoHighBit cap field (verifast#610).
     assume(std::mem::size_of::<T0>() == std::mem::size_of::<T1>() && std::mem::align_of::<T0>() == std::mem::align_of::<T1>());
-    assume(upcast::<RawVecInner<A0>, RawVecInner<A1>>(v.inner) == RawVecInner::<A1> { ptr: upcast(v.inner.ptr), cap: upcast(v.inner.cap), alloc: upcast(v.inner.alloc) });
-    assume(upcast::<NonNull<u8>, NonNull<u8>>(v.inner.ptr) == v.inner.ptr);
     assume(upcast::<UsizeNoHighBit, UsizeNoHighBit>(v.inner.cap) == v.inner.cap);
     close RawVecInner::<A1>(t, upcast(v.inner), Layout::new::<T1>(), alloc_id, ptr_, capacity);
     close RawVec::<T1, A1>(t, RawVec::<T1, A1> { inner: upcast(v.inner) }, alloc_id, ptr as *T1, capacity);

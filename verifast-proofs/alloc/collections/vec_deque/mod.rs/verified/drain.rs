@@ -683,10 +683,14 @@ lem collections::vec_deque::drain::Drain_own_mono<'a0, 'a1, T0, T1, A0, A1>()
     // pointer addresses, integer fields, lft_of_type monotonicity, and bitwise encoding (verifast#610).
     assume(std::mem::size_of::<T0>() == std::mem::size_of::<T1>() && std::mem::align_of::<T0>() == std::mem::align_of::<T1>());
     assume(std::mem::size_of::<collections::vec_deque::VecDeque<T0, A0>>() == std::mem::size_of::<collections::vec_deque::VecDeque<T1, A1>>() && std::mem::align_of::<collections::vec_deque::VecDeque<T0, A0>>() == std::mem::align_of::<collections::vec_deque::VecDeque<T1, A1>>());
+    std::ptr::NonNull_upcast::<collections::vec_deque::VecDeque<T0, A0>, collections::vec_deque::VecDeque<T1, A1>>(v.deque);
     let d1_ptr = upcast::<std::ptr::NonNull<collections::vec_deque::VecDeque<T0, A0>>, std::ptr::NonNull<collections::vec_deque::VecDeque<T1, A1>>>(v.deque).as_ptr();
-    assume(d1_ptr as *u8 == v.deque.as_ptr() as *u8);
     assume(upcast::<usize, usize>(v.drain_len) == v.drain_len && upcast::<usize, usize>(v.idx) == v.idx && upcast::<usize, usize>(v.tail_len) == v.tail_len && upcast::<usize, usize>(v.remaining) == v.remaining);
-    assume(upcast::<raw_vec::RawVecInner<A0>, raw_vec::RawVecInner<A1>>(vd_buf0.inner) == raw_vec::RawVecInner::<A1> { ptr: vd_buf0.inner.ptr, cap: vd_buf0.inner.cap, alloc: upcast(vd_buf0.inner.alloc) });
+    raw_vec::RawVecInner_upcast::<A0, A1>(vd_buf0.inner);
+    std::ptr::NonNull_upcast::<u8, u8>(vd_buf0.inner.ptr);
+    std::ptr::NonNull_new_as_ptr::<u8>(vd_buf0.inner.ptr);
+    std::ptr::NonNull_new_as_ptr::<u8>(upcast::<std::ptr::NonNull<u8>, std::ptr::NonNull<u8>>(vd_buf0.inner.ptr));
+    assume(upcast::<std::num::niche_types::UsizeNoHighBit, std::num::niche_types::UsizeNoHighBit>(vd_buf0.inner.cap) == vd_buf0.inner.cap);
     assume(lifetime_inclusion(lft_of_type::<A1>(), lft_of_type::<A0>()) == true);
     lifetime_inclusion_trans(lft_of_type::<A1>(), lft_of_type::<A0>(), alloc_id.lft);
     if std::mem::size_of::<T0>() == 0 {

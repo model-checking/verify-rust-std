@@ -31,13 +31,11 @@ lem collections::vec_deque::iter_mut::IterMut_drop<'a, T>()
 }
 
 lem collections::vec_deque::iter_mut::IterMut_send<'a, T>(t1: thread_id_t)
-    req type_interp::<T>() &*& is_Send(typeid(collections::vec_deque::iter_mut::IterMut<'a, T>)) == true &*&
+    req type_interp::<T>() &*& is_Send(typeid(std::slice::IterMut<'a, T>)) == true &*&
         <collections::vec_deque::iter_mut::IterMut<'a, T>>.own(?t0, ?v);
     ens type_interp::<T>() &*& <collections::vec_deque::iter_mut::IterMut<'a, T>>.own(t1, v);
 {
     open <collections::vec_deque::iter_mut::IterMut<'a, T>>.own(t0, v);
-    // Auto-trait Send on struct IterMut<'a, T> { i1: slice::IterMut<'a, T>, i2: slice::IterMut<'a, T> } implies slice::IterMut<'a, T>: Send.
-    assume(is_Send(typeid(std::slice::IterMut<'a, T>)) == true);
     slice_iter_spec::slice_iter_send::<T, std::slice::IterMut<'a, T>>(t0, t1, v.i1);
     slice_iter_spec::slice_iter_send::<T, std::slice::IterMut<'a, T>>(t0, t1, v.i2);
     close <collections::vec_deque::iter_mut::IterMut<'a, T>>.own(t1, v);
@@ -53,8 +51,8 @@ lem collections::vec_deque::iter_mut::IterMut_own_mono<'a0, 'a1, T>()
     open <collections::vec_deque::iter_mut::IterMut<'a0, T>>.own(t, v);
     // Rust variance: slice::IterMut<'a, T> is covariant in 'a (and invariant in T).
     assume(is_subtype_of::<std::slice::IterMut<'a0, T>, std::slice::IterMut<'a1, T>>() == true);
-    slice_iter_spec::slice_iter_mut_own_mono::<T, std::slice::IterMut<'a0, T>, std::slice::IterMut<'a1, T>>(t, v.i1);
-    slice_iter_spec::slice_iter_mut_own_mono::<T, std::slice::IterMut<'a0, T>, std::slice::IterMut<'a1, T>>(t, v.i2);
+    slice_iter_spec::slice_iter_own_mono::<T, T, std::slice::IterMut<'a0, T>, std::slice::IterMut<'a1, T>>(t, v.i1);
+    slice_iter_spec::slice_iter_own_mono::<T, T, std::slice::IterMut<'a0, T>, std::slice::IterMut<'a1, T>>(t, v.i2);
     close <collections::vec_deque::iter_mut::IterMut<'a1, T>>.own(t, collections::vec_deque::iter_mut::IterMut::<'a1, T> { i1: upcast(v.i1), i2: upcast(v.i2) });
 }
 @*/
