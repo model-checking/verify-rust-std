@@ -280,6 +280,17 @@ pub unsafe trait Searcher<'a> {
     /// the match begins, and end_match is the index after the end of the match.
     #[inline]
     fn next_match(&mut self) -> Option<(usize, usize)> {
+        #[cfg_attr(kani, kani::loop_invariant(
+            SearcherLoopSpec::kani_loop_invariant(
+                self, |s| s.haystack(),
+                on_entry(SearcherLoopSpec::kani_loop_entry(self, |s| s.haystack())),
+                (on_entry(SearcherLoopSpec::kani_capture_ptr(self)),
+                 on_entry(SearcherLoopSpec::kani_capture_meta(self))),
+                (on_entry(SearcherLoopSpec::kani_indices_ptr(self)),
+                 on_entry(SearcherLoopSpec::kani_eq_storage_ptr(self))),
+                false
+            )
+        ))]
         loop {
             match self.next() {
                 SearchStep::Match(a, b) => return Some((a, b)),
@@ -303,6 +314,17 @@ pub unsafe trait Searcher<'a> {
     /// of this and [`next_match`][Searcher::next_match] will overlap.
     #[inline]
     fn next_reject(&mut self) -> Option<(usize, usize)> {
+        #[cfg_attr(kani, kani::loop_invariant(
+            SearcherLoopSpec::kani_loop_invariant(
+                self, |s| s.haystack(),
+                on_entry(SearcherLoopSpec::kani_loop_entry(self, |s| s.haystack())),
+                (on_entry(SearcherLoopSpec::kani_capture_ptr(self)),
+                 on_entry(SearcherLoopSpec::kani_capture_meta(self))),
+                (on_entry(SearcherLoopSpec::kani_indices_ptr(self)),
+                 on_entry(SearcherLoopSpec::kani_eq_storage_ptr(self))),
+                false
+            )
+        ))]
         loop {
             match self.next() {
                 SearchStep::Reject(a, b) => return Some((a, b)),
@@ -366,6 +388,17 @@ pub unsafe trait ReverseSearcher<'a>: Searcher<'a> {
     ///   previously consumed portions of the haystack.
     #[inline]
     fn next_match_back(&mut self) -> Option<(usize, usize)> {
+        #[cfg_attr(kani, kani::loop_invariant(
+            SearcherLoopSpec::kani_loop_invariant(
+                self, |s| s.haystack(),
+                on_entry(SearcherLoopSpec::kani_loop_entry(self, |s| s.haystack())),
+                (on_entry(SearcherLoopSpec::kani_capture_ptr(self)),
+                 on_entry(SearcherLoopSpec::kani_capture_meta(self))),
+                (on_entry(SearcherLoopSpec::kani_indices_ptr(self)),
+                 on_entry(SearcherLoopSpec::kani_eq_storage_ptr(self))),
+                true
+            )
+        ))]
         loop {
             match self.next_back() {
                 SearchStep::Match(a, b) => return Some((a, b)),
@@ -385,6 +418,17 @@ pub unsafe trait ReverseSearcher<'a>: Searcher<'a> {
     ///   previously consumed portions of the haystack.
     #[inline]
     fn next_reject_back(&mut self) -> Option<(usize, usize)> {
+        #[cfg_attr(kani, kani::loop_invariant(
+            SearcherLoopSpec::kani_loop_invariant(
+                self, |s| s.haystack(),
+                on_entry(SearcherLoopSpec::kani_loop_entry(self, |s| s.haystack())),
+                (on_entry(SearcherLoopSpec::kani_capture_ptr(self)),
+                 on_entry(SearcherLoopSpec::kani_capture_meta(self))),
+                (on_entry(SearcherLoopSpec::kani_indices_ptr(self)),
+                 on_entry(SearcherLoopSpec::kani_eq_storage_ptr(self))),
+                true
+            )
+        ))]
         loop {
             match self.next_back() {
                 SearchStep::Reject(a, b) => return Some((a, b)),
@@ -455,12 +499,368 @@ impl CharSearcher<'_> {
     }
 }
 
+#[cfg(kani)]
+impl kani::Arbitrary for SearchStep {
+    fn any() -> Self {
+        match kani::any::<u8>() % 3 {
+            0 => Self::Match(kani::any(), kani::any()),
+            1 => Self::Reject(kani::any(), kani::any()),
+            _ => Self::Done,
+        }
+    }
+}
+
+#[cfg(kani)]
+#[derive(Clone, Copy)]
+struct SearcherLoopEntry {
+    base: *const u8,
+    len: usize,
+    left: usize,
+    right: usize,
+    needle: Option<(char, u8, [u8; 4])>,
+}
+
+#[cfg(kani)]
+trait SearcherLoopSpec {
+    fn kani_loop_entry<'a>(&self, haystack: impl FnOnce(&Self) -> &'a str) -> SearcherLoopEntry;
+    fn kani_capture_ptr(&self) -> usize;
+    fn kani_capture_meta(&self) -> usize;
+    fn kani_indices_ptr(&self) -> *const u8;
+    fn kani_eq_storage_ptr(&self) -> *const u8;
+    fn kani_loop_invariant<'a>(
+        &self,
+        haystack: impl FnOnce(&Self) -> &'a str,
+        entry: SearcherLoopEntry,
+        capture: (usize, usize),
+        storage: (*const u8, *const u8),
+        reverse: bool,
+    ) -> bool;
+}
+
+#[cfg(kani)]
+impl<S: ?Sized> SearcherLoopSpec for S {
+    default fn kani_loop_entry<'a>(
+        &self,
+        haystack: impl FnOnce(&Self) -> &'a str,
+    ) -> SearcherLoopEntry {
+        let haystack = haystack(self);
+        SearcherLoopEntry {
+            base: haystack.as_ptr(),
+            len: haystack.len(),
+            left: 0,
+            right: haystack.len(),
+            needle: None,
+        }
+    }
+
+    default fn kani_capture_ptr(&self) -> usize {
+        0
+    }
+
+    default fn kani_capture_meta(&self) -> usize {
+        0
+    }
+
+    default fn kani_indices_ptr(&self) -> *const u8 {
+        const { crate::ptr::null() }
+    }
+
+    default fn kani_eq_storage_ptr(&self) -> *const u8 {
+        const { crate::ptr::null() }
+    }
+
+    default fn kani_loop_invariant<'a>(
+        &self,
+        haystack: impl FnOnce(&Self) -> &'a str,
+        entry: SearcherLoopEntry,
+        _: (usize, usize),
+        _: (*const u8, *const u8),
+        _: bool,
+    ) -> bool {
+        let raw = haystack(self) as *const str;
+        raw as *const u8 == entry.base && crate::intrinsics::ptr_metadata(raw) == entry.len
+    }
+}
+
+#[cfg(kani)]
+fn kani_valid_window(haystack: &str, left: usize, right: usize) -> bool {
+    left <= right && haystack.is_char_boundary(left) && haystack.is_char_boundary(right)
+}
+
+#[cfg(kani)]
+fn kani_loop_window(
+    haystack: &str,
+    left: usize,
+    right: usize,
+    entry: SearcherLoopEntry,
+    reverse: bool,
+    boundaries: bool,
+) -> bool {
+    // Use raw pointer intrinsics here. DFCC instruments the ordinary pointer
+    // methods called by the loop body with an additional write-set argument.
+    let raw = haystack as *const str;
+    raw as *const u8 == entry.base
+        && crate::intrinsics::ptr_metadata(raw) == entry.len
+        && entry.left <= left
+        && right <= entry.right
+        && (if reverse { left == entry.left } else { right == entry.right })
+        && left <= right
+        && right <= entry.len
+        && (!boundaries
+            || ((left == 0 || left == entry.len
+                // SAFETY: The preceding bounds and endpoint checks place left inside entry.
+                || unsafe { (*crate::intrinsics::arith_offset(entry.base, left as isize) as i8) >= -0x40 })
+                && (right == 0 || right == entry.len
+                    // SAFETY: The preceding bounds and endpoint checks place right inside entry.
+                    || unsafe { (*crate::intrinsics::arith_offset(entry.base, right as isize) as i8) >= -0x40 })))
+}
+
+#[cfg(kani)]
+impl SearcherLoopSpec for CharSearcher<'_> {
+    fn kani_loop_entry<'a>(&self, _: impl FnOnce(&Self) -> &'a str) -> SearcherLoopEntry {
+        self.kani_snapshot()
+    }
+
+    fn kani_indices_ptr(&self) -> *const u8 {
+        &raw const self.finger as *const u8
+    }
+
+    fn kani_eq_storage_ptr(&self) -> *const u8 {
+        &raw const self.finger_back as *const u8
+    }
+
+    fn kani_loop_invariant<'a>(
+        &self,
+        _: impl FnOnce(&Self) -> &'a str,
+        entry: SearcherLoopEntry,
+        _: (usize, usize),
+        _: (*const u8, *const u8),
+        reverse: bool,
+    ) -> bool {
+        self.kani_match_loop_invariant(entry, reverse, true)
+    }
+}
+
+#[cfg(kani)]
+impl CharSearcher<'_> {
+    fn kani_match_loop_invariant(
+        &self,
+        entry: SearcherLoopEntry,
+        reverse: bool,
+        boundaries: bool,
+    ) -> bool {
+        let Some((needle, width, bytes)) = entry.needle else { return false };
+        kani_loop_window(self.haystack, self.finger, self.finger_back, entry, reverse, boundaries)
+            && self.needle == needle
+            && self.utf8_size == width
+            && self.utf8_encoded[0] == bytes[0]
+            && self.utf8_encoded[1] == bytes[1]
+            && self.utf8_encoded[2] == bytes[2]
+            && self.utf8_encoded[3] == bytes[3]
+    }
+}
+
+#[cfg(kani)]
+// Entry reads use a separate instance from invariant reads because DFCC
+// instruments ordinary code with an extra write-set argument.
+trait CharEqLoopSpec<const AT_ENTRY: bool> {
+    fn kani_eq_capture(&self) -> (*const u8, usize);
+}
+
+#[cfg(kani)]
+impl<T, const AT_ENTRY: bool> CharEqLoopSpec<AT_ENTRY> for T {
+    default fn kani_eq_capture(&self) -> (*const u8, usize) {
+        (const { crate::ptr::null() }, 0)
+    }
+}
+
+#[cfg(kani)]
+impl<const N: usize, const AT_ENTRY: bool> CharEqLoopSpec<AT_ENTRY> for &[char; N] {
+    fn kani_eq_capture(&self) -> (*const u8, usize) {
+        (*self as *const [char; N] as *const u8, 0)
+    }
+}
+
+#[cfg(kani)]
+impl<const AT_ENTRY: bool> CharEqLoopSpec<AT_ENTRY> for &[char] {
+    fn kani_eq_capture(&self) -> (*const u8, usize) {
+        let raw = *self as *const [char];
+        (raw as *const u8, crate::intrinsics::ptr_metadata(raw))
+    }
+}
+
+#[cfg(kani)]
+impl<C: MultiCharEq> MultiCharEqSearcher<'_, C> {
+    fn kani_eq_storage<const AT_ENTRY: bool>(&self) -> *const u8 {
+        // DFCC infers write targets from these pointer snapshots. When the
+        // classifier is small, use the iterator storage for field projections.
+        if const { size_of::<C>() >= size_of::<super::CharIndices<'_>>() } {
+            &raw const self.char_eq as *const u8
+        } else {
+            &raw const self.char_indices as *const u8
+        }
+    }
+}
+
+#[cfg(kani)]
+impl<C: MultiCharEq> SearcherLoopSpec for MultiCharEqSearcher<'_, C> {
+    fn kani_loop_entry<'a>(&self, _: impl FnOnce(&Self) -> &'a str) -> SearcherLoopEntry {
+        let base = self.haystack.as_ptr();
+        let (_, end) = self.char_indices.iter.iter.kani_ptrs_normal();
+        SearcherLoopEntry {
+            base,
+            len: self.haystack.len(),
+            left: self.char_indices.front_offset,
+            right: end.addr() - base.addr(),
+            needle: None,
+        }
+    }
+
+    fn kani_capture_ptr(&self) -> usize {
+        CharEqLoopSpec::<true>::kani_eq_capture(&self.char_eq).0.addr()
+    }
+
+    fn kani_capture_meta(&self) -> usize {
+        CharEqLoopSpec::<true>::kani_eq_capture(&self.char_eq).1
+    }
+
+    fn kani_indices_ptr(&self) -> *const u8 {
+        &raw const self.char_indices as *const u8
+    }
+
+    fn kani_eq_storage_ptr(&self) -> *const u8 {
+        self.kani_eq_storage::<true>()
+    }
+
+    fn kani_loop_invariant<'a>(
+        &self,
+        _: impl FnOnce(&Self) -> &'a str,
+        entry: SearcherLoopEntry,
+        capture: (usize, usize),
+        storage: (*const u8, *const u8),
+        reverse: bool,
+    ) -> bool {
+        let base = self.haystack as *const str as *const u8;
+        let (ptr, end) = self.char_indices.iter.iter.kani_ptrs_loop_inv();
+        let left = self.char_indices.front_offset;
+        // SAFETY: At runtime a thin pointer and usize have the same size, and
+        // every address is a valid usize. Use the same conversion as ptr::addr.
+        let end_addr = unsafe { crate::intrinsics::transmute::<*const u8, usize>(end) };
+        // SAFETY: This thin pointer is also the same size as usize.
+        let base_addr = unsafe { crate::intrinsics::transmute::<*const u8, usize>(base) };
+        let right = crate::intrinsics::wrapping_sub(end_addr, base_addr);
+        let (capture_ptr, capture_meta) = CharEqLoopSpec::<false>::kani_eq_capture(&self.char_eq);
+        // SAFETY: This thin pointer is also the same size as usize, even when null.
+        let capture_addr = unsafe { crate::intrinsics::transmute::<*const u8, usize>(capture_ptr) };
+        kani_loop_window(self.haystack, left, right, entry, reverse, true)
+            // SAFETY: The window check bounds left by the live haystack, including its end.
+            && ptr == unsafe { crate::intrinsics::arith_offset(base, left as isize) }
+            // SAFETY: The window check also bounds right by the live haystack.
+            && end == unsafe { crate::intrinsics::arith_offset(base, right as isize) }
+            && (&raw const self.char_indices as *const u8) == storage.0
+            && self.kani_eq_storage::<false>() == storage.1
+            && capture_addr == capture.0
+            && capture_meta == capture.1
+    }
+}
+
+#[cfg(kani)]
+impl CharSearcher<'_> {
+    fn kani_snapshot(&self) -> SearcherLoopEntry {
+        SearcherLoopEntry {
+            base: self.haystack.as_ptr(),
+            len: self.haystack.len(),
+            left: self.finger,
+            right: self.finger_back,
+            needle: Some((self.needle, self.utf8_size, self.utf8_encoded)),
+        }
+    }
+
+    fn kani_same_input(&self, entry: SearcherLoopEntry) -> bool {
+        let Some((needle, width, bytes)) = entry.needle else { return false };
+        self.haystack.as_ptr() == entry.base
+            && self.haystack.len() == entry.len
+            && self.needle == needle
+            && self.utf8_size == width
+            && self.utf8_encoded[0] == bytes[0]
+            && self.utf8_encoded[1] == bytes[1]
+            && self.utf8_encoded[2] == bytes[2]
+            && self.utf8_encoded[3] == bytes[3]
+    }
+
+    fn kani_encoding_valid(&self) -> bool {
+        let mut expected = [0; 4];
+        let bytes = self.needle.encode_utf8(&mut expected).as_bytes();
+        self.utf8_size() == bytes.len()
+            && (self.utf8_size() < 1 || self.utf8_encoded[0] == bytes[0])
+            && (self.utf8_size() < 2 || self.utf8_encoded[1] == bytes[1])
+            && (self.utf8_size() < 3 || self.utf8_encoded[2] == bytes[2])
+            && (self.utf8_size() < 4 || self.utf8_encoded[3] == bytes[3])
+    }
+
+    fn kani_is_valid(&self) -> bool {
+        self.kani_offsets_valid() && self.kani_encoding_valid()
+    }
+
+    fn kani_offsets_valid(&self) -> bool {
+        self.haystack.len() <= isize::MAX as usize
+            && kani_valid_window(self.haystack, self.finger, self.finger_back)
+    }
+
+    fn kani_local_utf8(&self, reverse: bool) -> bool {
+        let Some(bytes) = self.haystack.as_bytes().get(self.finger..self.finger_back) else {
+            return false;
+        };
+        if reverse {
+            super::iter::kani_utf8_back(bytes)
+        } else {
+            super::iter::kani_utf8_front(bytes)
+        }
+    }
+
+    fn kani_valid_step(
+        &self,
+        result: &SearchStep,
+        left: usize,
+        right: usize,
+        reverse: bool,
+    ) -> bool {
+        if !kani_valid_window(self.haystack, self.finger, self.finger_back)
+            || (reverse && self.finger != left)
+            || (!reverse && self.finger_back != right)
+        {
+            return false;
+        }
+        match *result {
+            SearchStep::Done => left == right && self.finger == left && self.finger_back == right,
+            SearchStep::Match(a, b) | SearchStep::Reject(a, b) => {
+                left <= a
+                    && a < b
+                    && b <= right
+                    && b - a <= 4
+                    && if reverse {
+                        a == self.finger_back && b == right
+                    } else {
+                        a == left && b == self.finger
+                    }
+            }
+        }
+    }
+}
+
 unsafe impl<'a> Searcher<'a> for CharSearcher<'a> {
     #[inline]
     fn haystack(&self) -> &'a str {
         self.haystack
     }
     #[inline]
+    #[cfg_attr(kani, kani::requires(self.kani_is_valid()))]
+    #[cfg_attr(kani, kani::requires(self.kani_local_utf8(false)))]
+    #[cfg_attr(kani, kani::modifies(&self.finger))]
+    #[cfg_attr(kani, kani::ensures(|result|
+        self.kani_same_input(old(self.kani_snapshot()))
+            && self.kani_valid_step(result, old(self.finger), old(self.finger_back), false)
+    ))]
     fn next(&mut self) -> SearchStep {
         let old_finger = self.finger;
         // SAFETY: 1-4 guarantee safety of `get_unchecked`
@@ -489,6 +889,13 @@ unsafe impl<'a> Searcher<'a> for CharSearcher<'a> {
     }
     #[inline]
     fn next_match(&mut self) -> Option<(usize, usize)> {
+        #[cfg_attr(kani, kani::loop_invariant(
+            self.kani_match_loop_invariant(
+                on_entry(SearcherLoopSpec::kani_loop_entry(self, |s| s.haystack())),
+                false,
+                false,
+            )
+        ))]
         loop {
             // get the haystack after the last character found
             let bytes = self.haystack.as_bytes().get(self.finger..self.finger_back)?;
@@ -535,6 +942,13 @@ unsafe impl<'a> Searcher<'a> for CharSearcher<'a> {
 
 unsafe impl<'a> ReverseSearcher<'a> for CharSearcher<'a> {
     #[inline]
+    #[cfg_attr(kani, kani::requires(self.kani_is_valid()))]
+    #[cfg_attr(kani, kani::requires(self.kani_local_utf8(true)))]
+    #[cfg_attr(kani, kani::modifies(&self.finger_back))]
+    #[cfg_attr(kani, kani::ensures(|result|
+        self.kani_same_input(old(self.kani_snapshot()))
+            && self.kani_valid_step(result, old(self.finger), old(self.finger_back), true)
+    ))]
     fn next_back(&mut self) -> SearchStep {
         let old_finger = self.finger_back;
         // SAFETY: see the comment for next() above
@@ -557,6 +971,13 @@ unsafe impl<'a> ReverseSearcher<'a> for CharSearcher<'a> {
     #[inline]
     fn next_match_back(&mut self) -> Option<(usize, usize)> {
         let haystack = self.haystack.as_bytes();
+        #[cfg_attr(kani, kani::loop_invariant(
+            self.kani_match_loop_invariant(
+                on_entry(SearcherLoopSpec::kani_loop_entry(self, |s| s.haystack())),
+                true,
+                false,
+            )
+        ))]
         loop {
             // get the haystack up to but not including the last character searched
             let bytes = haystack.get(self.finger..self.finger_back)?;
@@ -2151,6 +2572,24 @@ unsafe fn small_slice_eq(x: &[u8], y: &[u8]) -> bool {
 #[unstable(feature = "kani", issue = "none")]
 pub mod verify {
     use super::*;
+    use crate::str::Chars;
+    pub(crate) use crate::str::iter::kani_any_bytes;
+    use crate::str::iter::{
+        KANI_MAX_BYTES, kani_any_bytes_with_empty_witness, kani_bind_forward_backing,
+        kani_chars_next, kani_chars_next_back, kani_chars_next_with_backing, kani_malloc,
+        kani_utf8_back, kani_utf8_front, kani_utf8_width,
+    };
+
+    /// Cuts off dead panic-formatting calls in the CStr, integer format and NonZero proofs,
+    /// keeping the search loop out of their unwind and DFCC instrumentation.
+    pub(crate) fn unreachable_char_next_match<'a>(
+        _: &mut CharSearcher<'a>,
+    ) -> Option<(usize, usize)>
+    where
+        'a: 'a, // The early-bound lifetime matches the trait impl for #[kani::stub].
+    {
+        unreachable!()
+    }
 
     #[cfg(all(kani, target_arch = "x86_64"))] // only called on x86
     #[kani::proof]
@@ -2186,5 +2625,1421 @@ pub mod verify {
             },
             true
         );
+    }
+
+    fn encoded_pair(buf: &mut [u8; 8]) -> (&str, usize) {
+        let first = kani::any::<char>().encode_utf8(buf).len();
+        let second =
+            if kani::any() { kani::any::<char>().encode_utf8(&mut buf[first..]).len() } else { 0 };
+        (
+            // SAFETY: encode_utf8 wrote each complete code point in this prefix.
+            unsafe { crate::str::from_utf8_unchecked(&buf[..first + second]) },
+            first,
+        )
+    }
+
+    fn symbolic_haystack() -> &'static str {
+        // SAFETY: In the Kani model this represents a valid str with abstract bytes.
+        // Each harness supplies the UTF-8 constraints required by the operations it models.
+        unsafe { crate::str::from_utf8_unchecked(kani_any_bytes()) }
+    }
+
+    #[kani::proof]
+    fn check_symbolic_haystack_input() {
+        let (bytes, dangling) = kani_any_bytes_with_empty_witness();
+        // SAFETY: The Kani model abstracts the UTF-8 bytes. This proof uses the
+        // representation and byte view, whose checks hold for every valid UTF-8 input.
+        let haystack = unsafe { crate::str::from_utf8_unchecked(bytes) };
+        assert!(haystack.len() == bytes.len() && haystack.as_ptr() == bytes.as_ptr());
+        assert!(bytes.len() <= KANI_MAX_BYTES);
+        assert!(!bytes.as_ptr().is_null());
+        let i: usize = kani::any();
+        if i < bytes.len() {
+            assert!(crate::ub_checks::same_allocation(
+                bytes.as_ptr(),
+                bytes.as_ptr().wrapping_add(bytes.len())
+            ));
+            let _byte = bytes[i];
+        }
+        kani::cover(
+            bytes.is_empty() && !dangling && bytes.as_ptr() == "".as_ptr(),
+            "empty input with the empty string pointer",
+        );
+        kani::cover(
+            bytes.is_empty()
+                && dangling
+                && bytes.as_ptr() == crate::ptr::NonNull::<u8>::dangling().as_ptr(),
+            "empty input with the dangling slice pointer",
+        );
+        kani::cover(bytes.len() == KANI_MAX_BYTES, "maximum representable allocation");
+    }
+
+    #[kani::proof]
+    #[kani::stub(
+        <[u8] as crate::cmp::PartialEq<[u8]>>::eq,
+        crate::slice::cmp::kani_eq_short_slice_model
+    )]
+    fn check_local_utf8_predicates_complete() {
+        let haystack = symbolic_haystack();
+        let bytes = haystack.as_bytes();
+        if bytes.is_empty() {
+            assert!(kani_utf8_front(bytes) && kani_utf8_back(bytes));
+            kani::cover(bytes.is_empty(), "empty input");
+            return;
+        }
+
+        // Place the one- or two-scalar witness anywhere in the symbolic
+        // allocation. The decoders can inspect beyond the witness when
+        // their active slice includes surrounding bytes.
+        let mut buf = [0; 8];
+        let (pair, split) = encoded_pair(&mut buf);
+        kani::assume(pair.len() <= bytes.len());
+        let start = kani::any_where(|&i| i <= bytes.len() - pair.len());
+        let middle = start + split;
+        let end = start + pair.len();
+        kani::assume(bytes[start..middle] == pair.as_bytes()[..split]);
+        kani::assume(bytes[middle..end] == pair.as_bytes()[split..]);
+        kani::assume(haystack.is_char_boundary(end));
+        let i = kani::any_where(|&i| start <= i && i <= end);
+        let edge = i == start || i == middle || i == end;
+        let prefix = if i == start { &bytes[start..i] } else { &bytes[..i] };
+        let suffix = if i == end { &bytes[i..end] } else { &bytes[i..] };
+        assert!(haystack.is_char_boundary(i) == edge);
+        assert!(kani_utf8_front(suffix) == edge);
+        assert!(kani_utf8_back(prefix) == edge);
+        kani::cover(i == 0, "start of UTF-8 string");
+        kani::cover(i == middle && middle < end, "boundary between scalars");
+        kani::cover(i == haystack.len(), "end of UTF-8 string");
+        kani::cover(!edge, "inside a multibyte scalar");
+        kani::cover(i > u32::MAX as usize && i < end, "witness at a full-width offset");
+    }
+
+    #[kani::proof]
+    fn check_full_width_cursor_arithmetic() {
+        let len: usize = kani::any_where(|&n| n <= isize::MAX as usize);
+        let left: usize = kani::any_where(|&left| left <= len);
+        let right: usize = kani::any_where(|&right| left <= right && right <= len);
+        let width: usize = kani::any_where(|&w| (1..=4).contains(&w));
+        let remaining = right - left;
+        assert!(left + remaining == right);
+        if remaining != 0 {
+            let hit: usize = kani::any_where(|&index| index < remaining);
+            assert!(left <= left + hit && left + hit < right);
+            assert!(left < left + hit + 1 && left + hit + 1 <= right);
+        }
+        if width <= remaining {
+            assert!(left < left + width && left + width <= right);
+            assert!(left <= right - width && right - width < right);
+            assert!(left + (remaining - width) == right - width);
+        }
+        kani::cover(len == 0, "empty window");
+        kani::cover(
+            len == isize::MAX as usize && right == len && remaining >= width,
+            "full-width window with room for a scalar",
+        );
+        kani::cover(left == right && right != 0, "exhausted interior window");
+    }
+
+    fn kani_byte_result(text: &[u8], x: u8, result: Option<usize>) -> bool {
+        result.is_none_or(|i| i < text.len() && text[i] == x)
+    }
+
+    // Challenge 20 Assumption 1 supplies the slice methods' safety and correctness.
+    // This model over-approximates both byte searches with any matching index or None.
+    fn kani_memchr_model(x: u8, text: &[u8]) -> Option<usize> {
+        let result = kani::any();
+        kani::assume(kani_byte_result(text, x, result));
+        result
+    }
+
+    // Mirrors memchr_naive's byte scan. The model allows any matching byte or None.
+    fn kani_scan_forward(x: u8, text: &[u8]) -> Option<usize> {
+        let mut i = 0;
+        #[kani::loop_invariant(i <= text.len())]
+        while i < text.len() {
+            if text[i] == x {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    // Under Challenge 20 Assumption 1, this unbounded mirror checks the forward
+    // model's result relation and reachability without annotating slice/memchr.rs.
+    #[kani::proof]
+    fn check_memchr_model_refines_naive() {
+        let text = kani_any_bytes();
+        let x = kani::any();
+        let result = kani_scan_forward(x, text);
+        assert!(kani_byte_result(text, x, result));
+        kani::cover(text.is_empty() && result.is_none(), "empty forward scan");
+        kani::cover(result.is_some_and(|i| i > u32::MAX as usize), "full-width match index");
+        kani::cover(text.len() > u32::MAX as usize && result.is_none(), "full-width scan to end");
+    }
+
+    fn kani_scan_reverse(x: u8, text: &[u8]) -> Option<usize> {
+        let mut i = text.len();
+        #[kani::loop_invariant(i <= text.len())]
+        while i != 0 {
+            i -= 1;
+            if text[i] == x {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    // Under Challenge 20 Assumption 1, this unbounded mirror checks the reverse
+    // model's result relation and covers the tail and prefix around the word scan.
+    #[kani::proof]
+    fn check_memrchr_model_refines_aligned() {
+        let text = kani_any_bytes();
+        let x = kani::any();
+        // The tail begins after the aligned words. Whatever the word scan
+        // finds, it can only move the end of the remaining prefix left.
+        let tail_start: usize = kani::any_where(|&i| i <= text.len());
+        let prefix_end: usize = kani::any_where(|&i| i <= tail_start);
+        let tail = kani_scan_reverse(x, &text[tail_start..]);
+        let result = match tail {
+            Some(i) => Some(tail_start + i),
+            None => kani_scan_reverse(x, &text[..prefix_end]),
+        };
+        assert!(kani_byte_result(text, x, result));
+        kani::cover(text.is_empty() && result.is_none(), "empty reverse scan");
+        kani::cover(
+            tail.is_some() && result.is_some_and(|i| i > u32::MAX as usize),
+            "tail match at a full-width index",
+        );
+        kani::cover(
+            tail.is_none() && result.is_some() && prefix_end < tail_start,
+            "prefix match after moving past aligned words",
+        );
+        kani::cover(
+            text.len() > u32::MAX as usize && result.is_none(),
+            "full-width reverse scan without a match",
+        );
+    }
+
+    // char uses 32-bit scalar values. Scanning raw u32 values covers every
+    // initialized char buffer without placing a global validity constraint on it.
+    fn kani_contains_scan(data: &[u32], needle: u32, witness: usize) -> bool {
+        let bulk = data.len() / 16 * 16;
+        let mut i = 0;
+        #[kani::loop_invariant(
+            i <= bulk && i % 16 == 0 && !(witness < i && data[witness] == needle)
+        )]
+        while i < bulk {
+            let mut lane = 0;
+            #[kani::loop_invariant(
+                lane <= 16 && !(witness < i + lane && data[witness] == needle)
+            )]
+            while lane < 16 {
+                if data[i + lane] == needle {
+                    return true;
+                }
+                lane += 1;
+            }
+            i += 16;
+        }
+        #[kani::loop_invariant(
+            bulk <= i && i <= data.len() && !(witness < i && data[witness] == needle)
+        )]
+        while i < data.len() {
+            if data[i] == needle {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    // Under Challenge 20 Assumption 1, this unbounded mirror checks scan safety
+    // and reachability of the nonempty block and tail paths. Local invariants
+    // keep the scan contracts out of slice/{memchr,cmp}.rs and the CStr/ESBMC paths.
+    #[kani::proof]
+    fn check_char_slice_contains_model_safety() {
+        const { assert!(size_of::<char>() == size_of::<u32>()) };
+        let len: usize = kani::any_where(|&n| n <= KANI_MAX_BYTES / size_of::<char>());
+        let data = if len == 0 {
+            &[]
+        } else {
+            // SAFETY: Kani's malloc provides suitably aligned symbolic u32 storage.
+            // The element count bounds the byte size to KANI_MAX_BYTES.
+            unsafe {
+                crate::slice::from_raw_parts(kani_malloc(len * size_of::<char>()).cast(), len)
+            }
+        };
+        let needle = kani::any::<char>() as u32;
+        let witness: usize = kani::any();
+        let result = kani_contains_scan(data, needle, witness);
+        assert!(result || witness >= len || data[witness] != needle);
+        kani::cover(len == 0 && !result, "empty char slice");
+        kani::cover(len >= 16 && len % 16 == 0 && result, "matching char in a complete block");
+        kani::cover((1..16).contains(&len) && result, "matching char in the scalar tail");
+        kani::cover(len > u32::MAX as usize && !result, "full-width scan to end");
+    }
+
+    fn window(haystack: &str) -> (usize, usize) {
+        let len = haystack.len();
+        let left: usize = kani::any_where(|&i| i <= len && haystack.is_char_boundary(i));
+        let right: usize =
+            kani::any_where(|&i| left <= i && i <= len && haystack.is_char_boundary(i));
+        (left, right)
+    }
+
+    fn char_searcher(haystack: &str) -> CharSearcher<'_> {
+        let mut searcher = kani::any::<char>().into_searcher(haystack);
+        (searcher.finger, searcher.finger_back) = window(haystack);
+        searcher
+    }
+
+    fn probe(haystack: &str) -> (usize, Option<u8>) {
+        let probe_idx = kani::any();
+        (probe_idx, haystack.as_bytes().get(probe_idx).copied())
+    }
+
+    fn check_input(actual: &str, haystack: &str, (probe_idx, byte): (usize, Option<u8>)) {
+        assert!(crate::ptr::eq(actual, haystack));
+        assert!(actual.as_bytes().get(probe_idx).copied() == byte);
+    }
+
+    fn set_multi_window<C: MultiCharEq>(
+        searcher: &mut MultiCharEqSearcher<'_, C>,
+        (left, right): (usize, usize),
+    ) {
+        // The window supplies the UTF-8 endpoints. Slice the symbolic
+        // allocation as bytes to keep the construction local to them.
+        let bytes = &searcher.haystack.as_bytes()[left..right];
+        searcher.char_indices =
+            crate::str::CharIndices { front_offset: left, iter: Chars { iter: bytes.iter() } };
+    }
+
+    fn check_multi_window<C: MultiCharEq>(searcher: &MultiCharEqSearcher<'_, C>) -> (usize, usize) {
+        let base = searcher.haystack.as_ptr();
+        let left = searcher.char_indices.front_offset;
+        let (ptr, end) = searcher.char_indices.iter.iter.kani_ptrs_normal();
+        let right = end.addr().checked_sub(base.addr()).unwrap();
+        assert!(kani_valid_window(searcher.haystack, left, right));
+        assert!(ptr == base.wrapping_add(left));
+        assert!(end == base.wrapping_add(right));
+        (left, right)
+    }
+
+    fn check_default_range(
+        haystack: &str,
+        (left, right): (usize, usize),
+        (front, back): (usize, usize),
+        range: Option<(usize, usize)>,
+        reverse: bool,
+    ) {
+        assert!(kani_valid_window(haystack, front, back));
+        assert!(left <= front && back <= right);
+        assert!(if reverse { front == left } else { back == right });
+        if let Some((a, b)) = range {
+            assert!(left <= a && a < b && b <= right && b - a <= 4);
+            assert!(kani_valid_window(haystack, a, b));
+            assert!(if reverse { a == back } else { b == front });
+        } else {
+            assert!(front == back);
+        }
+        kani::cover(range.is_none(), "search is exhausted");
+        kani::cover(
+            range.is_some_and(|(a, b)| if reverse { b == right } else { a == left }),
+            "search returns the first scalar it visits",
+        );
+        kani::cover(
+            range.is_some_and(|(a, b)| if reverse { b < right } else { a > left }),
+            "search skips at least one scalar",
+        );
+        kani::cover(haystack.len() > u32::MAX as usize && range.is_some(), "full-width input");
+    }
+
+    fn check_multi_step<C: MultiCharEq>(
+        searcher: &MultiCharEqSearcher<'_, C>,
+        (left, right): (usize, usize),
+        step: SearchStep,
+        reverse: bool,
+    ) {
+        let (front, back) = check_multi_window(searcher);
+        assert!(if reverse { front == left } else { back == right });
+        match step {
+            SearchStep::Done => assert!(left == right && (front, back) == (left, right)),
+            SearchStep::Match(a, b) | SearchStep::Reject(a, b) => {
+                assert!(left <= a && a < b && b <= right && b - a <= 4);
+                assert!(if reverse { a == back && b == right } else { a == left && b == front });
+                assert!(kani_valid_window(searcher.haystack, a, b));
+            }
+        }
+        kani::cover(matches!(step, SearchStep::Done), "empty window");
+        kani::cover(matches!(step, SearchStep::Match(..)), "classifier matches");
+        kani::cover(matches!(step, SearchStep::Reject(..)), "classifier rejects");
+        kani::cover(
+            searcher.haystack.len() > u32::MAX as usize && !matches!(step, SearchStep::Done),
+            "full-width input",
+        );
+    }
+
+    fn check_step(
+        searcher: &CharSearcher<'_>,
+        result: SearchStep,
+        left: usize,
+        right: usize,
+        reverse: bool,
+    ) {
+        assert!(searcher.kani_is_valid());
+        assert!(searcher.kani_valid_step(&result, left, right, reverse));
+        kani::cover(matches!(result, SearchStep::Done), "exhausted searcher");
+        kani::cover(matches!(result, SearchStep::Match(..)), "needle found");
+        kani::cover(matches!(result, SearchStep::Reject(..)), "nonmatching scalar");
+        kani::cover(
+            searcher.haystack.len() > u32::MAX as usize && !matches!(result, SearchStep::Done),
+            "full-width input",
+        );
+    }
+
+    #[kani::proof_for_contract(<CharSearcher as Searcher>::next)]
+    fn check_char_searcher_next() {
+        let haystack = symbolic_haystack();
+        let mut searcher = char_searcher(haystack);
+        let (left, right) = (searcher.finger, searcher.finger_back);
+        let byte = probe(haystack);
+        let result = searcher.next();
+        check_input(searcher.haystack(), haystack, byte);
+        check_step(&searcher, result, left, right, false);
+    }
+
+    #[kani::proof_for_contract(<CharSearcher as ReverseSearcher>::next_back)]
+    fn check_char_searcher_next_back() {
+        let haystack = symbolic_haystack();
+        let mut searcher = char_searcher(haystack);
+        let (left, right) = (searcher.finger, searcher.finger_back);
+        let byte = probe(haystack);
+        let result = searcher.next_back();
+        check_input(searcher.haystack(), haystack, byte);
+        check_step(&searcher, result, left, right, true);
+    }
+
+    #[kani::proof]
+    fn check_char_searcher_into_searcher() {
+        let (bytes, dangling) = kani_any_bytes_with_empty_witness();
+        // SAFETY: The Kani model abstracts the UTF-8 bytes. This proof uses the
+        // representation and byte view, whose checks hold for every valid UTF-8 input.
+        let haystack = unsafe { crate::str::from_utf8_unchecked(bytes) };
+        let byte = probe(haystack);
+        let needle: char = kani::any();
+        let searcher = needle.into_searcher(haystack);
+        check_input(searcher.haystack(), haystack, byte);
+        assert!(searcher.kani_is_valid());
+        assert!(searcher.finger == 0 && searcher.finger_back == haystack.len());
+        assert!(searcher.needle == needle);
+        kani::cover(haystack.is_empty() && dangling, "empty input with a dangling pointer");
+        kani::cover(haystack.is_empty() && !dangling, "static empty input");
+        kani::cover(needle.len_utf8() == 4, "four-byte needle");
+        kani::cover(haystack.len() > u32::MAX as usize, "full-width input");
+    }
+
+    #[kani::proof]
+    fn check_char_searcher_clone() {
+        let haystack = symbolic_haystack();
+        let searcher = char_searcher(haystack);
+        let entry = searcher.kani_snapshot();
+        let byte = probe(haystack);
+        let cloned = searcher.clone();
+        check_input(searcher.haystack(), haystack, byte);
+        check_input(cloned.haystack(), haystack, byte);
+        assert!(searcher.kani_is_valid() && cloned.kani_is_valid());
+        assert!(searcher.kani_same_input(entry) && cloned.kani_same_input(entry));
+        assert!((searcher.finger, searcher.finger_back) == (entry.left, entry.right));
+        assert!((cloned.finger, cloned.finger_back) == (entry.left, entry.right));
+        kani::cover(entry.left == entry.right, "exhausted window");
+        kani::cover(
+            0 < entry.left && entry.left < entry.right && entry.right < entry.len,
+            "window reached by consuming from both ends",
+        );
+        kani::cover(entry.len > u32::MAX as usize, "full-width input");
+    }
+
+    // At a continuation byte, valid UTF-8 has a leading byte at most three
+    // bytes earlier, and the bytes strictly between it and q are continuations.
+    fn right_witness(haystack: &str, q: usize) -> bool {
+        if q >= haystack.len() || haystack.is_char_boundary(q) {
+            return true;
+        }
+        let bytes = haystack.as_bytes();
+        (q >= 1 && kani_utf8_width(bytes[q - 1]) > 1)
+            || (q >= 2 && (bytes[q - 1] as i8) < -0x40 && kani_utf8_width(bytes[q - 2]) > 2)
+            || (q >= 3
+                && (bytes[q - 1] as i8) < -0x40
+                && (bytes[q - 2] as i8) < -0x40
+                && kani_utf8_width(bytes[q - 3]) > 3)
+    }
+
+    fn check_match(
+        haystack: &str,
+        searcher: &CharSearcher<'_>,
+        range: Option<(usize, usize)>,
+        entry: SearcherLoopEntry,
+        q: usize,
+        reverse: bool,
+    ) {
+        assert!(searcher.kani_same_input(entry));
+        assert!(searcher.kani_encoding_valid());
+        assert!(entry.left <= searcher.finger && searcher.finger <= searcher.finger_back);
+        assert!(searcher.finger_back <= entry.right);
+        assert!(if reverse {
+            searcher.finger == entry.left
+        } else {
+            searcher.finger_back == entry.right
+        });
+        if let Some((a, b)) = range {
+            let width = searcher.utf8_size();
+            assert!(entry.left <= a && a < b && b <= entry.right);
+            assert!(b - a == width);
+            let bytes = haystack.as_bytes();
+            assert!(bytes[a] == searcher.utf8_encoded[0]);
+            assert!(width < 2 || bytes[a + 1] == searcher.utf8_encoded[1]);
+            assert!(width < 3 || bytes[a + 2] == searcher.utf8_encoded[2]);
+            assert!(width < 4 || bytes[a + 3] == searcher.utf8_encoded[3]);
+            assert!(haystack.is_char_boundary(a));
+            assert!(if reverse { searcher.finger_back == a } else { searcher.finger == b });
+            if q == b {
+                assert!(haystack.is_char_boundary(b));
+                assert!(kani_valid_window(haystack, searcher.finger, searcher.finger_back));
+            }
+        } else {
+            assert!(searcher.finger == searcher.finger_back);
+            assert!(kani_valid_window(haystack, searcher.finger, searcher.finger_back));
+        }
+        kani::cover(
+            range.is_some() && q == range.unwrap().1,
+            "witness at a returned right boundary",
+        );
+        kani::cover(range.is_some_and(|(a, b)| b - a == 4), "four-byte match");
+        kani::cover(
+            range.is_some_and(|(_, b)| q == b && b < haystack.len()),
+            "witness at a right boundary inside the haystack",
+        );
+        kani::cover(
+            range.is_some_and(|(a, b)| q == b && b - a == 4 && a > 0 && b < haystack.len()),
+            "four-byte match with an interior right-boundary witness",
+        );
+        kani::cover(range.is_none(), "no matching bytes");
+        kani::cover(haystack.len() > u32::MAX as usize && range.is_some(), "full-width input");
+    }
+
+    #[kani::proof]
+    #[kani::stub(memchr::memchr, kani_memchr_model)]
+    #[kani::stub(
+        <[u8] as crate::cmp::PartialEq<[u8]>>::eq,
+        crate::slice::cmp::kani_eq_short_slice_model
+    )]
+    fn check_char_searcher_next_match() {
+        let haystack = symbolic_haystack();
+        let mut searcher = char_searcher(haystack);
+        let entry = searcher.kani_snapshot();
+        let byte = probe(haystack);
+        let q: usize = kani::any();
+        kani::assume(right_witness(haystack, q));
+        let range = searcher.next_match();
+        check_input(searcher.haystack(), haystack, byte);
+        check_match(haystack, &searcher, range, entry, q, false);
+    }
+
+    #[kani::proof]
+    #[kani::stub(memchr::memrchr, kani_memchr_model)]
+    #[kani::stub_verified(<[u8] as crate::cmp::PartialEq<[u8]>>::eq)]
+    fn check_char_searcher_next_match_back() {
+        let haystack = symbolic_haystack();
+        let mut searcher = char_searcher(haystack);
+        let entry = searcher.kani_snapshot();
+        let byte = probe(haystack);
+        let q: usize = kani::any();
+        kani::assume(right_witness(haystack, q));
+        let range = searcher.next_match_back();
+        check_input(searcher.haystack(), haystack, byte);
+        check_match(haystack, &searcher, range, entry, q, true);
+    }
+
+    /// Directly verifies real unstubbed `memchr::memchr`, `memchr::memrchr` (including
+    /// `memrchr_aligned`'s word-aligned loop across `0..=24` bytes), and `<[u8] as PartialEq>::eq`
+    /// against `kani_byte_result` and shared-trailing-byte UTF-8 candidates (`"©é"`, `"é©"`, `"ꁁ"`).
+    #[kani::proof]
+    #[kani::unwind(26)]
+    fn check_memchr_and_memrchr_unstubbed() {
+        const MAX_SIZE: usize = 24;
+        let x: u8 = kani::any();
+        let buf: [u8; MAX_SIZE] = kani::any();
+        let text = kani::slice::any_slice_of_array(&buf);
+
+        let fwd = memchr::memchr(x, text);
+        let rev = memchr::memrchr(x, text);
+        assert!(kani_byte_result(text, x, fwd));
+        assert!(kani_byte_result(text, x, rev));
+        assert!(fwd.is_some() == rev.is_some());
+        if let (Some(first), Some(last)) = (fwd, rev) {
+            assert!(first <= last);
+        }
+
+        // "©" (C2 A9) and "é" (C3 A9) share trailing byte 0xA9; "ꁁ" (EA 81 81) repeats 0x81.
+        let fwd_pair = "©é".as_bytes();
+        assert!(memchr::memchr(0xa9, fwd_pair) == Some(1));
+        assert!(&fwd_pair[0..2] != "é".as_bytes() && &fwd_pair[2..4] == "é".as_bytes());
+        let rev_pair = "é©".as_bytes();
+        assert!(memchr::memrchr(0xa9, rev_pair) == Some(3));
+        assert!(&rev_pair[2..4] != "é".as_bytes() && &rev_pair[0..2] == "é".as_bytes());
+        assert!(memchr::memchr(0x81, "ꁁ".as_bytes()) == Some(1));
+        assert!(memchr::memrchr(0x81, "ꁁ".as_bytes()) == Some(2));
+
+        kani::cover(text.len() >= 16 && rev.is_some(), "unstubbed aligned reverse word scan match");
+        kani::cover(
+            fwd.is_some() && fwd != rev,
+            "unstubbed forward and reverse hits at distinct indices",
+        );
+        kani::cover(!text.is_empty() && fwd.is_none(), "unstubbed nonempty miss");
+    }
+
+    /// Executes all 6 character searcher types end-to-end with zero stubs across concrete
+    /// multibyte strings (`"©é"`, `"é©"`, `"a😀b"`, `"ꁁ"`) and symbolic 0..=2-scalar UTF-8 inputs,
+    /// exercising real UTF-8 decoding, real 17-element `<[char]>::contains`, and wrapper delegation.
+    #[kani::proof]
+    #[kani::unwind(18)]
+    fn check_all_searchers_steps_unstubbed() {
+        let mut buf = [0; 8];
+        let haystack = if kani::any() { "" } else { encoded_pair(&mut buf).0 };
+        let pat: [char; 2] = [kani::any(), kani::any()];
+        let needle = pat[0];
+        let slice_len: usize = kani::any_where(|&n| n <= pat.len());
+        let pat_slice = &pat[..slice_len];
+
+        let mut char_s = needle.into_searcher(haystack);
+        let c_fwd = char_s.next();
+        assert!(char_s.kani_is_valid() && crate::ptr::eq(char_s.haystack(), haystack));
+        let c_rev = char_s.next_back();
+        assert!(char_s.kani_is_valid() && crate::ptr::eq(char_s.haystack(), haystack));
+
+        let mut multi_s = MultiCharEqPattern(pat).into_searcher(haystack);
+        let _ = (multi_s.next(), multi_s.next_back());
+        assert!(crate::ptr::eq(multi_s.haystack(), haystack));
+        let _ = check_multi_window(&multi_s);
+
+        let mut arr_s = pat.into_searcher(haystack);
+        let a_fwd = arr_s.next();
+        let a_rev = arr_s.next_back();
+        assert!(crate::ptr::eq(arr_s.haystack(), haystack));
+        let _ = check_multi_window(&arr_s.0);
+
+        let mut ref_s = (&pat).into_searcher(haystack);
+        assert!(ref_s.next() == a_fwd && ref_s.next_back() == a_rev);
+        assert!(crate::ptr::eq(ref_s.haystack(), haystack));
+        let _ = check_multi_window(&ref_s.0);
+
+        let mut slice_s = pat_slice.into_searcher(haystack);
+        let _ = (slice_s.next(), slice_s.next_back());
+        assert!(crate::ptr::eq(slice_s.haystack(), haystack));
+        let _ = check_multi_window(&slice_s.0);
+
+        let mut calls = 0u32;
+        let mut pred_s = (|ch: char| {
+            calls += 1;
+            ch == needle
+        })
+        .into_searcher(haystack);
+        assert!(pred_s.next() == c_fwd && pred_s.next_back() == c_rev);
+        assert!(crate::ptr::eq(pred_s.haystack(), haystack));
+        let _ = check_multi_window(&pred_s.0);
+
+        // Concrete multibyte checks ("©é", "é©", "a😀b", "ꁁ").
+        assert!('é'.into_searcher("©é").next() == SearchStep::Reject(0, 2));
+        assert!('é'.into_searcher("é©").next_back() == SearchStep::Reject(2, 4));
+        let mut emoji_s = ['😀'; 17].into_searcher("a😀b");
+        assert!(emoji_s.next() == SearchStep::Reject(0, 1));
+        assert!(emoji_s.next() == SearchStep::Match(1, 5));
+        assert!(emoji_s.next_back() == SearchStep::Reject(5, 6));
+        assert!(emoji_s.next() == SearchStep::Done);
+        assert!((&['ꁁ']).into_searcher("ꁁ").next() == SearchStep::Match(0, 3));
+
+        kani::cover(
+            matches!(a_fwd, SearchStep::Match(a, b) if b - a == 4),
+            "unstubbed char array matches a four-byte scalar",
+        );
+        kani::cover(
+            matches!(c_fwd, SearchStep::Reject(..)) && matches!(c_rev, SearchStep::Match(..)),
+            "unstubbed two-scalar forward reject then reverse match",
+        );
+        kani::cover(matches!(c_fwd, SearchStep::Done), "unstubbed empty haystack");
+    }
+
+    #[kani::proof]
+    #[kani::stub(<Chars as crate::iter::Iterator>::next, kani_chars_next_with_backing)]
+    fn check_char_searcher_next_reject() {
+        let haystack = symbolic_haystack();
+        // SAFETY: The proof is single-threaded and its stub only reads subslices of this backing.
+        unsafe { kani_bind_forward_backing(haystack.as_bytes()) };
+        let mut searcher = char_searcher(haystack);
+        let entry = (searcher.finger, searcher.finger_back);
+        let byte = probe(haystack);
+        let range = searcher.next_reject();
+        check_input(searcher.haystack(), haystack, byte);
+        assert!(searcher.kani_is_valid());
+        check_default_range(haystack, entry, (searcher.finger, searcher.finger_back), range, false);
+    }
+
+    #[kani::proof]
+    #[kani::stub(<Chars as crate::iter::DoubleEndedIterator>::next_back, kani_chars_next_back)]
+    fn check_char_searcher_next_reject_back() {
+        let haystack = symbolic_haystack();
+        let mut searcher = char_searcher(haystack);
+        let entry = (searcher.finger, searcher.finger_back);
+        let byte = probe(haystack);
+        let range = searcher.next_reject_back();
+        check_input(searcher.haystack(), haystack, byte);
+        assert!(searcher.kani_is_valid());
+        check_default_range(haystack, entry, (searcher.finger, searcher.finger_back), range, true);
+    }
+
+    #[kani::proof]
+    #[kani::stub(<Chars as crate::iter::Iterator>::next, kani_chars_next)]
+    #[kani::stub(<Chars as crate::iter::DoubleEndedIterator>::next_back, kani_chars_next_back)]
+    fn check_char_searcher_alternating_steps() {
+        let haystack = symbolic_haystack();
+        let mut searcher = char_searcher(haystack);
+        let (left, right) = (searcher.finger, searcher.finger_back);
+        let byte = probe(haystack);
+        let reverse = kani::any();
+        let first = if reverse { searcher.next_back() } else { searcher.next() };
+        check_input(searcher.haystack(), haystack, byte);
+        assert!(searcher.kani_is_valid() && searcher.kani_valid_step(&first, left, right, reverse));
+
+        let (left, right) = (searcher.finger, searcher.finger_back);
+        let second = if reverse { searcher.next() } else { searcher.next_back() };
+        check_input(searcher.haystack(), haystack, byte);
+        assert!(
+            searcher.kani_is_valid() && searcher.kani_valid_step(&second, left, right, !reverse)
+        );
+
+        let two_steps = !matches!(second, SearchStep::Done);
+        kani::cover(!reverse && two_steps, "forward then reverse progress");
+        kani::cover(reverse && two_steps, "reverse then forward progress");
+        kani::cover(!matches!(first, SearchStep::Done) && !two_steps, "first step exhausts window");
+        kani::cover(haystack.len() > u32::MAX as usize && two_steps, "full-width input");
+    }
+
+    #[derive(Clone)]
+    struct SymbolicMultiCharEq;
+
+    impl MultiCharEq for SymbolicMultiCharEq {
+        fn matches(&mut self, _: char) -> bool {
+            kani::any()
+        }
+    }
+
+    struct CallPointCheckEq {
+        // Kani's value checks support these fields directly. They cannot express the
+        // niche of Option<char> when inspecting a write to the enclosing searcher.
+        called: bool,
+        called_with: char,
+    }
+
+    impl MultiCharEq for CallPointCheckEq {
+        fn matches(&mut self, ch: char) -> bool {
+            assert!(!self.called);
+            self.called = true;
+            self.called_with = ch;
+            kani::any()
+        }
+    }
+
+    #[kani::proof]
+    fn check_multi_char_eq_into_searcher() {
+        let input = CharSetInput::new();
+        let searcher = MultiCharEqPattern(SymbolicMultiCharEq).into_searcher(input.haystack);
+        verify_multi_init_and_clone(&input, searcher, |_| {});
+        input.cover_clone_windows();
+    }
+
+    // MultiCharEqSearcher::next and next_back finish updating char_indices before calling
+    // char_eq.matches(c), while the haystack remains immutably borrowed. The CharIndices
+    // contracts run with the real UTF-8 decoders in str::iter::verify's
+    // check_char_indices_next_contract and check_char_indices_next_back_contract.
+    // Its check_chars_next_refines_model and check_chars_next_back_refines_model
+    // proofs establish refinement of the Chars stubs.
+    // Stubbing only the Chars field executes the real CharIndices offset arithmetic and avoids
+    // the verified stub's raw [usize; 3] havoc over NonNull<u8> under -Z valid-value-checks.
+    fn check_call_point<const REVERSE: bool>() {
+        let haystack = symbolic_haystack();
+        let byte = probe(haystack);
+        let (left, right) = window(haystack);
+        if left < right {
+            let bytes = &haystack.as_bytes()[left..right];
+            kani::assume(if REVERSE { kani_utf8_back(bytes) } else { kani_utf8_front(bytes) });
+        }
+        let classifier = CallPointCheckEq { called: false, called_with: '\0' };
+        let mut searcher = MultiCharEqPattern(classifier).into_searcher(haystack);
+        set_multi_window(&mut searcher, (left, right));
+
+        let step = if REVERSE { searcher.next_back() } else { searcher.next() };
+        check_input(searcher.haystack(), haystack, byte);
+        // The range endpoints and the recorded scalar's width fix the
+        // final iterator state to the one established before classification.
+        check_multi_step(&searcher, (left, right), step, REVERSE);
+        let CallPointCheckEq { called, called_with } = searcher.char_eq;
+        assert!(called == (left < right));
+        if let SearchStep::Match(a, b) | SearchStep::Reject(a, b) = step {
+            assert!(called && b - a == called_with.len_utf8());
+        }
+        kani::cover(called && called_with.len_utf8() > 1, "predicate receives a multibyte scalar");
+    }
+
+    #[kani::proof]
+    #[kani::stub(<Chars as crate::iter::Iterator>::next, kani_chars_next)]
+    fn check_multi_char_eq_next() {
+        check_call_point::<false>();
+    }
+
+    #[kani::proof]
+    #[kani::stub(<Chars as crate::iter::DoubleEndedIterator>::next_back, kani_chars_next_back)]
+    fn check_multi_char_eq_next_back() {
+        check_call_point::<true>();
+    }
+
+    // Challenge 20 Assumption 1 supplies the slice method's safety and correctness.
+    // This model over-approximates nonempty membership. The separate
+    // str::iter::verify::check_chars_next{,_back}_refines_model proofs
+    // exercise the real validations::next_code_point{,_reverse} decoders.
+    fn kani_char_slice_contains_model(slice: &[char], needle: &char) -> bool {
+        assert!(slice.len() <= KANI_MAX_BYTES / size_of::<char>());
+        // Keep the reads in MIR even though the Boolean over-approximates membership.
+        let _ = crate::hint::black_box(*needle);
+        if slice.is_empty() {
+            return false;
+        }
+        let _ = crate::hint::black_box(slice[0]);
+        let _ = crate::hint::black_box(slice[slice.len() - 1]);
+        kani::any()
+    }
+
+    // Kani matches stubs against the generic definition of [T]::contains.
+    fn kani_char_slice_contains_stub<T: PartialEq>(slice: &[T], needle: &T) -> bool {
+        const {
+            assert!(crate::intrinsics::reflection::type_id_eq(
+                crate::mem::type_info::of::<T>(),
+                crate::mem::type_info::of::<char>(),
+            ));
+        };
+        // SAFETY: The compile-time assertion establishes that T is char.
+        let slice = unsafe { &*(slice as *const [T] as *const [char]) };
+        // SAFETY: The same type assertion applies to the element reference.
+        let needle = unsafe { &*(needle as *const T as *const char) };
+        kani_char_slice_contains_model(slice, needle)
+    }
+
+    fn symbolic_char_slice() -> (&'static [char], usize, bool) {
+        const { assert!(size_of::<char>() == size_of::<u32>()) };
+        let len: usize = kani::any_where(|&n| n <= KANI_MAX_BYTES / size_of::<char>());
+        let pat_probe: usize = kani::any();
+        if len == 0 {
+            let dangling = kani::any();
+            let slice = if dangling {
+                // SAFETY: The pointer is non-null and aligned for an empty slice.
+                unsafe { crate::slice::from_raw_parts(crate::ptr::NonNull::dangling().as_ptr(), 0) }
+            } else {
+                &[][..]
+            };
+            return (slice, pat_probe, dangling);
+        }
+
+        let data = kani_malloc(len * size_of::<char>()).cast::<u32>();
+        // SAFETY: Kani's malloc provides aligned storage for len u32 values. The
+        // proof models an initialized char slice and constrains every position it reads
+        // to a valid scalar before creating the slice.
+        unsafe {
+            kani::assume(char::from_u32(*data).is_some());
+            kani::assume(char::from_u32(*data.add(len - 1)).is_some());
+            if pat_probe < len {
+                kani::assume(char::from_u32(*data.add(pat_probe)).is_some());
+            }
+            (crate::slice::from_raw_parts(data.cast(), len), pat_probe, false)
+        }
+    }
+
+    struct CharSetInput {
+        haystack: &'static str,
+        entry: (usize, usize),
+        byte: (usize, Option<u8>),
+    }
+
+    impl CharSetInput {
+        fn new() -> Self {
+            let haystack = symbolic_haystack();
+            Self { haystack, entry: window(haystack), byte: probe(haystack) }
+        }
+
+        fn check_haystack(&self, actual: &str) {
+            check_input(actual, self.haystack, self.byte);
+        }
+
+        fn cover_clone_windows(&self) {
+            kani::cover(self.haystack.is_empty(), "empty haystack");
+            kani::cover(
+                self.entry.0 < self.entry.1,
+                "clone changes a nonempty window independently",
+            );
+            kani::cover(
+                0 < self.entry.0
+                    && self.entry.0 < self.entry.1
+                    && self.entry.1 < self.haystack.len(),
+                "window reached by consuming from both ends",
+            );
+            kani::cover(self.haystack.len() > u32::MAX as usize, "full-width haystack");
+        }
+    }
+
+    trait MultiCharBacked<'a>: Searcher<'a> + ReverseSearcher<'a> + Clone {
+        type Classifier: MultiCharEq;
+
+        fn kani_inner(&self) -> &MultiCharEqSearcher<'a, Self::Classifier>;
+        fn kani_inner_mut(&mut self) -> &mut MultiCharEqSearcher<'a, Self::Classifier>;
+    }
+
+    impl<'a, C: MultiCharEq + Clone> MultiCharBacked<'a> for MultiCharEqSearcher<'a, C> {
+        type Classifier = C;
+
+        fn kani_inner(&self) -> &MultiCharEqSearcher<'a, C> {
+            self
+        }
+
+        fn kani_inner_mut(&mut self) -> &mut MultiCharEqSearcher<'a, C> {
+            self
+        }
+    }
+
+    macro_rules! impl_multi_char_backed {
+        ([$($generics:tt)*] $searcher:ty, $classifier:ty) => {
+            impl<$($generics)*> MultiCharBacked<'a> for $searcher {
+                type Classifier = $classifier;
+
+                fn kani_inner(&self) -> &MultiCharEqSearcher<'a, Self::Classifier> {
+                    &self.0
+                }
+
+                fn kani_inner_mut(&mut self) -> &mut MultiCharEqSearcher<'a, Self::Classifier> {
+                    &mut self.0
+                }
+            }
+        };
+    }
+
+    impl_multi_char_backed!(['a, const N: usize] CharArraySearcher<'a, N>, [char; N]);
+    impl_multi_char_backed!(['a, 'b, const N: usize] CharArrayRefSearcher<'a, 'b, N>, &'b [char; N]);
+    impl_multi_char_backed!(['a, 'b] CharSliceSearcher<'a, 'b>, &'b [char]);
+    impl_multi_char_backed!(['a, F: FnMut(char) -> bool + Clone] CharPredicateSearcher<'a, F>, F);
+
+    fn verify_multi_init_and_clone<S: MultiCharBacked<'static>>(
+        input: &CharSetInput,
+        mut searcher: S,
+        check_pattern: impl Fn(&S::Classifier),
+    ) {
+        input.check_haystack(searcher.haystack());
+        assert!(check_multi_window(searcher.kani_inner()) == (0, input.haystack.len()));
+        check_pattern(&searcher.kani_inner().char_eq);
+
+        set_multi_window(searcher.kani_inner_mut(), input.entry);
+        let mut cloned = searcher.clone();
+        input.check_haystack(cloned.haystack());
+        assert!(check_multi_window(cloned.kani_inner()) == input.entry);
+        let exhausted = (input.entry.1, input.entry.1);
+        set_multi_window(cloned.kani_inner_mut(), exhausted);
+        assert!(check_multi_window(cloned.kani_inner()) == exhausted);
+        assert!(check_multi_window(searcher.kani_inner()) == input.entry);
+        input.check_haystack(searcher.haystack());
+        check_pattern(&searcher.kani_inner().char_eq);
+        check_pattern(&cloned.kani_inner().char_eq);
+    }
+
+    fn verify_multi_step<const REVERSE: bool, S: MultiCharBacked<'static>>(
+        input: &CharSetInput,
+        searcher: &mut S,
+    ) {
+        set_multi_window(searcher.kani_inner_mut(), input.entry);
+        let result = if REVERSE { searcher.next_back() } else { searcher.next() };
+        input.check_haystack(searcher.haystack());
+        check_multi_step(searcher.kani_inner(), input.entry, result, REVERSE);
+    }
+
+    fn check_multi_default_result(
+        input: &CharSetInput,
+        searcher: &impl MultiCharBacked<'static>,
+        range: Option<(usize, usize)>,
+        reverse: bool,
+    ) {
+        input.check_haystack(searcher.haystack());
+        check_default_range(
+            input.haystack,
+            input.entry,
+            check_multi_window(searcher.kani_inner()),
+            range,
+            reverse,
+        );
+    }
+
+    fn verify_multi_default<
+        const REVERSE: bool,
+        const REJECT: bool,
+        S: MultiCharBacked<'static>,
+    >(
+        input: &CharSetInput,
+        searcher: &mut S,
+    ) {
+        set_multi_window(searcher.kani_inner_mut(), input.entry);
+        let range = match (REVERSE, REJECT) {
+            (false, false) => searcher.next_match(),
+            (true, false) => searcher.next_match_back(),
+            (false, true) => searcher.next_reject(),
+            (true, true) => searcher.next_reject_back(),
+        };
+        check_multi_default_result(input, searcher, range, REVERSE);
+    }
+
+    fn verify_multi_empty_match<const REVERSE: bool, S: MultiCharBacked<'static>>(
+        input: &CharSetInput,
+        searcher: &mut S,
+    ) {
+        input.check_haystack(searcher.haystack());
+        assert!(check_multi_window(searcher.kani_inner()) == (0, input.haystack.len()));
+        set_multi_window(searcher.kani_inner_mut(), input.entry);
+        let range = if REVERSE { searcher.next_match_back() } else { searcher.next_match() };
+        input.check_haystack(searcher.haystack());
+        assert!(range.is_none());
+        let (left, right) = input.entry;
+        let exhausted = if REVERSE { left } else { right };
+        assert!(check_multi_window(searcher.kani_inner()) == (exhausted, exhausted));
+        kani::cover(left == right, "initially exhausted window");
+        kani::cover(left < right, "empty pattern exhausts a nonempty window");
+        kani::cover(right - left > u32::MAX as usize, "empty pattern exhausts a full-width window");
+    }
+
+    macro_rules! generate_multi_char_method_harnesses {
+        (
+            $(#[$next_attr:meta])* $next:ident, $(#[$next_back_attr:meta])* $next_back:ident,
+            $(#[$next_match_attr:meta])* $next_match:ident,
+            $(#[$next_match_back_attr:meta])* $next_match_back:ident,
+            $(#[$next_reject_attr:meta])* $next_reject:ident,
+            $(#[$next_reject_back_attr:meta])* $next_reject_back:ident;
+            $($setup:tt)*
+        ) => {
+            generate_multi_char_method_harnesses!(
+                @forward $(#[$next_attr])* $next verify_multi_step [] $($setup)*
+            );
+            generate_multi_char_method_harnesses!(
+                @reverse $(#[$next_back_attr])* $next_back verify_multi_step [] $($setup)*
+            );
+            generate_multi_char_method_harnesses! {
+                @default_loops
+                $(#[$next_match_attr])* $next_match,
+                $(#[$next_match_back_attr])* $next_match_back,
+                $(#[$next_reject_attr])* $next_reject,
+                $(#[$next_reject_back_attr])* $next_reject_back;
+                $($setup)*
+            }
+        };
+        (
+            @default_loops
+            $(#[$next_match_attr:meta])* $next_match:ident,
+            $(#[$next_match_back_attr:meta])* $next_match_back:ident,
+            $(#[$next_reject_attr:meta])* $next_reject:ident,
+            $(#[$next_reject_back_attr:meta])* $next_reject_back:ident;
+            $($setup:tt)*
+        ) => {
+            generate_multi_char_method_harnesses!(
+                @forward $(#[$next_match_attr])* $next_match verify_multi_default [false] $($setup)*
+            );
+            generate_multi_char_method_harnesses!(
+                @reverse $(#[$next_match_back_attr])* $next_match_back verify_multi_default [false] $($setup)*
+            );
+            generate_multi_char_method_harnesses!(
+                @forward $(#[$next_reject_attr])* $next_reject verify_multi_default [true] $($setup)*
+            );
+            generate_multi_char_method_harnesses!(
+                @reverse $(#[$next_reject_back_attr])* $next_reject_back verify_multi_default [true] $($setup)*
+            );
+        };
+        (@forward $(#[$extra:meta])* $name:ident $verify:ident [$($flag:literal),*] $($setup:tt)*) => {
+            generate_multi_char_method_harnesses! {
+                @harness $(#[$extra])* $name $verify [false $(, $flag)*]
+                #[kani::stub(<Chars as crate::iter::Iterator>::next, kani_chars_next)]
+                $($setup)*
+            }
+        };
+        (@reverse $(#[$extra:meta])* $name:ident $verify:ident [$($flag:literal),*] $($setup:tt)*) => {
+            generate_multi_char_method_harnesses! {
+                @harness $(#[$extra])* $name $verify [true $(, $flag)*]
+                #[kani::stub(<Chars as crate::iter::DoubleEndedIterator>::next_back, kani_chars_next_back)]
+                $($setup)*
+            }
+        };
+        (
+            @harness $(#[$extra:meta])* $name:ident $verify:ident [$($flag:literal),+]
+            #[$direction_stub:meta] [$(#[$stub:meta])*] |$input:ident, $searcher:ident| {
+                $($setup:tt)*
+            } $(then $post:block)?
+        ) => {
+            #[kani::proof]
+            $(#[$extra])*
+            #[$direction_stub]
+            $(#[$stub])*
+            fn $name() {
+                let $input = CharSetInput::new();
+                $($setup)*
+                $verify::<$($flag,)+ _>(&$input, &mut $searcher);
+                $($post)?
+            }
+        };
+    }
+
+    macro_rules! generate_empty_char_set_harnesses {
+        ($forward:ident, $reverse:ident; |$pattern:ident| $value:expr) => {
+            generate_multi_char_method_harnesses! {
+                @forward $forward verify_multi_empty_match []
+                [#[kani::stub(<[char]>::contains, kani_char_slice_contains_stub)]]
+                |input, searcher| {
+                    let $pattern: [char; 0] = [];
+                    let mut searcher = ($value).into_searcher(input.haystack);
+                }
+            }
+            generate_multi_char_method_harnesses! {
+                @reverse $reverse verify_multi_empty_match []
+                [#[kani::stub(<[char]>::contains, kani_char_slice_contains_stub)]]
+                |input, searcher| {
+                    let $pattern: [char; 0] = [];
+                    let mut searcher = ($value).into_searcher(input.haystack);
+                }
+            }
+        };
+    }
+
+    generate_multi_char_method_harnesses! {
+        @default_loops
+        check_multi_char_eq_next_match, check_multi_char_eq_next_match_back,
+        check_multi_char_eq_next_reject, check_multi_char_eq_next_reject_back;
+        [] |input, searcher| {
+            let mut searcher = MultiCharEqPattern(SymbolicMultiCharEq).into_searcher(input.haystack);
+        }
+    }
+
+    fn symbolic_char_array() -> [char; 17] {
+        crate::array::from_fn(|_| kani::any::<char>())
+    }
+
+    fn check_char_slice_pattern(
+        actual: &[char],
+        pat: &[char],
+        pat_probe: usize,
+        value: Option<char>,
+    ) {
+        assert!(crate::ptr::eq(actual, pat));
+        assert!(actual.get(pat_probe).copied() == value);
+    }
+
+    #[kani::proof]
+    fn check_char_array_into_searcher() {
+        let input = CharSetInput::new();
+        let pat = symbolic_char_array();
+        let pat_probe: usize = kani::any_where(|&i| i < pat.len());
+        let searcher = pat.into_searcher(input.haystack);
+        verify_multi_init_and_clone(&input, searcher, |actual| {
+            assert!(actual[pat_probe] == pat[pat_probe]);
+        });
+        input.cover_clone_windows();
+    }
+
+    generate_multi_char_method_harnesses! {
+        check_char_array_next, check_char_array_next_back,
+        check_char_array_next_match, check_char_array_next_match_back,
+        check_char_array_next_reject, check_char_array_next_reject_back;
+        [#[kani::stub(<[char]>::contains, kani_char_slice_contains_stub)]]
+        |input, searcher| {
+            let mut searcher = symbolic_char_array().into_searcher(input.haystack);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::stub(<Chars as crate::iter::Iterator>::next, kani_chars_next)]
+    #[kani::stub(<[char]>::contains, kani_char_slice_contains_stub)]
+    fn check_char_array_small_into_searcher_and_next_match() {
+        const { assert!(size_of::<[char; 3]>() < size_of::<crate::str::CharIndices<'_>>()) };
+        let input = CharSetInput::new();
+        let pat: [char; 3] = kani::any();
+        let pat_probe: usize = kani::any_where(|&i| i < pat.len());
+        let mut searcher = pat.into_searcher(input.haystack);
+        input.check_haystack(searcher.haystack());
+        assert!(check_multi_window(&searcher.0) == (0, input.haystack.len()));
+        set_multi_window(&mut searcher.0, input.entry);
+        let mut cloned = searcher.clone();
+        input.check_haystack(cloned.haystack());
+        assert!(check_multi_window(&cloned.0) == input.entry);
+
+        let result = cloned.next_match();
+        check_multi_default_result(&input, &cloned, result, false);
+        assert!(check_multi_window(&searcher.0) == input.entry);
+        assert!(searcher.0.char_eq[pat_probe] == pat[pat_probe]);
+        assert!(cloned.0.char_eq[pat_probe] == pat[pat_probe]);
+    }
+
+    #[kani::proof]
+    #[kani::stub(<Chars as crate::iter::DoubleEndedIterator>::next_back, kani_chars_next_back)]
+    #[kani::stub(<[char]>::contains, kani_char_slice_contains_stub)]
+    fn check_char_array_small_next_reject_back() {
+        let input = CharSetInput::new();
+        let pat: [char; 3] = kani::any();
+        let pat_probe: usize = kani::any_where(|&i| i < pat.len());
+        let mut searcher = pat.into_searcher(input.haystack);
+        verify_multi_default::<true, true, _>(&input, &mut searcher);
+        assert!(searcher.0.char_eq[pat_probe] == pat[pat_probe]);
+    }
+
+    generate_empty_char_set_harnesses! {
+        check_char_array_empty_into_searcher_and_next_match, check_char_array_empty_next_match_back;
+        |pat| pat
+    }
+
+    #[kani::proof]
+    fn check_char_array_ref_into_searcher() {
+        let input = CharSetInput::new();
+        let pat = symbolic_char_array();
+        let pat_probe: usize = kani::any_where(|&i| i < pat.len());
+        let value = pat[pat_probe];
+        let double_ref = kani::any();
+        // Method lookup dereferences &&[char; 17] to the &[char; 17] Pattern impl.
+        let searcher = if double_ref {
+            (&&pat).into_searcher(input.haystack)
+        } else {
+            (&pat).into_searcher(input.haystack)
+        };
+        verify_multi_init_and_clone(&input, searcher, |actual| {
+            assert!(crate::ptr::eq(*actual, &pat));
+        });
+        assert!(pat[pat_probe] == value);
+        kani::cover(!double_ref && input.haystack.is_empty(), "array reference and empty haystack");
+        kani::cover(
+            double_ref && input.entry.0 < input.entry.1,
+            "double reference and independent clone",
+        );
+        kani::cover(
+            0 < input.entry.0
+                && input.entry.0 < input.entry.1
+                && input.entry.1 < input.haystack.len(),
+            "window reached by consuming from both ends",
+        );
+        kani::cover(input.haystack.len() > u32::MAX as usize, "full-width haystack");
+    }
+
+    generate_multi_char_method_harnesses! {
+        check_char_array_ref_next, check_char_array_ref_next_back,
+        check_char_array_ref_next_match, check_char_array_ref_next_match_back,
+        check_char_array_ref_next_reject,
+        // MiniSat verifies this reverse default-loop harness well within the 600 s budget.
+        #[kani::solver(minisat)]
+        check_char_array_ref_next_reject_back;
+        [#[kani::stub(<[char]>::contains, kani_char_slice_contains_stub)]]
+        |input, searcher| {
+            let pat = symbolic_char_array();
+            let pat_probe: usize = kani::any_where(|&i| i < pat.len());
+            let value = pat[pat_probe];
+            let mut searcher = (&pat).into_searcher(input.haystack);
+        } then {
+            assert!(crate::ptr::eq(searcher.0.char_eq, &pat));
+            assert!(pat[pat_probe] == value);
+        }
+    }
+
+    generate_empty_char_set_harnesses! {
+        check_char_array_ref_empty_into_searcher_and_next_match,
+        check_char_array_ref_empty_next_match_back;
+        |pat| &pat
+    }
+
+    #[kani::proof]
+    fn check_char_slice_into_searcher() {
+        let input = CharSetInput::new();
+        let (pat, pat_probe, dangling) = symbolic_char_slice();
+        let value = pat.get(pat_probe).copied();
+        let searcher = pat.into_searcher(input.haystack);
+        verify_multi_init_and_clone(&input, searcher, |actual| {
+            check_char_slice_pattern(actual, pat, pat_probe, value);
+        });
+        kani::cover(pat.is_empty() && !dangling, "empty slice literal");
+        kani::cover(pat.is_empty() && dangling, "empty slice with a dangling pointer");
+        kani::cover(
+            pat.len() > 16 && input.entry.0 < input.entry.1,
+            "nonempty clone window and multi-block pattern",
+        );
+        kani::cover(pat.len() > u32::MAX as usize / 4, "full-width pattern allocation");
+        kani::cover(
+            pat.len() == KANI_MAX_BYTES / size_of::<char>()
+                && input.haystack.len() == KANI_MAX_BYTES,
+            "maximum pattern and haystack allocations together",
+        );
+    }
+
+    generate_multi_char_method_harnesses! {
+        check_char_slice_next, check_char_slice_next_back,
+        check_char_slice_next_match, check_char_slice_next_match_back,
+        check_char_slice_next_reject, check_char_slice_next_reject_back;
+        [#[kani::stub(<[char]>::contains, kani_char_slice_contains_stub)]]
+        |input, searcher| {
+            let (pat, pat_probe, _) = symbolic_char_slice();
+            let value = pat.get(pat_probe).copied();
+            let mut searcher = pat.into_searcher(input.haystack);
+        } then {
+            check_char_slice_pattern(searcher.0.char_eq, pat, pat_probe, value);
+        }
+    }
+
+    #[kani::proof]
+    fn check_char_searcher_invariant_rejects_invalid_states() {
+        let bytes = *b"\xc3\xa9x";
+        let other_bytes = bytes;
+        // SAFETY: Both arrays contain the fixed UTF-8 encoding of "éx".
+        let (haystack, other) = unsafe {
+            (crate::str::from_utf8_unchecked(&bytes), crate::str::from_utf8_unchecked(&other_bytes))
+        };
+        let initial = 'é'.into_searcher(haystack);
+        assert!(initial.kani_is_valid());
+
+        let crossed = CharSearcher { finger: haystack.len(), finger_back: 0, ..initial.clone() };
+        assert!(!crossed.kani_is_valid());
+
+        let outside = CharSearcher { finger_back: haystack.len() + 1, ..initial.clone() };
+        assert!(!outside.kani_is_valid());
+
+        let continuation = CharSearcher { finger: 1, ..initial.clone() };
+        assert!(!continuation.kani_is_valid());
+        assert!(!kani_valid_window(haystack, continuation.finger, continuation.finger_back));
+
+        let bad_width = CharSearcher { utf8_size: 1, ..initial.clone() };
+        assert!(!bad_width.kani_encoding_valid());
+        assert!(!bad_width.kani_is_valid());
+        let bad_bytes = CharSearcher { utf8_encoded: [0; 4], ..initial };
+        assert!(!bad_bytes.kani_encoding_valid());
+        assert!(!bad_bytes.kani_is_valid());
+
+        assert!(haystack.len() == 3 && other.len() == 3);
+        assert!(other.as_bytes()[0] == haystack.as_bytes()[0]);
+        assert!(other.as_bytes()[1] == haystack.as_bytes()[1]);
+        assert!(other.as_bytes()[2] == haystack.as_bytes()[2]);
+        assert!(!crate::ptr::eq(other, haystack));
+        kani::cover(true, "all malformed states and the separate allocation are checked");
+    }
+
+    #[kani::proof]
+    fn check_char_predicate_mut_capture_into_searcher() {
+        let haystack = symbolic_haystack();
+        let (entry, byte) = (window(haystack), probe(haystack));
+        let initial = kani::any::<u64>();
+        let needle = kani::any::<char>();
+        let mut counter = initial;
+        let mut searcher = (|ch| {
+            counter = counter.wrapping_add(1);
+            ch == needle
+        })
+        .into_searcher(haystack);
+        check_input(searcher.haystack(), haystack, byte);
+        assert!(check_multi_window(&searcher.0) == (0, haystack.len()));
+        set_multi_window(&mut searcher.0, entry);
+        assert!(check_multi_window(&searcher.0) == entry);
+        drop(searcher);
+        assert!(counter == initial);
+        kani::cover(haystack.is_empty(), "empty input");
+        kani::cover(!haystack.is_empty(), "nonempty input");
+        kani::cover(haystack.len() > u32::MAX as usize, "full-width input");
+    }
+
+    fn check_external_capture_step<const REVERSE: bool>() {
+        let haystack = symbolic_haystack();
+        let (entry, byte) = (window(haystack), probe(haystack));
+        let needle = kani::any::<char>();
+        let initial = kani::any::<u64>();
+        let mut counter = initial;
+        let mut searcher = (|ch| {
+            counter = counter.wrapping_add(1);
+            ch == needle
+        })
+        .into_searcher(haystack);
+        set_multi_window(&mut searcher.0, entry);
+        let step = if REVERSE { searcher.next_back() } else { searcher.next() };
+        check_input(searcher.haystack(), haystack, byte);
+        check_multi_step(&searcher.0, entry, step, REVERSE);
+        drop(searcher);
+        let called = entry.0 < entry.1;
+        assert!(counter == initial.wrapping_add(called as u64));
+        kani::cover(called && counter == 0, "external counter wraps after a predicate call");
+    }
+
+    #[kani::proof]
+    #[kani::stub(<Chars as crate::iter::Iterator>::next, kani_chars_next)]
+    fn check_char_predicate_mut_capture_next() {
+        check_external_capture_step::<false>();
+    }
+
+    #[kani::proof]
+    #[kani::stub(<Chars as crate::iter::DoubleEndedIterator>::next_back, kani_chars_next_back)]
+    fn check_char_predicate_mut_capture_next_back() {
+        check_external_capture_step::<true>();
+    }
+
+    fn stateful_predicate(initial: u64) -> impl FnMut(char) -> bool + Clone {
+        let mut state =
+            (initial, [initial.rotate_left(1), initial.rotate_left(13), initial.rotate_left(31)]);
+        move |ch: char| {
+            state.0 = state.0.wrapping_add(1);
+            let (calls, salts) = state;
+            let salt = salts[(ch.len_utf8() - 1) % salts.len()];
+            ((calls ^ salt) % 2 == 0) ^ kani::any::<bool>()
+        }
+    }
+
+    fn is_a(ch: char) -> bool {
+        ch == 'a'
+    }
+
+    #[kani::proof]
+    fn check_char_predicate_into_searcher() {
+        let input = CharSetInput::new();
+        let searcher = stateful_predicate(kani::any()).into_searcher(input.haystack);
+        verify_multi_init_and_clone(&input, searcher, |_| {});
+        input.cover_clone_windows();
+    }
+
+    generate_multi_char_method_harnesses! {
+        check_char_predicate_next, check_char_predicate_next_back,
+        check_char_predicate_next_match, check_char_predicate_next_match_back,
+        check_char_predicate_next_reject, check_char_predicate_next_reject_back;
+        [] |input, searcher| {
+            let mut searcher = stateful_predicate(kani::any()).into_searcher(input.haystack);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::stub(<Chars as crate::iter::Iterator>::next, kani_chars_next)]
+    fn check_char_predicate_fn_item_next_match() {
+        let input = CharSetInput::new();
+        let mut searcher = is_a.into_searcher(input.haystack);
+        input.check_haystack(searcher.haystack());
+        assert!(check_multi_window(&searcher.0) == (0, input.haystack.len()));
+        set_multi_window(&mut searcher.0, input.entry);
+        let mut cloned = searcher.clone();
+        input.check_haystack(cloned.haystack());
+        assert!(check_multi_window(&cloned.0) == input.entry);
+        verify_multi_default::<false, false, _>(&input, &mut cloned);
+        assert!(check_multi_window(&searcher.0) == input.entry);
+    }
+
+    #[kani::proof]
+    #[kani::stub(<Chars as crate::iter::DoubleEndedIterator>::next_back, kani_chars_next_back)]
+    fn check_char_predicate_fn_item_next_reject_back() {
+        let input = CharSetInput::new();
+        let mut searcher = is_a.into_searcher(input.haystack);
+        verify_multi_default::<true, true, _>(&input, &mut searcher);
     }
 }

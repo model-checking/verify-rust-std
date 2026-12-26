@@ -748,6 +748,10 @@ mod verify {
         // values - generates harnesses for fallible cases.
         ($source:ty => $target:ty, $harness_pass:ident, $harness_out_of_range:ident $(,)?) => {
             #[kani::proof]
+            #[kani::stub(
+                <crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match,
+                crate::str::pattern::verify::unreachable_char_next_match
+            )]
             pub fn $harness_pass() {
                 let x_inner: $source = kani::any_where(|&v| {
                     (v > 0 && (v as u128) <= (<$target>::MAX as u128))
@@ -759,6 +763,10 @@ mod verify {
             }
 
             #[kani::proof]
+            #[kani::stub(
+                <crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match,
+                crate::str::pattern::verify::unreachable_char_next_match
+            )]
             pub fn $harness_out_of_range() {
                 // Fail loudly if an infallible conversion is placed in the fallible list,
                 // which would make `kani::any_where` unsatisfiable and the proof vacuous.
@@ -779,6 +787,10 @@ mod verify {
         // Passing a single identifier generates a harness for infallible cases.
         ($source:ty => $target:ty, $harness_infallible:ident $(,)?) => {
             #[kani::proof]
+            #[kani::stub(
+                <crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match,
+                crate::str::pattern::verify::unreachable_char_next_match
+            )]
             pub fn $harness_infallible() {
                 // Fail loudly if a fallible conversion is placed in the infallible list.
                 assert!(

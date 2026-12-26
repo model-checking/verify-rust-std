@@ -1090,6 +1090,10 @@ mod verify {
     // length 0..=16 and witnesses both result branches.
     #[kani::proof_for_contract(CStr::from_bytes_until_nul)]
     #[kani::unwind(33)]
+    #[kani::stub(
+        <crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match,
+        crate::str::pattern::verify::unreachable_char_next_match
+    )]
     fn check_from_bytes_until_nul() {
         const MAX_SIZE: usize = 16;
         let string: [u8; MAX_SIZE] = kani::any();
@@ -1282,6 +1286,10 @@ mod verify {
     // CI runners and exceeding the autoharness timeout.)
     #[kani::proof_for_contract(CStr::from_bytes_with_nul)]
     #[kani::unwind(9)]
+    #[kani::stub(
+        <crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match,
+        crate::str::pattern::verify::unreachable_char_next_match
+    )]
     fn check_from_bytes_with_nul() {
         const MAX_SIZE: usize = 8;
         let string: [u8; MAX_SIZE] = kani::any();
@@ -1430,6 +1438,10 @@ mod verify {
     // projection.
     #[kani::proof_for_contract(CStr::from_ptr)]
     #[kani::unwind(33)]
+    #[kani::stub(
+        <crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match,
+        crate::str::pattern::verify::unreachable_char_next_match
+    )]
     fn check_from_ptr_contract() {
         const MAX_SIZE: usize = 32;
         let string: [u8; MAX_SIZE] = kani::any();
