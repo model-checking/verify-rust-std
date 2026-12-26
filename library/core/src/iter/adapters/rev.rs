@@ -12,7 +12,9 @@ use crate::ops::Try;
 #[derive(Clone, Debug)]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::refined_by(inner: T))]
 pub struct Rev<T> {
+    #[cfg_attr(flux, flux::field(T[inner]))]
     iter: T,
 }
 
@@ -49,6 +51,10 @@ where
     type Item = <I as Iterator>::Item;
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Rev<I>[@old]) -> Option<<I as Iterator>::Item{item: <I as DoubleEndedIterator>::back_item(old.inner, item)}>
+        ensures self: Rev<I>{new: <I as DoubleEndedIterator>::back_step(old.inner, new.inner)}
+    ))]
     fn next(&mut self) -> Option<<I as Iterator>::Item> {
         self.iter.next_back()
     }

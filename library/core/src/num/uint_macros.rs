@@ -2794,6 +2794,7 @@ macro_rules! uint_impl {
         #[must_use = "this returns the result of the operation, \
                       without modifying the original"]
         #[inline(always)]
+        #[cfg_attr(flux, flux::spec(fn(self: Self, rhs: Self) -> Self[if self - rhs < 0 { self - rhs + ($MaxV + 1) } else { self - rhs }]))]
         pub const fn wrapping_sub(self, rhs: Self) -> Self {
             intrinsics::wrapping_sub(self, rhs)
         }

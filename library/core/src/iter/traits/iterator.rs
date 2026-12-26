@@ -3489,6 +3489,7 @@ pub const trait Iterator {
     #[inline]
     #[doc(alias = "reverse")]
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::spec(fn(self: Self[@s]) -> Rev<Self>[s]))]
     fn rev(self) -> Rev<Self>
     where
         Self: Sized + DoubleEndedIterator,
