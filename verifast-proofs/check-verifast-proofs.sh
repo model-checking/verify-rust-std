@@ -18,3 +18,11 @@ cd alloc
     cd ..
   cd ..
 cd ..
+
+cd core
+  cd slice
+    cd rotate.rs
+      bash verify.sh
+    cd ..
+  cd ..
+cd ..
