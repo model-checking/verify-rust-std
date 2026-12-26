@@ -24,6 +24,7 @@ const fn contains_zero_byte(x: usize) -> bool {
 /// Returns the first index matching the byte `x` in `text`.
 #[inline]
 #[must_use]
+#[cfg_attr(flux, flux::spec(fn(x: u8, text: &[u8][@n]) -> Option<usize{i: i < n}>))]
 pub const fn memchr(x: u8, text: &[u8]) -> Option<usize> {
     // For Kani, always use the byte-by-byte loop: it is semantically
     // equivalent to the word-at-a-time `memchr_aligned` (see comment there)
@@ -126,6 +127,7 @@ const fn memchr_aligned(x: u8, text: &[u8]) -> Option<usize> {
 /// Returns the last index matching the byte `x` in `text`.
 #[inline]
 #[must_use]
+#[cfg_attr(flux, flux::spec(fn(x: u8, text: &[u8][@n]) -> Option<usize{i: i < n}>))]
 pub fn memrchr(x: u8, text: &[u8]) -> Option<usize> {
     let result = memrchr_aligned(x, text);
     if let Some(index) = result {

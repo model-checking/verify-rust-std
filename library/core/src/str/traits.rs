@@ -7,6 +7,12 @@ use crate::slice::SliceIndex;
 use crate::ub_checks::assert_unsafe_precondition;
 use crate::{ops, range};
 
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::{is_char_boundary, str_slice_from, str_slice_to};
+}]
+const _: () = {};
+
 /// Implements ordering of strings.
 ///
 /// Strings are ordered  [lexicographically](Ord#lexicographical-comparison) by their byte values. This orders Unicode code
@@ -54,6 +60,8 @@ const impl PartialOrd for str {
 
 #[stable(feature = "rust1", since = "1.0.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(fn in_bounds(s: str, idx: I) -> bool { <I as SliceIndex<str>>::in_bounds(idx, s) }))]
+#[cfg_attr(flux, flux::assoc(fn output_pred(s: str, idx: I, out: <I as SliceIndex<str>>::Output) -> bool { <I as SliceIndex<str>>::output_pred(idx, s, out) }))]
 const impl<I> ops::Index<I> for str
 where
     I: [const] SliceIndex<str>,
@@ -61,6 +69,7 @@ where
     type Output = I::Output;
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s], {I[@idx] | <Self as ops::Index<I>>::in_bounds(s, idx)}) -> &I::Output{out: <I as SliceIndex<str>>::output_pred(idx, s, out)}))]
     fn index(&self, index: I) -> &I::Output {
         index.index(self)
     }
@@ -73,6 +82,7 @@ where
     I: [const] SliceIndex<str>,
 {
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&mut Self[@s], {I[@idx] | <Self as ops::Index<I>>::in_bounds(s, idx)}) -> &mut I::Output{out: <I as SliceIndex<str>>::output_pred(idx, s, out)}))]
     fn index_mut(&mut self, index: I) -> &mut I::Output {
         index.index_mut(self)
     }
@@ -92,6 +102,9 @@ where
 /// Equivalent to `&self[0 .. len]` or `&mut self[0 .. len]`.
 #[stable(feature = "str_checked_slicing", since = "1.20.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(fn in_bounds(r: Self, s: str) -> bool { true }))]
+#[cfg_attr(flux, flux::assoc(fn get_is_some(r: Self, s: str, is_some: bool) -> bool { is_some }))]
+#[cfg_attr(flux, flux::assoc(fn output_pred(r: Self, s: str, out: str) -> bool { out == s }))]
 const unsafe impl SliceIndex<str> for ops::RangeFull {
     type Output = str;
     #[inline]
@@ -186,6 +199,9 @@ const fn check_range(slice: &str, range: crate::range::Range<usize>) -> bool {
 /// ```
 #[stable(feature = "str_checked_slicing", since = "1.20.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(fn in_bounds(r: Self, s: str) -> bool { r.start <= r.end && r.end <= str_len(s) && is_char_boundary(s, r.start) && is_char_boundary(s, r.end) }))]
+#[cfg_attr(flux, flux::assoc(fn get_is_some(r: Self, s: str, is_some: bool) -> bool { is_some <=> (r.start <= r.end && r.end <= str_len(s) && is_char_boundary(s, r.start) && is_char_boundary(s, r.end)) }))]
+#[cfg_attr(flux, flux::assoc(fn output_pred(r: Self, s: str, out: str) -> bool { str_len(out) == r.end - r.start }))]
 const unsafe impl SliceIndex<str> for ops::Range<usize> {
     type Output = str;
     #[inline]
@@ -419,6 +435,9 @@ unsafe impl SliceIndex<str> for (ops::Bound<usize>, ops::Bound<usize>) {
 /// character (as defined by `is_char_boundary`), or if `end > len`.
 #[stable(feature = "str_checked_slicing", since = "1.20.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(fn in_bounds(r: Self, s: str) -> bool { r.end <= str_len(s) && is_char_boundary(s, r.end) }))]
+#[cfg_attr(flux, flux::assoc(fn get_is_some(r: Self, s: str, is_some: bool) -> bool { is_some <=> (r.end <= str_len(s) && is_char_boundary(s, r.end)) }))]
+#[cfg_attr(flux, flux::assoc(fn output_pred(r: Self, s: str, out: str) -> bool { out == str_slice_to(s, r.end) && str_len(out) == r.end }))]
 const unsafe impl SliceIndex<str> for ops::RangeTo<usize> {
     type Output = str;
     #[inline]
@@ -488,6 +507,9 @@ const unsafe impl SliceIndex<str> for ops::RangeTo<usize> {
 /// a character (as defined by `is_char_boundary`), or if `begin > len`.
 #[stable(feature = "str_checked_slicing", since = "1.20.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(fn in_bounds(r: Self, s: str) -> bool { r.start <= str_len(s) && is_char_boundary(s, r.start) }))]
+#[cfg_attr(flux, flux::assoc(fn get_is_some(r: Self, s: str, is_some: bool) -> bool { is_some <=> (r.start <= str_len(s) && is_char_boundary(s, r.start)) }))]
+#[cfg_attr(flux, flux::assoc(fn output_pred(r: Self, s: str, out: str) -> bool { out == str_slice_from(s, r.start) && str_len(out) == str_len(s) - r.start }))]
 const unsafe impl SliceIndex<str> for ops::RangeFrom<usize> {
     type Output = str;
     #[inline]

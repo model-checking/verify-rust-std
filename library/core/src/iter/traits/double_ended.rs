@@ -41,6 +41,8 @@ use crate::ops::{ControlFlow, Try};
 #[stable(feature = "rust1", since = "1.0.0")]
 #[rustc_diagnostic_item = "DoubleEndedIterator"]
 #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+#[cfg_attr(flux, flux::assoc(fn back_item(self: Self, item: Self::Item) -> bool { true }))]
+#[cfg_attr(flux, flux::assoc(fn back_step(old: Self, new: Self) -> bool { true }))]
 pub const trait DoubleEndedIterator: [const] Iterator {
     /// Removes and returns an element from the end of the iterator.
     ///
@@ -94,6 +96,10 @@ pub const trait DoubleEndedIterator: [const] Iterator {
     /// );
     /// ```
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Self[@old]) -> Option<Self::Item{item: <Self as DoubleEndedIterator>::back_item(old, item)}>
+        ensures self: Self{new: <Self as DoubleEndedIterator>::back_step(old, new)}
+    ))]
     fn next_back(&mut self) -> Option<Self::Item>;
 
     /// Advances from the back of the iterator and returns an array containing the next
