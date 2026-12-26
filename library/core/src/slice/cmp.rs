@@ -4,6 +4,8 @@ use super::{from_raw_parts, memchr};
 use crate::ascii;
 use crate::cmp::{self, BytewiseEq, Ordering};
 use crate::intrinsics::compare_bytes;
+#[cfg(kani)]
+use crate::kani;
 use crate::marker::Destruct;
 use crate::mem::{SizedTypeProperties, transmute_copy};
 use crate::num::NonZero;
@@ -16,6 +18,12 @@ where
     T: [const] PartialEq<U>,
 {
     #[inline]
+    #[cfg_attr(kani, kani::ensures(|result|
+        !<T as KaniBytewiseEq<U>>::kani_is_single_byte() || self.len() > 4 ||
+        (*result == (self.len() == other.len() &&
+            // SAFETY: The operands are equally long, at most four elements, and one byte per element.
+            unsafe { kani_eq_short_bytes(self.as_ptr().cast::<u8>(), other.as_ptr().cast::<u8>(), self.len()) }))
+    ))]
     fn eq(&self, other: &[U]) -> bool {
         let len = self.len();
         if len == other.len() {
@@ -399,3 +407,113 @@ macro_rules! impl_slice_contains {
 }
 
 impl_slice_contains!(u16, u32, u64, i16, i32, i64, f32, f64, usize, isize, char);
+
+#[cfg(kani)]
+trait KaniBytewiseEq<U> {
+    fn kani_is_single_byte() -> bool;
+}
+
+#[cfg(kani)]
+impl<T, U> KaniBytewiseEq<U> for T {
+    default fn kani_is_single_byte() -> bool {
+        false
+    }
+}
+
+#[cfg(kani)]
+impl<T: BytewiseEq<U>, U> KaniBytewiseEq<U> for T {
+    fn kani_is_single_byte() -> bool {
+        size_of::<T>() == 1 && size_of::<U>() == 1
+    }
+}
+
+/// # Safety
+/// Each pointer must be valid for reading the first `len` bytes, with `len <= 4`.
+#[cfg(kani)]
+const unsafe fn kani_eq_short_bytes(lhs: *const u8, rhs: *const u8, len: usize) -> bool {
+    // SAFETY: Each read is guarded by its index being below len.
+    unsafe {
+        (len < 1 || *lhs == *rhs)
+            && (len < 2 || *lhs.add(1) == *rhs.add(1))
+            && (len < 3 || *lhs.add(2) == *rhs.add(2))
+            && (len < 4 || *lhs.add(3) == *rhs.add(3))
+    }
+}
+
+#[cfg(kani)]
+pub(crate) fn kani_eq_short_slice_model<T, U>(lhs: &[T], rhs: &[U]) -> bool {
+    assert!(<T as KaniBytewiseEq<U>>::kani_is_single_byte() && lhs.len() <= 4);
+    lhs.len() == rhs.len()
+        // SAFETY: `KaniBytewiseEq` requires `T: BytewiseEq<U>` with initialized 1-byte layout,
+        // and the length check ensures both slices are readable for `lhs.len() <= 4` bytes.
+        && unsafe { kani_eq_short_bytes(lhs.as_ptr().cast::<u8>(), rhs.as_ptr().cast::<u8>(), lhs.len()) }
+}
+
+#[cfg(kani)]
+mod verify {
+    use super::*;
+
+    // DFCC on this CBMC version checks assignments to the C memcmp loop's
+    // locals as if they escaped the function. Prove the bytewise comparison
+    // against the model separately, then use the model in the slice contract.
+    ///
+    /// # Safety
+    /// Each pointer must be valid for reading `len` initialized elements of its type.
+    unsafe fn kani_equal_same_length_model<A, B>(lhs: *const A, rhs: *const B, len: usize) -> bool {
+        assert!(<A as KaniBytewiseEq<B>>::kani_is_single_byte());
+        if len <= 4 {
+            // SAFETY: Both pointers cover len one-byte elements and len is at most four.
+            unsafe { kani_eq_short_bytes(lhs.cast::<u8>(), rhs.cast::<u8>(), len) }
+        } else {
+            // The contract permits any result for slices longer than four bytes.
+            kani::any()
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn check_equal_same_length_short_bytes() {
+        let lhs: [u8; 4] = kani::any();
+        let other: [u8; 4] = kani::any();
+        let rhs = if kani::any() { &lhs } else { &other };
+        let len: usize = kani::any_where(|&n| n <= 4);
+        let probe: usize = kani::any_where(|&i| i < 4);
+        let old = (lhs[probe], rhs[probe]);
+        // SAFETY: Both arrays cover the chosen length, which is at most four.
+        let actual = unsafe {
+            <u8 as SlicePartialEq<u8>>::equal_same_length(lhs.as_ptr(), rhs.as_ptr(), len)
+        };
+        // SAFETY: Both arrays cover len bytes, and len is at most four.
+        let model = unsafe { kani_eq_short_bytes(lhs.as_ptr(), rhs.as_ptr(), len) };
+        assert!(actual == model);
+        assert!((lhs[probe], rhs[probe]) == old);
+        kani::cover(len == 0 && actual, "zero-byte comparison");
+        kani::cover(len == 4 && actual, "equal four-byte operands");
+        kani::cover(len == 4 && !actual, "different four-byte operands");
+    }
+
+    #[kani::proof_for_contract(<[u8] as crate::cmp::PartialEq<[u8]>>::eq)]
+    #[kani::stub(<u8 as super::SlicePartialEq<u8>>::equal_same_length, kani_equal_same_length_model)]
+    fn check_byte_slice_eq_contract() {
+        let lhs = crate::str::pattern::verify::kani_any_bytes();
+        let rhs = if kani::any() { lhs } else { crate::str::pattern::verify::kani_any_bytes() };
+        let (len, other_len) = (lhs.len(), rhs.len());
+        let result = <[u8] as PartialEq<[u8]>>::eq(lhs, rhs);
+        assert!(<u8 as KaniBytewiseEq<u8>>::kani_is_single_byte());
+        kani::cover(len == 0 && other_len == 0 && result, "empty byte slices");
+        kani::cover(len != other_len && !result, "different byte slice lengths");
+        kani::cover(len == 4 && result, "equal four-byte slices");
+        kani::cover(!lhs.is_empty() && crate::ptr::eq(lhs, rhs), "aliased slices");
+        kani::cover(len > 4 && len == other_len, "equal lengths beyond the short-byte contract");
+        kani::cover(
+            len == 4
+                && other_len == 4
+                && !result
+                && lhs[0] == rhs[0]
+                && lhs[1] == rhs[1]
+                && lhs[2] == rhs[2]
+                && lhs[3] != rhs[3],
+            "last byte differs",
+        );
+    }
+}

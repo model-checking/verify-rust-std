@@ -985,6 +985,10 @@ mod verify {
     #[cfg(not(feature = "optimize_for_size"))]
     #[kani::proof_for_contract(u64_fmt_wrapper)]
     #[kani::unwind(21)]
+    #[kani::stub(
+        <crate::str::pattern::CharSearcher as crate::str::pattern::Searcher>::next_match,
+        crate::str::pattern::verify::unreachable_char_next_match
+    )]
     fn check_u64_fmt() {
         let n: u64 = kani::any();
         let mut buf = [MaybeUninit::<u8>::uninit(); U64_MAX_DEC_N];
