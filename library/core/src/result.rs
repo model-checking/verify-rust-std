@@ -555,15 +555,18 @@ use crate::{fmt, hint};
 #[must_use = "this `Result` may be an `Err` variant, which should be handled"]
 #[rustc_diagnostic_item = "Result"]
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::refined_by(is_ok: bool))]
 pub enum Result<T, E> {
     /// Contains the success value
     #[lang = "Ok"]
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::variant((T) -> Result<T, E>[true]))]
     Ok(#[stable(feature = "rust1", since = "1.0.0")] T),
 
     /// Contains the error value
     #[lang = "Err"]
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::variant((E) -> Result<T, E>[false]))]
     Err(#[stable(feature = "rust1", since = "1.0.0")] E),
 }
 

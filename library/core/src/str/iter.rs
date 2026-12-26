@@ -1,5 +1,11 @@
 //! Iterators for `str` methods.
 
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::is_char_boundary;
+}]
+const _: () = {};
+
 use safety::requires;
 
 use super::pattern::{DoubleEndedSearcher, Pattern, ReverseSearcher, Searcher};
@@ -31,7 +37,10 @@ use crate::slice::{self, Split as SliceSplit};
 #[derive(Clone)]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::refined_by(s: str, pos: int, end: int))]
+#[cfg_attr(flux, flux::invariant(0 <= pos && pos <= end && end <= str_len(s) && end <= 18446744073709551615 && is_char_boundary(s, pos) && is_char_boundary(s, end)))]
 pub struct Chars<'a> {
+    #[cfg_attr(flux, flux::field(slice::Iter<u8>[s, pos, end]))]
     pub(super) iter: slice::Iter<'a, u8>,
 }
 
@@ -40,6 +49,17 @@ impl<'a> Iterator for Chars<'a> {
     type Item = char;
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Chars[@c]) -> Option<char>[c.pos < c.end]
+        ensures self: Chars[#c2],
+                c2.s == c.s,
+                c2.end == c.end,
+                if c.pos < c.end {
+                    c.pos < c2.pos && c2.pos <= c.end && c2.pos - c.pos <= 4 && is_char_boundary(c.s, c2.pos)
+                } else {
+                    c2.pos == c.pos
+                }
+    ))]
     fn next(&mut self) -> Option<char> {
         // SAFETY: `str` invariant says `self.iter` is a valid UTF-8 string and
         // the resulting `ch` is a valid Unicode Scalar Value.
@@ -126,6 +146,17 @@ impl fmt::Debug for Chars<'_> {
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<'a> DoubleEndedIterator for Chars<'a> {
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Chars[@c]) -> Option<char>[c.pos < c.end]
+        ensures self: Chars[#c2],
+                c2.s == c.s,
+                c2.pos == c.pos,
+                if c.pos < c.end {
+                    c.pos <= c2.end && c2.end < c.end && c.end - c2.end <= 4 && is_char_boundary(c.s, c2.end)
+                } else {
+                    c2.end == c.end
+                }
+    ))]
     fn next_back(&mut self) -> Option<char> {
         // SAFETY: `str` invariant says `self.iter` is a valid UTF-8 string and
         // the resulting `ch` is a valid Unicode Scalar Value.
@@ -173,8 +204,12 @@ impl<'a> Chars<'a> {
 #[derive(Clone, Debug)]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::refined_by(s: str, pos: int, end: int))]
+#[cfg_attr(flux, flux::invariant(0 <= pos && pos <= end && end <= str_len(s) && end <= 18446744073709551615 && is_char_boundary(s, pos) && is_char_boundary(s, end)))]
 pub struct CharIndices<'a> {
+    #[cfg_attr(flux, flux::field(usize[pos]))]
     pub(super) front_offset: usize,
+    #[cfg_attr(flux, flux::field(Chars[s, pos, end]))]
     pub(super) iter: Chars<'a>,
 }
 
@@ -183,6 +218,17 @@ impl<'a> Iterator for CharIndices<'a> {
     type Item = (usize, char);
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut CharIndices[@c]) -> Option<(usize[c.pos], char)>[c.pos < c.end]
+        ensures self: CharIndices[#c2],
+                c2.s == c.s,
+                c2.end == c.end,
+                if c.pos < c.end {
+                    c.pos < c2.pos && c2.pos <= c.end && c2.pos - c.pos <= 4 && is_char_boundary(c.s, c2.pos)
+                } else {
+                    c2.pos == c.pos
+                }
+    ))]
     fn next(&mut self) -> Option<(usize, char)> {
         let pre_len = self.iter.iter.len();
         match self.iter.next() {
@@ -216,6 +262,17 @@ impl<'a> Iterator for CharIndices<'a> {
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<'a> DoubleEndedIterator for CharIndices<'a> {
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut CharIndices[@c]) -> Option<(usize[c2.end], char)>[c.pos < c.end]
+        ensures self: CharIndices[#c2],
+                c2.s == c.s,
+                c2.pos == c.pos,
+                if c.pos < c.end {
+                    c.pos <= c2.end && c2.end < c.end && c.end - c2.end <= 4 && is_char_boundary(c.s, c2.end)
+                } else {
+                    c2.end == c.end
+                }
+    ))]
     fn next_back(&mut self) -> Option<(usize, char)> {
         self.iter.next_back().map(|ch| {
             let index = self.front_offset + self.iter.iter.len();
@@ -271,6 +328,7 @@ impl<'a> CharIndices<'a> {
     #[inline]
     #[must_use]
     #[stable(feature = "char_indices_offset", since = "1.82.0")]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@c]) -> usize[c.pos]))]
     pub fn offset(&self) -> usize {
         self.front_offset
     }

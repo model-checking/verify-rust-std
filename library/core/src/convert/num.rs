@@ -152,9 +152,10 @@ impl_from_bool!(i8 i16 i32 i64 i128 isize);
 
 /// Implement `From<$small>` for `$large`
 macro_rules! impl_from {
-    ($small:ty => $large:ty, $(#[$attrs:meta]),+) => {
+    (@body $small:ty => $large:ty, $(#[$attrs:meta]),+; $($flux_assoc:tt)*) => {
         $(#[$attrs])+
         #[rustc_const_unstable(feature = "const_convert", issue = "143773")]
+        $($flux_assoc)*
         const impl From<$small> for $large {
             #[doc = concat!("Converts from [`", stringify!($small), "`] to [`", stringify!($large), "`] losslessly.")]
             #[cfg_attr(flux, flux::spec(fn(small: $small) -> $large[cast(small)]))]
@@ -165,7 +166,22 @@ macro_rules! impl_from {
                 small as Self
             }
         }
-    }
+    };
+    ($small:ty => f16, $(#[$attrs:meta]),+) => {
+        impl_from!(@body $small => f16, $(#[$attrs]),+;);
+    };
+    ($small:ty => f32, $(#[$attrs:meta]),+) => {
+        impl_from!(@body $small => f32, $(#[$attrs]),+;);
+    };
+    ($small:ty => f64, $(#[$attrs:meta]),+) => {
+        impl_from!(@body $small => f64, $(#[$attrs]),+;);
+    };
+    ($small:ty => f128, $(#[$attrs:meta]),+) => {
+        impl_from!(@body $small => f128, $(#[$attrs]),+;);
+    };
+    ($small:ty => $large:ty, $(#[$attrs:meta]),+) => {
+        impl_from!(@body $small => $large, $(#[$attrs]),+; #[cfg_attr(flux, flux::assoc(fn from_val(small: int, out: int) -> bool { small == out }))]);
+    };
 }
 
 // unsigned integer -> unsigned integer
@@ -384,6 +400,7 @@ macro_rules! impl_try_from_upper_bounded {
     ($source:ty => $($target:ty),+) => {$(
         #[stable(feature = "try_from", since = "1.34.0")]
         #[rustc_const_unstable(feature = "const_convert", issue = "143773")]
+        #[cfg_attr(flux, flux::assoc(fn from_val(u: int, out: int) -> bool { u == out }))]
         const impl TryFrom<$source> for $target {
             type Error = TryFromIntError;
 
@@ -391,6 +408,7 @@ macro_rules! impl_try_from_upper_bounded {
             /// number type. This returns an error if the source value
             #[doc = concat!("is greater than [`", stringify!($target), "::MAX`].")]
             #[inline]
+            #[cfg_attr(flux, flux::spec(fn(u: $source) -> Result<$target[u], Self::Error>))]
             fn try_from(u: $source) -> Result<Self, Self::Error> {
                 if u > (Self::MAX as $source) {
                     Err(TryFromIntError(IntErrorKind::PosOverflow))

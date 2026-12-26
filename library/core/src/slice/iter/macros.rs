@@ -148,6 +148,7 @@ macro_rules! iterator {
         #[stable(feature = "rust1", since = "1.0.0")]
         impl<T> ExactSizeIterator for $name<'_, T> {
             #[inline(always)]
+            #[cfg_attr(flux, flux::spec(fn(&Self[@it]) -> usize[it.end - it.pos]))]
             fn len(&self) -> usize {
                 len!(self)
             }
