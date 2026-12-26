@@ -259,20 +259,22 @@ L=$(grep -n "unsafe fn drop_with_dropper__VeriFast_wrapper" "$STAGE/verified/col
 expect_vf_fail "ub8-verifast: double-drop in drop_with_dropper" run_vf_focus "$STAGE/verified/collections/vec_deque/mod.rs" "$L"
 expect_rc_fail "ub8-rc1: double-drop in drop_with_dropper" run_rc1
 
-# 4f. UB Mutant 9: use-after-drop / double-drop directly in VecDeque::drop
+# 4f. UB Mutant 9: double-drop directly in VecDeque::drop (duplicate drop_with_dropper__VeriFast_wrapper call)
 restore_base
 python3 - "$STAGE/verified/collections/vec_deque/mod.rs" << 'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1])
 s = p.read_text()
 idx = s.index("unsafe impl<#[may_dangle] T, A: Allocator> Drop for VecDeque<T, A>")
-old = "drop_with_dropper__VeriFast_wrapper/*@::<T, 's>@*/(front, back);"
+old = """                //@ close exists::<lifetime_t>(aid.lft);
+                //@ close exists::<real>(q_all/2);
+                drop_with_dropper__VeriFast_wrapper/*@::<T, 's>@*/(front, back);"""
 pos = s.index(old, idx)
-p.write_text(s[:pos] + old + "\n                ptr::drop_in_place(front);" + s[pos + len(old):])
+p.write_text(s[:pos] + old + "\n" + old + s[pos + len(old):])
 PY
 L=$(grep -n -A 2 "unsafe impl<.*Drop for VecDeque" "$STAGE/verified/collections/vec_deque/mod.rs" | grep "fn drop(" | head -n1 | cut -d- -f1)
-expect_vf_fail "ub9-verifast: use-after-drop in VecDeque::drop" run_vf_focus "$STAGE/verified/collections/vec_deque/mod.rs" "$L"
-expect_rc_fail "ub9-rc1: use-after-drop in VecDeque::drop" run_rc1
+expect_vf_fail "ub9-verifast: double-drop in VecDeque::drop" run_vf_focus "$STAGE/verified/collections/vec_deque/mod.rs" "$L"
+expect_rc_fail "ub9-rc1: double-drop in VecDeque::drop" run_rc1
 
 # 4g. UB Mutant 10: double-drop in Drain::drop body (drain_drop_rem__VeriFast_wrapper)
 restore_base
@@ -304,20 +306,20 @@ L=$(grep -n "pub(super) unsafe fn drain_drop_guard_rem__VeriFast_wrapper" "$STAG
 expect_vf_fail "ub11-verifast: double-drop in drain_drop_guard_rem" run_vf_focus "$STAGE/verified/collections/vec_deque/drain.rs" "$L"
 expect_rc_fail "ub11-rc1: double-drop in drain_drop_guard_rem" run_rc1
 
-# 4i. UB Mutant 12: use-after-drop / double-drop in VecDeque::retain_mut (dropping element still owned by deque)
+# 4i. UB Mutant 12: invalid self.len inflation in VecDeque::retain_mut (exposes uninitialized slot; control with self.len = len passes)
 restore_base
 python3 - "$STAGE/verified/collections/vec_deque/mod.rs" << 'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1])
 s = p.read_text()
 idx = s.index("pub fn retain_mut<F>(&mut self, mut f: F)")
-old = "self.swap(idx, cur);"
+old = "let len = self.len;"
 pos = s.index(old, idx)
-p.write_text(s[:pos] + "let _ = unsafe { ptr::drop_in_place(&mut self[cur] as *mut T) };\n            " + old + s[pos + len(old):])
+p.write_text(s[:pos] + "let len = self.len;\n        if len < usize::MAX { self.len = len + 1; }" + s[pos + len(old):])
 PY
 L=$(grep -n "pub fn retain_mut<F>(&mut self, mut f: F)" "$STAGE/verified/collections/vec_deque/mod.rs" | head -n1 | cut -d: -f1)
-expect_vf_fail "ub12-verifast: use-after-drop in retain_mut" run_vf_focus "$STAGE/verified/collections/vec_deque/mod.rs" "$L"
-expect_rc_fail "ub12-rc1: use-after-drop in retain_mut" run_rc1
+expect_vf_fail "ub12-verifast: uninitialized-slot len inflation in retain_mut" run_vf_focus "$STAGE/verified/collections/vec_deque/mod.rs" "$L"
+expect_rc_fail "ub12-rc1: uninitialized-slot len inflation in retain_mut" run_rc1
 
 # 5. Vacuity Mutant 1: req false on VecDeque::push_back must fail in client_wrapped_generic
 restore_base

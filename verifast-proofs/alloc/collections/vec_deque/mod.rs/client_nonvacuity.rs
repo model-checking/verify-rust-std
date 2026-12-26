@@ -5,7 +5,7 @@
 // and exercises all 40 verified Challenge 25 targets across:
 //   1. Generic `<T, A>` contiguous + bulk + Drain operations,
 //   2. Generic `<T, A>` wrapped ring-buffer state (`head > 0`, `head + len > cap`),
-//   3. Concrete true-ZST `VecDeque<[u8; 0], A>` (`size_of::<[u8; 0]>() == 0`, proving ZST specs are live and sound),
+//   3. Generic ZST (`size_of::<T>() == 0`, `client_zst_generic`) and concrete `VecDeque<(), A>` (`client_zst_unit`), proving ZST specs are live and sound,
 //   4. All 11 verified unsafe functions + private helpers (`grow`, `rotate_*_inner`).
 
 use super::*;
@@ -950,7 +950,96 @@ ens thread_token(t) &*& [qa]lifetime_token('a);
             let _md = core::mem::ManuallyDrop::new(dr);
         }
     } else {
-        drop(dr);
+        // Also exercise the `remaining == 0` restoration path (`drain_drop_guard_zst`,
+        // `join_head_and_tail_wrapping`, `drain_drop_finish_tail`) directly on a real `Drain`.
+        //@ assert collections::vec_deque::drain::Drain_own::<'a, T, A>(t, ?dr0);
+        //@ open collections::vec_deque::drain::Drain_own::<'a, T, A>(t, dr0);
+        //@ assert exists::<i32>(?cid) &*& exists::<std::alloc::alloc_id_t>(?alloc_id) &*& exists::<*T>(?ptr) &*& exists::<usize>(?cap) &*& exists::<usize>(?head0) &*& exists::<usize>(?drain_start) &*& exists::<list<option<u8>>>(?bs_after) &*& exists::<list<T>>(?head_elems) &*& exists::<list<T>>(?tail_elems) &*& exists::<list<T>>(?rem_elems) &*& exists::<raw_vec::RawVec<T, A>>(?vd_buf);
+        //@ match rem_elems { nil => {} cons(rh, rt) => {} }
+        //@ open foreach(nil, own::<T>(t));
+        //@ open_full_borrow(qa, 'a, Drain_slot::<T, A>(dr0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, dr0.drain_len, dr0.tail_len, head_elems, tail_elems));
+        if core::mem::size_of::<T>() == 0 {
+            //@ open Drain_slot::<T, A>(dr0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, dr0.drain_len, dr0.tail_len, head_elems, tail_elems)();
+            let source_deque = unsafe { &mut *dr.deque.as_ptr() };
+            //@ open_points_to(dr0.deque.as_ptr());
+            let head_len = source_deque.len;
+            //@ close_points_to(dr0.deque.as_ptr());
+            let tail_len = dr.tail_len;
+            let new_len = head_len + tail_len;
+            //@ close Drain_slot::<T, A>(dr0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, dr0.drain_len, dr0.tail_len, head_elems, tail_elems)();
+            //@ close exists::<i32>(cid);
+            //@ close exists::<lifetime_t>(alloc_id.lft);
+            //@ close exists::<*T>(ptr);
+            //@ close exists::<usize>(cap);
+            //@ close exists::<usize>(head0);
+            //@ close exists::<usize>(drain_start);
+            //@ close exists::<usize>(dr0.drain_len);
+            //@ close exists::<usize>(dr0.tail_len);
+            //@ close exists::<list<T>>(head_elems);
+            //@ close exists::<list<T>>(tail_elems);
+            //@ close exists::<raw_vec::RawVec<T, A>>(vd_buf);
+            //@ let k_z0 = begin_lifetime();
+            {
+                //@ let_lft 'z0 = k_z0;
+                unsafe {
+                    super::drain::drain_drop_guard_zst__VeriFast_wrapper/*@::<T, A, 'a, 'z0>@*/(source_deque, new_len);
+                }
+            }
+            //@ end_lifetime(k_z0);
+            //@ close_full_borrow(Drain_slot::<T, A>(dr0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, dr0.drain_len, dr0.tail_len, head_elems, tail_elems));
+            //@ leak full_borrow('a, Drain_slot::<T, A>(dr0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, dr0.drain_len, dr0.tail_len, head_elems, tail_elems));
+            let _md = core::mem::ManuallyDrop::new(dr);
+        } else {
+            //@ open Drain_slot::<T, A>(dr0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, dr0.drain_len, dr0.tail_len, head_elems, tail_elems)();
+            let source_deque = unsafe { &mut *dr.deque.as_ptr() };
+            let drain_len = dr.drain_len;
+            //@ open_points_to(dr0.deque.as_ptr());
+            let head_len = source_deque.len;
+            //@ close_points_to(dr0.deque.as_ptr());
+            let tail_len = dr.tail_len;
+            let new_len = head_len + tail_len;
+            //@ lifetime_inclusion_trans(func_lft, lft_of_type::<A>(), alloc_id.lft);
+            //@ let q_al = lifetime_token_trade(func_lft, 1/2, alloc_id.lft);
+            if head_len != 0 && tail_len != 0 {
+                //@ close exists::<std::alloc::alloc_id_t>(alloc_id);
+                //@ close exists::<*T>(ptr);
+                //@ close exists::<usize>(cap);
+                //@ close exists::<list<T>>(head_elems);
+                //@ close exists::<list<T>>(tail_elems);
+                unsafe {
+                    super::drain::join_head_and_tail_wrapping__VeriFast_wrapper(
+                        source_deque,
+                        drain_len,
+                        head_len,
+                        tail_len,
+                    );
+                }
+            }
+            //@ close exists::<std::alloc::alloc_id_t>(alloc_id);
+            //@ close exists::<*T>(ptr);
+            //@ close exists::<usize>(cap);
+            //@ close exists::<list<T>>(head_elems);
+            //@ close exists::<list<T>>(tail_elems);
+            unsafe {
+                super::drain::drain_drop_finish_tail__VeriFast_wrapper(
+                    source_deque,
+                    drain_len,
+                    head_len,
+                    tail_len,
+                    new_len,
+                );
+            }
+            //@ raw_vec::buf_mem_to_u8s::<T>(ptr, cap);
+            //@ assert array_at_lft_::<u8>(alloc_id.lft, ptr as *u8, cap * std::mem::size_of::<T>(), ?bs_end);
+            //@ raw_vec::u8s_to_buf_mem::<T>(ptr, cap);
+            //@ ghost_cell_mutate(cid, pair(true, pair(dr0.idx, pair(dr0.remaining, bs_end))));
+            //@ leak [1/2]ghost_cell::<pair<bool, pair<usize, pair<usize, list<option<u8>>>>>>(cid, pair(true, pair(dr0.idx, pair(dr0.remaining, bs_end))));
+            //@ lifetime_token_trade_back(q_al, alloc_id.lft);
+            //@ close Drain_slot::<T, A>(dr0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, dr0.drain_len, dr0.tail_len, head_elems, tail_elems)();
+            //@ close_full_borrow(Drain_slot::<T, A>(dr0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, dr0.drain_len, dr0.tail_len, head_elems, tail_elems));
+            //@ leak full_borrow('a, Drain_slot::<T, A>(dr0.deque.as_ptr(), vd_buf, cid, alloc_id.lft, ptr, cap, head0, drain_start, dr0.drain_len, dr0.tail_len, head_elems, tail_elems));
+            let _md = core::mem::ManuallyDrop::new(dr);
+        }
     }
 }
 

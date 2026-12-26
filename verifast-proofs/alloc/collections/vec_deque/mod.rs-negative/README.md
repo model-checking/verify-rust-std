@@ -2,20 +2,20 @@
 
 `verify.sh` stages a fresh temporary copy of `../mod.rs/` and runs **54 automated checks** (enforcing substantive proof-failure diagnostics and non-zero verified statement counts on every positive control):
 
-1. **Positive controls (7 checks):** unmodified non-vacuity clients (`client_wrapped_generic`, `client_zst_generic`, `client_zst_unit`, `client_from_contiguous_raw_parts_in`, `client_drain_drop_bodies`, `client_dropper_drop_body`, and full crate `refinement-checker`) pass VeriFast with non-zero statement counts.
+1. **Positive controls (7 checks):** unmodified non-vacuity clients (`client_wrapped_generic`, `client_zst_generic`, `client_zst_unit`, `client_from_contiguous_raw_parts_nonzero`, `client_exercise_drain_drop_wrappers`, `client_exercise_drop_guard_wrappers`, and `client_drop_wrappers`) pass VeriFast with non-zero statement counts.
 2. **Genuine 1-line UB mutants (12 mutants x 2 = 24 checks; each must fail BOTH VeriFast and `refinement-checker`):**
    - `ub1`: Off-by-one wrap in `VecDeque::wrap_add`.
-   - `ub2`: Wrong copy length (`src.len().wrapping_add(1)`) in `VecDeque::copy_slice`.
+   - `ub2`: Wrong copy length (`src.len() + 1`) in `VecDeque::copy_slice`.
    - `ub3`: Missing capacity growth (`self.grow()`) in `VecDeque::push_back_mut`.
-   - `ub4`: Wrong length update (`new_len.wrapping_add(1)`) in `drain_drop_finish_tail__VeriFast_wrapper`.
+   - `ub4`: Wrong length update (`new_len + 1`) in `drain_drop_finish_tail__VeriFast_wrapper`.
    - `ub5`: Double-drop in `VecDeque::truncate` (duplicate `ptr::drop_in_place(drop_back)` call).
    - `ub6`: Use-after-drop stale `self.len` in `VecDeque::truncate` (`self.len = cur_len` leaves dropped tail live).
    - `ub7`: Double-drop in `dropper_drop_body__VeriFast_wrapper` (duplicate `ptr::drop_in_place(s)` call).
    - `ub8`: Double-drop in `drop_with_dropper__VeriFast_wrapper` (duplicate `ptr::drop_in_place(front)` call).
-   - `ub9`: Use-after-drop / double-drop in `VecDeque::drop` (extra `ptr::drop_in_place(front)` after `drop_with_dropper__VeriFast_wrapper`).
+   - `ub9`: Double-drop directly in `VecDeque::drop` (duplicate `drop_with_dropper__VeriFast_wrapper` call).
    - `ub10`: Double-drop in `drain_drop_rem__VeriFast_wrapper` (duplicate `ptr::drop_in_place(front)`).
    - `ub11`: Double-drop in `drain_drop_guard_rem__VeriFast_wrapper` (duplicate `ptr::drop_in_place(back)`).
-   - `ub12`: Use-after-drop / double-drop in `VecDeque::retain_mut` (`ptr::drop_in_place(&mut self[cur])` on element still owned by the deque).
+   - `ub12`: Uninitialized-slot `self.len` inflation in `VecDeque::retain_mut` (`if len < usize::MAX { self.len = len + 1; }`; control with `self.len = len` passes).
 3. **Vacuity mutants (10 checks, must fail inside `client_nonvacuity.rs`):**
    - `req false` injected into `VecDeque::push_back`, unsafe `VecDeque::push_unchecked`, `from_contiguous_raw_parts_in`, and all 6 RC1-inlined Drop body wrappers.
    - `VecDeque_own := false`.
