@@ -1,0 +1,17 @@
+Mutant: M-dragon-exact-more
+Breaks: Dragon format_exact hands out one digit more than it wrote.
+Function: num::imp::flt2dec::strategy::dragon::format_exact
+Focus: num/imp/flt2dec/strategy/dragon.rs:1358
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/dragon.rs
++++ b/num/imp/flt2dec/strategy/dragon.rs
+@@ -1979,7 +1979,7 @@
+
+     //@ begin_ref_prefix::<u8>(p, len);
+     // SAFETY: we initialized that memory above.
+-    (unsafe { buf[..len].assume_init_ref() }, k)
++    (unsafe { buf[..len + 1].assume_init_ref() }, k)
+     //@ close_ref_prefix::<u8>(t, p, len);
+     //@ finish_bytes('a, t, buf);
+     //@ leak type_interp::<u8>();

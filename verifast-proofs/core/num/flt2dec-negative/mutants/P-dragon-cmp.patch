@@ -1,0 +1,17 @@
+Mutant: P-dragon-cmp
+Breaks: the postcondition of num::imp::flt2dec::strategy::dragon::cmp__VeriFast_wrapper is made false (1 == 2): the proof must not prove it.
+Function: num::imp::flt2dec::strategy::dragon::cmp__VeriFast_wrapper
+Focus: num/imp/flt2dec/strategy/dragon.rs:583
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/dragon.rs
++++ b/num/imp/flt2dec/strategy/dragon.rs
+@@ -582,7 +582,7 @@
+ }
+ fn cmp__VeriFast_wrapper<'b>(x: &'b Big, y: &'b Big) -> Ordering
+ //@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('b) &*& [_]Big64x20_share('b, t, x) &*& [_]Big64x20_share('b, t, y);
+-//@ ens thread_token(t) &*& [q]lifetime_token('b) &*& <Ordering>.own(t, result);
++//@ ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token('b) &*& <Ordering>.own(t, result);
+ // After a panic in Ord::cmp (an index out of range), the on_unwind block gives the digits back (base_unlend_any) and closes the
+ // borrows, as after a return.
+ //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('b);

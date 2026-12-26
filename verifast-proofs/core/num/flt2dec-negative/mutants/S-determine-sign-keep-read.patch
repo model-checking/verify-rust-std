@@ -1,0 +1,17 @@
+Mutant: S-determine-sign-keep-read
+Breaks: the safety proof of determine_sign keeps the read of *decoded instead of closing the fractured borrow, so the caller does not get the lifetime token back.
+Function: num::imp::flt2dec::determine_sign
+Focus: num/imp/flt2dec/mod.rs:730
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -745,7 +745,7 @@
+     match outcome {
+         returning(result) => {
+             close [r]mk_points_to::<FullDecoded>(decoded, v)();
+-            close_frac_borrow(r, mk_points_to::<FullDecoded>(decoded, v));
++            assert true;
+             const_str_share('static, _t, result);
+         }
+         unwinding => {} // on_unwind_ens false: it cannot panic

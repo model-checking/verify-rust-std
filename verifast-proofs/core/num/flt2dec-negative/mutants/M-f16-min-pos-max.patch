@@ -1,0 +1,15 @@
+Mutant: M-f16-min-pos-max
+Breaks: f16's min_pos_norm_value returns MAX: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/num/imp/flt2dec/decoder.rs
++++ b/num/imp/flt2dec/decoder.rs
+@@ -55,7 +55,7 @@
+     //@ ens thread_token(t) &*& <f16>.own(t, result);
+     //@ on_unwind_ens thread_token(t);
+     {
+-        f16::MIN_POSITIVE
++        f16::MAX
+     }
+ }
+ 

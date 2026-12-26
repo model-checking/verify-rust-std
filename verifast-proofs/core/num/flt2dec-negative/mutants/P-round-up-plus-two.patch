@@ -1,0 +1,17 @@
+Mutant: P-round-up-plus-two
+Breaks: round_up adds 2 to the last digit that is not a nine instead of 1 (a planted bug that is still safe, so VeriFast accepts it): the verified code no longer refines the original.
+Function: num::imp::flt2dec::round_up
+Focus: num/imp/flt2dec/mod.rs:152
+Refused-by: refinement-checker
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -191,7 +191,7 @@
+             //@ if i < d.len() { array_split(d as *u8, i); open array::<u8>(d as *u8 + i, d.len() - i, _); }
+             // d[i+1..n] is all nines
+             //@ on_unwind { round_up_own_all(t, d as *u8, d.len()); }
+-            d[i] += 1;
++            d[i] += 2;
+             //@ close array::<u8>(d as *u8 + i, d.len() - i, _);
+             //@ array_join(d as *u8);
+             // The tail `d[i + 1..]` gets its bytes (array_split), as `fill` asks; fill on bytes cannot panic.

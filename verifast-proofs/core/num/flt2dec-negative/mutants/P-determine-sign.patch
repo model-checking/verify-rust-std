@@ -1,0 +1,17 @@
+Mutant: P-determine-sign
+Breaks: the postcondition of num::imp::flt2dec::determine_sign is made false (1 == 2): the proof must not prove it.
+Function: num::imp::flt2dec::determine_sign
+Focus: num/imp/flt2dec/mod.rs:730
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -729,7 +729,7 @@
+ /// It can be either `""`, `"+"` or `"-"`.
+ fn determine_sign(sign: Sign, decoded: &FullDecoded, negative: bool) -> &'static str
+ //@ req [?f](*decoded) |-> ?d;
+-//@ ens [f](*decoded) |-> d &*& [_](result as *u8)[..result.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
++//@ ens 1 == 2 &*& [f](*decoded) |-> d &*& [_](result as *u8)[..result.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
+ //@ on_unwind_ens false;
+ /*@
+ safety_proof {

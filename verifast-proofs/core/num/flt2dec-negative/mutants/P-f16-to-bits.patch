@@ -1,0 +1,17 @@
+Mutant: P-f16-to-bits
+Breaks: f16's to_bits claims a result of 0: std's to_bits says nothing of it.
+Function: num::imp::traits::<f16 as num::imp::traits::Float>::to_bits
+Focus: num/imp/traits.rs:345
+Refused-by: verifast
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -344,7 +344,7 @@
+ 
+     fn to_bits(self) -> Self::Int
+     //@ req thread_token(?t) &*& t == currentThread &*& <f16>.own(t, self);
+-    //@ ens thread_token(t) &*& < <f16 as Float>::Int>.own(t, result);
++    //@ ens thread_token(t) &*& < <f16 as Float>::Int>.own(t, result) &*& result == 0;
+     //@ on_unwind_ens thread_token(t);
+     {
+         self.to_bits()

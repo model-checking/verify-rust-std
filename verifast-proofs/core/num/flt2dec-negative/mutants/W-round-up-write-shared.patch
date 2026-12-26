@@ -1,0 +1,17 @@
+Mutant: W-round-up-write-shared
+Breaks: round_up takes d's bytes back from the search without ending k, for which they are shared (end_lifetime(k) left out), so it would write them while they are shared: must be refused.
+Function: num::imp::flt2dec::round_up
+Focus: num/imp/flt2dec/mod.rs:152
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -173,7 +173,7 @@
+         //@ on_unwind { end_lifetime(k); num::imp::flt2dec::round_up_unshare(k, r, d.len()); ro_finish::<u8>(r); foreach_u8_own(t, vs); }
+         pos = unsafe { rposition__VeriFast_wrapper/*@::<'k, std_closure_<{closure 0}>>@*/(d, |&c| c != b'9') };
+     }
+-    //@ end_lifetime(k);
++    //@ assert true;
+     //@ num::imp::flt2dec::round_up_unshare(k, r, d.len());
+     //@ ro_finish::<u8>(r);
+     //@ open <std::option::Option<usize>>.own(t, pos);

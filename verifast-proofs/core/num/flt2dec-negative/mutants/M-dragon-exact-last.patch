@@ -1,0 +1,17 @@
+Mutant: M-dragon-exact-last
+Breaks: Dragon format_exact reads the digit after the last one it wrote.
+Function: num::imp::flt2dec::strategy::dragon::format_exact
+Focus: num/imp/flt2dec/strategy/dragon.rs:1358
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/dragon.rs
++++ b/num/imp/flt2dec/strategy/dragon.rs
+@@ -1934,7 +1934,7 @@
+                 && len > 0
+                 && unsafe {
+                     //@ init_prefix_peek(p, len - 1);
+-                    let last = buf[len - 1].assume_init();
++                    let last = buf[len].assume_init();
+                     //@ init_prefix_unpeek(p, len - 1);
+                     last
+                 } & 1

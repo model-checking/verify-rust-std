@@ -1,0 +1,15 @@
+Mutant: M-decode-even
+Breaks: decode computes `even` from the wrong bit: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/num/imp/flt2dec/decoder.rs
++++ b/num/imp/flt2dec/decoder.rs
+@@ -92,7 +92,7 @@
+     //@ on_unwind { leak <T>.own(t, v); }
+     let (mant, exp, sign) = v.integer_decode();
+     //@ leak <(u64, i16, i8)>.own(t, _);
+-    let even = (mant & 1) == 0;
++    let even = (mant & 1) == 1;
+     let decoded = match v.classify() {
+         FpCategory::Nan => {
+             //@ leak <std::num::FpCategory>.own(t, _);

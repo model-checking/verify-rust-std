@@ -1,0 +1,17 @@
+Mutant: P-dragon-is-zero
+Breaks: the postcondition of is_zero__VeriFast_wrapper is made false (1 == 2): the proof must not prove it.
+Function: num::imp::flt2dec::strategy::dragon::is_zero__VeriFast_wrapper
+Focus: num/imp/flt2dec/strategy/dragon.rs:688
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/dragon.rs
++++ b/num/imp/flt2dec/strategy/dragon.rs
+@@ -687,7 +687,7 @@
+ }
+ fn is_zero__VeriFast_wrapper<'b>(x: &'b Big) -> bool
+ //@ req thread_token(?t) &*& [?q]lifetime_token('b) &*& [_]Big64x20_share('b, t, x);
+-//@ ens thread_token(t) &*& [q]lifetime_token('b);
++//@ ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token('b);
+ //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('b);
+ //@ safety_proof { call(); }
+ {

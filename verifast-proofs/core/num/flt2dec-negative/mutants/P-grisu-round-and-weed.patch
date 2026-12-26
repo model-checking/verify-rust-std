@@ -1,0 +1,17 @@
+Mutant: P-grisu-round-and-weed
+Breaks: the postcondition of num::imp::flt2dec::strategy::grisu::format_shortest_opt::round_and_weed is made false (1 == 2): the proof must not prove it.
+Function: num::imp::flt2dec::strategy::grisu::format_shortest_opt::round_and_weed
+Focus: num/imp/flt2dec/strategy/grisu.rs:529
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/grisu.rs
++++ b/num/imp/flt2dec/strategy/grisu.rs
+@@ -537,7 +537,7 @@
+     ) -> Option<(&[u8], i16)>
+     //@ req (buf as *u8)[..buf.len()] |-> ?vs &*& slice_ptr_valid::<u8>(buf as *u8, buf.len()) == true;
+     /*@
+-    ens exists::<bool>(?some) &*& exists::<*u8>(?r1) &*&
++    ens 1 == 2 &*& exists::<bool>(?some) &*& exists::<*u8>(?r1) &*&
+         if some {
+             ro_end::<u8>(r1, buf as *u8, buf.len(), 1/2) &*& [1/2](buf as *u8)[..buf.len()] |-> ?_ &*& [1/2]r1[..buf.len()] |-> ?_ &*& slice_ref_initialized::<u8>(r1, buf.len()) &*&
+             (r1 as pointer).address == (buf as *u8 as pointer).address &*& ref_origin(r1) == ref_origin(buf as *u8)

@@ -1,0 +1,17 @@
+Mutant: M-exp-str-uninit
+Breaks: digits_to_exp_str hands out one part more than it wrote.
+Function: num::imp::flt2dec::digits_to_exp_str
+Focus: num/imp/flt2dec/mod.rs:579
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -711,7 +711,7 @@
+     //@ begin_ref_prefix::<Part<'a>>(p, n + 2);
+     //@ dts_go(4);
+     // SAFETY: we just initialized the elements `..n + 2`.
+-    unsafe { parts[..n + 2].assume_init_ref() }
++    unsafe { parts[..n + 3].assume_init_ref() }
+     //@ finish_parts::<'a>(t, parts, n + 2);
+     //@ leak dts_at(_);
+ }

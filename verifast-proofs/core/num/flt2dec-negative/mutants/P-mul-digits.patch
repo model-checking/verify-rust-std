@@ -1,0 +1,17 @@
+Mutant: P-mul-digits
+Breaks: the postcondition of mul_digits is made false (1 == 2): the proof must not prove it.
+Function: num::imp::bignum::Big64x20::mul_digits
+Focus: num/imp/bignum.rs:1108
+Refused-by: verifast
+
+--- a/num/imp/bignum.rs
++++ b/num/imp/bignum.rs
+@@ -1112,7 +1112,7 @@
+                 [?fo]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(other), other.len(), ?vo);
+             @*/
+             /*@
+-            ens thread_token(t) &*& full_borrow(k0, <Self>.full_borrow_content(t, result)) &*& [qa]lifetime_token(k0) &*& result == self &*&
++            ens thread_token(t) &*& 1 == 2 &*& full_borrow(k0, <Self>.full_borrow_content(t, result)) &*& [qa]lifetime_token(k0) &*& result == self &*&
+                 [fo]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(other), other.len(), vo);
+             @*/
+             // After a panic (in `digits`, when the size is more than the number of digits, or an index in mul_inner): the borrow of

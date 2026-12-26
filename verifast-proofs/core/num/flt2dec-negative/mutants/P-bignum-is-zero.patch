@@ -1,0 +1,17 @@
+Mutant: P-bignum-is-zero
+Breaks: the postcondition of Big64x20::is_zero is made false (1 == 2): the proof must not prove it.
+Function: num::imp::bignum::Big64x20::is_zero
+Focus: num/imp/bignum.rs:426
+Refused-by: verifast
+
+--- a/num/imp/bignum.rs
++++ b/num/imp/bignum.rs
+@@ -425,7 +425,7 @@
+             /// Returns `true` if the bignum is zero.
+             pub fn is_zero<'a>(&'a self) -> bool
+             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<Self>.share('a, t, self));
+-            //@ ens thread_token(t) &*& [q]lifetime_token('a);
++            //@ ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token('a);
+             //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+             {
+                 // `self.digits()` passes a new shared reference ps (create_ref), shared for 'a as self is (as in partial_cmp).

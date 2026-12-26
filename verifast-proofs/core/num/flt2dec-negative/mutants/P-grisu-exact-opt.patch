@@ -1,0 +1,17 @@
+Mutant: P-grisu-exact-opt
+Breaks: the postcondition of num::imp::flt2dec::strategy::grisu::format_exact_opt is made false (1 == 2): the proof must not prove it.
+Function: num::imp::flt2dec::strategy::grisu::format_exact_opt
+Focus: num/imp/flt2dec/strategy/grisu.rs:769
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/grisu.rs
++++ b/num/imp/flt2dec/strategy/grisu.rs
+@@ -773,7 +773,7 @@
+ ) -> Option<(/*digits*/ &'a [u8], /*exp*/ i16)>
+ //@ req thread_token(?t) &*& t == currentThread &*& [_](<Decoded>.share)(?kd, t, d) &*& [?qd]lifetime_token(kd) &*& (buf as *MaybeUninit<u8>)[..buf.len()] |-> ?es0 &*& slice_ptr_valid::<MaybeUninit<u8>>(buf as *MaybeUninit<u8>, buf.len()) == true;
+ /*@
+-ens thread_token(t) &*& [qd]lifetime_token(kd) &*& digits_out(t, buf as *u8, buf.len(), ?some, ?r1, ?n) &*& // if None, the caller can use buf again
++ens 1 == 2 &*& thread_token(t) &*& [qd]lifetime_token(kd) &*& digits_out(t, buf as *u8, buf.len(), ?some, ?r1, ?n) &*& // if None, the caller can use buf again
+     match result {
+         Option::None => some == false,
+         Option::Some(r) => some == true &*& r.0 as *u8 == r1 &*& r.0.len() == n

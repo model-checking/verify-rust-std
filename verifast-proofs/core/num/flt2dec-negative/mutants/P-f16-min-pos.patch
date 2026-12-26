@@ -1,0 +1,17 @@
+Mutant: P-f16-min-pos
+Breaks: f16's min_pos_norm_value claims it runs on another thread than the caller's.
+Function: num::imp::flt2dec::decoder::<f16 as num::imp::flt2dec::decoder::DecodableFloat>::min_pos_norm_value
+Focus: num/imp/flt2dec/decoder.rs:53
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/decoder.rs
++++ b/num/imp/flt2dec/decoder.rs
+@@ -52,7 +52,7 @@
+ impl DecodableFloat for f16 {
+     fn min_pos_norm_value() -> Self
+     //@ req thread_token(?t) &*& t == currentThread;
+-    //@ ens thread_token(t) &*& <f16>.own(t, result);
++    //@ ens thread_token(t) &*& <f16>.own(t, result) &*& t != currentThread;
+     //@ on_unwind_ens thread_token(t);
+     {
+         f16::MIN_POSITIVE

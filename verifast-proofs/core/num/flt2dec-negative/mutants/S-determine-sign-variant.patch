@@ -1,0 +1,17 @@
+Mutant: S-determine-sign-variant
+Breaks: the safety proof of determine_sign assumes that the shared FullDecoded is Nan, which its type does not promise.
+Function: num::imp::flt2dec::determine_sign
+Focus: num/imp/flt2dec/mod.rs:730
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -737,7 +737,7 @@
+     // predicate is named here: `open (<FullDecoded>.share)(..)` does not find the definition from this module.
+     assert [_](<FullDecoded>.share)(?k, _t, decoded) &*& [?q]lifetime_token(k);
+     open num::imp::flt2dec::decoder::FullDecoded_share(k, _t, decoded);
+-    assert [_]exists::<FullDecoded>(?v);
++    assert [_]exists::<FullDecoded>(?v) &*& v == FullDecoded::Nan;
+     let r = open_frac_borrow(k, mk_points_to::<FullDecoded>(decoded, v), q);
+     open [r]mk_points_to::<FullDecoded>(decoded, v)();
+     leak <Sign>.own(_t, sign) &*& bool_own(_t, negative);

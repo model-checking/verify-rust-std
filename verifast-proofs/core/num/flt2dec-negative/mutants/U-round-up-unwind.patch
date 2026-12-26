@@ -1,0 +1,18 @@
+Mutant: U-round-up-unwind
+Breaks: after a panic in the closure that round_up passes to rposition, k ends but d's bytes are not given back (the rest of the on_unwind block left out): the path after the panic must be refused.
+Function: num::imp::flt2dec::round_up
+Focus: num/imp/flt2dec/mod.rs:152
+Refused-by: verifast
+Run: panic
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -170,7 +170,7 @@
+     {
+         //@ let_lft 'k = k;
+         // After a panic (in the closure): k ends, and the bytes come back to d, as after a return.
+-        //@ on_unwind { end_lifetime(k); num::imp::flt2dec::round_up_unshare(k, r, d.len()); ro_finish::<u8>(r); foreach_u8_own(t, vs); }
++        //@ on_unwind { end_lifetime(k); }
+         pos = unsafe { rposition__VeriFast_wrapper/*@::<'k, std_closure_<{closure 0}>>@*/(d, |&c| c != b'9') };
+     }
+     //@ end_lifetime(k);
