@@ -628,7 +628,32 @@ impl<T, A: Allocator> VecDeque<T, A> {
     ///
     /// Assumes no wrapping around happens.
     /// Assumes capacity is sufficient.
+    // Note: The semantic precondition that `iter` yields at most `self.capacity() - dst.as_index()`
+    // items without overflowing `*written` cannot be expressed via safe `Iterator::size_hint`
+    // because arbitrary iterators may return inaccurate hints; callers enforce it via
+    // `TrustedLen`/`Take` and Kani harnesses enforce it on the actual iterator yield count.
     #[inline]
+    #[safety::requires(
+        (self.head.as_index() < self.capacity() || (self.capacity() == 0 && self.head.as_index() == 0))
+        && self.len <= self.capacity()
+        && dst.as_index() <= self.capacity()
+    )]
+    #[cfg_attr(
+        kani,
+        kani::modifies(
+            written,
+            ptr::slice_from_raw_parts_mut(
+                self.buf.ptr(),
+                if T::IS_ZST { 0 } else { self.capacity() },
+            ),
+        )
+    )]
+    #[safety::ensures(|_|
+        self.capacity() == old(self.capacity())
+        && self.head.as_index() == old(self.head.as_index())
+        && self.len == old(self.len)
+        && *written >= old(*written)
+    )]
     unsafe fn write_iter(
         &mut self,
         dst: WrappedIndex,
@@ -650,6 +675,33 @@ impl<T, A: Allocator> VecDeque<T, A> {
     ///
     /// Assumes that `iter` yields at most `len` items.
     /// Assumes capacity is sufficient.
+    // Note: The semantic precondition that `iter` yields at most `len` items cannot be expressed
+    // via safe `Iterator::size_hint` (arbitrary iterators may return inaccurate hints); callers
+    // enforce it via `TrustedLen`/`Take` and Kani harnesses enforce it on the actual yield count.
+    #[safety::requires(
+        (self.head.as_index() < self.capacity() || (self.capacity() == 0 && self.head.as_index() == 0))
+        && self.len <= self.capacity()
+        && dst.as_index() == self.to_wrapped_index(self.len).as_index()
+        && (self.capacity() == 0 || dst.as_index() < self.capacity())
+        && len <= self.capacity() - self.len
+    )]
+    #[cfg_attr(
+        kani,
+        kani::modifies(
+            &self.len,
+            ptr::slice_from_raw_parts_mut(
+                self.buf.ptr(),
+                if T::IS_ZST { 0 } else { self.capacity() },
+            ),
+        )
+    )]
+    #[safety::ensures(|result|
+        self.capacity() == old(self.capacity())
+        && self.head.as_index() == old(self.head.as_index())
+        && *result <= len
+        && self.len == old(self.len) + *result
+        && self.len <= self.capacity()
+    )]
     unsafe fn write_iter_wrapping(
         &mut self,
         dst: WrappedIndex,
