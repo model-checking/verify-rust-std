@@ -244,6 +244,15 @@ pub(crate) mod vf_wrappers {
     ) {
         unsafe { core::slice::rotate::ptr_rotate(left, mid, right) }
     }
+
+    #[rustc_const_stable_indirect]
+    pub(crate) const unsafe fn ptr_swap_nonoverlapping__VeriFast_wrapper<T>(
+        x: *mut T,
+        y: *mut T,
+        count: usize,
+    ) {
+        unsafe { ptr::swap_nonoverlapping(x, y, count) }
+    }
 }
 
 use core::{

@@ -274,7 +274,10 @@ pub(crate) mod vf_wrappers {
     #[rustc_const_stable_indirect]
     pub(crate) const unsafe fn slice_as_mut_ptr__VeriFast_wrapper<T>(s: &mut [T]) -> *mut T
     //@ req true;
-    //@ ens result == strip_pointer_metadata(s as pointer) as *T;
+    /*@
+    ens result == strip_pointer_metadata(s as pointer) as *T &*&
+        result != 0 &*& (result as usize) % std::mem::align_of::<T>() == 0;
+    @*/
     //@ on_unwind_ens false;
     //@ assume_correct
     {
@@ -309,6 +312,25 @@ pub(crate) mod vf_wrappers {
     //@ assume_correct
     {
         unsafe { core::slice::rotate::ptr_rotate(left, mid, right) }
+    }
+
+    #[rustc_const_stable_indirect]
+    pub(crate) const unsafe fn ptr_swap_nonoverlapping__VeriFast_wrapper<T>(
+        x: *mut T,
+        y: *mut T,
+        count: usize,
+    )
+    /*@
+    req x[..count] |-> ?vs1 &*& y[..count] |-> ?vs2 &*&
+        x != 0 &*& y != 0 &*&
+        (x as usize) % std::mem::align_of::<T>() == 0 &*&
+        (y as usize) % std::mem::align_of::<T>() == 0;
+    @*/
+    //@ ens x[..count] |-> vs2 &*& y[..count] |-> vs1;
+    //@ on_unwind_ens false;
+    //@ assume_correct
+    {
+        unsafe { ptr::swap_nonoverlapping(x, y, count) }
     }
 }
 

@@ -1,6 +1,6 @@
-# Partial verification of `core::slice` (`binary_search_by`, `rotate_left`, `rotate_right`, `len`, and `as_mut_ptr`) with VeriFast
+# Partial verification of `core::slice` with VeriFast
 
-This directory contains a generic, unbounded separation-logic verification of `core::slice::<impl [T]>::binary_search_by`, `rotate_left`, `rotate_right`, `len`, and `as_mut_ptr` on [`library/core/src/slice/mod.rs`](../../../../library/core/src/slice/mod.rs) using stock VeriFast `26.10` and `refinement-checker`, **without `-ignore_unwind_paths`** (so unwind/panic safety is also verified).
+This directory contains generic, unbounded separation-logic proofs of `binary_search_by`, `rotate_left`, `rotate_right`, `swap_with_slice`, `len`, and `as_mut_ptr` in [`library/core/src/slice/mod.rs`](../../../../library/core/src/slice/mod.rs). The checks use stock VeriFast `26.10` with unwind checking enabled and use `refinement-checker` to relate the verified code to the original.
 
 ## Verified functions
 
@@ -11,8 +11,10 @@ This directory contains a generic, unbounded separation-logic verification of `c
 - `<[T]>::rotate_left(&mut self, mid: usize)` and `<[T]>::rotate_right(&mut self, k: usize)`:
   - Verified for **arbitrary generic `T`**, **unbounded slice length**, and **arbitrary `mid` / `k: usize`** (including out-of-bounds panic unwinding when `mid > self.len()` or `k > self.len()`, preserving full slice ownership across `on_unwind_ens`).
   - Proves `p.add(mid)` is in-bounds via `array_split(p, mid)` + `array_inv::<T>()` + `array_join(p)` and composes with the exact contract of `core::slice::rotate::ptr_rotate` verified separately (without `-ignore_unwind_paths`) in [`../rotate.rs/`](../rotate.rs/).
-- `<[T]>::len(&self) -> usize` and `<[T]>::as_mut_ptr(&mut self) -> *mut T`:
-  - Prove `result == self.len()` and `result == strip_pointer_metadata(self as pointer) as *T` respectively, with `on_unwind_ens false` and semantic well-typedness (`safety_proof`).
+- `<[T]>::swap_with_slice(&mut self, other: &mut [T])` exchanges both complete value lists and preserves ownership for arbitrary `T` and unbounded slice lengths. If the length assertion panics, the unwind contract preserves the original values and ownership in both slices. The proof relies on the typed exchange contract of `ptr_swap_nonoverlapping__VeriFast_wrapper`.
+- `<[T]>::len(&self) -> usize` returns the slice metadata length. `<[T]>::as_mut_ptr(&mut self) -> *mut T` returns the data pointer with non-nullness and alignment for `T`. Both have `on_unwind_ens false` and semantic well-typedness proofs.
+
+The negative checks inject an off-by-one index into `binary_search_by` and weaken the length assertion in `swap_with_slice` from `==` to `>=` in separate temporary copies. Both VeriFast and `refinement-checker` must reject each mutation.
 
 ## Crate staging and refinement checking
 
@@ -20,14 +22,15 @@ Because `library/core/src/slice/mod.rs` defines inherent methods on the primitiv
 
 ## Caveats
 
-- Invoked with `-skip_specless_fns` (with `verify.sh` explicitly asserting via `-verbose 1` that all five target functions are verified and `0 errors found`) and `-allow_assume` solely for seven single-expression `*__VeriFast_wrapper` shims in `verified/lib.rs` (all inlined and checked by `refinement-checker` against `original/lib.rs`):
+- `verify.sh` uses `-skip_specless_fns` and checks the verbose output for all six functions and `0 errors found`. It uses `-allow_assume` for eight single-expression `*__VeriFast_wrapper` shims in `verified/lib.rs`. The refinement checker checks equivalence after wrapper inlining.
   1. `ptr_metadata_slice__VeriFast_wrapper`: specifies `ptr::metadata(p)` on `*const [T]` as returning `p.len()` without unwinding.
   2. `slice_get_unchecked_usize__VeriFast_wrapper<'a, T>`: specifies `s.get_unchecked(index)` for `index: usize`, binding the lifetime explicitly to `'a` (`[?q]lifetime_token('a)` and `[_](<T>.share('a, ?t, ptr + index))`, supplied constructively by `array_share_get`), returning `ptr + index` with `[_](<T>.share('a, t, result))` and `[_]ref_initialized(result)`.
   3. `call_cmp__VeriFast_wrapper<'a, 'b, T, F>`: wraps `core::ops::FnMut::call_mut(f.0, (elem,))` specialized to `Output = Ordering` (because VeriFast `26.10` does not normalize `<F as FnOnce<(&'a T,)>>::Output` to `Ordering`), explicitly binding the element share lifetime to `'a` and preserving `thread_token(t)`, `*(f.0) |-> ?f1`, and `<F>.own(t, f1)` on both normal return and unwind.
   4. `select_unpredictable_usize__VeriFast_wrapper`: specifies `hint::select_unpredictable(condition, true_val, false_val)` for `usize` as returning `if condition { true_val } else { false_val }` without unwinding.
   5. `ordering_eq__VeriFast_wrapper`: specifies `<Ordering as PartialEq>::eq` on an initialized `Ordering` and a promoted `&'static Ordering` constant without unwinding.
-  6. `slice_as_mut_ptr__VeriFast_wrapper<T>`: specifies `s as *mut [T] as *mut T` as returning `strip_pointer_metadata(s as pointer) as *T` without unwinding.
+  6. `slice_as_mut_ptr__VeriFast_wrapper<T>` specifies that `s as *mut [T] as *mut T` returns the non-null, properly aligned data pointer without unwinding.
   7. `ptr_rotate__VeriFast_wrapper<T>`: re-declares the exact verified contract of `core::slice::rotate::ptr_rotate` proved in [`../rotate.rs/verified/rotate.rs`](../rotate.rs/verified/rotate.rs) so `rotate_left` and `rotate_right` compose modularly with that proof across the crate boundary.
-- Stock VeriFast `26.10`'s `refinement-checker` leaves unwind-edge CFG comparison as an upstream `TODO` in its own implementation; normal control-flow and wrapper-inlining equivalence are checked mechanically by `refinement-checker`, and the single-element tuple bindings introduced in `verified/slice/mod.rs` (`r = (&mut f,)`, `c = (&cmp,)`, `g/e/l = (&Ordering,)`) hold only `Copy` references with no drop glue, so the unwind drop sequence matches `original/slice/mod.rs` (`f` is the sole local with drop glue in `binary_search_by`; `rotate_left`/`rotate_right` have no drop-glue locals).
+  8. `ptr_swap_nonoverlapping__VeriFast_wrapper<T>` assumes the contract of `ptr::swap_nonoverlapping` at the slice proof boundary. It requires non-null, aligned pointers and exclusive ownership of two initialized `count`-element regions, then returns ownership of both regions with their value lists exchanged and no unwind.
+- Stock VeriFast `26.10`'s `refinement-checker` leaves unwind-edge CFG comparison as an upstream `TODO` in its own implementation; normal control-flow and wrapper-inlining equivalence are checked mechanically by `refinement-checker`, and the single-element tuple bindings introduced in `verified/slice/mod.rs` (`r = (&mut f,)` holding a mutable reference, and `c = (&cmp,)`, `g/e/l = (&Ordering,)` holding shared references) all have `needs_drop == false` (no drop glue), so the unwind drop sequence matches `original/slice/mod.rs` (`f` is the sole local with drop glue in `binary_search_by`; `rotate_left`/`rotate_right`/`swap_with_slice` have no drop-glue locals).
 - `lib.rs` also provides non-verified crate-root shims for `crate::intrinsics::unchecked_sub` and `crate::panic::const_panic` so unrelated specless functions in `slice/mod.rs` (`split_at_unchecked`, `copy_from_slice_impl`) pass MIR export and `refinement-checker`; neither is called by the verified functions.
 - Termination of the `while size > 1` loop in `binary_search_by` is not encoded as a VeriFast variant clause (VeriFast checks partial correctness by default); mathematically `half = size / 2 >= 1` for `size > 1`, so `size` strictly decreases to `1` in at most `ceil(log2(len))` steps.

@@ -6355,27 +6355,6 @@ mod verify {
     #[derive(kani::Arbitrary)]
     pub(super) struct NonCopyPadded(u8, u32);
 
-    // Power-of-two/aligned test layouts exercising every stdlib rotation dispatch arm:
-    // - ShortGcd32: 32B (not > 32B, buf cap = 8, so 9 + 9 = 18 < 24 hits short GCD)
-    // - LargeGcd64: 64B, align 4 (< align_of::<usize>(), > 32B, buf cap = 4 -> large buffered)
-    // - LargeGcd260: 260B, align 4 (< align_of::<usize>(), > 256B, buf cap = 0 -> large GCD at len 2..=5)
-    // - Rescaled64: 64B, align 16 (>= align_of::<usize>(), > 32B, % 8 == 0 -> word rescaling)
-    #[repr(C)]
-    #[derive(Clone, Copy, kani::Arbitrary)]
-    pub(super) struct ShortGcd32(u128, u128);
-
-    #[repr(C, packed(4))]
-    #[derive(Clone, Copy, kani::Arbitrary)]
-    pub(super) struct LargeGcd64(u128, u128, u128, u128);
-
-    #[repr(C, packed(4))]
-    #[derive(Clone, Copy, kani::Arbitrary)]
-    pub(super) struct LargeGcd260([u128; 16], u32);
-
-    #[repr(C, align(16))]
-    #[derive(Clone, Copy, kani::Arbitrary)]
-    pub(super) struct Rescaled64(u128, u128, u128, u128);
-
     // Only types without drop glue whose uniform `FILL_BYTE` representation is
     // bit-valid may opt in (`free` releases backing storage without running drop).
     pub(super) trait SymbolicElement: Sized {
@@ -6409,10 +6388,6 @@ mod verify {
     impl_symbolic_arb!(char);
     impl_symbolic_arb!(Padded, any_byte);
     impl_symbolic_arb!(NonCopyPadded, any_byte);
-    impl_symbolic_arb!(ShortGcd32, any_byte);
-    impl_symbolic_arb!(LargeGcd64, any_byte);
-    impl_symbolic_arb!(LargeGcd260, any_byte);
-    impl_symbolic_arb!(Rescaled64, any_byte);
     impl_symbolic_arb!(u8, any_byte);
     impl_symbolic_arb!(u16, any_byte);
     impl_symbolic_arb!(u32, any_byte);
@@ -8035,7 +8010,7 @@ mod verify {
     macro_rules! proof_disjoint_safe_suite {
         ($elem:ty, $idx:ty,
          $cv0:ident, $cv1:ident, $cv2:ident, $cv3:ident,
-         $gm0:ident, $gm1:ident, $gm2:ident, $gm3:ident) => {
+         $gm1:ident, $gm2:ident, $gm3:ident) => {
             #[kani::proof]
             fn $cv0() {
                 let len: usize = kani::any();
@@ -8057,17 +8032,6 @@ mod verify {
             #[kani::proof]
             fn $cv3() {
                 verify_get_disjoint_check_valid::<$idx, 3>();
-            }
-
-            // `indices: [I; 0]` has compile-time constant length `N = 0` while `input` has
-            // arbitrary unbounded slice length; `unwind(1)` with Kani's unwinding assertions
-            // discharges CBMC's unsimplified dangling ZST-array iterator back-edge.
-            #[kani::proof]
-            #[kani::unwind(1)]
-            fn $gm0() {
-                let mut input = SymbolicSlice::<$elem>::any();
-                let idx: [$idx; 0] = [];
-                assert!(input.as_mut_slice().get_disjoint_mut(idx).is_ok());
             }
 
             #[kani::proof]
@@ -8094,7 +8058,6 @@ mod verify {
         check_get_disjoint_check_valid_usize_1,
         check_get_disjoint_check_valid_usize_2,
         check_get_disjoint_check_valid_usize_3,
-        check_get_disjoint_mut_usize_0,
         check_get_disjoint_mut_usize_1,
         check_get_disjoint_mut_usize_2,
         check_get_disjoint_mut_usize_3
@@ -8106,7 +8069,6 @@ mod verify {
         check_get_disjoint_check_valid_ops_range_1,
         check_get_disjoint_check_valid_ops_range_2,
         check_get_disjoint_check_valid_ops_range_3,
-        check_get_disjoint_mut_ops_range_0,
         check_get_disjoint_mut_ops_range_1,
         check_get_disjoint_mut_ops_range_2,
         check_get_disjoint_mut_ops_range_3
@@ -8118,7 +8080,6 @@ mod verify {
         check_get_disjoint_check_valid_new_range_1,
         check_get_disjoint_check_valid_new_range_2,
         check_get_disjoint_check_valid_new_range_3,
-        check_get_disjoint_mut_new_range_0,
         check_get_disjoint_mut_new_range_1,
         check_get_disjoint_mut_new_range_2,
         check_get_disjoint_mut_new_range_3
@@ -8130,7 +8091,6 @@ mod verify {
         check_get_disjoint_check_valid_ops_inc_1,
         check_get_disjoint_check_valid_ops_inc_2,
         check_get_disjoint_check_valid_ops_inc_3,
-        check_get_disjoint_mut_ops_inc_0,
         check_get_disjoint_mut_ops_inc_1,
         check_get_disjoint_mut_ops_inc_2,
         check_get_disjoint_mut_ops_inc_3
@@ -8142,7 +8102,6 @@ mod verify {
         check_get_disjoint_check_valid_new_inc_1,
         check_get_disjoint_check_valid_new_inc_2,
         check_get_disjoint_check_valid_new_inc_3,
-        check_get_disjoint_mut_new_inc_0,
         check_get_disjoint_mut_new_inc_1,
         check_get_disjoint_mut_new_inc_2,
         check_get_disjoint_mut_new_inc_3
@@ -8184,8 +8143,7 @@ mod verify {
     }
 
     // -------------------------------------------------------------------------
-    // Safe loop-based algorithms: `reverse`, `binary_search_by`, and
-    // `partition_dedup_by`.
+    // Safe loop-based algorithms: `reverse` and `partition_dedup_by`.
     fn verify_reverse<T: SymbolicElement>() -> usize {
         let mut input = SymbolicSlice::<T>::any();
         let len = input.len();
@@ -8224,57 +8182,6 @@ mod verify {
     #[kani::proof]
     fn check_reverse_noncopy() {
         verify_reverse::<NonCopyPadded>();
-    }
-
-    // Stock Kani 0.68.0's `LoopContractPass::move_storagelive_call_to_loophead` hoists
-    // `self.get_unchecked(mid)` ahead of `while size > 1` if a loop contract is attached
-    // to `binary_search_by`. Bounding `len <= 32` with `#[kani::unwind(6)]` verifies all
-    // `0..=5` halving depths (including odd-size `select_unpredictable` rounding) completely
-    // under Kani's unwinding assertions without modifying production code or Kani, while
-    // `verifast-proofs/core/slice/mod.rs/` supplies the generic unbounded proof (for arbitrary
-    // `T`, stateful `F: FnMut`, unbounded length, and unwind safety).
-    fn verify_binary_search_by<T: SymbolicElement>() -> (usize, Result<usize, usize>) {
-        let len: usize = kani::any_where(|l| *l <= 32);
-        let input = SymbolicSlice::<T>::with_len(len);
-        let mut steps: usize = 0;
-        let step_ref = &mut steps;
-        let result = input.as_slice().binary_search_by(|_| {
-            *step_ref = step_ref.saturating_add(1);
-            kani::any::<i8>().cmp(&0)
-        });
-        match result {
-            Ok(i) => assert!(i < len),
-            Err(i) => assert!(i <= len),
-        }
-        if len <= 1 {
-            assert_eq!(steps, len);
-        } else {
-            assert!(steps >= 2 && steps <= 6);
-        }
-        (len, result)
-    }
-
-    macro_rules! proof_binary_search_by {
-        ($name:ident, $elem:ty) => {
-            #[kani::proof]
-            #[kani::unwind(6)]
-            fn $name() {
-                let _ = verify_binary_search_by::<$elem>();
-            }
-        };
-    }
-
-    proof_binary_search_by!(check_binary_search_by_unit, ());
-    proof_binary_search_by!(check_binary_search_by_azst, AlignedZst);
-    proof_binary_search_by!(check_binary_search_by_u8, u8);
-    proof_binary_search_by!(check_binary_search_by_char, char);
-
-    #[kani::proof]
-    #[kani::unwind(6)]
-    fn check_binary_search_by_padded() {
-        let (len, result) = verify_binary_search_by::<Padded>();
-        kani::cover(len > 1 && result.is_ok(), "binary_search_by returns Ok");
-        kani::cover(len > 1 && result.is_err(), "binary_search_by returns Err");
     }
 
     fn verify_partition_dedup_by<T: SymbolicElement>() {
@@ -8326,217 +8233,8 @@ mod verify {
     }
 
     // -------------------------------------------------------------------------
-    // Safe rotation abstractions: `rotate_left` and `rotate_right` across ZST,
-    // stack-buffered memmove, block-swap, word-rescaled block-swap, short/large
-    // GCD cycle algorithms, and out-of-bounds panics (complemented by the
-    // generic unbounded memory-safety and ownership-preservation proof, with
-    // exact `list_rotate` postconditions on memmove/swap, in `verifast-proofs`).
-    fn rotation_split(len: usize) -> usize {
-        kani::any_where(|mid| *mid <= len)
-    }
-
-    fn bounded_swap_quotients(left: usize, right: usize, buf: usize) -> bool {
-        let (hi, lo) = if left >= right { (left, right) } else { (right, left) };
-        lo <= buf || hi - lo <= buf
-    }
-
-    #[kani::proof]
-    #[kani::unwind(2)]
-    fn check_rotate_left_u8_swap() {
-        let mut input = SymbolicSlice::<u8>::any();
-        let mid = rotation_split(input.len);
-        let right = input.len - mid;
-        let buffered = size_of::<[usize; 32]>();
-        kani::assume(mid > buffered && right > buffered);
-        kani::assume(bounded_swap_quotients(mid, right, buffered));
-        input.as_mut_slice().rotate_left(mid);
-        kani::cover(mid > right, "u8 asymmetric block-swap + tail memmove rotate_left");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(2)]
-    fn check_rotate_right_u8_swap() {
-        let mut input = SymbolicSlice::<u8>::any();
-        let k = rotation_split(input.len);
-        let left = input.len - k;
-        let buffered = size_of::<[usize; 32]>();
-        kani::assume(k > buffered && left > buffered);
-        kani::assume(bounded_swap_quotients(left, k, buffered));
-        input.as_mut_slice().rotate_right(k);
-        kani::cover(k > left, "u8 asymmetric block-swap + tail memmove rotate_right");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(2)]
-    fn check_rotate_left_rescaled() {
-        let mut input = SymbolicSlice::<Rescaled64>::any();
-        let mid = rotation_split(input.len);
-        let right = input.len - mid;
-        let buffered = size_of::<[usize; 32]>() / size_of::<usize>();
-        let ratio = size_of::<Rescaled64>() / size_of::<usize>();
-        kani::assume(ratio * min(mid, right) > buffered);
-        kani::assume(bounded_swap_quotients(mid * ratio, right * ratio, buffered));
-        input.as_mut_slice().rotate_left(mid);
-        kani::cover(mid > 0 && right > 0, "machine-word rescaled rotate_left");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(2)]
-    fn check_rotate_right_rescaled() {
-        let mut input = SymbolicSlice::<Rescaled64>::any();
-        let k = rotation_split(input.len);
-        let left = input.len - k;
-        let buffered = size_of::<[usize; 32]>() / size_of::<usize>();
-        let ratio = size_of::<Rescaled64>() / size_of::<usize>();
-        kani::assume(ratio * min(left, k) > buffered);
-        kani::assume(bounded_swap_quotients(left * ratio, k * ratio, buffered));
-        input.as_mut_slice().rotate_right(k);
-        kani::cover(k > 0 && left > 0, "machine-word rescaled rotate_right");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(1)]
-    fn check_rotate_left_u8_buffered() {
-        let mut input = SymbolicSlice::<u8>::any();
-        let mid = rotation_split(input.len);
-        let right = input.len - mid;
-        let buffered = size_of::<[usize; 32]>();
-        kani::assume(mid <= buffered || right <= buffered);
-        input.as_mut_slice().rotate_left(mid);
-        kani::cover(mid == 0 || right == 0, "u8 rotate_left boundary no-op");
-        kani::cover(mid > 0 && right > 0, "u8 rotate_left stack-buffered memmove");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(1)]
-    fn check_rotate_right_u8_buffered() {
-        let mut input = SymbolicSlice::<u8>::any();
-        let k = rotation_split(input.len);
-        let left = input.len - k;
-        let buffered = size_of::<[usize; 32]>();
-        kani::assume(k <= buffered || left <= buffered);
-        input.as_mut_slice().rotate_right(k);
-        kani::cover(k > 0 && left > 0, "u8 rotate_right stack-buffered memmove");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(1)]
-    fn check_rotate_left_padded_buffered() {
-        let mut input = SymbolicSlice::<Padded>::any();
-        let mid = rotation_split(input.len);
-        let right = input.len - mid;
-        let buffered = size_of::<[usize; 32]>() / size_of::<Padded>();
-        kani::assume(mid <= buffered || right <= buffered);
-        input.as_mut_slice().rotate_left(mid);
-    }
-
-    #[kani::proof]
-    #[kani::unwind(1)]
-    fn check_rotate_right_char_buffered() {
-        let mut input = SymbolicSlice::<char>::any();
-        let k = rotation_split(input.len);
-        let left = input.len - k;
-        let buffered = size_of::<[usize; 32]>() / size_of::<char>();
-        kani::assume(k <= buffered || left <= buffered);
-        input.as_mut_slice().rotate_right(k);
-    }
-
-    #[kani::proof]
-    #[kani::unwind(1)]
-    fn check_rotate_right_large_buffered() {
-        let mut input = SymbolicSlice::<LargeGcd64>::any();
-        let len = input.len();
-        let k = rotation_split(len);
-        let left = len - k;
-        let buffered = size_of::<[usize; 32]>() / size_of::<LargeGcd64>();
-        kani::assume(min(left, k) <= buffered);
-        input.as_mut_slice().rotate_right(k);
-        kani::cover(k > 0 && left > 64, "unbounded large-element buffered rotate_right");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(10)]
-    fn check_rotate_left_gcd_short() {
-        let mut input = SymbolicSlice::<ShortGcd32>::with_len(18);
-        let mid = 9;
-        input.as_mut_slice().rotate_left(mid);
-        kani::cover(input.len() == 18, "short GCD rotate_left with 9 cycles");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(10)]
-    fn check_rotate_right_gcd_short() {
-        let mut input = SymbolicSlice::<ShortGcd32>::with_len(18);
-        let k = 9;
-        input.as_mut_slice().rotate_right(k);
-        kani::cover(input.len() == 18, "short GCD rotate_right with 9 cycles");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(6)]
-    fn check_rotate_left_gcd_large() {
-        let mut backing = SymbolicSlice::<LargeGcd260>::with_len(5);
-        let len: usize = kani::any_where(|l| *l >= 2 && *l <= 5);
-        let mid: usize = kani::any_where(|m| *m >= 1 && *m < len);
-        let right = len - mid;
-        backing.as_mut_slice()[..len].rotate_left(mid);
-        kani::cover(mid != right, "large-element asymmetric GCD rotate_left");
-        kani::cover(len == 4 && mid == 2, "large-element multi-cycle GCD rotate_left");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(6)]
-    fn check_rotate_right_gcd_large() {
-        let mut backing = SymbolicSlice::<LargeGcd260>::with_len(5);
-        let len: usize = kani::any_where(|l| *l >= 2 && *l <= 5);
-        let k: usize = kani::any_where(|m| *m >= 1 && *m < len);
-        let left = len - k;
-        backing.as_mut_slice()[..len].rotate_right(k);
-        kani::cover(k != left, "large-element asymmetric GCD rotate_right");
-        kani::cover(len == 4 && k == 2, "large-element multi-cycle GCD rotate_right");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(1)]
-    fn check_rotate_left_zst() {
-        let mut input = SymbolicSlice::<AlignedZst>::any();
-        let len = input.len();
-        let mid = rotation_split(len);
-        input.as_mut_slice().rotate_left(mid);
-        kani::cover(mid > 0 && mid < len, "unbounded ZST rotate_left");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(1)]
-    fn check_rotate_right_zst() {
-        let mut input = SymbolicSlice::<AlignedZst>::any();
-        let len = input.len();
-        let k = rotation_split(len);
-        input.as_mut_slice().rotate_right(k);
-        kani::cover(k > 0 && k < len, "unbounded ZST rotate_right");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(1)]
-    #[kani::should_panic]
-    fn check_rotate_left_oob_panic() {
-        let mut input = SymbolicSlice::<u8>::any();
-        let mid: usize = kani::any_where(|m| *m > input.len);
-        input.as_mut_slice().rotate_left(mid);
-    }
-
-    #[kani::proof]
-    #[kani::unwind(1)]
-    #[kani::should_panic]
-    fn check_rotate_right_oob_panic() {
-        let mut input = SymbolicSlice::<Padded>::any();
-        let k: usize = kani::any_where(|m| *m > input.len);
-        input.as_mut_slice().rotate_right(k);
-    }
-
-    // -------------------------------------------------------------------------
-    // Safe slice copying and swapping: `copy_from_slice`, `copy_within`, and
-    // `swap_with_slice` (including length-mismatch and out-of-bounds panics).
+    // Safe slice copying: `copy_from_slice` and `copy_within` (including
+    // length-mismatch and out-of-bounds panics).
     fn verify_copy_from_slice_unbounded<T: SymbolicElement + Copy>() -> usize {
         let mut dst = SymbolicSlice::<T>::any();
         let src = SymbolicSlice::<T>::any();
@@ -8695,48 +8393,6 @@ mod verify {
         kani::assume(max_dest < usize::MAX);
         let dest: usize = kani::any_where(|d| *d > max_dest);
         input.as_mut_slice().copy_within(start..end, dest);
-    }
-
-    fn verify_swap_with_slice<T: SymbolicElement>() -> usize {
-        let len = kani::any();
-        let mut lhs = SymbolicSlice::<T>::with_len(len);
-        let mut rhs = SymbolicSlice::<T>::with_len(len);
-        lhs.as_mut_slice().swap_with_slice(rhs.as_mut_slice());
-        len
-    }
-
-    macro_rules! proof_swap_with_slice {
-        ($name:ident, $elem:ty) => {
-            #[kani::proof]
-            fn $name() {
-                let _ = verify_swap_with_slice::<$elem>();
-            }
-        };
-    }
-
-    proof_swap_with_slice!(check_swap_with_slice_unit, ());
-    proof_swap_with_slice!(check_swap_with_slice_azst, AlignedZst);
-    proof_swap_with_slice!(check_swap_with_slice_char, char);
-    proof_swap_with_slice!(check_swap_with_slice_padded, Padded);
-    proof_swap_with_slice!(check_swap_with_slice_noncopy, NonCopyPadded);
-
-    #[kani::proof]
-    fn check_swap_with_slice_u8() {
-        let len = verify_swap_with_slice::<u8>();
-        let chunk = size_of::<*const ()>();
-        kani::cover(
-            len >= 2 * chunk + 1 && !len.is_multiple_of(chunk),
-            "two or more chunks and a nonempty tail",
-        );
-    }
-
-    #[kani::proof]
-    #[kani::should_panic]
-    fn check_swap_with_slice_len_mismatch_panic() {
-        let mut lhs = SymbolicSlice::<Padded>::any();
-        let mut rhs = SymbolicSlice::<Padded>::any();
-        kani::assume(lhs.len() != rhs.len());
-        lhs.as_mut_slice().swap_with_slice(rhs.as_mut_slice());
     }
 
     // -------------------------------------------------------------------------

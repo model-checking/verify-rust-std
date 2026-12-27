@@ -17,6 +17,7 @@ vf_out=$(verifast -skip_specless_fns -allow_assume -verbose 1 -rustc_args "$rust
 grep -Fq "Verifying function 'slice::<impl [T]>::binary_search_by'" <<< "$vf_out"
 grep -Fq "Verifying function 'slice::<impl [T]>::rotate_left'" <<< "$vf_out"
 grep -Fq "Verifying function 'slice::<impl [T]>::rotate_right'" <<< "$vf_out"
+grep -Fq "Verifying function 'slice::<impl [T]>::swap_with_slice'" <<< "$vf_out"
 grep -Fq "Verifying function 'slice::<impl [T]>::len'" <<< "$vf_out"
 grep -Fq "Verifying function 'slice::<impl [T]>::as_mut_ptr'" <<< "$vf_out"
 grep -Fq "0 errors found" <<< "$vf_out"

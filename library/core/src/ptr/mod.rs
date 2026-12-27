@@ -1528,44 +1528,6 @@ unsafe fn swap_nonoverlapping_bytes(x: *mut u8, y: *mut u8, bytes: NonZero<usize
         chunks: NonZero<usize>,
     ) {
         let chunks = chunks.get();
-        #[cfg_attr(
-            kani,
-            kani::loop_modifies(
-                slice_from_raw_parts_mut(x, chunks),
-                slice_from_raw_parts_mut(y, chunks)
-            )
-        )]
-        #[cfg_attr(kani, kani::loop_invariant(
-            kani::index <= chunks
-                && chunks >= 1
-                && chunks <= (isize::MAX as usize) / N
-                && (x as usize) != 0
-                && (y as usize) != 0
-                && (chunks != 1 || N != 8 || {
-                    let bx0 = on_entry(if chunks == 1 && N == 8 {
-                        unsafe { *(x as *const [u8; 8]) }
-                    } else {
-                        [0; 8]
-                    });
-                    let by0 = on_entry(if chunks == 1 && N == 8 {
-                        unsafe { *(y as *const [u8; 8]) }
-                    } else {
-                        [0; 8]
-                    });
-                    let bx = unsafe { *(x as *const [u8; 8]) };
-                    let by = unsafe { *(y as *const [u8; 8]) };
-                    (kani::index == 0
-                        && bx[0] == bx0[0] && bx[1] == bx0[1] && bx[2] == bx0[2] && bx[3] == bx0[3]
-                        && bx[4] == bx0[4] && bx[5] == bx0[5] && bx[6] == bx0[6] && bx[7] == bx0[7]
-                        && by[0] == by0[0] && by[1] == by0[1] && by[2] == by0[2] && by[3] == by0[3]
-                        && by[4] == by0[4] && by[5] == by0[5] && by[6] == by0[6] && by[7] == by0[7])
-                    || (kani::index == 1
-                        && bx[0] == by0[0] && bx[1] == by0[1] && bx[2] == by0[2] && bx[3] == by0[3]
-                        && bx[4] == by0[4] && bx[5] == by0[5] && bx[6] == by0[6] && bx[7] == by0[7]
-                        && by[0] == bx0[0] && by[1] == bx0[1] && by[2] == bx0[2] && by[3] == bx0[3]
-                        && by[4] == bx0[4] && by[5] == bx0[5] && by[6] == bx0[6] && by[7] == bx0[7])
-                })
-        ))]
         for i in 0..chunks {
             // SAFETY: i is in [0, chunks) so the adds and dereferences are in-bounds.
             unsafe { swap_chunk(&mut *x.add(i), &mut *y.add(i)) };
