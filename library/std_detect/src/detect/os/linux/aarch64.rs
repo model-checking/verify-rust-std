@@ -258,7 +258,7 @@ impl AtHwcap {
     /// Initializes the cache from the feature -bits.
     ///
     /// The feature dependencies here come directly from LLVM's feature definitions:
-    /// https://github.com/llvm/llvm-project/blob/main/llvm/lib/Target/AArch64/AArch64.td
+    /// <https://github.com/llvm/llvm-project/blob/main/llvm/lib/Target/AArch64/AArch64.td>
     fn cache(self, is_exynos9810: bool) -> cache::Initializer {
         let mut value = cache::Initializer::default();
         {
@@ -369,7 +369,7 @@ impl AtHwcap {
             enable_feature(Feature::cssc, self.cssc);
             enable_feature(Feature::fpmr, self.fpmr);
             enable_feature(Feature::faminmax, self.faminmax);
-            let fp8 = self.f8cvt && self.faminmax && self.lut && self.bf16;
+            let fp8 = self.f8cvt && self.asimd;
             enable_feature(Feature::fp8, fp8);
             let fp8fma = self.f8fma && fp8;
             enable_feature(Feature::fp8fma, fp8fma);

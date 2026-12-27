@@ -87,7 +87,6 @@
 #[allow(deprecated)]
 pub use self::sip::SipHasher;
 #[unstable(feature = "hashmap_internals", issue = "none")]
-#[allow(deprecated)]
 #[doc(hidden)]
 pub use self::sip::SipHasher13;
 use crate::{fmt, marker};
@@ -437,7 +436,7 @@ pub trait Hasher {
     /// writing its contents to this `Hasher`.  That way
     /// `(collection![1, 2, 3], collection![4, 5])` and
     /// `(collection![1, 2], collection![3, 4, 5])` will provide different
-    /// sequences of values to the `Hasher`
+    /// sequences of values to the `Hasher`.
     ///
     /// The `impl<T> Hash for [T]` includes a call to this method, so if you're
     /// hashing a slice (or array or vector) via its `Hash::hash` method,
@@ -692,6 +691,7 @@ pub trait BuildHasher {
     /// );
     /// ```
     #[stable(feature = "build_hasher_simple_hash_one", since = "1.71.0")]
+    #[expect(clippy::manual_hash_one, reason = "implements hash_one")]
     fn hash_one<T: Hash>(&self, x: T) -> u64
     where
         Self: Sized,
@@ -784,7 +784,8 @@ impl<H> Clone for BuildHasherDefault<H> {
 }
 
 #[stable(since = "1.7.0", feature = "build_hasher")]
-impl<H> Default for BuildHasherDefault<H> {
+#[rustc_const_unstable(feature = "const_default", issue = "143894")]
+const impl<H> Default for BuildHasherDefault<H> {
     fn default() -> BuildHasherDefault<H> {
         Self::new()
     }
