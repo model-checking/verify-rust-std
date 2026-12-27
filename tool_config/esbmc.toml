@@ -113,3 +113,11 @@ reason = "32 of 128 time out and the others take 12-46 s, over the CI time budge
 [[harnesses.exclude]]
 pattern = '^slice::verify::(check_copy_from_slice(_value)?_char|check_reverse)$'
 reason = "times out"
+
+[[harnesses.exclude]]
+pattern = '^slice::verify::check_(rotate_(left|right)|reverse|binary_search_by|partition_dedup_by|swap_with_slice|copy_within|copy_from_slice_(unbounded|len_mismatch)|get_disjoint_(check_valid|mut))_'
+reason = "unbounded loop-contract harnesses: goto-instrument --dfcc or Bitwuzla times out or takes 32-50 s"
+
+[[harnesses.exclude]]
+pattern = '^slice::verify::check_(get_unchecked(_mut)?|swap_unchecked|as_chunks_unchecked(_mut)?|split_at_(mut_)?unchecked|align_to(_mut)?|get_disjoint_unchecked_mut|as_simd(_mut)?)_'
+reason = "unbounded malloc/align_to harnesses: swap_unchecked times out and the 135 harnesses exceed the CI time budget"

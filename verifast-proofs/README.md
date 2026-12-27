@@ -6,6 +6,8 @@ Specifically, it currently contains the following proofs:
 
 - Partial proof of [LinkedList](alloc/collections/linked_list.rs/)
 - Partial proof of [RawVec](alloc/raw_vec/mod.rs/)
+- Partial proof of [slice (`binary_search_by`, `rotate_left`, `rotate_right`)](core/slice/mod.rs/)
+- Full proof of [slice::rotate](core/slice/rotate.rs/)
 
 See each proof's accompanying README for a tour of the proof and applicable caveats.
 

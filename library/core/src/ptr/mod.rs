@@ -1528,6 +1528,20 @@ unsafe fn swap_nonoverlapping_bytes(x: *mut u8, y: *mut u8, bytes: NonZero<usize
         chunks: NonZero<usize>,
     ) {
         let chunks = chunks.get();
+        #[cfg_attr(
+            kani,
+            kani::loop_modifies(
+                slice_from_raw_parts_mut(x, chunks),
+                slice_from_raw_parts_mut(y, chunks)
+            )
+        )]
+        #[cfg_attr(kani, kani::loop_invariant(
+            kani::index <= chunks
+                && chunks >= 1
+                && chunks <= (isize::MAX as usize) / N
+                && (x as usize) != 0
+                && (y as usize) != 0
+        ))]
         for i in 0..chunks {
             // SAFETY: i is in [0, chunks) so the adds and dereferences are in-bounds.
             unsafe { swap_chunk(&mut *x.add(i), &mut *y.add(i)) };

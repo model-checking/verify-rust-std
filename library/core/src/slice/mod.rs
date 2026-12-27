@@ -673,6 +673,7 @@ impl<T> [T] {
     #[rustc_const_unstable(feature = "const_index", issue = "143775")]
     #[cfg_attr(rapx, rapx::verify)]
     #[cfg_attr(rapx, rapx::requires(InBound(self, index)))]
+    #[requires(verify::KaniSliceBounds::kani_in_bounds(&index, self.len()))]
     pub const unsafe fn get_unchecked<I>(&self, index: I) -> &I::Output
     where
         I: [const] SliceIndex<Self>,
@@ -721,6 +722,7 @@ impl<T> [T] {
     #[cfg_attr(rapx, rapx::verify)]
     #[cfg_attr(rapx, rapx::requires(InBound(self, index)))]
     #[rustc_no_writable]
+    #[requires(verify::KaniSliceBounds::kani_in_bounds(&index, self.len()))]
     pub const unsafe fn get_unchecked_mut<I>(&mut self, index: I) -> &mut I::Output
     where
         I: [const] SliceIndex<Self>,
@@ -985,6 +987,9 @@ impl<T> [T] {
     #[cfg_attr(rapx, rapx::verify)]
     #[cfg_attr(rapx, rapx::requires(ValidNum(a, "[0,self.len())")))]
     #[cfg_attr(rapx, rapx::requires(ValidNum(b, "[0,self.len())")))]
+    #[requires(a < self.len() && b < self.len())]
+    #[cfg_attr(kani, kani::modifies(self))]
+    #[ensures(|_| self.len() == old(self.len()))]
     pub const unsafe fn swap_unchecked(&mut self, a: usize, b: usize) {
         assert_unsafe_precondition!(
             check_library_ub,
@@ -1386,6 +1391,8 @@ impl<T> [T] {
     #[cfg_attr(rapx, rapx::verify)]
     #[cfg_attr(rapx, rapx::requires(ValidNum(N, "[1,)")))]
     #[cfg_attr(rapx, rapx::requires(ValidNum(len(self) % N == 0)))]
+    #[requires(N != 0 && self.len().is_multiple_of(N))]
+    #[ensures(|res: &&[[T; N]]| res.len() == self.len() / N && res.as_ptr() == self.as_ptr().cast())]
     pub const unsafe fn as_chunks_unchecked<#[rustc_panics_when_zero] const N: usize>(
         &self,
     ) -> &[[T; N]] {
@@ -1553,6 +1560,8 @@ impl<T> [T] {
     #[cfg_attr(rapx, rapx::verify)]
     #[cfg_attr(rapx, rapx::requires(ValidNum(N, "[1,)")))]
     #[cfg_attr(rapx, rapx::requires(ValidNum(len(self) % N == 0)))]
+    #[requires(N != 0 && self.len().is_multiple_of(N))]
+    #[ensures(|res: &&mut [[T; N]]| res.len() == old(self.len()) / N && res.as_ptr() == old(self.as_ptr()).cast())]
     pub const unsafe fn as_chunks_unchecked_mut<#[rustc_panics_when_zero] const N: usize>(
         &mut self,
     ) -> &mut [[T; N]] {
@@ -2104,6 +2113,13 @@ impl<T> [T] {
     #[track_caller]
     #[cfg_attr(rapx, rapx::verify)]
     #[cfg_attr(rapx, rapx::requires(ValidNum(mid, [0,self.len()])))]
+    #[requires(mid <= self.len())]
+    #[ensures(|(left, right): &(&[T], &[T])|
+        left.len() == mid
+            && right.len() == self.len() - mid
+            && left.as_ptr() == self.as_ptr()
+            && right.as_ptr() == self.as_ptr().wrapping_add(mid)
+    )]
     pub const unsafe fn split_at_unchecked(&self, mid: usize) -> (&[T], &[T]) {
         // FIXME(const-hack): the const function `from_raw_parts` is used to make this
         // function const; previously the implementation used
@@ -2160,6 +2176,13 @@ impl<T> [T] {
     #[track_caller]
     #[cfg_attr(rapx, rapx::verify)]
     #[cfg_attr(rapx, rapx::requires(ValidNum(mid, [0,self.len()])))]
+    #[requires(mid <= self.len())]
+    #[ensures(|(left, right): &(&mut [T], &mut [T])|
+        left.len() == mid
+            && right.len() == old(self.len()) - mid
+            && left.as_ptr() == old(self.as_ptr())
+            && right.as_ptr() == old(self.as_ptr()).wrapping_add(mid)
+    )]
     pub const unsafe fn split_at_mut_unchecked(&mut self, mid: usize) -> (&mut [T], &mut [T]) {
         let len = self.len();
         let ptr = self.as_mut_ptr();
@@ -3879,6 +3902,25 @@ impl<T> [T] {
         // thus `next_read > next_write - 1` is too.
         unsafe {
             // Avoid bounds checks by using raw pointers.
+            #[cfg_attr(
+                kani,
+                kani::loop_modifies(
+                    ptr::slice_from_raw_parts_mut(ptr, len),
+                    &next_read,
+                    &next_write,
+                    &same_bucket
+                )
+            )]
+            #[safety::loop_invariant(
+                1 <= next_write
+                    && next_write <= next_read
+                    && next_read <= len
+                    && next_read - 1 == prev({
+                        let prev_read;
+                        if next_read > 0 { prev_read = next_read; } else { prev_read = 0; }
+                        prev_read
+                    })
+            )]
             while next_read < len {
                 let ptr_read = ptr.add(next_read);
                 let prev_ptr_write = ptr.add(next_write - 1);
@@ -5332,6 +5374,7 @@ impl<T> [T] {
     #[cfg_attr(rapx, rapx::verify)]
     #[cfg_attr(rapx, rapx::requires(InBound(self, indices)))]
     #[cfg_attr(rapx, rapx::requires(NonOverlap(indices)))]
+    #[requires(verify::kani_disjoint_valid(&indices, self.len()))]
     pub unsafe fn get_disjoint_unchecked_mut<I, const N: usize>(
         &mut self,
         indices: [I; N],
@@ -6056,6 +6099,10 @@ unsafe impl GetDisjointMutIndex for range::RangeInclusive<usize> {
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
     use super::*;
+    use crate::cmp::min;
+    use crate::index::{Clamp, Last};
+    use crate::num::NonZero;
+    use crate::ops;
 
     //generates proof_of_contract harness for align_to given the T (src) and U (dst) types
     macro_rules! proof_of_contract_for_align_to {
@@ -6230,4 +6277,2557 @@ mod verify {
     check_copy_from_slice_for!(check_copy_from_slice_u32, check_copy_from_slice_value_u32, u32);
     check_copy_from_slice_for!(check_copy_from_slice_u64, check_copy_from_slice_value_u64, u64);
     check_copy_from_slice_for!(check_copy_from_slice_char, check_copy_from_slice_value_char, char);
+
+    // -------------------------------------------------------------------------
+    // Shared unbounded verification infrastructure (`KaniSliceBounds`,
+    // `SymbolicSlice<T>`, `SymbolicIndex`, and independent disjointness oracle).
+    pub(super) trait KaniSliceBounds {
+        fn kani_in_bounds(&self, len: usize) -> bool;
+    }
+
+    impl<I> KaniSliceBounds for I {
+        default fn kani_in_bounds(&self, _: usize) -> bool {
+            panic!("unhandled SliceIndex")
+        }
+    }
+
+    macro_rules! slice_bounds {
+        ($index:ty, |$this:ident, $len:ident| $bounds:expr) => {
+            impl KaniSliceBounds for $index {
+                fn kani_in_bounds(&self, $len: usize) -> bool {
+                    let $this = self;
+                    $bounds
+                }
+            }
+        };
+    }
+
+    slice_bounds!(usize, |i, len| *i < len);
+    slice_bounds!(ops::IndexRange, |r, len| r.end() <= len);
+    slice_bounds!(ops::Range<usize>, |r, len| r.start <= r.end && r.end <= len);
+    slice_bounds!(range::Range<usize>, |r, len| r.start <= r.end && r.end <= len);
+    slice_bounds!(ops::RangeTo<usize>, |r, len| r.end <= len);
+    slice_bounds!(ops::RangeFrom<usize>, |r, len| r.start <= len);
+    slice_bounds!(range::RangeFrom<usize>, |r, len| r.start <= len);
+    slice_bounds!(ops::RangeFull, |_r, _len| true);
+    slice_bounds!(ops::RangeInclusive<usize>, |r, len| {
+        r.end < len && (r.exhausted || r.start <= r.end + 1)
+    });
+    slice_bounds!(range::RangeInclusive<usize>, |r, len| { r.last < len && r.start <= r.last + 1 });
+    slice_bounds!(ops::RangeToInclusive<usize>, |r, len| r.end < len);
+    slice_bounds!(range::RangeToInclusive<usize>, |r, len| r.last < len);
+    slice_bounds!((ops::Bound<usize>, ops::Bound<usize>), |r, len| {
+        index::try_into_slice_range(len, *r).is_ok()
+    });
+
+    slice_bounds!(Clamp<usize>, |_r, len| len > 0);
+    slice_bounds!(Clamp<ops::Range<usize>>, |r, len| { min(r.0.start, len) <= min(r.0.end, len) });
+    slice_bounds!(Clamp<range::Range<usize>>, |r, len| {
+        min(r.0.start, len) <= min(r.0.end, len)
+    });
+    slice_bounds!(Clamp<ops::RangeInclusive<usize>>, |r, len| {
+        len > 0 && min(r.0.start, len - 1) <= min(r.0.end, len - 1) + 1
+    });
+    slice_bounds!(Clamp<range::RangeInclusive<usize>>, |r, len| {
+        len > 0 && min(r.0.start, len - 1) <= min(r.0.last, len - 1) + 1
+    });
+    slice_bounds!(Clamp<ops::RangeFrom<usize>>, |_r, _len| true);
+    slice_bounds!(Clamp<range::RangeFrom<usize>>, |_r, _len| true);
+    slice_bounds!(Clamp<ops::RangeTo<usize>>, |_r, _len| true);
+    slice_bounds!(Clamp<ops::RangeToInclusive<usize>>, |_r, len| len > 0);
+    slice_bounds!(Clamp<range::RangeToInclusive<usize>>, |_r, len| len > 0);
+    slice_bounds!(Clamp<ops::RangeFull>, |_r, _len| true);
+    slice_bounds!(Last, |_r, len| len > 0);
+
+    #[repr(align(16))]
+    #[derive(Clone, Copy, kani::Arbitrary)]
+    pub(super) struct AlignedZst;
+
+    #[repr(align(32))]
+    #[derive(Clone, Copy, kani::Arbitrary)]
+    pub(super) struct Overaligned32(u8);
+
+    #[repr(C)]
+    #[derive(Clone, Copy, kani::Arbitrary)]
+    pub(super) struct Padded(u8, u32);
+
+    #[repr(C)]
+    #[derive(kani::Arbitrary)]
+    pub(super) struct NonCopyPadded(u8, u32);
+
+    // Power-of-two/aligned test layouts exercising every stdlib rotation dispatch arm:
+    // - ShortGcd32: 32B (not > 32B, buf cap = 8, so 9 + 9 = 18 < 24 hits short GCD)
+    // - LargeGcd64: 64B, align 4 (< align_of::<usize>(), > 32B, buf cap = 4 -> large buffered)
+    // - LargeGcd260: 260B, align 4 (< align_of::<usize>(), > 256B, buf cap = 0 -> large GCD at len 2..=5)
+    // - Rescaled64: 64B, align 16 (>= align_of::<usize>(), > 32B, % 8 == 0 -> word rescaling)
+    #[repr(C)]
+    #[derive(Clone, Copy, kani::Arbitrary)]
+    pub(super) struct ShortGcd32(u128, u128);
+
+    #[repr(C, packed(4))]
+    #[derive(Clone, Copy, kani::Arbitrary)]
+    pub(super) struct LargeGcd64(u128, u128, u128, u128);
+
+    #[repr(C, packed(4))]
+    #[derive(Clone, Copy, kani::Arbitrary)]
+    pub(super) struct LargeGcd260([u128; 16], u32);
+
+    #[repr(C, align(16))]
+    #[derive(Clone, Copy, kani::Arbitrary)]
+    pub(super) struct Rescaled64(u128, u128, u128, u128);
+
+    // Only types without drop glue whose uniform `FILL_BYTE` representation is
+    // bit-valid may opt in (`free` releases backing storage without running drop).
+    pub(super) trait SymbolicElement: Sized {
+        const ANY_BYTE: bool = false;
+        const FILL_BYTE: u8 = 0;
+        fn any_valid() -> Self;
+    }
+
+    macro_rules! impl_symbolic_arb {
+        ($ty:ty) => {
+            impl SymbolicElement for $ty {
+                fn any_valid() -> Self {
+                    kani::any()
+                }
+            }
+        };
+        ($ty:ty, any_byte) => {
+            impl SymbolicElement for $ty {
+                const ANY_BYTE: bool = true;
+                fn any_valid() -> Self {
+                    kani::any()
+                }
+            }
+        };
+    }
+
+    impl_symbolic_arb!(());
+    impl_symbolic_arb!(AlignedZst);
+    impl_symbolic_arb!(Overaligned32, any_byte);
+    impl_symbolic_arb!(bool);
+    impl_symbolic_arb!(char);
+    impl_symbolic_arb!(Padded, any_byte);
+    impl_symbolic_arb!(NonCopyPadded, any_byte);
+    impl_symbolic_arb!(ShortGcd32, any_byte);
+    impl_symbolic_arb!(LargeGcd64, any_byte);
+    impl_symbolic_arb!(LargeGcd260, any_byte);
+    impl_symbolic_arb!(Rescaled64, any_byte);
+    impl_symbolic_arb!(u8, any_byte);
+    impl_symbolic_arb!(u16, any_byte);
+    impl_symbolic_arb!(u32, any_byte);
+    impl_symbolic_arb!(u64, any_byte);
+    impl_symbolic_arb!(u128, any_byte);
+    impl_symbolic_arb!(usize, any_byte);
+
+    impl SymbolicElement for NonZero<u32> {
+        const FILL_BYTE: u8 = 1;
+        fn any_valid() -> Self {
+            let v: u32 = kani::any_where(|v| *v != 0);
+            // SAFETY: `v != 0` is guaranteed by `kani::any_where`.
+            unsafe { NonZero::new_unchecked(v) }
+        }
+    }
+
+    impl SymbolicElement for MaybeUninit<usize> {
+        const ANY_BYTE: bool = true;
+        fn any_valid() -> Self {
+            MaybeUninit::new(kani::any())
+        }
+    }
+
+    impl<T: SymbolicElement + Copy, const N: usize> SymbolicElement for [T; N] {
+        const ANY_BYTE: bool = T::ANY_BYTE;
+        const FILL_BYTE: u8 = T::FILL_BYTE;
+        fn any_valid() -> Self {
+            [T::any_valid(); N]
+        }
+    }
+
+    unsafe extern "C" {
+        fn malloc(size: usize) -> *mut u8;
+        fn free(ptr: *mut u8);
+    }
+
+    // Kani's default CBMC object encoding reserves 12 bits for the object ID
+    // and one bit for the offset sign.
+    const KANI_MAX_BYTES: usize = (1usize << 51) - 1;
+
+    pub(super) struct SymbolicSlice<T> {
+        base: *mut u8,
+        data: *mut T,
+        len: usize,
+    }
+
+    impl<T: SymbolicElement> SymbolicSlice<T> {
+        pub(super) fn any() -> Self {
+            Self::with_len(kani::any())
+        }
+
+        pub(super) fn len(&self) -> usize {
+            self.len
+        }
+
+        pub(super) fn with_len(len: usize) -> Self {
+            const { assert!(align_of::<T>().is_power_of_two()) };
+            if size_of::<T>() == 0 || len == 0 {
+                return Self { base: ptr::null_mut(), data: ptr::dangling_mut(), len };
+            }
+
+            let extra = if align_of::<T>() <= 16 { 0 } else { align_of::<T>() - 1 };
+            kani::assume(len <= (KANI_MAX_BYTES - extra) / size_of::<T>());
+            let bytes = len * size_of::<T>() + extra;
+            // SAFETY: `0 < bytes <= KANI_MAX_BYTES`. For `align_of::<T>() <= 16`, `malloc`
+            // satisfies `max_align_t` directly at offset 0; for over-aligned `T` (`> 16`),
+            // `extra = align_of::<T>() - 1` reserves enough slack to align upward in-bounds.
+            let base = unsafe { malloc(bytes) };
+            kani::assume(!base.is_null());
+
+            // SAFETY: Under Kani's CBMC `malloc` model (`scripts/run-kani.sh`), `malloc`
+            // yields fresh unconstrained nondeterministic bytes across `0..bytes`, where
+            // every byte/padding pattern is valid for `ANY_BYTE` types. For types with
+            // bit-validity or niche invariants (`bool`, `char`, `NonZero<u32>`), fill all
+            // elements in O(1) via `FILL_BYTE` and write arbitrary valid elements at index
+            // `0` and an arbitrary witness index `obs < len`.
+            let data = unsafe {
+                let aligned = if align_of::<T>() <= 16 {
+                    base
+                } else {
+                    let mask = align_of::<T>() - 1;
+                    let pad = (align_of::<T>() - (base.addr() & mask)) & mask;
+                    base.add(pad)
+                };
+                let data = aligned.cast::<T>();
+                if !T::ANY_BYTE {
+                    ptr::write_bytes(data, T::FILL_BYTE, len);
+                    data.write(T::any_valid());
+                    let obs = kani::any_where(|i: &usize| *i < len);
+                    data.add(obs).write(T::any_valid());
+                }
+                data
+            };
+            Self { base, data, len }
+        }
+
+        pub(super) fn as_slice(&self) -> &[T] {
+            // SAFETY: Construction guarantees alignment, extent, and valid elements.
+            unsafe { from_raw_parts(self.data, self.len) }
+        }
+
+        pub(super) fn as_mut_slice(&mut self) -> &mut [T] {
+            // SAFETY: As in `as_slice`, with exclusive access through this owner.
+            unsafe { from_raw_parts_mut(self.data, self.len) }
+        }
+    }
+
+    impl<T> Drop for SymbolicSlice<T> {
+        fn drop(&mut self) {
+            if !self.base.is_null() {
+                // SAFETY: This owner frees the original `malloc` pointer exactly once.
+                unsafe { free(self.base) };
+            }
+        }
+    }
+
+    fn symbolic_inclusive() -> ops::RangeInclusive<usize> {
+        ops::RangeInclusive { start: kani::any(), end: kani::any(), exhausted: kani::any() }
+    }
+
+    fn symbolic_bound() -> ops::Bound<usize> {
+        match kani::any::<u8>() % 3 {
+            0 => ops::Bound::Included(kani::any()),
+            1 => ops::Bound::Excluded(kani::any()),
+            _ => ops::Bound::Unbounded,
+        }
+    }
+
+    pub(super) fn kani_disjoint_valid<I: GetDisjointMutIndex, const N: usize>(
+        indices: &[I; N],
+        len: usize,
+    ) -> bool {
+        let mut i = 0;
+        while i < N {
+            if !indices[i].is_in_bounds(len) {
+                return false;
+            }
+            let mut j = 0;
+            while j < i {
+                if indices[i].is_overlapping(&indices[j]) {
+                    return false;
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+        true
+    }
+
+    // Independent mathematical half-open interval specification `[lo, hi)` for
+    // `get_disjoint_check_valid` and `get_disjoint_mut` (does not delegate to
+    // `GetDisjointMutIndex::is_in_bounds` or `is_overlapping`).
+    trait OracleDisjointInterval {
+        fn half_open_interval(&self, len: usize) -> Option<(usize, usize)>;
+    }
+
+    impl OracleDisjointInterval for usize {
+        fn half_open_interval(&self, len: usize) -> Option<(usize, usize)> {
+            (*self < len).then(|| (*self, *self + 1))
+        }
+    }
+
+    impl OracleDisjointInterval for ops::Range<usize> {
+        fn half_open_interval(&self, len: usize) -> Option<(usize, usize)> {
+            (self.start <= self.end && self.end <= len).then_some((self.start, self.end))
+        }
+    }
+
+    impl OracleDisjointInterval for range::Range<usize> {
+        fn half_open_interval(&self, len: usize) -> Option<(usize, usize)> {
+            (self.start <= self.end && self.end <= len).then_some((self.start, self.end))
+        }
+    }
+
+    impl OracleDisjointInterval for ops::RangeInclusive<usize> {
+        fn half_open_interval(&self, len: usize) -> Option<(usize, usize)> {
+            (self.start <= self.end && self.end < len).then(|| (self.start, self.end + 1))
+        }
+    }
+
+    impl OracleDisjointInterval for range::RangeInclusive<usize> {
+        fn half_open_interval(&self, len: usize) -> Option<(usize, usize)> {
+            (self.start <= self.last && self.last < len).then(|| (self.start, self.last + 1))
+        }
+    }
+
+    fn oracle_expected_disjoint<I: OracleDisjointInterval, const N: usize>(
+        indices: &[I; N],
+        len: usize,
+    ) -> Result<(), GetDisjointMutError> {
+        let mut i = 0;
+        while i < N {
+            let Some((lo_i, hi_i)) = indices[i].half_open_interval(len) else {
+                return Err(GetDisjointMutError::IndexOutOfBounds);
+            };
+            let mut j = 0;
+            while j < i {
+                let (lo_j, hi_j) = indices[j].half_open_interval(len).unwrap();
+                if lo_i < hi_j && lo_j < hi_i {
+                    return Err(GetDisjointMutError::OverlappingIndices);
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+
+    trait OutputByteRange<T> {
+        fn byte_range(&self) -> (usize, usize);
+    }
+
+    impl<T> OutputByteRange<T> for T {
+        fn byte_range(&self) -> (usize, usize) {
+            let start = ptr::from_ref(self).addr();
+            (start, start + size_of::<T>())
+        }
+    }
+
+    impl<T> OutputByteRange<T> for [T] {
+        fn byte_range(&self) -> (usize, usize) {
+            let start = self.as_ptr().addr();
+            (start, start + self.len() * size_of::<T>())
+        }
+    }
+
+    trait SymbolicIndex: Sized {
+        fn any_index() -> Self;
+    }
+
+    impl SymbolicIndex for usize {
+        fn any_index() -> Self {
+            kani::any()
+        }
+    }
+
+    impl SymbolicIndex for ops::IndexRange {
+        fn any_index() -> Self {
+            let start: usize = kani::any();
+            let end: usize = kani::any_where(|e| *e >= start);
+            // SAFETY: `start <= end` holds by construction.
+            unsafe { ops::IndexRange::new_unchecked(start, end) }
+        }
+    }
+
+    impl SymbolicIndex for ops::Range<usize> {
+        fn any_index() -> Self {
+            ops::Range { start: kani::any(), end: kani::any() }
+        }
+    }
+
+    impl SymbolicIndex for range::Range<usize> {
+        fn any_index() -> Self {
+            range::Range { start: kani::any(), end: kani::any() }
+        }
+    }
+
+    impl SymbolicIndex for ops::RangeTo<usize> {
+        fn any_index() -> Self {
+            ops::RangeTo { end: kani::any() }
+        }
+    }
+
+    impl SymbolicIndex for ops::RangeFrom<usize> {
+        fn any_index() -> Self {
+            ops::RangeFrom { start: kani::any() }
+        }
+    }
+
+    impl SymbolicIndex for range::RangeFrom<usize> {
+        fn any_index() -> Self {
+            range::RangeFrom { start: kani::any() }
+        }
+    }
+
+    impl SymbolicIndex for ops::RangeFull {
+        fn any_index() -> Self {
+            ops::RangeFull
+        }
+    }
+
+    impl SymbolicIndex for ops::RangeInclusive<usize> {
+        fn any_index() -> Self {
+            symbolic_inclusive()
+        }
+    }
+
+    impl SymbolicIndex for range::RangeInclusive<usize> {
+        fn any_index() -> Self {
+            range::RangeInclusive { start: kani::any(), last: kani::any() }
+        }
+    }
+
+    impl SymbolicIndex for ops::RangeToInclusive<usize> {
+        fn any_index() -> Self {
+            ops::RangeToInclusive { end: kani::any() }
+        }
+    }
+
+    impl SymbolicIndex for range::RangeToInclusive<usize> {
+        fn any_index() -> Self {
+            range::RangeToInclusive { last: kani::any() }
+        }
+    }
+
+    impl SymbolicIndex for (ops::Bound<usize>, ops::Bound<usize>) {
+        fn any_index() -> Self {
+            (symbolic_bound(), symbolic_bound())
+        }
+    }
+
+    impl<I: SymbolicIndex> SymbolicIndex for Clamp<I> {
+        fn any_index() -> Self {
+            Clamp(I::any_index())
+        }
+    }
+
+    impl SymbolicIndex for Last {
+        fn any_index() -> Self {
+            Last
+        }
+    }
+
+    fn any_index_array<I: SymbolicIndex, const N: usize>() -> [I; N] {
+        crate::array::from_fn(|_| I::any_index())
+    }
+
+    // -------------------------------------------------------------------------
+    // Contract proofs for `get_unchecked` and `get_unchecked_mut` across all 25
+    // `SliceIndex<[T]>` implementations and representative element layouts.
+    fn verify_get_unchecked<T: SymbolicElement, I: SymbolicIndex + SliceIndex<[T]>>() {
+        let input = SymbolicSlice::<T>::any();
+        let idx = I::any_index();
+        // SAFETY: Precondition is enforced by `#[kani::proof_for_contract]`.
+        let _ = unsafe { input.as_slice().get_unchecked(idx) };
+    }
+
+    fn verify_get_unchecked_mut<T: SymbolicElement, I: SymbolicIndex + SliceIndex<[T]>>() {
+        let mut input = SymbolicSlice::<T>::any();
+        let idx = I::any_index();
+        // SAFETY: Precondition is enforced by `#[kani::proof_for_contract]`.
+        let _ = unsafe { input.as_mut_slice().get_unchecked_mut(idx) };
+    }
+
+    macro_rules! proof_get_unchecked_pair {
+        ($fn_ref:ident, $fn_mut:ident, $elem:ty, $idx:ty) => {
+            #[kani::proof_for_contract(<[$elem]>::get_unchecked)]
+            fn $fn_ref() {
+                verify_get_unchecked::<$elem, $idx>();
+            }
+
+            #[kani::proof_for_contract(<[$elem]>::get_unchecked_mut)]
+            fn $fn_mut() {
+                verify_get_unchecked_mut::<$elem, $idx>();
+            }
+        };
+    }
+
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_usize,
+        check_get_unchecked_mut_padded_usize,
+        Padded,
+        usize
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_index_range,
+        check_get_unchecked_mut_padded_index_range,
+        Padded,
+        ops::IndexRange
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_ops_range,
+        check_get_unchecked_mut_padded_ops_range,
+        Padded,
+        ops::Range<usize>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_new_range,
+        check_get_unchecked_mut_padded_new_range,
+        Padded,
+        range::Range<usize>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_range_to,
+        check_get_unchecked_mut_padded_range_to,
+        Padded,
+        ops::RangeTo<usize>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_ops_range_from,
+        check_get_unchecked_mut_padded_ops_range_from,
+        Padded,
+        ops::RangeFrom<usize>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_new_range_from,
+        check_get_unchecked_mut_padded_new_range_from,
+        Padded,
+        range::RangeFrom<usize>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_range_full,
+        check_get_unchecked_mut_padded_range_full,
+        Padded,
+        ops::RangeFull
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_new_inclusive,
+        check_get_unchecked_mut_padded_new_inclusive,
+        Padded,
+        range::RangeInclusive<usize>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_ops_to_inclusive,
+        check_get_unchecked_mut_padded_ops_to_inclusive,
+        Padded,
+        ops::RangeToInclusive<usize>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_new_to_inclusive,
+        check_get_unchecked_mut_padded_new_to_inclusive,
+        Padded,
+        range::RangeToInclusive<usize>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_bound_pair,
+        check_get_unchecked_mut_padded_bound_pair,
+        Padded,
+        (ops::Bound<usize>, ops::Bound<usize>)
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_clamp_usize,
+        check_get_unchecked_mut_padded_clamp_usize,
+        Padded,
+        Clamp<usize>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_clamp_ops_range,
+        check_get_unchecked_mut_padded_clamp_ops_range,
+        Padded,
+        Clamp<ops::Range<usize>>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_clamp_new_range,
+        check_get_unchecked_mut_padded_clamp_new_range,
+        Padded,
+        Clamp<range::Range<usize>>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_clamp_ops_inc,
+        check_get_unchecked_mut_padded_clamp_ops_inc,
+        Padded,
+        Clamp<ops::RangeInclusive<usize>>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_clamp_new_inc,
+        check_get_unchecked_mut_padded_clamp_new_inc,
+        Padded,
+        Clamp<range::RangeInclusive<usize>>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_clamp_ops_from,
+        check_get_unchecked_mut_padded_clamp_ops_from,
+        Padded,
+        Clamp<ops::RangeFrom<usize>>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_clamp_new_from,
+        check_get_unchecked_mut_padded_clamp_new_from,
+        Padded,
+        Clamp<range::RangeFrom<usize>>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_clamp_to,
+        check_get_unchecked_mut_padded_clamp_to,
+        Padded,
+        Clamp<ops::RangeTo<usize>>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_clamp_ops_to_inc,
+        check_get_unchecked_mut_padded_clamp_ops_to_inc,
+        Padded,
+        Clamp<ops::RangeToInclusive<usize>>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_clamp_new_to_inc,
+        check_get_unchecked_mut_padded_clamp_new_to_inc,
+        Padded,
+        Clamp<range::RangeToInclusive<usize>>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_clamp_full,
+        check_get_unchecked_mut_padded_clamp_full,
+        Padded,
+        Clamp<ops::RangeFull>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_padded_last,
+        check_get_unchecked_mut_padded_last,
+        Padded,
+        Last
+    );
+
+    proof_get_unchecked_pair!(
+        check_get_unchecked_unit_usize,
+        check_get_unchecked_mut_unit_usize,
+        (),
+        usize
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_unit_bounds,
+        check_get_unchecked_mut_unit_bounds,
+        (),
+        (ops::Bound<usize>, ops::Bound<usize>)
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_azst_range,
+        check_get_unchecked_mut_azst_range,
+        AlignedZst,
+        ops::Range<usize>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_azst_last,
+        check_get_unchecked_mut_azst_last,
+        AlignedZst,
+        Last
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_u8_usize,
+        check_get_unchecked_mut_u8_usize,
+        u8,
+        usize
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_char_range,
+        check_get_unchecked_mut_char_range,
+        char,
+        ops::Range<usize>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_char_clamp_inc,
+        check_get_unchecked_mut_char_clamp_inc,
+        char,
+        Clamp<ops::RangeInclusive<usize>>
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_nonzero_usize,
+        check_get_unchecked_mut_nonzero_usize,
+        NonZero<u32>,
+        usize
+    );
+    proof_get_unchecked_pair!(
+        check_get_unchecked_noncopy_range,
+        check_get_unchecked_mut_noncopy_range,
+        NonCopyPadded,
+        ops::Range<usize>
+    );
+
+    #[kani::proof_for_contract(<[Padded]>::get_unchecked)]
+    fn check_get_unchecked_padded_ops_inclusive() {
+        let input = SymbolicSlice::<Padded>::any();
+        let r = symbolic_inclusive();
+        let exhausted = r.exhausted;
+        // SAFETY: Precondition is enforced by `#[kani::proof_for_contract]`.
+        let result = unsafe { input.as_slice().get_unchecked(r) };
+        kani::cover(
+            exhausted && result.is_empty(),
+            "exhausted inclusive index yields an empty slice",
+        );
+    }
+
+    #[kani::proof_for_contract(<[Padded]>::get_unchecked_mut)]
+    fn check_get_unchecked_mut_padded_ops_inclusive() {
+        verify_get_unchecked_mut::<Padded, ops::RangeInclusive<usize>>();
+    }
+
+    #[kani::proof_for_contract(<[u8]>::get_unchecked_mut)]
+    fn check_get_unchecked_mut_u8_ops_inclusive() {
+        let mut input = SymbolicSlice::<u8>::any();
+        let r = symbolic_inclusive();
+        let exhausted = r.exhausted;
+        // SAFETY: Precondition is enforced by `#[kani::proof_for_contract]`.
+        let result = unsafe { input.as_mut_slice().get_unchecked_mut(r) };
+        kani::cover(
+            !exhausted && !result.is_empty(),
+            "inclusive index yields a nonempty mutable slice",
+        );
+    }
+
+    #[kani::proof_for_contract(<[u8]>::get_unchecked)]
+    fn check_get_unchecked_u8_clamp_truncates() {
+        let input = SymbolicSlice::<u8>::any();
+        let raw_end: usize = kani::any();
+        let idx = Clamp(ops::Range { start: kani::any(), end: raw_end });
+        let len = input.len();
+        // SAFETY: Precondition is enforced by `#[kani::proof_for_contract]`.
+        let out = unsafe { input.as_slice().get_unchecked(idx) };
+        kani::cover(raw_end > len && out.len() <= len, "clamped range truncates past slice end");
+    }
+
+    // -------------------------------------------------------------------------
+    // Contract proofs for `swap_unchecked`, `as_chunks_unchecked{,_mut}`,
+    // `split_at{,_mut}_unchecked`, `align_to{,_mut}`, and `get_disjoint_unchecked_mut`.
+    fn verify_swap_unchecked<T: SymbolicElement>() {
+        let mut input = SymbolicSlice::<T>::any();
+        let a: usize = kani::any();
+        let b: usize = kani::any();
+        // SAFETY: Precondition is enforced by `#[kani::proof_for_contract]`.
+        unsafe { input.as_mut_slice().swap_unchecked(a, b) };
+    }
+
+    macro_rules! proof_swap_unchecked {
+        ($name:ident, $elem:ty) => {
+            #[kani::proof_for_contract(<[$elem]>::swap_unchecked)]
+            fn $name() {
+                verify_swap_unchecked::<$elem>();
+            }
+        };
+    }
+
+    proof_swap_unchecked!(check_swap_unchecked_unit, ());
+    proof_swap_unchecked!(check_swap_unchecked_azst, AlignedZst);
+    proof_swap_unchecked!(check_swap_unchecked_u8, u8);
+    proof_swap_unchecked!(check_swap_unchecked_char, char);
+    proof_swap_unchecked!(check_swap_unchecked_noncopy, NonCopyPadded);
+
+    #[kani::proof_for_contract(<[Padded]>::swap_unchecked)]
+    fn check_swap_unchecked_padded() {
+        let mut input = SymbolicSlice::<Padded>::any();
+        let a: usize = kani::any();
+        let b: usize = kani::any();
+        // SAFETY: Precondition is enforced by `#[kani::proof_for_contract]`.
+        unsafe { input.as_mut_slice().swap_unchecked(a, b) };
+        kani::cover(a == b, "swap_unchecked aliasing self-swap");
+        kani::cover(a != b, "swap_unchecked distinct indices");
+    }
+
+    fn verify_as_chunks_unchecked<T: SymbolicElement, const N: usize>() -> usize {
+        let input = SymbolicSlice::<T>::any();
+        // SAFETY: Precondition is enforced by `#[kani::proof_for_contract]`.
+        unsafe { input.as_slice().as_chunks_unchecked::<N>() }.len()
+    }
+
+    fn verify_as_chunks_unchecked_mut<T: SymbolicElement, const N: usize>() -> usize {
+        let mut input = SymbolicSlice::<T>::any();
+        // SAFETY: Precondition is enforced by `#[kani::proof_for_contract]`.
+        unsafe { input.as_mut_slice().as_chunks_unchecked_mut::<N>() }.len()
+    }
+
+    macro_rules! proof_as_chunks_unchecked_pair {
+        ($fn_ref:ident, $fn_mut:ident, $elem:ty, $n:expr) => {
+            #[kani::proof_for_contract(<[$elem]>::as_chunks_unchecked)]
+            fn $fn_ref() {
+                let _ = verify_as_chunks_unchecked::<$elem, $n>();
+            }
+
+            #[kani::proof_for_contract(<[$elem]>::as_chunks_unchecked_mut)]
+            fn $fn_mut() {
+                let _ = verify_as_chunks_unchecked_mut::<$elem, $n>();
+            }
+        };
+    }
+
+    proof_as_chunks_unchecked_pair!(
+        check_as_chunks_unchecked_unit_1,
+        check_as_chunks_unchecked_mut_unit_1,
+        (),
+        1
+    );
+    proof_as_chunks_unchecked_pair!(
+        check_as_chunks_unchecked_azst_3,
+        check_as_chunks_unchecked_mut_azst_3,
+        AlignedZst,
+        3
+    );
+    proof_as_chunks_unchecked_pair!(
+        check_as_chunks_unchecked_u8_1,
+        check_as_chunks_unchecked_mut_u8_1,
+        u8,
+        1
+    );
+    proof_as_chunks_unchecked_pair!(
+        check_as_chunks_unchecked_char_3,
+        check_as_chunks_unchecked_mut_char_3,
+        char,
+        3
+    );
+
+    #[kani::proof_for_contract(<[Padded]>::as_chunks_unchecked)]
+    fn check_as_chunks_unchecked_padded_3() {
+        let chunks = verify_as_chunks_unchecked::<Padded, 3>();
+        kani::cover(chunks > 0, "as_chunks_unchecked produces non-empty chunk slice");
+    }
+
+    #[kani::proof_for_contract(<[Padded]>::as_chunks_unchecked_mut)]
+    fn check_as_chunks_unchecked_mut_padded_3() {
+        let chunks = verify_as_chunks_unchecked_mut::<Padded, 3>();
+        kani::cover(chunks > 0, "as_chunks_unchecked_mut produces non-empty chunk slice");
+    }
+
+    fn verify_split_at_unchecked<T: SymbolicElement>() {
+        let input = SymbolicSlice::<T>::any();
+        let mid: usize = kani::any();
+        // SAFETY: Precondition is enforced by `#[kani::proof_for_contract]`.
+        let _ = unsafe { input.as_slice().split_at_unchecked(mid) };
+    }
+
+    fn verify_split_at_mut_unchecked<T: SymbolicElement>() {
+        let mut input = SymbolicSlice::<T>::any();
+        let mid: usize = kani::any();
+        // SAFETY: Precondition is enforced by `#[kani::proof_for_contract]`.
+        let _ = unsafe { input.as_mut_slice().split_at_mut_unchecked(mid) };
+    }
+
+    macro_rules! proof_split_at_unchecked_pair {
+        ($fn_ref:ident, $fn_mut:ident, $elem:ty) => {
+            #[kani::proof_for_contract(<[$elem]>::split_at_unchecked)]
+            fn $fn_ref() {
+                verify_split_at_unchecked::<$elem>();
+            }
+
+            #[kani::proof_for_contract(<[$elem]>::split_at_mut_unchecked)]
+            fn $fn_mut() {
+                verify_split_at_mut_unchecked::<$elem>();
+            }
+        };
+    }
+
+    proof_split_at_unchecked_pair!(
+        check_split_at_unchecked_unit,
+        check_split_at_mut_unchecked_unit,
+        ()
+    );
+    proof_split_at_unchecked_pair!(
+        check_split_at_unchecked_azst,
+        check_split_at_mut_unchecked_azst,
+        AlignedZst
+    );
+    proof_split_at_unchecked_pair!(
+        check_split_at_unchecked_u8,
+        check_split_at_mut_unchecked_u8,
+        u8
+    );
+    proof_split_at_unchecked_pair!(
+        check_split_at_unchecked_char,
+        check_split_at_mut_unchecked_char,
+        char
+    );
+
+    #[kani::proof_for_contract(<[Padded]>::split_at_mut_unchecked)]
+    fn check_split_at_mut_unchecked_padded() {
+        let mut input = SymbolicSlice::<Padded>::any();
+        let len = input.len();
+        let mid: usize = kani::any();
+        // SAFETY: Precondition is enforced by `#[kani::proof_for_contract]`.
+        let (left, right) = unsafe { input.as_mut_slice().split_at_mut_unchecked(mid) };
+        kani::cover(mid == 0 && left.is_empty(), "split_at_mut_unchecked empty left boundary");
+        kani::cover(
+            !left.is_empty() && !right.is_empty() && len >= 2,
+            "split_at_mut_unchecked interior split",
+        );
+    }
+
+    #[kani::proof_for_contract(<[Padded]>::split_at_unchecked)]
+    fn check_split_at_unchecked_padded() {
+        let input = SymbolicSlice::<Padded>::any();
+        let len = input.len();
+        let mid: usize = kani::any();
+        // SAFETY: Precondition is enforced by `#[kani::proof_for_contract]`.
+        let (left, right) = unsafe { input.as_slice().split_at_unchecked(mid) };
+        kani::cover(
+            !left.is_empty() && !right.is_empty() && len >= 2,
+            "split_at_unchecked interior split",
+        );
+    }
+
+    // Unbounded + arbitrary alignment-offset helper for `align_to{,_mut}` and `as_simd{,_mut}`
+    // on byte-aligned sources (`u8`, `[u8; 2]`, `[u8; 3]`), exercising every sub-word byte
+    // shift `0..=max_shift` on unbounded lengths.
+    fn with_unbounded_byte_shifted_slice<T: SymbolicElement, R>(
+        max_shift: usize,
+        f: impl FnOnce(&mut [T]) -> R,
+    ) -> R {
+        const {
+            assert!(align_of::<T>() == 1);
+            assert!(T::ANY_BYTE);
+        }
+        let len: usize = kani::any();
+        if size_of::<T>() == 0 || len == 0 {
+            let mut empty: [T; 0] = [];
+            return f(&mut empty);
+        }
+        kani::assume(len <= (KANI_MAX_BYTES - max_shift) / size_of::<T>());
+        let shift: usize = kani::any_where(|s| *s <= max_shift);
+        let total = len * size_of::<T>() + shift;
+        // SAFETY: `0 < total <= KANI_MAX_BYTES`.
+        let base = unsafe { malloc(total) };
+        kani::assume(!base.is_null());
+        // SAFETY: `shift + len * size_of::<T>() == total` lies within the `malloc` allocation,
+        // `align_of::<T>() == 1` holds at any byte shift, and `T::ANY_BYTE` guarantees every
+        // unconstrained byte sequence is a valid `[T]` without drop glue.
+        let slice_ptr = unsafe { base.add(shift).cast::<T>() };
+        let out = f(unsafe { from_raw_parts_mut(slice_ptr, len) });
+        // SAFETY: `f` cannot retain references beyond its lexical call, and `base` is the
+        // original non-null `malloc` pointer freed once.
+        unsafe { free(base) };
+        out
+    }
+
+    #[kani::proof_for_contract(<[u8]>::align_to)]
+    fn check_align_to_u8_u32() {
+        with_unbounded_byte_shifted_slice::<u8, _>(7, |s| {
+            // SAFETY: Every 4-byte pattern is a valid `u32`.
+            let (_p, m, _s) = unsafe { (&*s).align_to::<u32>() };
+            kani::cover(!m.is_empty(), "unbounded u8->u32 produces aligned middle");
+        });
+    }
+
+    #[kani::proof_for_contract(<[u8]>::align_to_mut)]
+    fn check_align_to_mut_u8_u32() {
+        with_unbounded_byte_shifted_slice::<u8, _>(7, |s| {
+            // SAFETY: `u8` and `u32` admit every initialized byte pattern in both directions.
+            let (_p, m, _s) = unsafe { s.align_to_mut::<u32>() };
+            kani::cover(!m.is_empty(), "unbounded u8->u32 mut produces aligned middle");
+        });
+    }
+
+    #[kani::proof_for_contract(<[[u8; 2]]>::align_to)]
+    fn check_align_to_arr2_u16() {
+        with_unbounded_byte_shifted_slice::<[u8; 2], _>(3, |s| {
+            // SAFETY: Every 2-byte pattern is a valid `u16`.
+            let (p, m, suf) = unsafe { (&*s).align_to::<u16>() };
+            kani::cover(!m.is_empty(), "unbounded [u8;2]->u16 aligned middle");
+            kani::cover(
+                !p.is_empty() && m.is_empty() && suf.is_empty(),
+                "unbounded [u8;2]->u16 odd address unalignable",
+            );
+        });
+    }
+
+    #[kani::proof_for_contract(<[[u8; 2]]>::align_to_mut)]
+    fn check_align_to_mut_arr2_u16() {
+        with_unbounded_byte_shifted_slice::<[u8; 2], _>(3, |s| {
+            // SAFETY: `[u8; 2]` and `u16` admit every byte pattern in both directions.
+            let (_p, _m, _s) = unsafe { s.align_to_mut::<u16>() };
+        });
+    }
+
+    #[kani::proof_for_contract(<[[u8; 3]]>::align_to)]
+    fn check_align_to_arr3_u16() {
+        with_unbounded_byte_shifted_slice::<[u8; 3], _>(3, |s| {
+            // SAFETY: Every 2-byte pattern is a valid `u16`.
+            let (_p, _m, _s) = unsafe { (&*s).align_to::<u16>() };
+        });
+    }
+
+    #[kani::proof_for_contract(<[[u8; 3]]>::align_to_mut)]
+    fn check_align_to_mut_arr3_u16() {
+        with_unbounded_byte_shifted_slice::<[u8; 3], _>(3, |s| {
+            // SAFETY: `[u8; 3]` and `u16` admit every byte pattern in both directions.
+            let (_p, _m, _s) = unsafe { s.align_to_mut::<u16>() };
+        });
+    }
+
+    #[kani::proof_for_contract(<[u32]>::align_to)]
+    fn check_align_to_u32_u8() {
+        let input = SymbolicSlice::<u32>::any();
+        // SAFETY: Every byte of an initialized `u32` is a valid `u8`.
+        let _ = unsafe { input.as_slice().align_to::<u8>() };
+    }
+
+    #[kani::proof_for_contract(<[u32]>::align_to_mut)]
+    fn check_align_to_mut_u32_u8() {
+        let mut input = SymbolicSlice::<u32>::any();
+        // SAFETY: `u32` and `u8` admit every byte pattern in both directions.
+        let _ = unsafe { input.as_mut_slice().align_to_mut::<u8>() };
+    }
+
+    #[kani::proof_for_contract(<[AlignedZst]>::align_to)]
+    fn check_align_to_azst_u64() {
+        let input = SymbolicSlice::<AlignedZst>::any();
+        // SAFETY: ZST source produces an empty byte span (`0` elements of `u64`).
+        let _ = unsafe { input.as_slice().align_to::<u64>() };
+    }
+
+    #[kani::proof_for_contract(<[u8]>::align_to_mut)]
+    fn check_align_to_mut_u8_unit() {
+        let mut input = SymbolicSlice::<u8>::any();
+        // SAFETY: Target `()` is a ZST, enforced by `align_to_mut`'s contract.
+        let _ = unsafe { input.as_mut_slice().align_to_mut::<()>() };
+    }
+
+    fn verify_get_disjoint_unchecked_mut<
+        T: SymbolicElement,
+        I: SymbolicIndex + GetDisjointMutIndex + SliceIndex<[T]>,
+        const N: usize,
+    >() {
+        let mut input = SymbolicSlice::<T>::any();
+        let idx: [I; N] = any_index_array();
+        // SAFETY: Precondition is enforced by `#[kani::proof_for_contract]`.
+        let _ = unsafe { input.as_mut_slice().get_disjoint_unchecked_mut(idx) };
+    }
+
+    macro_rules! proof_get_disjoint_unchecked_mut_set {
+        ($elem:ty, $idx:ty, $n0:ident, $n1:ident, $n2:ident, $n3:ident) => {
+            #[kani::proof_for_contract(<[$elem]>::get_disjoint_unchecked_mut)]
+            fn $n0() {
+                let mut input = SymbolicSlice::<$elem>::any();
+                let idx: [$idx; 0] = [];
+                // SAFETY: Empty index array is vacuously in-bounds and disjoint.
+                let _ = unsafe { input.as_mut_slice().get_disjoint_unchecked_mut(idx) };
+            }
+
+            #[kani::proof_for_contract(<[$elem]>::get_disjoint_unchecked_mut)]
+            fn $n1() {
+                verify_get_disjoint_unchecked_mut::<$elem, $idx, 1>();
+            }
+
+            #[kani::proof_for_contract(<[$elem]>::get_disjoint_unchecked_mut)]
+            fn $n2() {
+                verify_get_disjoint_unchecked_mut::<$elem, $idx, 2>();
+            }
+
+            #[kani::proof_for_contract(<[$elem]>::get_disjoint_unchecked_mut)]
+            fn $n3() {
+                verify_get_disjoint_unchecked_mut::<$elem, $idx, 3>();
+            }
+        };
+    }
+
+    proof_get_disjoint_unchecked_mut_set!(
+        Padded,
+        usize,
+        check_get_disjoint_unchecked_mut_usize_0,
+        check_get_disjoint_unchecked_mut_usize_1,
+        check_get_disjoint_unchecked_mut_usize_2,
+        check_get_disjoint_unchecked_mut_usize_3
+    );
+    proof_get_disjoint_unchecked_mut_set!(
+        u8,
+        ops::Range<usize>,
+        check_get_disjoint_unchecked_mut_ops_range_0,
+        check_get_disjoint_unchecked_mut_ops_range_1,
+        check_get_disjoint_unchecked_mut_ops_range_2,
+        check_get_disjoint_unchecked_mut_ops_range_3
+    );
+    proof_get_disjoint_unchecked_mut_set!(
+        Padded,
+        range::Range<usize>,
+        check_get_disjoint_unchecked_mut_new_range_0,
+        check_get_disjoint_unchecked_mut_new_range_1,
+        check_get_disjoint_unchecked_mut_new_range_2,
+        check_get_disjoint_unchecked_mut_new_range_3
+    );
+    proof_get_disjoint_unchecked_mut_set!(
+        u8,
+        ops::RangeInclusive<usize>,
+        check_get_disjoint_unchecked_mut_ops_inc_0,
+        check_get_disjoint_unchecked_mut_ops_inc_1,
+        check_get_disjoint_unchecked_mut_ops_inc_2,
+        check_get_disjoint_unchecked_mut_ops_inc_3
+    );
+    proof_get_disjoint_unchecked_mut_set!(
+        AlignedZst,
+        range::RangeInclusive<usize>,
+        check_get_disjoint_unchecked_mut_new_inc_0,
+        check_get_disjoint_unchecked_mut_new_inc_1,
+        check_get_disjoint_unchecked_mut_new_inc_2,
+        check_get_disjoint_unchecked_mut_new_inc_3
+    );
+
+    #[kani::proof_for_contract(<[Padded]>::get_disjoint_unchecked_mut)]
+    fn check_get_disjoint_unchecked_mut_nonoverlap() {
+        let mut input = SymbolicSlice::<Padded>::any();
+        let idx: [ops::Range<usize>; 2] = any_index_array();
+        // SAFETY: Precondition is enforced by `#[kani::proof_for_contract]`.
+        let [a, b] = unsafe { input.as_mut_slice().get_disjoint_unchecked_mut(idx) };
+        let (a_start, a_end) = a.byte_range();
+        let (b_start, b_end) = b.byte_range();
+        assert!(a_end <= b_start || b_end <= a_start);
+        kani::cover(!a.is_empty() && !b.is_empty(), "two non-empty disjoint mutable subslices");
+    }
+
+    // -------------------------------------------------------------------------
+    // Safe boundary chunk abstractions: `first_chunk{,_mut}`,
+    // `split_first_chunk{,_mut}`, `split_last_chunk{,_mut}`, `last_chunk{,_mut}`.
+    fn verify_first_chunk<T: SymbolicElement, const N: usize>() -> bool {
+        let input = SymbolicSlice::<T>::any();
+        let s = input.as_slice();
+        let len = s.len();
+        let ptr = s.as_ptr();
+        let res = s.first_chunk::<N>();
+        let hit = res.is_some();
+        assert_eq!(hit, len >= N);
+        if let Some(chunk) = res {
+            assert_eq!(chunk.as_ptr(), ptr);
+        }
+        hit
+    }
+
+    fn verify_first_chunk_mut<T: SymbolicElement, const N: usize>() -> bool {
+        let mut input = SymbolicSlice::<T>::any();
+        let s = input.as_mut_slice();
+        let len = s.len();
+        let ptr = s.as_ptr();
+        let res = s.first_chunk_mut::<N>();
+        let hit = res.is_some();
+        assert_eq!(hit, len >= N);
+        if let Some(chunk) = res {
+            assert_eq!(chunk.as_ptr(), ptr);
+        }
+        hit
+    }
+
+    fn verify_split_first_chunk<T: SymbolicElement, const N: usize>() -> bool {
+        let input = SymbolicSlice::<T>::any();
+        let s = input.as_slice();
+        let len = s.len();
+        let ptr = s.as_ptr();
+        let res = s.split_first_chunk::<N>();
+        let hit = res.is_some();
+        assert_eq!(hit, len >= N);
+        if let Some((first, tail)) = res {
+            assert_eq!(tail.len(), len - N);
+            assert_eq!(first.as_ptr(), ptr);
+            assert_eq!(tail.as_ptr(), ptr.wrapping_add(N));
+        }
+        hit
+    }
+
+    fn verify_split_first_chunk_mut<T: SymbolicElement, const N: usize>() -> bool {
+        let mut input = SymbolicSlice::<T>::any();
+        let s = input.as_mut_slice();
+        let len = s.len();
+        let ptr = s.as_ptr();
+        let res = s.split_first_chunk_mut::<N>();
+        let hit = res.is_some();
+        assert_eq!(hit, len >= N);
+        if let Some((first, tail)) = res {
+            assert_eq!(tail.len(), len - N);
+            assert_eq!(first.as_ptr(), ptr);
+            assert_eq!(tail.as_ptr(), ptr.wrapping_add(N));
+        }
+        hit
+    }
+
+    fn verify_split_last_chunk<T: SymbolicElement, const N: usize>() -> bool {
+        let input = SymbolicSlice::<T>::any();
+        let s = input.as_slice();
+        let len = s.len();
+        let ptr = s.as_ptr();
+        let res = s.split_last_chunk::<N>();
+        let hit = res.is_some();
+        assert_eq!(hit, len >= N);
+        if let Some((init, last)) = res {
+            assert_eq!(init.len(), len - N);
+            assert_eq!(init.as_ptr(), ptr);
+            assert_eq!(last.as_ptr(), ptr.wrapping_add(len - N));
+        }
+        hit
+    }
+
+    fn verify_split_last_chunk_mut<T: SymbolicElement, const N: usize>() -> bool {
+        let mut input = SymbolicSlice::<T>::any();
+        let s = input.as_mut_slice();
+        let len = s.len();
+        let ptr = s.as_ptr();
+        let res = s.split_last_chunk_mut::<N>();
+        let hit = res.is_some();
+        assert_eq!(hit, len >= N);
+        if let Some((init, last)) = res {
+            assert_eq!(init.len(), len - N);
+            assert_eq!(init.as_ptr(), ptr);
+            assert_eq!(last.as_ptr(), ptr.wrapping_add(len - N));
+        }
+        hit
+    }
+
+    fn verify_last_chunk<T: SymbolicElement, const N: usize>() -> bool {
+        let input = SymbolicSlice::<T>::any();
+        let s = input.as_slice();
+        let len = s.len();
+        let ptr = s.as_ptr();
+        let res = s.last_chunk::<N>();
+        let hit = res.is_some();
+        assert_eq!(hit, len >= N);
+        if let Some(chunk) = res {
+            assert_eq!(chunk.as_ptr(), ptr.wrapping_add(len - N));
+        }
+        hit
+    }
+
+    fn verify_last_chunk_mut<T: SymbolicElement, const N: usize>() -> bool {
+        let mut input = SymbolicSlice::<T>::any();
+        let s = input.as_mut_slice();
+        let len = s.len();
+        let ptr = s.as_ptr();
+        let res = s.last_chunk_mut::<N>();
+        let hit = res.is_some();
+        assert_eq!(hit, len >= N);
+        if let Some(chunk) = res {
+            assert_eq!(chunk.as_ptr(), ptr.wrapping_add(len - N));
+        }
+        hit
+    }
+
+    macro_rules! proof_boundary_chunk_suite {
+        ($elem:ty, $n:expr,
+         $fc:ident, $fcm:ident, $sfc:ident, $sfcm:ident,
+         $slc:ident, $slcm:ident, $lc:ident, $lcm:ident) => {
+            #[kani::proof]
+            fn $fc() {
+                let _ = verify_first_chunk::<$elem, $n>();
+            }
+
+            #[kani::proof]
+            fn $fcm() {
+                let _ = verify_first_chunk_mut::<$elem, $n>();
+            }
+
+            #[kani::proof]
+            fn $sfc() {
+                let _ = verify_split_first_chunk::<$elem, $n>();
+            }
+
+            #[kani::proof]
+            fn $sfcm() {
+                let _ = verify_split_first_chunk_mut::<$elem, $n>();
+            }
+
+            #[kani::proof]
+            fn $slc() {
+                let _ = verify_split_last_chunk::<$elem, $n>();
+            }
+
+            #[kani::proof]
+            fn $slcm() {
+                let _ = verify_split_last_chunk_mut::<$elem, $n>();
+            }
+
+            #[kani::proof]
+            fn $lc() {
+                let _ = verify_last_chunk::<$elem, $n>();
+            }
+
+            #[kani::proof]
+            fn $lcm() {
+                let _ = verify_last_chunk_mut::<$elem, $n>();
+            }
+        };
+    }
+
+    proof_boundary_chunk_suite!(
+        u8,
+        0,
+        check_first_chunk_u8_0,
+        check_first_chunk_mut_u8_0,
+        check_split_first_chunk_u8_0,
+        check_split_first_chunk_mut_u8_0,
+        check_split_last_chunk_u8_0,
+        check_split_last_chunk_mut_u8_0,
+        check_last_chunk_u8_0,
+        check_last_chunk_mut_u8_0
+    );
+    proof_boundary_chunk_suite!(
+        Padded,
+        3,
+        check_first_chunk_padded_3,
+        check_first_chunk_mut_padded_3,
+        check_split_first_chunk_padded_3,
+        check_split_first_chunk_mut_padded_3,
+        check_split_last_chunk_padded_3,
+        check_split_last_chunk_mut_padded_3,
+        check_last_chunk_padded_3,
+        check_last_chunk_mut_padded_3
+    );
+    proof_boundary_chunk_suite!(
+        char,
+        1,
+        check_first_chunk_char_1,
+        check_first_chunk_mut_char_1,
+        check_split_first_chunk_char_1,
+        check_split_first_chunk_mut_char_1,
+        check_split_last_chunk_char_1,
+        check_split_last_chunk_mut_char_1,
+        check_last_chunk_char_1,
+        check_last_chunk_mut_char_1
+    );
+    proof_boundary_chunk_suite!(
+        AlignedZst,
+        3,
+        check_first_chunk_azst_3,
+        check_first_chunk_mut_azst_3,
+        check_split_first_chunk_azst_3,
+        check_split_first_chunk_mut_azst_3,
+        check_split_last_chunk_azst_3,
+        check_split_last_chunk_mut_azst_3,
+        check_last_chunk_azst_3,
+        check_last_chunk_mut_azst_3
+    );
+    proof_boundary_chunk_suite!(
+        (),
+        0,
+        check_first_chunk_unit_0,
+        check_first_chunk_mut_unit_0,
+        check_split_first_chunk_unit_0,
+        check_split_first_chunk_mut_unit_0,
+        check_split_last_chunk_unit_0,
+        check_split_last_chunk_mut_unit_0,
+        check_last_chunk_unit_0,
+        check_last_chunk_mut_unit_0
+    );
+
+    #[kani::proof]
+    fn check_first_chunk_overaligned_1() {
+        let hit = verify_first_chunk::<Overaligned32, 1>();
+        kani::cover(hit, "over-aligned first_chunk returns Some");
+    }
+
+    #[kani::proof]
+    fn check_first_chunk_mut_overaligned_1() {
+        let hit = verify_first_chunk_mut::<Overaligned32, 1>();
+        kani::cover(hit, "over-aligned first_chunk_mut returns Some");
+    }
+
+    #[kani::proof]
+    fn check_split_first_chunk_overaligned_1() {
+        let hit = verify_split_first_chunk::<Overaligned32, 1>();
+        kani::cover(hit, "over-aligned split_first_chunk returns Some");
+    }
+
+    #[kani::proof]
+    fn check_split_first_chunk_mut_overaligned_1() {
+        let hit = verify_split_first_chunk_mut::<Overaligned32, 1>();
+        kani::cover(hit, "over-aligned split_first_chunk_mut returns Some");
+    }
+
+    #[kani::proof]
+    fn check_split_last_chunk_overaligned_1() {
+        let hit = verify_split_last_chunk::<Overaligned32, 1>();
+        kani::cover(hit, "over-aligned split_last_chunk returns Some");
+    }
+
+    #[kani::proof]
+    fn check_split_last_chunk_mut_overaligned_1() {
+        let hit = verify_split_last_chunk_mut::<Overaligned32, 1>();
+        kani::cover(hit, "over-aligned split_last_chunk_mut returns Some");
+    }
+
+    #[kani::proof]
+    fn check_last_chunk_overaligned_1() {
+        let hit = verify_last_chunk::<Overaligned32, 1>();
+        kani::cover(hit, "over-aligned last_chunk returns Some");
+    }
+
+    #[kani::proof]
+    fn check_last_chunk_mut_overaligned_1() {
+        let hit = verify_last_chunk_mut::<Overaligned32, 1>();
+        kani::cover(hit, "over-aligned last_chunk_mut returns Some");
+    }
+
+    #[kani::proof]
+    fn check_split_last_chunk_mut_branches() {
+        let mut input = SymbolicSlice::<Padded>::any();
+        let len = input.len();
+        let res = input.as_mut_slice().split_last_chunk_mut::<3>();
+        kani::cover(res.is_none() && len < 3, "boundary chunk short slice returns None");
+        kani::cover(
+            matches!(res, Some((init, _)) if !init.is_empty()),
+            "boundary chunk returns Some with non-empty prefix",
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // Safe chunking and flattening abstractions: `as_chunks`, `as_chunks_mut`,
+    // `as_rchunks`, `as_flattened`, and `as_flattened_mut`.
+    fn verify_as_chunks<T: SymbolicElement, const N: usize>() -> (usize, usize) {
+        let input = SymbolicSlice::<T>::any();
+        let s = input.as_slice();
+        let len = s.len();
+        let ptr = s.as_ptr();
+        let (chunks, rem) = s.as_chunks::<N>();
+        assert_eq!(chunks.len(), len / N);
+        assert_eq!(rem.len(), len % N);
+        assert_eq!(chunks.as_ptr().cast::<T>(), ptr);
+        assert_eq!(rem.as_ptr(), ptr.wrapping_add(chunks.len() * N));
+        (chunks.len(), rem.len())
+    }
+
+    fn verify_as_chunks_mut<T: SymbolicElement, const N: usize>() -> (usize, usize) {
+        let mut input = SymbolicSlice::<T>::any();
+        let s = input.as_mut_slice();
+        let len = s.len();
+        let ptr = s.as_ptr();
+        let (chunks, rem) = s.as_chunks_mut::<N>();
+        assert_eq!(chunks.len(), len / N);
+        assert_eq!(rem.len(), len % N);
+        assert_eq!(chunks.as_ptr().cast::<T>(), ptr);
+        assert_eq!(rem.as_ptr(), ptr.wrapping_add(chunks.len() * N));
+        (chunks.len(), rem.len())
+    }
+
+    fn verify_as_rchunks<T: SymbolicElement, const N: usize>() {
+        let input = SymbolicSlice::<T>::any();
+        let s = input.as_slice();
+        let len = s.len();
+        let ptr = s.as_ptr();
+        let (rem, chunks) = s.as_rchunks::<N>();
+        assert_eq!(chunks.len(), len / N);
+        assert_eq!(rem.len(), len % N);
+        assert_eq!(rem.as_ptr(), ptr);
+        assert_eq!(chunks.as_ptr().cast::<T>(), ptr.wrapping_add(rem.len()));
+    }
+
+    macro_rules! proof_chunks_triple {
+        ($elem:ty, $n:expr, $ac:ident, $acm:ident, $arc:ident) => {
+            #[kani::proof]
+            fn $ac() {
+                let _ = verify_as_chunks::<$elem, $n>();
+            }
+
+            #[kani::proof]
+            fn $acm() {
+                let _ = verify_as_chunks_mut::<$elem, $n>();
+            }
+
+            #[kani::proof]
+            fn $arc() {
+                verify_as_rchunks::<$elem, $n>();
+            }
+        };
+    }
+
+    proof_chunks_triple!(
+        (),
+        3,
+        check_as_chunks_unit_3,
+        check_as_chunks_mut_unit_3,
+        check_as_rchunks_unit_3
+    );
+    proof_chunks_triple!(
+        AlignedZst,
+        1,
+        check_as_chunks_azst_1,
+        check_as_chunks_mut_azst_1,
+        check_as_rchunks_azst_1
+    );
+    proof_chunks_triple!(
+        u8,
+        3,
+        check_as_chunks_u8_3,
+        check_as_chunks_mut_u8_3,
+        check_as_rchunks_u8_3
+    );
+    proof_chunks_triple!(
+        char,
+        3,
+        check_as_chunks_char_3,
+        check_as_chunks_mut_char_3,
+        check_as_rchunks_char_3
+    );
+
+    #[kani::proof]
+    fn check_as_chunks_padded_3() {
+        let (chunks, rem) = verify_as_chunks::<Padded, 3>();
+        kani::cover(chunks > 0 && rem > 0, "as_chunks produces both chunks and remainder");
+    }
+
+    #[kani::proof]
+    fn check_as_chunks_mut_padded_3() {
+        let (chunks, rem) = verify_as_chunks_mut::<Padded, 3>();
+        kani::cover(chunks > 0 && rem > 0, "as_chunks_mut produces both chunks and remainder");
+    }
+
+    #[kani::proof]
+    fn check_as_rchunks_padded_3() {
+        verify_as_rchunks::<Padded, 3>();
+    }
+
+    #[kani::proof]
+    fn check_as_rchunks_nonempty_rem() {
+        let input = SymbolicSlice::<u8>::any();
+        let (rem, chunks) = input.as_slice().as_rchunks::<3>();
+        kani::cover(
+            !chunks.is_empty() && !rem.is_empty(),
+            "as_rchunks produces both remainder and chunks",
+        );
+    }
+
+    #[allow(unconditional_panic)]
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_as_chunks_zero_panic() {
+        let input = SymbolicSlice::<u8>::any();
+        let _ = input.as_slice().as_chunks::<0>();
+    }
+
+    #[allow(unconditional_panic)]
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_as_chunks_mut_zero_panic() {
+        let mut input = SymbolicSlice::<Padded>::any();
+        let _ = input.as_mut_slice().as_chunks_mut::<0>();
+    }
+
+    #[allow(unconditional_panic)]
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_as_rchunks_zero_panic() {
+        let input = SymbolicSlice::<AlignedZst>::any();
+        let _ = input.as_slice().as_rchunks::<0>();
+    }
+
+    fn verify_as_flattened<T: SymbolicElement + Copy, const N: usize>() {
+        let input = SymbolicSlice::<[T; N]>::any();
+        let s = input.as_slice();
+        let len = s.len();
+        let ptr = s.as_ptr();
+        let flat = s.as_flattened();
+        assert_eq!(flat.len(), len * N);
+        assert_eq!(flat.as_ptr(), ptr.cast::<T>());
+    }
+
+    fn verify_as_flattened_mut<T: SymbolicElement + Copy, const N: usize>() {
+        let mut input = SymbolicSlice::<[T; N]>::any();
+        let s = input.as_mut_slice();
+        let len = s.len();
+        let ptr = s.as_ptr();
+        let flat = s.as_flattened_mut();
+        assert_eq!(flat.len(), len * N);
+        assert_eq!(flat.as_ptr(), ptr.cast::<T>());
+    }
+
+    macro_rules! proof_as_flattened_pair {
+        ($elem:ty, $n:expr, $af:ident, $afm:ident) => {
+            #[kani::proof]
+            fn $af() {
+                verify_as_flattened::<$elem, $n>();
+            }
+
+            #[kani::proof]
+            fn $afm() {
+                verify_as_flattened_mut::<$elem, $n>();
+            }
+        };
+    }
+
+    proof_as_flattened_pair!(u8, 0, check_as_flattened_u8_0, check_as_flattened_mut_u8_0);
+    proof_as_flattened_pair!(u8, 3, check_as_flattened_u8_3, check_as_flattened_mut_u8_3);
+    proof_as_flattened_pair!(char, 3, check_as_flattened_char_3, check_as_flattened_mut_char_3);
+    proof_as_flattened_pair!(
+        Padded,
+        2,
+        check_as_flattened_padded_2,
+        check_as_flattened_mut_padded_2
+    );
+    proof_as_flattened_pair!((), 0, check_as_flattened_unit_0, check_as_flattened_mut_unit_0);
+
+    #[kani::proof]
+    fn check_as_flattened_azst_3() {
+        let input = SymbolicSlice::<[AlignedZst; 3]>::any();
+        kani::assume(input.len() <= usize::MAX / 3);
+        let len = input.len();
+        let flat = input.as_slice().as_flattened();
+        assert_eq!(flat.len(), len * 3);
+        kani::cover(len > 0 && flat.len() == len * 3, "non-empty ZST slice flattens cleanly");
+    }
+
+    #[kani::proof]
+    fn check_as_flattened_mut_azst_3() {
+        let mut input = SymbolicSlice::<[AlignedZst; 3]>::any();
+        kani::assume(input.len() <= usize::MAX / 3);
+        let len = input.len();
+        let flat = input.as_mut_slice().as_flattened_mut();
+        assert_eq!(flat.len(), len * 3);
+        kani::cover(len > 0 && flat.len() == len * 3, "non-empty ZST slice flattens_mut cleanly");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_as_flattened_zst_overflow_panic() {
+        let input = SymbolicSlice::<[(); 2]>::any();
+        kani::assume(input.len() > usize::MAX / 2);
+        let _ = input.as_slice().as_flattened();
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_as_flattened_mut_zst_overflow_panic() {
+        let mut input = SymbolicSlice::<[AlignedZst; 3]>::any();
+        kani::assume(input.len() > usize::MAX / 3);
+        let _ = input.as_mut_slice().as_flattened_mut();
+    }
+
+    // -------------------------------------------------------------------------
+    // Safe checked splitting and disjoint indexing: `split_at_checked`,
+    // `split_at_mut_checked`, `get_disjoint_check_valid`, and `get_disjoint_mut`.
+    fn verify_split_at_checked<T: SymbolicElement>() {
+        let input = SymbolicSlice::<T>::any();
+        let s = input.as_slice();
+        let len = s.len();
+        let ptr = s.as_ptr();
+        let mid: usize = kani::any();
+        let res = s.split_at_checked(mid);
+        if mid <= len {
+            let (l, r) = res.unwrap();
+            assert_eq!(l.len(), mid);
+            assert_eq!(r.len(), len - mid);
+            assert_eq!(l.as_ptr(), ptr);
+            assert_eq!(r.as_ptr(), ptr.wrapping_add(mid));
+        } else {
+            assert!(res.is_none());
+        }
+    }
+
+    fn verify_split_at_mut_checked<T: SymbolicElement>() {
+        let mut input = SymbolicSlice::<T>::any();
+        let s = input.as_mut_slice();
+        let len = s.len();
+        let ptr = s.as_ptr();
+        let mid: usize = kani::any();
+        let res = s.split_at_mut_checked(mid);
+        if mid <= len {
+            let (l, r) = res.unwrap();
+            assert_eq!(l.len(), mid);
+            assert_eq!(r.len(), len - mid);
+            assert_eq!(l.as_ptr(), ptr);
+            assert_eq!(r.as_ptr(), ptr.wrapping_add(mid));
+        } else {
+            assert!(res.is_none());
+        }
+    }
+
+    macro_rules! proof_split_at_checked_pair {
+        ($elem:ty, $sc:ident, $scm:ident) => {
+            #[kani::proof]
+            fn $sc() {
+                verify_split_at_checked::<$elem>();
+            }
+
+            #[kani::proof]
+            fn $scm() {
+                verify_split_at_mut_checked::<$elem>();
+            }
+        };
+    }
+
+    proof_split_at_checked_pair!((), check_split_at_checked_unit, check_split_at_mut_checked_unit);
+    proof_split_at_checked_pair!(
+        AlignedZst,
+        check_split_at_checked_azst,
+        check_split_at_mut_checked_azst
+    );
+    proof_split_at_checked_pair!(u8, check_split_at_checked_u8, check_split_at_mut_checked_u8);
+    proof_split_at_checked_pair!(
+        char,
+        check_split_at_checked_char,
+        check_split_at_mut_checked_char
+    );
+
+    #[kani::proof]
+    fn check_split_at_checked_padded() {
+        let input = SymbolicSlice::<Padded>::any();
+        let len = input.len();
+        let mid: usize = kani::any();
+        let res = input.as_slice().split_at_checked(mid);
+        assert_eq!(res.is_some(), mid <= len);
+        kani::cover(res.is_some() && mid > 0 && mid < len, "split_at_checked interior Some");
+        kani::cover(res.is_none() && mid > len, "split_at_checked out-of-bounds None");
+    }
+
+    #[kani::proof]
+    fn check_split_at_mut_checked_padded() {
+        let mut input = SymbolicSlice::<Padded>::any();
+        let len = input.len();
+        let mid: usize = kani::any();
+        let res = input.as_mut_slice().split_at_mut_checked(mid);
+        assert_eq!(res.is_some(), mid <= len);
+        kani::cover(res.is_some() && mid > 0 && mid < len, "split_at_mut_checked interior Some");
+        kani::cover(res.is_none() && mid > len, "split_at_mut_checked out-of-bounds None");
+    }
+
+    fn verify_get_disjoint_check_valid<
+        I: SymbolicIndex + OracleDisjointInterval + GetDisjointMutIndex,
+        const N: usize,
+    >() {
+        let len: usize = kani::any();
+        let idx: [I; N] = any_index_array();
+        assert_eq!(get_disjoint_check_valid(&idx, len), oracle_expected_disjoint(&idx, len));
+    }
+
+    fn verify_get_disjoint_mut<T, I, const N: usize>()
+    where
+        T: SymbolicElement,
+        I: SymbolicIndex + OracleDisjointInterval + GetDisjointMutIndex + SliceIndex<[T]>,
+        I::Output: OutputByteRange<T>,
+    {
+        let mut input = SymbolicSlice::<T>::any();
+        let len = input.len();
+        let idx: [I; N] = any_index_array();
+        let expected = oracle_expected_disjoint(&idx, len);
+        let res = input.as_mut_slice().get_disjoint_mut(idx);
+        assert_eq!(res.as_ref().err(), expected.as_ref().err());
+        if let Ok(outs) = res
+            && size_of::<T>() > 0
+        {
+            if let (Some(o0), Some(o1)) = (outs.get(0), outs.get(1)) {
+                let (s0, e0) = (**o0).byte_range();
+                let (s1, e1) = (**o1).byte_range();
+                assert!(e0 <= s1 || e1 <= s0);
+                if let Some(o2) = outs.get(2) {
+                    let (s2, e2) = (**o2).byte_range();
+                    assert!(e0 <= s2 || e2 <= s0);
+                    assert!(e1 <= s2 || e2 <= s1);
+                }
+            }
+        }
+    }
+
+    macro_rules! proof_disjoint_safe_suite {
+        ($elem:ty, $idx:ty,
+         $cv0:ident, $cv1:ident, $cv2:ident, $cv3:ident,
+         $gm0:ident, $gm1:ident, $gm2:ident, $gm3:ident) => {
+            #[kani::proof]
+            fn $cv0() {
+                let len: usize = kani::any();
+                let backing: [$idx; 1] = any_index_array();
+                let idx: &[$idx; 0] = (&backing[..0]).try_into().unwrap();
+                assert_eq!(get_disjoint_check_valid(idx, len), Ok(()));
+            }
+
+            #[kani::proof]
+            fn $cv1() {
+                verify_get_disjoint_check_valid::<$idx, 1>();
+            }
+
+            #[kani::proof]
+            fn $cv2() {
+                verify_get_disjoint_check_valid::<$idx, 2>();
+            }
+
+            #[kani::proof]
+            fn $cv3() {
+                verify_get_disjoint_check_valid::<$idx, 3>();
+            }
+
+            // `indices: [I; 0]` has compile-time constant length `N = 0` while `input` has
+            // arbitrary unbounded slice length; `unwind(1)` with Kani's unwinding assertions
+            // discharges CBMC's unsimplified dangling ZST-array iterator back-edge.
+            #[kani::proof]
+            #[kani::unwind(1)]
+            fn $gm0() {
+                let mut input = SymbolicSlice::<$elem>::any();
+                let idx: [$idx; 0] = [];
+                assert!(input.as_mut_slice().get_disjoint_mut(idx).is_ok());
+            }
+
+            #[kani::proof]
+            fn $gm1() {
+                verify_get_disjoint_mut::<$elem, $idx, 1>();
+            }
+
+            #[kani::proof]
+            fn $gm2() {
+                verify_get_disjoint_mut::<$elem, $idx, 2>();
+            }
+
+            #[kani::proof]
+            fn $gm3() {
+                verify_get_disjoint_mut::<$elem, $idx, 3>();
+            }
+        };
+    }
+
+    proof_disjoint_safe_suite!(
+        Padded,
+        usize,
+        check_get_disjoint_check_valid_usize_0,
+        check_get_disjoint_check_valid_usize_1,
+        check_get_disjoint_check_valid_usize_2,
+        check_get_disjoint_check_valid_usize_3,
+        check_get_disjoint_mut_usize_0,
+        check_get_disjoint_mut_usize_1,
+        check_get_disjoint_mut_usize_2,
+        check_get_disjoint_mut_usize_3
+    );
+    proof_disjoint_safe_suite!(
+        u8,
+        ops::Range<usize>,
+        check_get_disjoint_check_valid_ops_range_0,
+        check_get_disjoint_check_valid_ops_range_1,
+        check_get_disjoint_check_valid_ops_range_2,
+        check_get_disjoint_check_valid_ops_range_3,
+        check_get_disjoint_mut_ops_range_0,
+        check_get_disjoint_mut_ops_range_1,
+        check_get_disjoint_mut_ops_range_2,
+        check_get_disjoint_mut_ops_range_3
+    );
+    proof_disjoint_safe_suite!(
+        Padded,
+        range::Range<usize>,
+        check_get_disjoint_check_valid_new_range_0,
+        check_get_disjoint_check_valid_new_range_1,
+        check_get_disjoint_check_valid_new_range_2,
+        check_get_disjoint_check_valid_new_range_3,
+        check_get_disjoint_mut_new_range_0,
+        check_get_disjoint_mut_new_range_1,
+        check_get_disjoint_mut_new_range_2,
+        check_get_disjoint_mut_new_range_3
+    );
+    proof_disjoint_safe_suite!(
+        char,
+        ops::RangeInclusive<usize>,
+        check_get_disjoint_check_valid_ops_inc_0,
+        check_get_disjoint_check_valid_ops_inc_1,
+        check_get_disjoint_check_valid_ops_inc_2,
+        check_get_disjoint_check_valid_ops_inc_3,
+        check_get_disjoint_mut_ops_inc_0,
+        check_get_disjoint_mut_ops_inc_1,
+        check_get_disjoint_mut_ops_inc_2,
+        check_get_disjoint_mut_ops_inc_3
+    );
+    proof_disjoint_safe_suite!(
+        AlignedZst,
+        range::RangeInclusive<usize>,
+        check_get_disjoint_check_valid_new_inc_0,
+        check_get_disjoint_check_valid_new_inc_1,
+        check_get_disjoint_check_valid_new_inc_2,
+        check_get_disjoint_check_valid_new_inc_3,
+        check_get_disjoint_mut_new_inc_0,
+        check_get_disjoint_mut_new_inc_1,
+        check_get_disjoint_mut_new_inc_2,
+        check_get_disjoint_mut_new_inc_3
+    );
+
+    #[kani::proof]
+    fn check_get_disjoint_check_valid_outcomes() {
+        let len: usize = kani::any();
+        let idx: [ops::Range<usize>; 2] = any_index_array();
+        let res = get_disjoint_check_valid(&idx, len);
+        assert_eq!(res, oracle_expected_disjoint(&idx, len));
+        kani::cover(res == Ok(()), "get_disjoint_check_valid Ok");
+        kani::cover(
+            res == Err(GetDisjointMutError::IndexOutOfBounds),
+            "get_disjoint_check_valid OOB",
+        );
+        kani::cover(
+            res == Err(GetDisjointMutError::OverlappingIndices),
+            "get_disjoint_check_valid Overlapping",
+        );
+    }
+
+    #[kani::proof]
+    fn check_get_disjoint_mut_empty_range() {
+        let mut input = SymbolicSlice::<u8>::any();
+        let len = input.len();
+        let pos: usize = kani::any_where(|p| *p <= len);
+        let res = input.as_mut_slice().get_disjoint_mut([pos..pos, 0..len]);
+        if len == 0 || pos == 0 || pos == len {
+            assert!(res.is_ok());
+        } else {
+            assert_eq!(res, Err(GetDisjointMutError::OverlappingIndices));
+        }
+        kani::cover(len >= 2 && pos == 0 && res.is_ok(), "boundary empty range does not overlap");
+        kani::cover(
+            len >= 2 && pos > 0 && pos < len && res == Err(GetDisjointMutError::OverlappingIndices),
+            "interior empty range overlaps enclosing slice",
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // Safe loop-based algorithms: `reverse`, `binary_search_by`, and
+    // `partition_dedup_by`.
+    fn verify_reverse<T: SymbolicElement>() -> usize {
+        let mut input = SymbolicSlice::<T>::any();
+        let len = input.len();
+        input.as_mut_slice().reverse();
+        len
+    }
+
+    #[kani::proof]
+    fn check_reverse_unit() {
+        verify_reverse::<()>();
+    }
+
+    #[kani::proof]
+    fn check_reverse_azst() {
+        verify_reverse::<AlignedZst>();
+    }
+
+    #[kani::proof]
+    fn check_reverse_u8() {
+        let len = verify_reverse::<u8>();
+        kani::cover(len == 0, "empty non-ZST slice reverse");
+        kani::cover(len >= 4, "multi-element byte slice reverse");
+    }
+
+    #[kani::proof]
+    fn check_reverse_char() {
+        let len = verify_reverse::<char>();
+        kani::cover(len >= 3 && !len.is_multiple_of(2), "odd-length char slice reverse");
+    }
+
+    #[kani::proof]
+    fn check_reverse_padded() {
+        verify_reverse::<Padded>();
+    }
+
+    #[kani::proof]
+    fn check_reverse_noncopy() {
+        verify_reverse::<NonCopyPadded>();
+    }
+
+    // Stock Kani 0.68.0's `LoopContractPass::move_storagelive_call_to_loophead` hoists
+    // `self.get_unchecked(mid)` ahead of `while size > 1` if a loop contract is attached
+    // to `binary_search_by`. Bounding `len <= 32` with `#[kani::unwind(6)]` verifies all
+    // `0..=5` halving depths (including odd-size `select_unpredictable` rounding) completely
+    // under Kani's unwinding assertions without modifying production code or Kani, while
+    // `verifast-proofs/core/slice/mod.rs/` supplies the generic unbounded proof (for arbitrary
+    // `T`, stateful `F: FnMut`, unbounded length, and unwind safety).
+    fn verify_binary_search_by<T: SymbolicElement>() -> (usize, Result<usize, usize>) {
+        let len: usize = kani::any_where(|l| *l <= 32);
+        let input = SymbolicSlice::<T>::with_len(len);
+        let mut steps: usize = 0;
+        let step_ref = &mut steps;
+        let result = input.as_slice().binary_search_by(|_| {
+            *step_ref = step_ref.saturating_add(1);
+            kani::any::<i8>().cmp(&0)
+        });
+        match result {
+            Ok(i) => assert!(i < len),
+            Err(i) => assert!(i <= len),
+        }
+        if len <= 1 {
+            assert_eq!(steps, len);
+        } else {
+            assert!(steps >= 2 && steps <= 6);
+        }
+        (len, result)
+    }
+
+    macro_rules! proof_binary_search_by {
+        ($name:ident, $elem:ty) => {
+            #[kani::proof]
+            #[kani::unwind(6)]
+            fn $name() {
+                let _ = verify_binary_search_by::<$elem>();
+            }
+        };
+    }
+
+    proof_binary_search_by!(check_binary_search_by_unit, ());
+    proof_binary_search_by!(check_binary_search_by_azst, AlignedZst);
+    proof_binary_search_by!(check_binary_search_by_u8, u8);
+    proof_binary_search_by!(check_binary_search_by_char, char);
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn check_binary_search_by_padded() {
+        let (len, result) = verify_binary_search_by::<Padded>();
+        kani::cover(len > 1 && result.is_ok(), "binary_search_by returns Ok");
+        kani::cover(len > 1 && result.is_err(), "binary_search_by returns Err");
+    }
+
+    fn verify_partition_dedup_by<T: SymbolicElement>() {
+        let mut input = SymbolicSlice::<T>::any();
+        let len = input.len();
+        let ptr = input.as_slice().as_ptr();
+        let (dedup, dup) = input.as_mut_slice().partition_dedup_by(|_, _| kani::any());
+        assert_eq!(dedup.len() + dup.len(), len);
+        assert!(len == 0 || !dedup.is_empty());
+        assert_eq!(dedup.as_ptr(), ptr);
+        if len > 1 {
+            assert_eq!(dup.as_ptr(), ptr.wrapping_add(dedup.len()));
+        }
+    }
+
+    macro_rules! proof_partition_dedup_by {
+        ($name:ident, $elem:ty) => {
+            #[kani::proof]
+            fn $name() {
+                verify_partition_dedup_by::<$elem>();
+            }
+        };
+    }
+
+    proof_partition_dedup_by!(check_partition_dedup_by_unit, ());
+    proof_partition_dedup_by!(check_partition_dedup_by_azst, AlignedZst);
+    proof_partition_dedup_by!(check_partition_dedup_by_char, char);
+    proof_partition_dedup_by!(check_partition_dedup_by_padded, Padded);
+    proof_partition_dedup_by!(check_partition_dedup_by_noncopy, NonCopyPadded);
+
+    #[kani::proof]
+    fn check_partition_dedup_by_u8() {
+        let mut input = SymbolicSlice::<u8>::any();
+        let len = input.len();
+        let mask: u8 = kani::any();
+        let (dedup, dup) = input.as_mut_slice().partition_dedup_by(move |read, previous| {
+            let same_bucket = (*read & mask) == (*previous & mask);
+            kani::cover(
+                !same_bucket && ptr::from_ref(read) != ptr::from_ref(previous).wrapping_add(1),
+                "different buckets with next_read greater than next_write trigger a swap",
+            );
+            same_bucket
+        });
+        assert_eq!(dedup.len() + dup.len(), len);
+        kani::cover(
+            dedup.len() >= 2 && !dup.is_empty(),
+            "partition_dedup_by completes with multi-element dedup and non-empty dup",
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // Safe rotation abstractions: `rotate_left` and `rotate_right` across ZST,
+    // stack-buffered memmove, block-swap, word-rescaled block-swap, short/large
+    // GCD cycle algorithms, and out-of-bounds panics (complemented by the
+    // generic unbounded memory-safety and ownership-preservation proof, with
+    // exact `list_rotate` postconditions on memmove/swap, in `verifast-proofs`).
+    fn rotation_split(len: usize) -> usize {
+        kani::any_where(|mid| *mid <= len)
+    }
+
+    fn bounded_swap_quotients(left: usize, right: usize, buf: usize) -> bool {
+        let (hi, lo) = if left >= right { (left, right) } else { (right, left) };
+        lo <= buf || hi - lo <= buf
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn check_rotate_left_u8_swap() {
+        let mut input = SymbolicSlice::<u8>::any();
+        let mid = rotation_split(input.len);
+        let right = input.len - mid;
+        let buffered = size_of::<[usize; 32]>();
+        kani::assume(mid > buffered && right > buffered);
+        kani::assume(bounded_swap_quotients(mid, right, buffered));
+        input.as_mut_slice().rotate_left(mid);
+        kani::cover(mid > right, "u8 asymmetric block-swap + tail memmove rotate_left");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn check_rotate_right_u8_swap() {
+        let mut input = SymbolicSlice::<u8>::any();
+        let k = rotation_split(input.len);
+        let left = input.len - k;
+        let buffered = size_of::<[usize; 32]>();
+        kani::assume(k > buffered && left > buffered);
+        kani::assume(bounded_swap_quotients(left, k, buffered));
+        input.as_mut_slice().rotate_right(k);
+        kani::cover(k > left, "u8 asymmetric block-swap + tail memmove rotate_right");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn check_rotate_left_rescaled() {
+        let mut input = SymbolicSlice::<Rescaled64>::any();
+        let mid = rotation_split(input.len);
+        let right = input.len - mid;
+        let buffered = size_of::<[usize; 32]>() / size_of::<usize>();
+        let ratio = size_of::<Rescaled64>() / size_of::<usize>();
+        kani::assume(ratio * min(mid, right) > buffered);
+        kani::assume(bounded_swap_quotients(mid * ratio, right * ratio, buffered));
+        input.as_mut_slice().rotate_left(mid);
+        kani::cover(mid > 0 && right > 0, "machine-word rescaled rotate_left");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn check_rotate_right_rescaled() {
+        let mut input = SymbolicSlice::<Rescaled64>::any();
+        let k = rotation_split(input.len);
+        let left = input.len - k;
+        let buffered = size_of::<[usize; 32]>() / size_of::<usize>();
+        let ratio = size_of::<Rescaled64>() / size_of::<usize>();
+        kani::assume(ratio * min(left, k) > buffered);
+        kani::assume(bounded_swap_quotients(left * ratio, k * ratio, buffered));
+        input.as_mut_slice().rotate_right(k);
+        kani::cover(k > 0 && left > 0, "machine-word rescaled rotate_right");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn check_rotate_left_u8_buffered() {
+        let mut input = SymbolicSlice::<u8>::any();
+        let mid = rotation_split(input.len);
+        let right = input.len - mid;
+        let buffered = size_of::<[usize; 32]>();
+        kani::assume(mid <= buffered || right <= buffered);
+        input.as_mut_slice().rotate_left(mid);
+        kani::cover(mid == 0 || right == 0, "u8 rotate_left boundary no-op");
+        kani::cover(mid > 0 && right > 0, "u8 rotate_left stack-buffered memmove");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn check_rotate_right_u8_buffered() {
+        let mut input = SymbolicSlice::<u8>::any();
+        let k = rotation_split(input.len);
+        let left = input.len - k;
+        let buffered = size_of::<[usize; 32]>();
+        kani::assume(k <= buffered || left <= buffered);
+        input.as_mut_slice().rotate_right(k);
+        kani::cover(k > 0 && left > 0, "u8 rotate_right stack-buffered memmove");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn check_rotate_left_padded_buffered() {
+        let mut input = SymbolicSlice::<Padded>::any();
+        let mid = rotation_split(input.len);
+        let right = input.len - mid;
+        let buffered = size_of::<[usize; 32]>() / size_of::<Padded>();
+        kani::assume(mid <= buffered || right <= buffered);
+        input.as_mut_slice().rotate_left(mid);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn check_rotate_right_char_buffered() {
+        let mut input = SymbolicSlice::<char>::any();
+        let k = rotation_split(input.len);
+        let left = input.len - k;
+        let buffered = size_of::<[usize; 32]>() / size_of::<char>();
+        kani::assume(k <= buffered || left <= buffered);
+        input.as_mut_slice().rotate_right(k);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn check_rotate_right_large_buffered() {
+        let mut input = SymbolicSlice::<LargeGcd64>::any();
+        let len = input.len();
+        let k = rotation_split(len);
+        let left = len - k;
+        let buffered = size_of::<[usize; 32]>() / size_of::<LargeGcd64>();
+        kani::assume(min(left, k) <= buffered);
+        input.as_mut_slice().rotate_right(k);
+        kani::cover(k > 0 && left > 64, "unbounded large-element buffered rotate_right");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn check_rotate_left_gcd_short() {
+        let mut input = SymbolicSlice::<ShortGcd32>::with_len(18);
+        let mid = 9;
+        input.as_mut_slice().rotate_left(mid);
+        kani::cover(input.len() == 18, "short GCD rotate_left with 9 cycles");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn check_rotate_right_gcd_short() {
+        let mut input = SymbolicSlice::<ShortGcd32>::with_len(18);
+        let k = 9;
+        input.as_mut_slice().rotate_right(k);
+        kani::cover(input.len() == 18, "short GCD rotate_right with 9 cycles");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn check_rotate_left_gcd_large() {
+        let mut backing = SymbolicSlice::<LargeGcd260>::with_len(5);
+        let len: usize = kani::any_where(|l| *l >= 2 && *l <= 5);
+        let mid: usize = kani::any_where(|m| *m >= 1 && *m < len);
+        let right = len - mid;
+        backing.as_mut_slice()[..len].rotate_left(mid);
+        kani::cover(mid != right, "large-element asymmetric GCD rotate_left");
+        kani::cover(len == 4 && mid == 2, "large-element multi-cycle GCD rotate_left");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn check_rotate_right_gcd_large() {
+        let mut backing = SymbolicSlice::<LargeGcd260>::with_len(5);
+        let len: usize = kani::any_where(|l| *l >= 2 && *l <= 5);
+        let k: usize = kani::any_where(|m| *m >= 1 && *m < len);
+        let left = len - k;
+        backing.as_mut_slice()[..len].rotate_right(k);
+        kani::cover(k != left, "large-element asymmetric GCD rotate_right");
+        kani::cover(len == 4 && k == 2, "large-element multi-cycle GCD rotate_right");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn check_rotate_left_zst() {
+        let mut input = SymbolicSlice::<AlignedZst>::any();
+        let len = input.len();
+        let mid = rotation_split(len);
+        input.as_mut_slice().rotate_left(mid);
+        kani::cover(mid > 0 && mid < len, "unbounded ZST rotate_left");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn check_rotate_right_zst() {
+        let mut input = SymbolicSlice::<AlignedZst>::any();
+        let len = input.len();
+        let k = rotation_split(len);
+        input.as_mut_slice().rotate_right(k);
+        kani::cover(k > 0 && k < len, "unbounded ZST rotate_right");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(1)]
+    #[kani::should_panic]
+    fn check_rotate_left_oob_panic() {
+        let mut input = SymbolicSlice::<u8>::any();
+        let mid: usize = kani::any_where(|m| *m > input.len);
+        input.as_mut_slice().rotate_left(mid);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(1)]
+    #[kani::should_panic]
+    fn check_rotate_right_oob_panic() {
+        let mut input = SymbolicSlice::<Padded>::any();
+        let k: usize = kani::any_where(|m| *m > input.len);
+        input.as_mut_slice().rotate_right(k);
+    }
+
+    // -------------------------------------------------------------------------
+    // Safe slice copying and swapping: `copy_from_slice`, `copy_within`, and
+    // `swap_with_slice` (including length-mismatch and out-of-bounds panics).
+    fn verify_copy_from_slice_unbounded<T: SymbolicElement + Copy>() -> usize {
+        let mut dst = SymbolicSlice::<T>::any();
+        let src = SymbolicSlice::<T>::any();
+        let len = dst.len();
+        dst.as_mut_slice().copy_from_slice(src.as_slice());
+        len
+    }
+
+    macro_rules! proof_copy_from_slice_unbounded {
+        ($name:ident, $elem:ty) => {
+            #[kani::proof_for_contract(<[$elem]>::copy_from_slice)]
+            fn $name() {
+                let _ = verify_copy_from_slice_unbounded::<$elem>();
+            }
+        };
+    }
+
+    proof_copy_from_slice_unbounded!(check_copy_from_slice_unbounded_unit, ());
+    proof_copy_from_slice_unbounded!(check_copy_from_slice_unbounded_azst, AlignedZst);
+    proof_copy_from_slice_unbounded!(check_copy_from_slice_unbounded_char, char);
+    proof_copy_from_slice_unbounded!(check_copy_from_slice_unbounded_padded, Padded);
+    proof_copy_from_slice_unbounded!(check_copy_from_slice_unbounded_nonzero, NonZero<u32>);
+
+    #[kani::proof_for_contract(<[u8]>::copy_from_slice)]
+    fn check_copy_from_slice_unbounded_u8() {
+        let len = verify_copy_from_slice_unbounded::<u8>();
+        kani::cover(len > 64, "unbounded copy_from_slice beyond fixed 32-element harness");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_copy_from_slice_len_mismatch_u8() {
+        let mut dst = SymbolicSlice::<u8>::any();
+        let src = SymbolicSlice::<u8>::any();
+        kani::assume(dst.len() != src.len());
+        dst.as_mut_slice().copy_from_slice(src.as_slice());
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_copy_from_slice_len_mismatch_padded() {
+        let mut dst = SymbolicSlice::<Padded>::any();
+        let src = SymbolicSlice::<Padded>::any();
+        kani::assume(dst.len() != src.len());
+        dst.as_mut_slice().copy_from_slice(src.as_slice());
+    }
+
+    #[kani::proof]
+    fn check_copy_within_u8_overlap() {
+        let mut input = SymbolicSlice::<u8>::any();
+        let len = input.len();
+        let start: usize = kani::any_where(|s| *s <= len);
+        let end: usize = kani::any_where(|e| *e >= start && *e <= len);
+        let count = end - start;
+        let dest: usize = kani::any_where(|d| *d <= len - count);
+        input.as_mut_slice().copy_within(start..end, dest);
+        kani::cover(
+            count >= 2 && dest > start && dest < end,
+            "copy_within overlapping forward memmove",
+        );
+        kani::cover(
+            count >= 2 && dest < start && dest + count > start,
+            "copy_within overlapping backward memmove",
+        );
+    }
+
+    #[kani::proof]
+    fn check_copy_within_padded_inclusive() {
+        let mut input = SymbolicSlice::<Padded>::any();
+        let len = input.len();
+        kani::assume(len > 0);
+        let start: usize = kani::any_where(|s| *s < len);
+        let end: usize = kani::any_where(|e| *e >= start && *e < len);
+        let count = end - start + 1;
+        let dest: usize = kani::any_where(|d| *d <= len - count);
+        input.as_mut_slice().copy_within(start..=end, dest);
+    }
+
+    #[kani::proof]
+    fn check_copy_within_char_one_sided() {
+        let mut input = SymbolicSlice::<char>::any();
+        let len = input.len();
+        match kani::any::<u8>() % 4 {
+            0 => {
+                let start: usize = kani::any_where(|s| *s <= len);
+                let dest: usize = kani::any_where(|d| *d <= start);
+                input.as_mut_slice().copy_within(start.., dest);
+            }
+            1 => {
+                let end: usize = kani::any_where(|e| *e <= len);
+                let dest: usize = kani::any_where(|d| *d <= len - end);
+                input.as_mut_slice().copy_within(..end, dest);
+            }
+            2 => {
+                kani::assume(len > 0);
+                let end: usize = kani::any_where(|e| *e < len);
+                let dest: usize = kani::any_where(|d| *d <= len - (end + 1));
+                input.as_mut_slice().copy_within(..=end, dest);
+            }
+            _ => {
+                input.as_mut_slice().copy_within(.., 0);
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn check_copy_within_azst_bounds() {
+        let mut input = SymbolicSlice::<AlignedZst>::any();
+        let len = input.len();
+        let b = (symbolic_bound(), symbolic_bound());
+        let Ok(r) = index::try_into_slice_range(len, b) else { return };
+        let count = r.end - r.start;
+        let dest: usize = kani::any_where(|d| *d <= len - count);
+        input.as_mut_slice().copy_within(b, dest);
+    }
+
+    #[kani::proof]
+    fn check_copy_within_unit() {
+        let mut input = SymbolicSlice::<()>::any();
+        let len = input.len();
+        let start: usize = kani::any_where(|s| *s <= len);
+        let end: usize = kani::any_where(|e| *e >= start && *e <= len);
+        let dest: usize = kani::any_where(|d| *d <= len - (end - start));
+        input.as_mut_slice().copy_within(start..end, dest);
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_copy_within_reversed_range_panic() {
+        let mut input = SymbolicSlice::<u8>::any();
+        let len = input.len();
+        let end: usize = kani::any_where(|e| *e < len);
+        let start: usize = kani::any_where(|s| *s > end && *s <= len);
+        input.as_mut_slice().copy_within(start..end, 0);
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_copy_within_src_oob_panic() {
+        let mut input = SymbolicSlice::<Padded>::any();
+        let len = input.len();
+        kani::assume(len < usize::MAX);
+        let start: usize = kani::any_where(|s| *s <= len);
+        let end: usize = kani::any_where(|e| *e > len);
+        input.as_mut_slice().copy_within(start..end, 0);
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_copy_within_dest_oob_panic() {
+        let mut input = SymbolicSlice::<u8>::any();
+        let len = input.len();
+        let start: usize = kani::any_where(|s| *s <= len);
+        let end: usize = kani::any_where(|e| *e >= start && *e <= len);
+        let max_dest = len - (end - start);
+        kani::assume(max_dest < usize::MAX);
+        let dest: usize = kani::any_where(|d| *d > max_dest);
+        input.as_mut_slice().copy_within(start..end, dest);
+    }
+
+    fn verify_swap_with_slice<T: SymbolicElement>() -> usize {
+        let len = kani::any();
+        let mut lhs = SymbolicSlice::<T>::with_len(len);
+        let mut rhs = SymbolicSlice::<T>::with_len(len);
+        lhs.as_mut_slice().swap_with_slice(rhs.as_mut_slice());
+        len
+    }
+
+    macro_rules! proof_swap_with_slice {
+        ($name:ident, $elem:ty) => {
+            #[kani::proof]
+            fn $name() {
+                let _ = verify_swap_with_slice::<$elem>();
+            }
+        };
+    }
+
+    proof_swap_with_slice!(check_swap_with_slice_unit, ());
+    proof_swap_with_slice!(check_swap_with_slice_azst, AlignedZst);
+    proof_swap_with_slice!(check_swap_with_slice_char, char);
+    proof_swap_with_slice!(check_swap_with_slice_padded, Padded);
+    proof_swap_with_slice!(check_swap_with_slice_noncopy, NonCopyPadded);
+
+    #[kani::proof]
+    fn check_swap_with_slice_u8() {
+        let len = verify_swap_with_slice::<u8>();
+        let chunk = size_of::<*const ()>();
+        kani::cover(
+            len >= 2 * chunk + 1 && !len.is_multiple_of(chunk),
+            "two or more chunks and a nonempty tail",
+        );
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_swap_with_slice_len_mismatch_panic() {
+        let mut lhs = SymbolicSlice::<Padded>::any();
+        let mut rhs = SymbolicSlice::<Padded>::any();
+        kani::assume(lhs.len() != rhs.len());
+        lhs.as_mut_slice().swap_with_slice(rhs.as_mut_slice());
+    }
+
+    // -------------------------------------------------------------------------
+    // Safe SIMD alignment splitting: `as_simd` and `as_simd_mut` across
+    // `LANES in {1, 3, 4, 16}` (including non-power-of-two packed SIMD vectors)
+    // and arbitrary sub-vector byte offsets.
+    #[kani::proof]
+    fn check_as_simd_u8_lanes_4() {
+        with_unbounded_byte_shifted_slice::<u8, _>(7, |s| {
+            let len = s.len();
+            let (p, m, suf) = (&*s).as_simd::<4>();
+            assert_eq!(p.len() + m.len() * 4 + suf.len(), len);
+            assert!(m.is_empty() || m.as_ptr().addr().is_multiple_of(align_of::<Simd<u8, 4>>()));
+            kani::cover(
+                !p.is_empty() && !m.is_empty() && !suf.is_empty(),
+                "as_simd::<4> produces non-empty prefix, middle, and suffix",
+            );
+        });
+    }
+
+    #[kani::proof]
+    fn check_as_simd_mut_u8_lanes_4() {
+        with_unbounded_byte_shifted_slice::<u8, _>(7, |s| {
+            let len = s.len();
+            let (p, m, suf) = s.as_simd_mut::<4>();
+            assert_eq!(p.len() + m.len() * 4 + suf.len(), len);
+            assert!(m.is_empty() || m.as_ptr().addr().is_multiple_of(align_of::<Simd<u8, 4>>()));
+            kani::cover(
+                !p.is_empty() && !m.is_empty() && !suf.is_empty(),
+                "as_simd_mut::<4> produces non-empty prefix, middle, and suffix",
+            );
+        });
+    }
+
+    #[kani::proof]
+    fn check_as_simd_u8_lanes_3() {
+        with_unbounded_byte_shifted_slice::<u8, _>(7, |s| {
+            let len = s.len();
+            let (p, m, suf) = (&*s).as_simd::<3>();
+            assert_eq!(p.len() + m.len() * 3 + suf.len(), len);
+            assert!(m.is_empty() || m.as_ptr().addr().is_multiple_of(align_of::<Simd<u8, 3>>()));
+            kani::cover(!m.is_empty(), "non-power-of-two LANES=3 packed Simd middle slice");
+        });
+    }
+
+    #[kani::proof]
+    fn check_as_simd_mut_u8_lanes_3() {
+        with_unbounded_byte_shifted_slice::<u8, _>(7, |s| {
+            let len = s.len();
+            let (p, m, suf) = s.as_simd_mut::<3>();
+            assert_eq!(p.len() + m.len() * 3 + suf.len(), len);
+            assert!(m.is_empty() || m.as_ptr().addr().is_multiple_of(align_of::<Simd<u8, 3>>()));
+        });
+    }
+
+    #[kani::proof]
+    fn check_as_simd_u8_lanes_16() {
+        with_unbounded_byte_shifted_slice::<u8, _>(31, |s| {
+            let len = s.len();
+            let (p, m, suf) = (&*s).as_simd::<16>();
+            assert_eq!(p.len() + m.len() * 16 + suf.len(), len);
+            assert!(m.is_empty() || m.as_ptr().addr().is_multiple_of(align_of::<Simd<u8, 16>>()));
+        });
+    }
+
+    #[kani::proof]
+    fn check_as_simd_mut_u8_lanes_16() {
+        with_unbounded_byte_shifted_slice::<u8, _>(31, |s| {
+            let len = s.len();
+            let (p, m, suf) = s.as_simd_mut::<16>();
+            assert_eq!(p.len() + m.len() * 16 + suf.len(), len);
+            assert!(m.is_empty() || m.as_ptr().addr().is_multiple_of(align_of::<Simd<u8, 16>>()));
+        });
+    }
+
+    #[kani::proof]
+    fn check_as_simd_u32_lanes_1_and_4() {
+        let input = SymbolicSlice::<u32>::any();
+        let len = input.len();
+        let (p1, m1, s1) = input.as_slice().as_simd::<1>();
+        assert_eq!(p1.len() + m1.len() + s1.len(), len);
+        let (p4, m4, s4) = input.as_slice().as_simd::<4>();
+        assert_eq!(p4.len() + m4.len() * 4 + s4.len(), len);
+    }
+
+    #[kani::proof]
+    fn check_as_simd_mut_u64_lanes_3() {
+        let mut input = SymbolicSlice::<u64>::any();
+        let len = input.len();
+        let (p, m, suf) = input.as_mut_slice().as_simd_mut::<3>();
+        assert_eq!(p.len() + m.len() * 3 + suf.len(), len);
+        assert!(m.is_empty() || m.as_ptr().addr().is_multiple_of(align_of::<Simd<u64, 3>>()));
+    }
 }
