@@ -479,7 +479,7 @@ impl<T: PointeeSized> NonNull<T> {
     #[rustc_const_stable(feature = "const_nonnull_as_ref", since = "1.73.0")]
     #[must_use]
     #[inline(always)]
-    #[requires(ub_checks::can_dereference(self.as_ptr() as *const()))]
+    #[requires(ub_checks::can_dereference(self.as_ptr().cast_const()))]
     // Ensure input is convertible to a reference
     // addr_eq (rather than ptr::eq) so the clause is well-defined for
     // wide pointers too: comparing *const dyn with == also compares vtable
@@ -525,7 +525,7 @@ impl<T: PointeeSized> NonNull<T> {
     #[rustc_const_stable(feature = "const_ptr_as_ref", since = "1.83.0")]
     #[must_use]
     #[inline(always)]
-    #[requires(ub_checks::can_dereference(self.as_ptr() as *const()))]
+    #[requires(ub_checks::can_dereference(self.as_ptr()))]
     // verify result (a mutable reference) is still associated with the same memory address as the raw pointer stored in self
     // See as_ref regarding the use of addr_eq.
     #[ensures(|result: &&mut T| core::ptr::addr_eq(*result, self.as_ptr()))]
@@ -1257,8 +1257,8 @@ impl<T: PointeeSized> NonNull<T> {
     #[inline(always)]
     #[stable(feature = "non_null_convenience", since = "1.80.0")]
     #[rustc_const_unstable(feature = "const_drop_in_place", issue = "109342")]
-    #[requires(ub_checks::can_dereference(self.as_ptr() as *const()))] // Ensure self is aligned, initialized, and valid for read
-    #[requires(ub_checks::can_write(self.as_ptr() as *mut()))] // Ensure self is valid for write
+    #[requires(ub_checks::can_dereference(self.as_ptr().cast_const()))] // Ensure self is aligned, initialized, and valid for read
+    #[requires(ub_checks::can_write(self.as_ptr()))] // Ensure self is valid for write
     pub const unsafe fn drop_in_place(mut self)
     where
         T: [const] Destruct,
@@ -2316,6 +2316,8 @@ mod verify {
         if let Some(mut ptr) = NonNull::new(&mut x as *mut i32) {
             unsafe {
                 let result = ptr.as_mut();
+                kani::cover(true, "as_mut reachable for sized T");
+                let _ = result;
             }
         }
     }
@@ -2326,6 +2328,7 @@ mod verify {
         if let Some(ptr) = NonNull::new(&mut x as *mut i32) {
             unsafe {
                 let _ = ptr.as_ref();
+                kani::cover(true, "as_ref reachable for sized T");
             }
         }
     }
@@ -2438,6 +2441,7 @@ mod verify {
         let ptr = NonNull::new(&mut droppable as *mut Droppable).unwrap();
         unsafe {
             ptr.drop_in_place();
+            kani::cover(true, "drop_in_place reachable for sized T");
         }
     }
 
@@ -3242,4 +3246,66 @@ mod verify {
         }
         kani::cover(count > 0, "copy_from_nonoverlapping on ZST accepts nonzero count");
     }
+
+    #[kani::proof_for_contract(NonNull::as_ref)]
+    pub fn non_null_check_as_ref_slice() {
+        let mut arr: [u8; 2] = kani::any();
+        let ptr = NonNull::new(&mut arr[..1] as *mut [u8]).unwrap();
+        unsafe {
+            let r = ptr.as_ref();
+            kani::cover(r.len() == 1, "as_ref reachable for slice");
+        }
+    }
+
+    #[kani::proof_for_contract(NonNull::as_mut)]
+    pub fn non_null_check_as_mut_slice() {
+        let mut arr: [u8; 2] = kani::any();
+        let mut ptr = NonNull::new(&mut arr[..1] as *mut [u8]).unwrap();
+        unsafe {
+            let r = ptr.as_mut();
+            kani::cover(r.len() == 1, "as_mut reachable for slice");
+        }
+    }
+
+    #[kani::proof_for_contract(NonNull::drop_in_place)]
+    pub fn non_null_check_drop_in_place_slice() {
+        struct Droppable(u32);
+        impl Drop for Droppable {
+            fn drop(&mut self) {}
+        }
+
+        let mut arr = [Droppable(kani::any()), Droppable(kani::any())];
+        let ptr = NonNull::new(&mut arr[..] as *mut [Droppable]).unwrap();
+        unsafe {
+            ptr.drop_in_place();
+            kani::cover(true, "drop_in_place reachable for slice");
+        }
+    }
+
+    #[kani::proof_for_contract(NonNull::as_ref)]
+    pub fn non_null_check_as_ref_str() {
+        let mut buf = *b"hi";
+        let s = crate::str::from_utf8_mut(&mut buf).unwrap();
+        let ptr = NonNull::from(s);
+        unsafe {
+            let r = ptr.as_ref();
+            kani::cover(r.len() == 2, "as_ref reachable for str");
+        }
+    }
+
+    #[kani::proof_for_contract(NonNull::as_mut)]
+    pub fn non_null_check_as_mut_str() {
+        let mut buf = *b"hi";
+        let s = crate::str::from_utf8_mut(&mut buf).unwrap();
+        let mut ptr = NonNull::from(s);
+        unsafe {
+            let r = ptr.as_mut();
+            kani::cover(r.len() == 2, "as_mut reachable for str");
+        }
+    }
+
+    // Note: `dyn Trait` `proof_for_contract` harnesses for `as_ref`, `as_mut`, and
+    // `drop_in_place` are omitted because pinned Kani (`a4596889`) does not yet
+    // support `has_valid_value` on `RigidTy::Dynamic` (see Kani's
+    // `tests/kani/MemPredicates/pointee_sized.rs`).
 }
