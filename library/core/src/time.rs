@@ -910,6 +910,12 @@ impl Duration {
     #[inline]
     #[rustc_const_stable(feature = "duration_consts_2", since = "1.58.0")]
     #[ensures(|duration| duration.is_none() || duration.unwrap().is_safe())]
+    // An exact product for every `rhs` times out in CaDiCaL and in ESBMC, so these fix it for
+    // 0, 1 and 2.
+    #[ensures(|duration| rhs != 0 || *duration == Some(Duration::ZERO))]
+    #[ensures(|duration| rhs != 1 || *duration == Some(self))]
+    #[ensures(|duration| rhs != 2 || *duration == self.checked_add(self))]
+    #[ensures(|duration| self.secs > u32::MAX as u64 || duration.is_some())]
     pub const fn checked_mul(self, rhs: u32) -> Option<Duration> {
         // Multiply nanoseconds as u64, because it cannot overflow that way.
         let total_nanos = self.nanos.as_inner() as u64 * rhs as u64;
@@ -965,6 +971,14 @@ impl Duration {
                   without modifying the original"]
     #[inline]
     #[ensures(|duration| rhs == 0 || duration.unwrap().is_safe())]
+    #[ensures(|duration| duration.is_none() == (rhs == 0))]
+    // An exact quotient for every `rhs` times out in CaDiCaL and in ESBMC, so these fix it for
+    // 1 and 2.
+    #[ensures(|duration| rhs != 1 || *duration == Some(self))]
+    #[ensures(|duration| rhs != 2 || {
+        let nanos = (self.secs % 2) as u32 * (NANOS_PER_SEC / 2) + self.nanos.as_inner() / 2;
+        *duration == Some(Duration::new(self.secs / 2, nanos))
+    })]
     #[rustc_const_stable(feature = "duration_consts_2", since = "1.58.0")]
     pub const fn checked_div(self, rhs: u32) -> Option<Duration> {
         if rhs != 0 {
