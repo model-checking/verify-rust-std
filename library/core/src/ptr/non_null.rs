@@ -175,7 +175,11 @@ impl<T: Sized> NonNull<T> {
     #[inline]
     #[must_use]
     #[unstable(feature = "ptr_as_uninit", issue = "75402")]
-    #[requires(ub_checks::can_dereference(self.as_ptr()))] // Ensure the pointer is valid to create a reference.
+    // Use `can_write` (alignment + in-bounds allocation, without init/validity checks) instead of
+    // `can_dereference`: `as_uninit_ref` returns `&MaybeUninit<T>` and allows uninitialized or
+    // invalid `T` bit patterns. Casting to `MaybeUninit<T>` fails under `-Z uninit-checks` because
+    // Kani does not yet support initialization predicates on unions.
+    #[requires(ub_checks::can_write(self.as_ptr()))]
     #[ensures(|result: &&MaybeUninit<T>| core::ptr::addr_eq(*result, self.cast::<MaybeUninit<T>>().as_ptr()))] // Ensure returned reference points to the correct memory location.
     pub const unsafe fn as_uninit_ref<'a>(self) -> &'a MaybeUninit<T> {
         // SAFETY: the caller must guarantee that `self` meets all the
@@ -200,7 +204,11 @@ impl<T: Sized> NonNull<T> {
     #[inline]
     #[must_use]
     #[unstable(feature = "ptr_as_uninit", issue = "75402")]
-    #[requires(ub_checks::can_dereference(self.as_ptr()))] // Ensure pointer is valid to create a mutable reference.
+    // Use `can_write` (alignment + in-bounds allocation, without init/validity checks) instead of
+    // `can_dereference`: `as_uninit_mut` returns `&mut MaybeUninit<T>` and allows uninitialized or
+    // invalid `T` bit patterns. Casting to `MaybeUninit<T>` fails under `-Z uninit-checks` because
+    // Kani does not yet support initialization predicates on unions.
+    #[requires(ub_checks::can_write(self.as_ptr()))]
     #[ensures(|result: &&mut MaybeUninit<T>| core::ptr::addr_eq(*result, self.cast::<MaybeUninit<T>>().as_ptr()))] // Ensure the returned reference points to the correct memory.
     pub const unsafe fn as_uninit_mut<'a>(self) -> &'a mut MaybeUninit<T> {
         // SAFETY: the caller must guarantee that `self` meets all the
@@ -2341,6 +2349,7 @@ mod verify {
         unsafe {
             let _ = ptr.as_uninit_mut();
         }
+        kani::cover(true, "as_uninit_mut reachable");
     }
 
     #[kani::proof_for_contract(NonNull::as_uninit_ref)]
@@ -2354,6 +2363,66 @@ mod verify {
         unsafe {
             let uninit_ref = ptr.as_uninit_ref();
         }
+        kani::cover(true, "as_uninit_ref reachable");
+    }
+
+    #[kani::proof_for_contract(NonNull::as_uninit_ref)]
+    pub fn non_null_check_as_uninit_ref_uninit_bool() {
+        use core::mem::MaybeUninit;
+
+        let mut uninit: MaybeUninit<bool> = MaybeUninit::uninit();
+        let ptr = NonNull::new(uninit.as_mut_ptr()).unwrap();
+
+        unsafe {
+            let _ = ptr.as_uninit_ref();
+        }
+        kani::cover(true, "uninit bool ref reachable");
+    }
+
+    #[kani::proof_for_contract(NonNull::as_uninit_mut)]
+    pub fn non_null_check_as_uninit_mut_uninit_bool() {
+        use core::mem::MaybeUninit;
+
+        let mut uninit: MaybeUninit<bool> = MaybeUninit::uninit();
+        let ptr = NonNull::new(uninit.as_mut_ptr()).unwrap();
+
+        unsafe {
+            let _ = ptr.as_uninit_mut();
+        }
+        kani::cover(true, "uninit bool mut reachable");
+    }
+
+    #[kani::proof_for_contract(NonNull::as_uninit_ref)]
+    pub fn non_null_check_as_uninit_ref_invalid_bool() {
+        let mut byte: u8 = kani::any();
+        let ptr = NonNull::from(&mut byte).cast::<bool>();
+
+        unsafe {
+            let _ = ptr.as_uninit_ref();
+        }
+        kani::cover(byte == 2, "invalid bool bit pattern reachable");
+    }
+
+    #[kani::proof_for_contract(NonNull::as_uninit_mut)]
+    pub fn non_null_check_as_uninit_mut_invalid_bool() {
+        let mut byte: u8 = kani::any();
+        let ptr = NonNull::from(&mut byte).cast::<bool>();
+
+        unsafe {
+            let _ = ptr.as_uninit_mut();
+        }
+        kani::cover(byte == 2, "invalid bool bit pattern reachable");
+    }
+
+    #[kani::proof_for_contract(NonNull::as_uninit_ref)]
+    pub fn non_null_check_as_uninit_ref_ro_static() {
+        static READONLY_BYTE: u8 = 2;
+        let ptr = NonNull::new((&raw const READONLY_BYTE as *mut u8).cast::<bool>()).unwrap();
+
+        unsafe {
+            let _ = ptr.as_uninit_ref();
+        }
+        kani::cover(true, "readonly static ref reachable");
     }
 
     #[kani::proof_for_contract(NonNull::as_uninit_slice)]
