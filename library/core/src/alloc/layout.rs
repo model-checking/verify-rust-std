@@ -282,7 +282,8 @@ impl Layout {
     // TODO: we should try to capture the above constraints on T in a `requires` clause, and the
     // metadata helpers from https://github.com/model-checking/verify-rust-std/pull/37 may be able
     // to accomplish this.
-    #[ensures(|result| result.align().is_power_of_two())]
+    #[ensures(|result| result.align() == unsafe { mem::align_of_val_raw(val) })]
+    #[ensures(|result| result.size() == unsafe { mem::size_of_val_raw(val) })]
     pub const unsafe fn for_value_raw<T: ?Sized>(val: *const T) -> Self {
         // SAFETY: we pass along the prerequisites of these functions to the caller
         let (size, alignment) = unsafe { (mem::size_of_val_raw(val), Alignment::of_val_raw(val)) };
@@ -300,7 +301,7 @@ impl Layout {
     #[rustc_const_stable(feature = "alloc_layout_extra", since = "1.95.0")]
     #[must_use]
     #[inline]
-    #[ensures(|result| result.is_aligned())]
+    #[ensures(|result| result.is_aligned_to(self.align()))]
     pub const fn dangling_ptr(&self) -> NonNull<u8> {
         NonNull::without_provenance(self.align.as_nonzero_usize())
     }
@@ -758,6 +759,7 @@ mod verify {
     pub fn check_dangling() {
         let layout = kani::any::<Layout>();
         let _ = layout.dangling_ptr();
+        kani::cover(layout.align() > 1, "non-vacuity: layout with align > 1 reaches dangling_ptr");
     }
 
     // pub fn align_to(&self, align: usize) -> Result<Self, LayoutError>

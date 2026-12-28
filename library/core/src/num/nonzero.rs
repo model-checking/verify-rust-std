@@ -970,7 +970,7 @@ macro_rules! nonzero_integer {
             #[must_use = "this returns the result of the operation, \
                         without modifying the original"]
             #[inline(always)]
-            #[ensures(|result| result.get() > 0)]
+            #[ensures(|result| result.get() == old(self).get().count_ones())]
             pub const fn count_ones(self) -> NonZero<u32> {
                 // SAFETY:
                 // `self` is non-zero, which means it has at least one bit set, which means
@@ -4562,7 +4562,8 @@ mod verify {
             #[kani::proof_for_contract(NonZero::<$t>::count_ones)]
             pub fn $harness_name() {
                 let x: $nonzero_type = kani::any();
-                let _ = x.count_ones();
+                let res = x.count_ones();
+                kani::cover(res.get() > 1, "non-vacuity: multi-bit NonZero reaches count_ones");
             }
         };
     }
