@@ -6,8 +6,6 @@
 
 use safety::{Invariant, ensures, requires};
 
-#[cfg(kani)]
-use crate::cmp;
 use crate::error::Error;
 use crate::intrinsics::{unchecked_add, unchecked_mul, unchecked_sub};
 #[cfg(kani)]
@@ -322,8 +320,10 @@ impl Layout {
     #[stable(feature = "alloc_layout_manipulation", since = "1.44.0")]
     #[rustc_const_stable(feature = "const_alloc_layout", since = "1.85.0")]
     #[inline]
-    #[ensures(|result| result.is_err() || result.as_ref().unwrap().align() >= align)]
-    #[ensures(|result| result.is_err() || result.as_ref().unwrap().align().is_power_of_two())]
+    #[ensures(|result| result.is_err() || matches!(result, Ok(layout) if layout.align() == self.align().max(align)))]
+    #[ensures(|result| result.is_err() || matches!(result, Ok(layout) if layout.size() == self.size()))]
+    #[ensures(|result| result.is_err()
+        == (!align.is_power_of_two() || self.size() > isize::MAX as usize - (self.align().max(align) - 1)))]
     pub const fn align_to(&self, align: usize) -> Result<Self, LayoutError> {
         if let Some(alignment) = Alignment::new(align) {
             self.adjust_alignment_to(alignment)
@@ -548,10 +548,22 @@ impl Layout {
     #[stable(feature = "alloc_layout_manipulation", since = "1.44.0")]
     #[rustc_const_stable(feature = "const_alloc_layout", since = "1.85.0")]
     #[inline]
-    #[ensures(|result| result.is_err() || result.as_ref().unwrap().0.align() == cmp::max(self.align(), next.align()))]
-    #[ensures(|result| result.is_err() || result.as_ref().unwrap().0.size() >= self.size() + next.size())]
-    #[ensures(|result| result.is_err() || result.as_ref().unwrap().1 >= self.size())]
-    #[ensures(|result| result.is_err() || result.as_ref().unwrap().1 <= result.as_ref().unwrap().0.size())]
+    #[ensures(|result| result.is_err() || matches!(result, Ok((layout, _)) if layout.align() == self.align().max(next.align())))]
+    #[ensures(|result| result.is_err() || matches!(result, Ok((_, offset)) if *offset >= self.size()))]
+    // `x & (align - 1)` === `x % align` because `align` is a power of 2, but faster to verify.
+    #[ensures(|result| result.is_err() // `next` starts at an aligned offset.
+        || matches!(result, Ok((_, offset)) if *offset & (next.align() - 1) == 0))]
+    #[ensures(|result| result.is_err() // Smallest such offset: one alignment earlier would overlap `self`.
+        || matches!(result, Ok((_, offset)) if *offset - self.size() < next.align()))]
+    #[ensures(|result| result.is_err() // No trailing padding.
+        || matches!(result, Ok((layout, offset)) if layout.size() == *offset + next.size()))]
+    #[ensures(|result| { // Error <=> total size too large.
+        let mask = next.align() - 1;
+        let total = ((self.size() + mask) & !mask) // === `self.size().next_multiple_of(next.align())`
+            + next.size();
+        let limit = isize::MAX as usize - (self.align().max(next.align()) - 1);
+        result.is_err() == (total > limit)
+    })]
     pub const fn extend(&self, next: Self) -> Result<(Self, usize), LayoutError> {
         let new_alignment = Alignment::max(self.align, next.align);
         let offset = self.size_rounded_up_to_custom_alignment(next.align);
