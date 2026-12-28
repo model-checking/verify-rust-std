@@ -179,12 +179,38 @@ impl<T, A: Allocator> VecDeque<T, A> {
         self.buf.ptr()
     }
 
+    #[cfg(kani)]
+    #[inline]
+    fn writable_slots(&self, start: usize, count: usize) -> *mut [mem::MaybeUninit<T>] {
+        ptr::slice_from_raw_parts_mut(
+            self.ptr().wrapping_add(start).cast::<mem::MaybeUninit<T>>(),
+            if T::IS_ZST { 0 } else { count },
+        )
+    }
+
     /// Appends an element to the buffer.
     ///
     /// # Safety
     ///
     /// May only be called if `deque.len() < deque.capacity()`
     #[inline]
+    #[safety::requires({
+        let cap = self.capacity();
+        let head = self.head.as_index();
+        (head < cap || (cap == 0 && head == 0))
+            && self.len < cap
+            && core::ub_checks::can_write(
+                self.ptr().wrapping_add(self.to_wrapped_index(self.len).as_index()),
+            )
+    })]
+    #[safety::ensures(|_| self.len == old(self.len) + 1
+        && self.head.as_index() == old(self.head.as_index())
+        && self.capacity() == old(self.capacity())
+        && self.ptr() == old(self.ptr()))]
+    #[cfg_attr(kani, kani::modifies(
+        &mut self.len,
+        self.writable_slots(self.to_wrapped_index(self.len).as_index(), 1),
+    ))]
     unsafe fn push_unchecked(&mut self, element: T) {
         // SAFETY: Because of the precondition, it's guaranteed that there is space
         // in the logical array after the last element.
@@ -210,6 +236,12 @@ impl<T, A: Allocator> VecDeque<T, A> {
 
     /// Moves an element out of the buffer
     #[inline]
+    #[safety::requires(off.as_index() < self.capacity()
+        && core::ub_checks::can_dereference(self.ptr().wrapping_add(off.as_index())))]
+    #[safety::ensures(|_| self.len == old(self.len)
+        && self.head.as_index() == old(self.head.as_index())
+        && self.capacity() == old(self.capacity())
+        && self.ptr() == old(self.ptr()))]
     unsafe fn buffer_read(&mut self, off: WrappedIndex) -> T {
         // SAFETY: Upheld by caller.
         unsafe { ptr::read(self.ptr().add(off.as_index())) }
@@ -220,6 +252,13 @@ impl<T, A: Allocator> VecDeque<T, A> {
     ///
     /// May only be called if `off < self.capacity()`.
     #[inline]
+    #[safety::requires(off.as_index() < self.capacity()
+        && core::ub_checks::can_write(self.ptr().wrapping_add(off.as_index())))]
+    #[safety::ensures(|result| core::ptr::eq(
+        &**result as *const T,
+        old(self.ptr().wrapping_add(off.as_index())) as *const T,
+    ))]
+    #[cfg_attr(kani, kani::modifies(self.writable_slots(off.as_index(), 1)))]
     unsafe fn buffer_write(&mut self, off: WrappedIndex, value: T) -> &mut T {
         // SAFETY: Upheld by caller.
         unsafe {
@@ -232,6 +271,14 @@ impl<T, A: Allocator> VecDeque<T, A> {
     /// Returns a slice pointer into the buffer.
     /// `range` must lie inside `0..self.capacity()`.
     #[inline]
+    #[safety::requires(range.start <= range.end
+        && range.end <= self.capacity()
+        && core::ub_checks::can_dereference(ptr::slice_from_raw_parts(
+            self.ptr().wrapping_add(range.start).cast::<mem::MaybeUninit<T>>(),
+            range.end - range.start,
+        )))]
+    #[safety::ensures(|result| result.cast::<T>() == old(self.ptr().wrapping_add(range.start))
+        && result.len() == old(range.end - range.start))]
     unsafe fn buffer_range(&self, range: Range<usize>) -> *mut [T] {
         // SAFETY: Upheld by caller.
         unsafe { self.ptr().add(range.start).cast_slice(range.end - range.start) }
@@ -340,6 +387,25 @@ impl<T, A: Allocator> VecDeque<T, A> {
 
     /// Copies a contiguous block of memory len long from src to dst
     #[inline]
+    #[safety::requires({
+        let cap = self.capacity();
+        let (s, d) = (src.as_index(), dst.as_index());
+        (s < cap || (cap == 0 && s == 0))
+            && (d < cap || (cap == 0 && d == 0))
+            && len <= cap - s
+            && len <= cap - d
+            && core::ub_checks::can_dereference(ptr::slice_from_raw_parts(
+                self.ptr().wrapping_add(s).cast::<mem::MaybeUninit<T>>(), len,
+            ))
+            && core::ub_checks::can_write(ptr::slice_from_raw_parts_mut(
+                self.ptr().wrapping_add(d).cast::<mem::MaybeUninit<T>>(), len,
+            ))
+    })]
+    #[safety::ensures(|_| self.len == old(self.len)
+        && self.head.as_index() == old(self.head.as_index())
+        && self.capacity() == old(self.capacity())
+        && self.ptr() == old(self.ptr()))]
+    #[cfg_attr(kani, kani::modifies(self.writable_slots(dst.as_index(), len)))]
     unsafe fn copy(&mut self, src: WrappedIndex, dst: WrappedIndex, len: usize) {
         debug_assert!(
             dst + len <= self.capacity(),
@@ -365,6 +431,26 @@ impl<T, A: Allocator> VecDeque<T, A> {
 
     /// Copies a contiguous block of memory len long from src to dst
     #[inline]
+    #[safety::requires({
+        let cap = self.capacity();
+        let (s, d) = (src.as_index(), dst.as_index());
+        (s < cap || (cap == 0 && s == 0))
+            && (d < cap || (cap == 0 && d == 0))
+            && len <= cap - s
+            && len <= cap - d
+            && (T::IS_ZST || s.abs_diff(d) >= len)
+            && core::ub_checks::can_dereference(ptr::slice_from_raw_parts(
+                self.ptr().wrapping_add(s).cast::<mem::MaybeUninit<T>>(), len,
+            ))
+            && core::ub_checks::can_write(ptr::slice_from_raw_parts_mut(
+                self.ptr().wrapping_add(d).cast::<mem::MaybeUninit<T>>(), len,
+            ))
+    })]
+    #[safety::ensures(|_| self.len == old(self.len)
+        && self.head.as_index() == old(self.head.as_index())
+        && self.capacity() == old(self.capacity())
+        && self.ptr() == old(self.ptr()))]
+    #[cfg_attr(kani, kani::modifies(self.writable_slots(dst.as_index(), len)))]
     unsafe fn copy_nonoverlapping(&mut self, src: WrappedIndex, dst: WrappedIndex, len: usize) {
         debug_assert!(
             dst + len <= self.capacity(),
@@ -395,6 +481,30 @@ impl<T, A: Allocator> VecDeque<T, A> {
     /// Copies a potentially wrapping block of memory len long from src to dest.
     /// (abs(dst - src) + len) must be no larger than capacity() (There must be at
     /// most one continuous overlapping region between src and dest).
+    #[safety::requires({
+        let cap = self.capacity();
+        let (s, d) = (src.as_index(), dst.as_index());
+        let gap = s.abs_diff(d);
+        let read = cmp::min(len, cap.saturating_sub(s));
+        let write = cmp::min(len, cap.saturating_sub(d));
+        let base = self.ptr().cast::<mem::MaybeUninit<T>>();
+        (s < cap || (cap == 0 && s == 0))
+            && (d < cap || (cap == 0 && d == 0))
+            && len <= cap
+            && cmp::min(gap, cap - gap) <= cap - len
+            && core::ub_checks::can_dereference(ptr::slice_from_raw_parts(base.wrapping_add(s), read))
+            && core::ub_checks::can_dereference(ptr::slice_from_raw_parts(base, len - read))
+            && core::ub_checks::can_write(ptr::slice_from_raw_parts_mut(base.wrapping_add(d), write))
+            && core::ub_checks::can_write(ptr::slice_from_raw_parts_mut(base, len - write))
+    })]
+    #[safety::ensures(|_| self.len == old(self.len)
+        && self.head.as_index() == old(self.head.as_index())
+        && self.capacity() == old(self.capacity())
+        && self.ptr() == old(self.ptr()))]
+    #[cfg_attr(kani, kani::modifies(
+        self.writable_slots(dst.as_index(), cmp::min(len, self.capacity().saturating_sub(dst.as_index()))),
+        self.writable_slots(0, len - cmp::min(len, self.capacity().saturating_sub(dst.as_index()))),
+    ))]
     unsafe fn wrap_copy(&mut self, src: WrappedIndex, dst: WrappedIndex, len: usize) {
         debug_assert!(
             cmp::min(src.abs_diff(dst), self.capacity() - src.abs_diff(dst)) + len
@@ -564,6 +674,38 @@ impl<T, A: Allocator> VecDeque<T, A> {
     /// Copies all values from `src` to `dst`, wrapping around if needed.
     /// Assumes capacity is sufficient.
     #[inline]
+    #[safety::requires({
+        let cap = self.capacity();
+        let d = dst.as_index();
+        let len = src.len();
+        let first = cmp::min(len, cap.saturating_sub(d));
+        let base = self.ptr().cast::<mem::MaybeUninit<T>>();
+        let tail = base.wrapping_add(d);
+        let disjoint = |out: *mut mem::MaybeUninit<T>, count: usize| {
+            if T::IS_ZST || len == 0 || count == 0 {
+                return true;
+            }
+            let from = src.as_ptr().addr();
+            let to = out.addr();
+            let size = mem::size_of::<T>();
+            if from <= to { to - from >= len * size } else { from - to >= count * size }
+        };
+        (d < cap || (cap == 0 && d == 0))
+            && len <= cap
+            && core::ub_checks::can_dereference(src as *const [T])
+            && core::ub_checks::can_write(ptr::slice_from_raw_parts_mut(tail, first))
+            && core::ub_checks::can_write(ptr::slice_from_raw_parts_mut(base, len - first))
+            && disjoint(tail, first)
+            && disjoint(base, len - first)
+    })]
+    #[safety::ensures(|_| self.len == old(self.len)
+        && self.head.as_index() == old(self.head.as_index())
+        && self.capacity() == old(self.capacity())
+        && self.ptr() == old(self.ptr()))]
+    #[cfg_attr(kani, kani::modifies(
+        self.writable_slots(dst.as_index(), cmp::min(src.len(), self.capacity().saturating_sub(dst.as_index()))),
+        self.writable_slots(0, src.len() - cmp::min(src.len(), self.capacity().saturating_sub(dst.as_index()))),
+    ))]
     unsafe fn copy_slice(&mut self, dst: WrappedIndex, src: &[T]) {
         debug_assert!(src.len() <= self.capacity());
         let head_room = self.capacity() - dst.as_index();
@@ -629,6 +771,24 @@ impl<T, A: Allocator> VecDeque<T, A> {
     /// Assumes no wrapping around happens.
     /// Assumes capacity is sufficient.
     #[inline]
+    #[safety::requires({
+        let cap = self.capacity();
+        let dst = dst.as_index();
+        let base = self.ptr().wrapping_add(dst).cast::<mem::MaybeUninit<T>>();
+        (dst < cap || (cap == 0 && dst == 0))
+            && (T::IS_ZST
+                || core::ub_checks::can_write(ptr::slice_from_raw_parts_mut(base, cap - dst)))
+            && core::ub_checks::can_write(written as *mut usize)
+    })]
+    #[safety::ensures(|_| {
+        self.capacity() == old(self.capacity())
+            && self.len == old(self.len)
+            && self.head.as_index() == old(self.head.as_index())
+            && self.ptr() == old(self.ptr())
+            && *written >= old(*written)
+            && *written - old(*written) <= old(self.capacity() - dst.as_index())
+    })]
+    #[cfg_attr(kani, kani::modifies(written, self.writable_slots(dst.as_index(), self.capacity().saturating_sub(dst.as_index()))))]
     unsafe fn write_iter(
         &mut self,
         dst: WrappedIndex,
@@ -650,6 +810,41 @@ impl<T, A: Allocator> VecDeque<T, A> {
     ///
     /// Assumes that `iter` yields at most `len` items.
     /// Assumes capacity is sufficient.
+    #[safety::requires({
+        let cap = self.capacity();
+        let head = self.head.as_index();
+        let dst = dst.as_index();
+        let base = self.ptr().cast::<mem::MaybeUninit<T>>();
+        let first = cmp::min(len, cap.saturating_sub(dst));
+        (head < cap || (cap == 0 && head == 0))
+            && (dst < cap || (cap == 0 && dst == 0))
+            && self.len <= cap
+            && dst == self.to_wrapped_index(self.len).as_index()
+            && len <= cap - self.len
+            && core::ub_checks::can_write(ptr::slice_from_raw_parts_mut(
+                base.wrapping_add(dst),
+                if T::IS_ZST { 0 } else { first },
+            ))
+            && core::ub_checks::can_write(ptr::slice_from_raw_parts_mut(
+                base,
+                if T::IS_ZST { 0 } else { len - first },
+            ))
+    })]
+    #[safety::ensures(|result| {
+        *result <= old(len)
+            && self.len == old(self.len) + *result
+            && self.head.as_index() == old(self.head.as_index())
+            && self.capacity() == old(self.capacity())
+            && self.ptr() == old(self.ptr())
+    })]
+    #[cfg_attr(kani, kani::modifies(
+        &mut self.len,
+        self.writable_slots(dst.as_index(), cmp::min(len, self.capacity().saturating_sub(dst.as_index()))),
+        {
+            let first = cmp::min(len, self.capacity().saturating_sub(dst.as_index()));
+            self.writable_slots(0, len - first)
+        },
+    ))]
     unsafe fn write_iter_wrapping(
         &mut self,
         dst: WrappedIndex,
@@ -692,6 +887,46 @@ impl<T, A: Allocator> VecDeque<T, A> {
     /// Frobs the head and tail sections around to handle the fact that we
     /// just reallocated. Unsafe because it trusts old_capacity.
     #[inline]
+    #[safety::requires({
+        let cap = self.capacity();
+        let head = self.head.as_index();
+        let base = self.ptr().cast::<mem::MaybeUninit<T>>();
+        old_capacity <= cap
+            && self.len <= old_capacity
+            && (head < old_capacity || (old_capacity == 0 && head == 0))
+            && (T::IS_ZST
+                || (core::ub_checks::can_dereference(ptr::slice_from_raw_parts(base, cap))
+                    && core::ub_checks::can_write(ptr::slice_from_raw_parts_mut(base, cap))))
+    })]
+    #[safety::ensures(|_| {
+        let (cap, len, head) = (old(self.capacity()), old(self.len), old(self.head.as_index()));
+        let previous_cap = old(old_capacity);
+        let expected_head = if head <= previous_cap - len {
+            head
+        } else {
+            let head_len = previous_cap - head;
+            let tail_len = len - head_len;
+            if head_len > tail_len && cap - previous_cap >= tail_len { head } else { cap - head_len }
+        };
+        self.capacity() == cap && self.len == len && self.ptr() == old(self.ptr())
+            && self.head.as_index() == expected_head
+    })]
+    #[cfg_attr(kani, kani::modifies(&mut self.head, {
+        let head = self.head.as_index();
+        let cap = self.capacity();
+        let (dst, count) = if T::IS_ZST || head <= old_capacity - self.len {
+            (0, 0)
+        } else {
+            let head_len = old_capacity - head;
+            let tail_len = self.len - head_len;
+            if head_len > tail_len && cap - old_capacity >= tail_len {
+                (old_capacity, tail_len)
+            } else {
+                (cap - head_len, head_len)
+            }
+        };
+        self.writable_slots(dst, count)
+    }))]
     unsafe fn handle_capacity_increase(&mut self, old_capacity: usize) {
         let new_capacity = self.capacity();
         debug_assert!(new_capacity >= old_capacity);
@@ -955,6 +1190,24 @@ impl<T, A: Allocator> VecDeque<T, A> {
     /// Also, `initialized.start` < `capacity`, unless both are 0.
     #[inline]
     #[cfg(not(test))]
+    #[safety::requires(initialized.start <= initialized.end
+        && initialized.end <= capacity
+        && (initialized.start < capacity || (initialized.start == 0 && capacity == 0))
+        && !ptr.is_null()
+        && ptr.is_aligned()
+        && (T::IS_ZST || capacity <= isize::MAX as usize / mem::size_of::<T>())
+        && core::ub_checks::can_dereference(ptr::slice_from_raw_parts(
+            ptr.cast::<mem::MaybeUninit<T>>(),
+            if T::IS_ZST { 0 } else { capacity },
+        ))
+        && core::ub_checks::can_dereference(ptr::slice_from_raw_parts(
+            ptr.wrapping_add(initialized.start),
+            if T::IS_ZST { 0 } else { initialized.end - initialized.start },
+        )))]
+    #[safety::ensures(|result| result.head.as_index() == old(initialized.start)
+        && result.len == old(initialized.end - initialized.start)
+        && result.ptr() == old(ptr)
+        && result.capacity() == if T::IS_ZST { usize::MAX } else { old(capacity) })]
     pub(crate) unsafe fn from_contiguous_raw_parts_in(
         ptr: *mut T,
         initialized: Range<usize>,
@@ -1415,6 +1668,53 @@ impl<T, A: Allocator> VecDeque<T, A> {
     ///
     /// `old_head` refers to the head index before `shrink_to` was called. `target_cap`
     /// is the capacity that it was trying to shrink to.
+    #[safety::requires({
+        let (cap, len, head) = (self.capacity(), self.len, self.head.as_index());
+        let previous_head = old_head.as_index();
+        let base = self.ptr().cast::<mem::MaybeUninit<T>>();
+        !T::IS_ZST
+            && target_cap < cap
+            && len <= target_cap
+            && previous_head < cap
+            && head < cap
+            && head == if len == 0 {
+                0
+            } else if len <= cap - previous_head {
+                if previous_head >= target_cap { 0 } else { previous_head }
+            } else {
+                target_cap - (cap - previous_head)
+            }
+            && core::ub_checks::can_dereference(ptr::slice_from_raw_parts(base, cap))
+            && core::ub_checks::can_write(ptr::slice_from_raw_parts_mut(base, cap))
+    })]
+    #[safety::ensures(|_| {
+        let (cap, len, head) = (old(self.capacity()), old(self.len), old(self.head.as_index()));
+        let target = old(target_cap);
+        let expected_head = if head <= target - len {
+            head
+        } else {
+            let head_len = target - head;
+            let tail_len = len - head_len;
+            if tail_len <= cmp::min(head_len, cap - target) { head } else { old(old_head.as_index()) }
+        };
+        self.capacity() == cap && self.len == len && self.ptr() == old(self.ptr())
+            && self.head.as_index() == expected_head
+    })]
+    #[cfg_attr(kani, kani::modifies(&mut self.head, {
+        let head = self.head.as_index();
+        let (dst, count) = if T::IS_ZST || head <= target_cap - self.len {
+            (0, 0)
+        } else {
+            let head_len = target_cap - head;
+            let tail_len = self.len - head_len;
+            if tail_len <= cmp::min(head_len, self.capacity() - target_cap) {
+                (target_cap, tail_len)
+            } else {
+                (old_head.as_index(), head_len)
+            }
+        };
+        self.writable_slots(dst, count)
+    }))]
     unsafe fn abort_shrink(&mut self, old_head: WrappedIndex, target_cap: usize) {
         // Moral equivalent of self.head + self.len <= target_cap. Won't overflow
         // because `self.len <= target_cap`.
@@ -3264,6 +3564,29 @@ impl<T, A: Allocator> VecDeque<T, A> {
     // so it's sound to call here because we're calling with something
     // less than half the length, which is never above half the capacity.
 
+    #[safety::requires({
+        let (cap, head) = (self.capacity(), self.head.as_index());
+        let base = self.ptr().cast::<mem::MaybeUninit<T>>();
+        let slots = if T::IS_ZST { 0 } else { cap };
+        (head < cap || (cap == 0 && head == 0))
+            && self.len <= cap
+            && mid <= self.len / 2
+            && core::ub_checks::can_dereference(ptr::slice_from_raw_parts(base, slots))
+            && core::ub_checks::can_write(ptr::slice_from_raw_parts_mut(base, slots))
+    })]
+    #[safety::ensures(|_| self.capacity() == old(self.capacity())
+        && self.len == old(self.len)
+        && self.ptr() == old(self.ptr())
+        && self.head.as_index() == old(self.to_wrapped_index(mid).as_index()))]
+    #[cfg_attr(kani, kani::modifies(
+        &mut self.head,
+        {
+            let dst = self.to_wrapped_index(self.len).as_index();
+            let count = cmp::min(mid, self.capacity() - dst);
+            self.writable_slots(dst, count)
+        },
+        self.writable_slots(0, mid.saturating_sub(self.capacity() - self.to_wrapped_index(self.len).as_index())),
+    ))]
     unsafe fn rotate_left_inner(&mut self, mid: usize) {
         debug_assert!(mid * 2 <= self.len());
         // SAFETY: Upheld by caller.
@@ -3273,6 +3596,29 @@ impl<T, A: Allocator> VecDeque<T, A> {
         self.head = self.to_wrapped_index(mid);
     }
 
+    #[safety::requires({
+        let (cap, head) = (self.capacity(), self.head.as_index());
+        let base = self.ptr().cast::<mem::MaybeUninit<T>>();
+        let slots = if T::IS_ZST { 0 } else { cap };
+        (head < cap || (cap == 0 && head == 0))
+            && self.len <= cap
+            && k <= self.len / 2
+            && core::ub_checks::can_dereference(ptr::slice_from_raw_parts(base, slots))
+            && core::ub_checks::can_write(ptr::slice_from_raw_parts_mut(base, slots))
+    })]
+    #[safety::ensures(|_| self.capacity() == old(self.capacity())
+        && self.len == old(self.len)
+        && self.ptr() == old(self.ptr())
+        && self.head.as_index() == old(self.wrap_sub(self.head, k).as_index()))]
+    #[cfg_attr(kani, kani::modifies(
+        &mut self.head,
+        {
+            let dst = self.wrap_sub(self.head, k).as_index();
+            let count = cmp::min(k, self.capacity() - dst);
+            self.writable_slots(dst, count)
+        },
+        self.writable_slots(0, k.saturating_sub(self.capacity() - self.wrap_sub(self.head, k).as_index())),
+    ))]
     unsafe fn rotate_right_inner(&mut self, k: usize) {
         debug_assert!(k * 2 <= self.len());
         self.head = self.wrap_sub(self.head, k);
@@ -4156,9 +4502,14 @@ impl<T, const N: usize> From<[T; N]> for VecDeque<T> {
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
 mod verify {
-    use core::kani;
+    use core::num::NonZeroU8;
+    use core::{kani, mem, ptr, slice};
 
-    use crate::collections::VecDeque;
+    use super::TryReserveErrorKind::CapacityOverflow;
+    use super::{
+        Allocator, Global, ManuallyDrop, RawVec, SizedTypeProperties, TryReserveError, VecDeque,
+        WrappedIndex, cmp,
+    };
 
     #[kani::proof]
     fn check_vecdeque_swap() {
@@ -4189,6 +4540,1472 @@ mod verify {
         let k = kani::any_where(|&x: &usize| x < len);
         if k != i && k != j {
             assert!(deque[k] == arr[k]);
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq, kani::Arbitrary)]
+    #[repr(align(16))]
+    struct Align16([u64; 2]);
+
+    #[derive(Clone, Copy, PartialEq, kani::Arbitrary)]
+    #[repr(align(16))]
+    struct Align16Zst;
+
+    fn valid_index(index: usize, cap: usize) -> bool {
+        index < cap || (cap == 0 && index == 0)
+    }
+
+    /// # Safety
+    ///
+    /// Every byte of a value may be initialized to `0x01`.
+    unsafe trait ValidOnesPattern: Sized {}
+
+    /// # Safety
+    ///
+    /// Every fully initialized byte pattern must represent a valid value.
+    unsafe trait ValidAnyByte: ValidOnesPattern {}
+
+    // SAFETY: Every byte pattern is valid for these integers and byte arrays.
+    unsafe impl ValidOnesPattern for u8 {}
+    unsafe impl ValidAnyByte for u8 {}
+    unsafe impl ValidOnesPattern for u16 {}
+    unsafe impl ValidAnyByte for u16 {}
+    unsafe impl ValidOnesPattern for u64 {}
+    unsafe impl ValidAnyByte for u64 {}
+    unsafe impl ValidOnesPattern for [u8; 3] {}
+    unsafe impl ValidAnyByte for [u8; 3] {}
+    unsafe impl ValidOnesPattern for [u8; 2048] {}
+    unsafe impl ValidAnyByte for [u8; 2048] {}
+
+    // SAFETY: Align16 contains only two u64s and has no padding.
+    unsafe impl ValidOnesPattern for Align16 {}
+    unsafe impl ValidAnyByte for Align16 {}
+
+    // SAFETY: These types have no bytes to initialize.
+    unsafe impl ValidOnesPattern for () {}
+    unsafe impl ValidAnyByte for () {}
+    unsafe impl ValidOnesPattern for Align16Zst {}
+    unsafe impl ValidAnyByte for Align16Zst {}
+
+    // SAFETY: The byte 0x01 represents true and a nonzero integer, respectively.
+    unsafe impl ValidOnesPattern for bool {}
+    unsafe impl ValidOnesPattern for NonZeroU8 {}
+
+    // run-kani.sh reserves 12 object bits. The signed offset must represent
+    // the address one past the allocation, including for cap..cap ranges.
+    const MAX_ALLOCATION_BYTES: usize = (1 << (usize::BITS - 12 - 1)) - 1;
+
+    fn alloc_raw_buffer<T>(capacity: usize) -> Option<RawVec<T>> {
+        if T::IS_ZST {
+            Some(RawVec::new())
+        } else if capacity <= MAX_ALLOCATION_BYTES / mem::size_of::<T>() {
+            RawVec::try_with_capacity_in(capacity, Global).ok()
+        } else {
+            None
+        }
+    }
+
+    fn deque_with_initialized_buffer<T: ValidOnesPattern + Copy>() -> Option<VecDeque<T>> {
+        let (cap, head, len) = kani::any();
+        let buf = alloc_raw_buffer::<T>(cap)?;
+        let cap = buf.capacity();
+        if !valid_index(head, cap) || len > cap {
+            return None;
+        }
+        if !T::IS_ZST && cap != 0 {
+            // SAFETY: buf owns cap slots, and ValidOnesPattern permits initializing them this way.
+            unsafe { ptr::write_bytes(buf.ptr(), 1, cap) };
+        }
+        Some(VecDeque { head: WrappedIndex::from_arbitrary_number(head), len, buf })
+    }
+
+    // Used for non-ZST buffers within MAX_ALLOCATION_BYTES, where the sum fits in usize.
+    fn ring_add(start: usize, offset: usize, cap: usize) -> usize {
+        let room = cap - start;
+        if offset < room { start + offset } else { offset - room }
+    }
+
+    fn ring_distance(start: usize, end: usize, cap: usize) -> usize {
+        if end >= start { end - start } else { cap - (start - end) }
+    }
+
+    fn cover_push_wrap(head: usize, len: usize, cap: usize) {
+        kani::cover(len < cap - head, "push before the end of the buffer");
+        kani::cover(len >= cap - head, "push wraps around the buffer");
+    }
+
+    fn verify_push_unchecked<T: ValidOnesPattern + kani::Arbitrary + Copy + PartialEq>(
+        cover: impl FnOnce(usize, usize, usize),
+    ) {
+        let Some(mut deque) = deque_with_initialized_buffer::<T>() else { return };
+        let cap = deque.capacity();
+        let head = deque.head.as_index();
+        if deque.len == cap {
+            deque.len = 0;
+            return;
+        }
+        kani::cover(cap > 1024, "push with spare capacity in a buffer larger than 1024 slots");
+        cover(head, deque.len, cap);
+        let tail = deque.to_wrapped_index(deque.len).as_index();
+        let value = kani::any();
+        // SAFETY: the deque has space for one more element.
+        unsafe {
+            deque.push_unchecked(value);
+            assert!(deque.ptr().add(tail).read() == value);
+        }
+        deque.len = 0;
+    }
+
+    fn verify_buffer_read<T: ValidOnesPattern + kani::Arbitrary + Copy + PartialEq>() {
+        let Some(mut deque) = deque_with_initialized_buffer::<T>() else { return };
+        let index: usize = kani::any();
+        if index >= deque.capacity() {
+            deque.len = 0;
+            return;
+        }
+        kani::cover(
+            deque.capacity() > 1024,
+            "read an initialized slot in a buffer larger than 1024 slots",
+        );
+        let value = kani::any();
+        // SAFETY: index identifies a slot, and the write initializes the value being read.
+        unsafe {
+            deque.ptr().add(index).write(value);
+            assert!(deque.buffer_read(WrappedIndex::from_arbitrary_number(index)) == value);
+        }
+        deque.len = 0;
+    }
+
+    fn verify_buffer_write<T: ValidOnesPattern + kani::Arbitrary + Copy + PartialEq>() {
+        let Some(mut deque) = deque_with_initialized_buffer::<T>() else { return };
+        let index: usize = kani::any();
+        if index >= deque.capacity() {
+            deque.len = 0;
+            return;
+        }
+        kani::cover(deque.capacity() > 1024, "write a slot in a buffer larger than 1024 slots");
+        let value = kani::any();
+        // SAFETY: index identifies a writable slot in the deque.
+        unsafe {
+            assert!(
+                *deque.buffer_write(WrappedIndex::from_arbitrary_number(index), value) == value
+            );
+        }
+        deque.len = 0;
+    }
+
+    fn cover_empty_buffer(cap: usize) {
+        kani::cover(cap == 0, "empty range in a zero-capacity buffer");
+    }
+
+    fn verify_buffer_range<T: ValidOnesPattern + Copy>(cover: impl FnOnce(usize)) {
+        let Some(deque) = deque_with_initialized_buffer::<T>() else { return };
+        // VecDeque::drop also calls buffer_range. Release the buffer directly so
+        // the contract proof sees a single call.
+        let deque = ManuallyDrop::new(deque);
+        let cap = deque.capacity();
+        let start: usize = kani::any();
+        let end: usize = kani::any();
+        if start <= end && end <= cap {
+            // SAFETY: both endpoints are within the buffer or one past its end.
+            let _ = unsafe { deque.buffer_range(start..end) };
+            kani::cover(
+                start < end && cap > 1024,
+                "nonempty range in a buffer larger than 1024 slots",
+            );
+            kani::cover(
+                cap > 0 && start == cap && end == cap,
+                "empty range at the end of the buffer",
+            );
+            cover(cap);
+        }
+        // SAFETY: the elements are Copy and ManuallyDrop leaves the deque's buffer
+        // for us to release exactly once.
+        drop(unsafe { ptr::read(&deque.buf) });
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum CopyKind {
+        Contiguous,
+        Nonoverlapping,
+    }
+
+    // Check value preservation for three elements in addition to the symbolic-length contract check.
+    const OBSERVED_COUNT: usize = 3;
+
+    unsafe fn transfer<T>(
+        deque: &mut VecDeque<T>,
+        kind: CopyKind,
+        src: WrappedIndex,
+        dst: WrappedIndex,
+        count: usize,
+    ) {
+        // SAFETY: the caller checks the bounds and overlap rule for this kind.
+        unsafe {
+            match kind {
+                CopyKind::Contiguous => deque.copy(src, dst, count),
+                CopyKind::Nonoverlapping => deque.copy_nonoverlapping(src, dst, count),
+            }
+        }
+    }
+
+    fn cover_wrap_copy(src: usize, dst: usize, count: usize, cap: usize) {
+        let after = ring_distance(src, dst, cap) < count;
+        let src_wraps = cap - src < count;
+        let dst_wraps = cap - dst < count;
+        let moves = count == OBSERVED_COUNT && src != dst;
+        let gap = src.abs_diff(dst);
+        kani::cover(moves && !src_wraps && !dst_wraps, "neither range wraps");
+        kani::cover(
+            moves && !after && !src_wraps && dst_wraps,
+            "only destination wraps, destination before source",
+        );
+        kani::cover(
+            moves && after && !src_wraps && dst_wraps,
+            "only destination wraps, destination after source",
+        );
+        kani::cover(
+            moves && !after && src_wraps && !dst_wraps,
+            "only source wraps, destination before source",
+        );
+        kani::cover(
+            moves && after && src_wraps && !dst_wraps,
+            "only source wraps, destination after source",
+        );
+        kani::cover(
+            moves && !after && src_wraps && dst_wraps,
+            "both ranges wrap, destination before source",
+        );
+        kani::cover(
+            moves && after && src_wraps && dst_wraps,
+            "both ranges wrap, destination after source",
+        );
+        kani::cover(moves && cmp::min(gap, cap - gap) < count, "distinct overlapping ranges");
+    }
+
+    fn verify_copy<T: ValidAnyByte + Copy>(kind: CopyKind) {
+        let Some(mut deque) = deque_with_initialized_buffer::<T>() else { return };
+        let cap = deque.capacity();
+        let src: usize = kani::any();
+        let dst: usize = kani::any();
+        let count: usize = kani::any();
+        let slot: usize = kani::any();
+        let byte: usize = kani::any();
+        if !valid_index(src, cap)
+            || !valid_index(dst, cap)
+            || !valid_index(slot, cap)
+            || count > cap
+            || (!T::IS_ZST && byte >= mem::size_of::<T>())
+        {
+            deque.len = 0;
+            return;
+        }
+        let gap = src.abs_diff(dst);
+        let src_room = cap - src;
+        let dst_room = cap - dst;
+        if count > src_room
+            || count > dst_room
+            || (kind == CopyKind::Nonoverlapping && !T::IS_ZST && gap < count)
+        {
+            deque.len = 0;
+            return;
+        }
+        let from = WrappedIndex::from_arbitrary_number(src);
+        let to = WrappedIndex::from_arbitrary_number(dst);
+        // SAFETY: The input checks establish the transfer bounds and overlap rule.
+        // ValidAnyByte permits changing the observed byte without invalidating a slot.
+        unsafe {
+            if !T::IS_ZST && count == OBSERVED_COUNT {
+                let offset = ring_distance(dst, slot, cap);
+                let original = if offset < count { ring_add(src, offset, cap) } else { slot };
+                let value: u8 = kani::any();
+                deque.ptr().add(original).cast::<u8>().add(byte).write(value);
+                transfer(&mut deque, kind, from, to, OBSERVED_COUNT);
+                assert!(deque.ptr().add(slot).cast::<u8>().add(byte).read() == value);
+            } else {
+                transfer(&mut deque, kind, from, to, count);
+            }
+        }
+        kani::cover(count > 1024, "copy more than 1024 slots");
+        deque.len = 0;
+    }
+
+    fn cover_long_wrap(_: usize, _: usize, count: usize, _: usize) {
+        kani::cover(count > 1024, "wrapped-copy contract with more than 1024 slots");
+    }
+
+    fn cover_u8_wrap(src: usize, dst: usize, count: usize, cap: usize) {
+        cover_long_wrap(src, dst, count, cap);
+        cover_wrap_copy(src, dst, count, cap);
+    }
+
+    fn verify_wrap_copy<T: ValidOnesPattern + Copy>(
+        cover: impl FnOnce(usize, usize, usize, usize),
+    ) {
+        let Some(mut deque) = deque_with_initialized_buffer::<T>() else { return };
+        let cap = deque.capacity();
+        let src: usize = kani::any();
+        let dst: usize = kani::any();
+        let count: usize = kani::any();
+        if !valid_index(src, cap) || !valid_index(dst, cap) || count > cap {
+            deque.len = 0;
+            return;
+        }
+        let gap = src.abs_diff(dst);
+        if cmp::min(gap, cap - gap) > cap - count {
+            deque.len = 0;
+            return;
+        }
+        let from = WrappedIndex::from_arbitrary_number(src);
+        let to = WrappedIndex::from_arbitrary_number(dst);
+        // SAFETY: the inputs satisfy the ring geometry and overlap rule.
+        unsafe { deque.wrap_copy(from, to, count) };
+        cover(src, dst, count, cap);
+        deque.len = 0;
+    }
+
+    fn verify_copy_slice<T: ValidAnyByte + Copy>() {
+        let Some(mut deque) = deque_with_initialized_buffer::<T>() else { return };
+        let cap = deque.capacity();
+        let dst: usize = kani::any();
+        let count: usize = kani::any();
+        let slot: usize = kani::any();
+        let byte: usize = kani::any();
+        if !valid_index(dst, cap)
+            || !valid_index(slot, cap)
+            || count > cap
+            || (!T::IS_ZST && byte >= mem::size_of::<T>())
+        {
+            deque.len = 0;
+            return;
+        }
+        let buf = if T::IS_ZST {
+            RawVec::<T>::new()
+        } else {
+            let Ok(buf) = RawVec::<T>::try_with_capacity_in(count, Global) else {
+                deque.len = 0;
+                return;
+            };
+            buf
+        };
+        let to = WrappedIndex::from_arbitrary_number(dst);
+        // SAFETY: Both buffers own disjoint allocations for nonempty non-ZST ranges.
+        // ValidAnyByte permits the byte writes, and the source is initialized before slicing.
+        unsafe {
+            if !T::IS_ZST && count != 0 {
+                ptr::write_bytes(buf.ptr(), 1, count);
+            }
+            if !T::IS_ZST && count == OBSERVED_COUNT {
+                let offset = ring_distance(dst, slot, cap);
+                let value: u8 = kani::any();
+                if offset < count {
+                    buf.ptr().add(offset).cast::<u8>().add(byte).write(value);
+                } else {
+                    deque.ptr().add(slot).cast::<u8>().add(byte).write(value);
+                }
+                deque.copy_slice(to, slice::from_raw_parts(buf.ptr(), OBSERVED_COUNT));
+                assert!(deque.ptr().add(slot).cast::<u8>().add(byte).read() == value);
+            } else {
+                deque.copy_slice(to, slice::from_raw_parts(buf.ptr(), count));
+            }
+        }
+        kani::cover(count > 1024 && count <= cap - dst, "one-segment copy of more than 1024 slots");
+        kani::cover(count > cap - dst, "two-segment copy");
+        deque.len = 0;
+    }
+
+    macro_rules! contract_harnesses {
+        (
+            #[kani::proof_for_contract(VecDeque::<T>::$target:ident)]
+            $body:ident $(, $arg:expr)*;
+            $($name:ident: $ty:ty),+ $(,)?
+        ) => {
+            contract_harnesses!(@cases $target, $body, ($($arg),*); $($name: $ty),+);
+        };
+        (@cases $target:ident, $body:ident, $args:tt; $($name:ident: $ty:ty),+) => {
+            $(
+                contract_harnesses!(@case $target, $body, $args; $name: $ty);
+            )+
+        };
+        (@case $target:ident, $body:ident, ($($arg:expr),*); $name:ident: $ty:ty) => {
+            #[kani::proof_for_contract(VecDeque::<$ty>::$target)]
+            fn $name() {
+                $body::<$ty>($($arg),*);
+            }
+        };
+    }
+
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::push_unchecked)]
+        verify_push_unchecked, cover_push_wrap;
+        check_push_unchecked_u8: u8,
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::push_unchecked)]
+        verify_push_unchecked, |_, _, _| {};
+        check_push_unchecked_u64: u64,
+        check_push_unchecked_align16_zst: Align16Zst, check_push_unchecked_nonzero: NonZeroU8,
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::buffer_read)]
+        verify_buffer_read;
+        check_buffer_read_u8: u8, check_buffer_read_u64: u64,
+        check_buffer_read_zst: (), check_buffer_read_bool: bool,
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::buffer_write)]
+        verify_buffer_write;
+        check_buffer_write_u8: u8, check_buffer_write_zst: (),
+        check_buffer_write_align16: Align16, check_buffer_write_nonzero: NonZeroU8,
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::buffer_range)]
+        verify_buffer_range, cover_empty_buffer;
+        check_buffer_range_u8: u8, check_buffer_range_u64: u64,
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::buffer_range)]
+        verify_buffer_range, |_| {};
+        check_buffer_range_zst: (),
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::copy)]
+        verify_copy, CopyKind::Contiguous;
+        check_copy_u8: u8, check_copy_u64: u64, check_copy_zst: (),
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::copy_nonoverlapping)]
+        verify_copy, CopyKind::Nonoverlapping;
+        check_copy_nonoverlapping_u8: u8, check_copy_nonoverlapping_u64: u64,
+        check_copy_nonoverlapping_zst: (), check_copy_nonoverlapping_align16_zst: Align16Zst,
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::wrap_copy)]
+        verify_wrap_copy, cover_u8_wrap;
+        check_wrap_copy_u8: u8,
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::wrap_copy)]
+        verify_wrap_copy, cover_long_wrap;
+        check_wrap_copy_zst: (),
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::copy_slice)]
+        verify_copy_slice;
+        check_copy_slice_u8: u8, check_copy_slice_u16: u16,
+        check_copy_slice_zst: (), check_copy_slice_align16_zst: Align16Zst,
+    );
+
+    fn verify_handle_capacity_increase<T: ValidOnesPattern + Copy>(
+        cover: impl FnOnce(usize, usize, usize, usize),
+    ) {
+        let Some(mut deque) = deque_with_initialized_buffer::<T>() else { return };
+        let (cap, len, head) = (deque.capacity(), deque.len, deque.head.as_index());
+        let old_cap: usize = kani::any();
+        if old_cap > cap || len > old_cap || !valid_index(head, old_cap) {
+            deque.len = 0;
+            return;
+        }
+        // SAFETY: the initialized buffer covers cap slots, and the metadata fits old_cap.
+        unsafe { deque.handle_capacity_increase(old_cap) };
+        cover(cap, len, head, old_cap);
+        deque.len = 0;
+    }
+
+    fn cover_capacity_increase(cap: usize, len: usize, head: usize, old_cap: usize) {
+        let wrapped = head > old_cap - len;
+        let head_len = old_cap - head;
+        let tail_len = len.saturating_sub(head_len);
+        let move_tail = head_len > tail_len && cap - old_cap >= tail_len;
+        kani::cover(!wrapped, "A: the deque is contiguous");
+        kani::cover(wrapped && move_tail, "B: move the tail");
+        kani::cover(wrapped && !move_tail, "C: move the head");
+        kani::cover(cap > 1024, "capacity increase to more than 1024 slots");
+    }
+
+    #[cfg(not(test))]
+    fn verify_from_contiguous_raw_parts_in<T: ValidOnesPattern + Copy>(
+        cover: impl FnOnce(usize, usize, usize),
+    ) {
+        let Some(mut deque) = deque_with_initialized_buffer::<T>() else { return };
+        let cap = if T::IS_ZST { kani::any() } else { deque.capacity() };
+        let (len, start) = (deque.len, deque.head.as_index());
+        if !valid_index(start, cap) || len > cap - start {
+            deque.len = 0;
+            return;
+        }
+
+        let deque = ManuallyDrop::new(deque);
+        let end = start + len;
+        // SAFETY: the allocation came from Global, all slots are initialized, and the range
+        // fits within cap with a valid start. ManuallyDrop lets result take ownership.
+        let mut result =
+            unsafe { VecDeque::from_contiguous_raw_parts_in(deque.ptr(), start..end, cap, Global) };
+        cover(cap, start, end);
+        result.len = 0;
+    }
+
+    #[cfg(not(test))]
+    fn cover_raw_parts(cap: usize, start: usize, end: usize) {
+        kani::cover(cap == 0 && start == 0 && end == 0, "empty range with zero capacity");
+        kani::cover(start == end && end < cap, "empty range inside an allocation");
+        kani::cover(start < end && cap > 1024, "nonempty range in more than 1024 slots");
+    }
+
+    fn verify_abort_shrink<T: ValidOnesPattern + Copy>(
+        cover: impl FnOnce(usize, usize, usize, usize),
+    ) {
+        let Some(mut deque) = deque_with_initialized_buffer::<T>() else { return };
+        let (cap, len, old_head) = (deque.capacity(), deque.len, deque.head);
+        let target: usize = kani::any();
+        if target >= cap || len > target {
+            deque.len = 0;
+            return;
+        }
+
+        let old_head = old_head.as_index();
+        let old_head_room = cap - old_head;
+        let head = if len > old_head_room {
+            target - old_head_room
+        } else if len == 0 || old_head >= target {
+            0
+        } else {
+            old_head
+        };
+        deque.head = WrappedIndex::from_arbitrary_number(head);
+        // SAFETY: the buffer is initialized and head is the prepared index for target.
+        unsafe { deque.abort_shrink(WrappedIndex::from_arbitrary_number(old_head), target) };
+        cover(cap, len, head, target);
+        deque.len = 0;
+    }
+
+    fn cover_abort_shrink(cap: usize, len: usize, head: usize, target: usize) {
+        let wrapped = head > target - len;
+        let head_len = target - head;
+        let tail_len = len.saturating_sub(head_len);
+        let move_tail = tail_len <= cmp::min(head_len, cap - target);
+        kani::cover(!wrapped, "prepared deque is contiguous");
+        kani::cover(wrapped && move_tail, "move the tail beyond the shrink target");
+        kani::cover(wrapped && !move_tail, "restore the old head");
+        kani::cover(cap > 1024, "abort shrink with more than 1024 slots");
+    }
+
+    fn verify_rotate_left_inner<T: ValidOnesPattern + Copy>(
+        cover: impl FnOnce(usize, usize, usize),
+    ) {
+        let Some(mut deque) = deque_with_initialized_buffer::<T>() else { return };
+        let mid: usize = kani::any();
+        if mid > deque.len / 2 {
+            deque.len = 0;
+            return;
+        }
+        let cap = deque.capacity();
+        let dst = deque.to_wrapped_index(deque.len).as_index();
+        // SAFETY: the rotation amount is at most half the length.
+        unsafe { deque.rotate_left_inner(mid) };
+        cover(mid, cap, dst);
+        deque.len = 0;
+    }
+
+    fn verify_rotate_right_inner<T: ValidOnesPattern + Copy>(
+        cover: impl FnOnce(usize, usize, usize),
+    ) {
+        let Some(mut deque) = deque_with_initialized_buffer::<T>() else { return };
+        let k: usize = kani::any();
+        if k > deque.len / 2 {
+            deque.len = 0;
+            return;
+        }
+        let cap = deque.capacity();
+        let dst = deque.wrap_sub(deque.head, k).as_index();
+        // SAFETY: the rotation amount is at most half the length.
+        unsafe { deque.rotate_right_inner(k) };
+        cover(k, cap, dst);
+        deque.len = 0;
+    }
+
+    fn cover_rotation(count: usize, cap: usize, dst: usize) {
+        kani::cover(count == 0, "rotate by zero");
+        kani::cover(count > cap - dst, "nonzero rotation writes across the ring boundary");
+        kani::cover(cap > 1024 && count != 0, "rotate in a buffer larger than 1024 slots");
+    }
+
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::handle_capacity_increase)]
+        verify_handle_capacity_increase, cover_capacity_increase;
+        check_handle_capacity_increase_u8: u8,
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::handle_capacity_increase)]
+        verify_handle_capacity_increase, |_, _, _, _| {};
+        check_handle_capacity_increase_u64: u64, check_handle_capacity_increase_zst: (),
+    );
+    #[cfg(not(test))]
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::from_contiguous_raw_parts_in)]
+        verify_from_contiguous_raw_parts_in, cover_raw_parts;
+        check_from_contiguous_raw_parts_in_u8: u8,
+    );
+    #[cfg(not(test))]
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::from_contiguous_raw_parts_in)]
+        verify_from_contiguous_raw_parts_in, |_, _, _| {};
+        check_from_contiguous_raw_parts_in_u64: u64, check_from_contiguous_raw_parts_in_zst: (),
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::abort_shrink)]
+        verify_abort_shrink, cover_abort_shrink;
+        check_abort_shrink_u8: u8,
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::abort_shrink)]
+        verify_abort_shrink, |_, _, _, _| {};
+        check_abort_shrink_u64: u64,
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::rotate_left_inner)]
+        verify_rotate_left_inner, cover_rotation;
+        check_rotate_left_inner_u8: u8,
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::rotate_left_inner)]
+        verify_rotate_left_inner, |_, _, _| {};
+        check_rotate_left_inner_u64: u64, check_rotate_left_inner_zst: (),
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::rotate_right_inner)]
+        verify_rotate_right_inner, cover_rotation;
+        check_rotate_right_inner_u8: u8,
+    );
+    contract_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::rotate_right_inner)]
+        verify_rotate_right_inner, |_, _, _| {};
+        check_rotate_right_inner_u64: u64, check_rotate_right_inner_zst: (),
+    );
+
+    #[cfg(not(test))]
+    #[kani::proof]
+    fn check_from_exhausted_into_iter() {
+        if kani::any() {
+            let deque: VecDeque<u8> = super::Vec::new().into_iter().collect();
+            assert!(deque.is_empty() && deque.capacity() == 0 && deque.head.is_zero());
+            kani::cover(deque.is_empty(), "convert an empty Vec with no allocation");
+            return;
+        }
+
+        let mut vec = super::Vec::<u8>::with_capacity(2);
+        vec.push(1);
+        vec.push(2);
+        let base = vec.as_ptr();
+        assert!(vec.capacity() == 2);
+        let mut iter = vec.into_iter();
+        assert!(iter.next() == Some(1));
+        if kani::any() {
+            let mut deque: VecDeque<u8> = iter.collect();
+            assert!(deque.capacity() == 2 && deque.ptr() == base.cast_mut());
+            assert!(valid_index(deque.head.as_index(), deque.capacity()));
+            assert!(deque.len() == 1 && deque.front() == Some(&2));
+            deque.push_back(4);
+            assert!(deque.len() == 2 && deque[0] == 2 && deque[1] == 4);
+            kani::cover(deque.len() == 2, "partially consumed Vec retains its remaining element");
+            return;
+        }
+
+        assert!(iter.next() == Some(2));
+        assert!(iter.as_slice().is_empty());
+        assert!(iter.as_slice().as_ptr() == base.wrapping_add(2));
+        let mut deque: VecDeque<u8> = iter.collect();
+        assert!(deque.capacity() == 2 && deque.ptr() == base.cast_mut());
+        assert!(valid_index(deque.head.as_index(), deque.capacity()));
+        assert!(deque.is_empty());
+        deque.push_back(3);
+        deque.push_back(4);
+        assert!(deque.len() == 2 && deque[0] == 3 && deque[1] == 4);
+        kani::cover(deque.len() == 2, "exhausted a full Vec and refilled its buffer");
+    }
+
+    fn verify_reserve_capacity_overflow(
+        reserve_u8: impl FnOnce(&mut VecDeque<u8>, usize) -> Result<(), TryReserveError>,
+        reserve_u64: impl FnOnce(&mut VecDeque<u64>, usize) -> Result<(), TryReserveError>,
+    ) {
+        let mut nonempty = VecDeque::from([1u8]);
+        let error = reserve_u8(&mut nonempty, usize::MAX);
+        let overflow = matches!(error, Err(err) if err.kind() == CapacityOverflow);
+        assert!(overflow);
+        assert!(nonempty.len() == 1 && nonempty.front() == Some(&1));
+        kani::cover(overflow, "length addition overflows");
+
+        let mut empty = VecDeque::<u64>::new();
+        let oversized = isize::MAX as usize / mem::size_of::<u64>() + 1;
+        let error = reserve_u64(&mut empty, oversized);
+        let overflow = matches!(error, Err(err) if err.kind() == CapacityOverflow);
+        assert!(overflow);
+        assert!(empty.is_empty() && empty.capacity() == 0);
+        kani::cover(overflow, "allocation layout overflows");
+    }
+
+    #[kani::proof]
+    fn check_try_reserve_capacity_overflow() {
+        verify_reserve_capacity_overflow(VecDeque::try_reserve, VecDeque::try_reserve);
+    }
+
+    #[kani::proof]
+    fn check_try_reserve_exact_capacity_overflow() {
+        verify_reserve_capacity_overflow(VecDeque::try_reserve_exact, VecDeque::try_reserve_exact);
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_reserve_capacity_overflow_panics() {
+        let mut deque = VecDeque::from([1u8]);
+        deque.reserve(usize::MAX);
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_reserve_exact_capacity_overflow_panics() {
+        let mut deque = VecDeque::from([1u8]);
+        deque.reserve_exact(usize::MAX);
+    }
+
+    #[derive(Clone, kani::Arbitrary)]
+    #[repr(transparent)]
+    struct NoopDrop(u8);
+
+    impl Drop for NoopDrop {
+        fn drop(&mut self) {}
+    }
+
+    // SAFETY: NoopDrop is transparent over u8.
+    unsafe impl ValidOnesPattern for NoopDrop {}
+
+    fn deque_with_initialized_elements<T: ValidOnesPattern>(
+        cap: usize,
+        head: usize,
+        len: usize,
+    ) -> Option<VecDeque<T>> {
+        let buf = alloc_raw_buffer::<T>(cap)?;
+        let cap = buf.capacity();
+        if !valid_index(head, cap) || len > cap {
+            return None;
+        }
+        if !T::IS_ZST && len != 0 {
+            // SAFETY: The two live ranges fit in the allocation and are disjoint because len <= cap.
+            // ValidOnesPattern permits initializing both ranges with 0x01.
+            let first = cmp::min(len, cap - head);
+            unsafe {
+                ptr::write_bytes(buf.ptr().add(head), 1, first);
+                ptr::write_bytes(buf.ptr(), 1, len - first);
+            }
+        }
+        Some(VecDeque { head: WrappedIndex::from_arbitrary_number(head), len, buf })
+    }
+
+    struct SymbolicIter<T> {
+        remaining: usize,
+        item: core::marker::PhantomData<T>,
+    }
+
+    impl<T: kani::Arbitrary> SymbolicIter<T> {
+        fn new(remaining: usize) -> Self {
+            Self { remaining, item: core::marker::PhantomData }
+        }
+    }
+
+    impl<T: kani::Arbitrary> Iterator for SymbolicIter<T> {
+        type Item = T;
+
+        fn next(&mut self) -> Option<T> {
+            self.nth(0)
+        }
+
+        fn nth(&mut self, index: usize) -> Option<T> {
+            let remaining = self.remaining;
+            self.remaining = remaining.saturating_sub(index.saturating_add(1));
+            (index < remaining).then(kani::any)
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            (self.remaining, Some(self.remaining))
+        }
+    }
+
+    // Instantiate the real fold callback at the last index of a symbolic
+    // prefix. Varying the prefix length reaches any legal iteration index.
+    struct SingleStepEnumerateFold<I>(core::marker::PhantomData<I>);
+
+    impl<I: Iterator> SingleStepEnumerateFold<I> {
+        fn fold<Acc, Fold>(mut iter: core::iter::Enumerate<I>, init: Acc, mut fold: Fold) -> Acc
+        where
+            Fold: FnMut(Acc, (usize, I::Item)) -> Acc,
+        {
+            if let Some(last) = iter.size_hint().0.checked_sub(1) {
+                fold(init, iter.nth(last).unwrap())
+            } else {
+                init
+            }
+        }
+    }
+
+    fn verify_write_iter_step<T: ValidOnesPattern + kani::Arbitrary>(
+        cover: impl FnOnce(usize, usize, usize, bool),
+    ) {
+        let (cap, head, len, count, initial) = kani::any();
+        let Some(deque) = deque_with_initialized_elements::<T>(cap, head, len) else { return };
+        let mut deque = ManuallyDrop::new(deque);
+        let cap = deque.capacity();
+        let dst: usize = kani::any();
+        if valid_index(dst, cap) && count <= cap - dst && initial <= usize::MAX - count {
+            let mut written = initial;
+            // SAFETY: At most count items fit in the contiguous destination and written cannot
+            // overflow. The single modeled write initializes the last slot of the prefix.
+            unsafe {
+                deque.write_iter(
+                    WrappedIndex::from_arbitrary_number(dst),
+                    SymbolicIter::new(count),
+                    &mut written,
+                );
+                if count != 0 {
+                    ptr::drop_in_place(deque.ptr().add(dst + (count - 1)));
+                }
+            }
+            assert_eq!(written, initial + usize::from(count != 0));
+            cover(cap, count, initial, len != 0 && dst == head && count != 0);
+        }
+
+        // SAFETY: ManuallyDrop suppresses deque destruction. Any overwritten active value and
+        // the remaining elements have inert destructors in these harnesses. Release buf once.
+        unsafe { ptr::drop_in_place(&mut deque.buf) };
+    }
+
+    struct WriteIterLoopModel<T, A>(core::marker::PhantomData<(T, A)>);
+
+    impl<T: Clone, A: Allocator> WriteIterLoopModel<T, A> {
+        unsafe fn write_iter(
+            deque: &mut VecDeque<T, A>,
+            dst: WrappedIndex,
+            mut iter: impl Iterator<Item = T>,
+            written: &mut usize,
+        ) {
+            let (n, upper) = iter.size_hint();
+            assert_eq!(upper, Some(n));
+            assert!(n <= deque.capacity() - dst.as_index());
+            if let Some(last) = n.checked_sub(1) {
+                // Advance the real iterator before abstracting the writes. The
+                // first segment borrows the iterator used by the second segment.
+                let item = iter.nth(last).unwrap();
+                assert_eq!(iter.size_hint(), (0, Some(0)));
+                let initial = *written;
+                let end = initial + n;
+                let mut count = initial;
+                let slots = ptr::slice_from_raw_parts_mut(
+                    deque.ptr().wrapping_add(dst.as_index()).cast::<mem::MaybeUninit<T>>(),
+                    if T::IS_ZST { 0 } else { n },
+                );
+                #[kani::loop_invariant(initial <= count && count <= end)]
+                #[kani::loop_modifies(&count, slots)]
+                while count < end {
+                    // SAFETY: The invariant confines each write to the modeled segment.
+                    unsafe { deque.buffer_write(dst.add(count - initial), item.clone()) };
+                    count += 1;
+                }
+                *written = count;
+            }
+        }
+    }
+
+    fn verify_write_iter_wrapping<T: ValidOnesPattern + Clone + kani::Arbitrary>(
+        cover: impl FnOnce(usize, usize, usize, usize),
+    ) {
+        let (cap, head, len, limit, count) = kani::any();
+        let Some(deque) = deque_with_initialized_elements::<T>(cap, head, len) else { return };
+        // The modeled elements have inert destructors. Release the allocation
+        // directly so dropping a symbolic-length deque adds no second loop.
+        let mut deque = ManuallyDrop::new(deque);
+        let cap = deque.capacity();
+        if limit <= cap - len && count <= limit {
+            let dst = deque.to_wrapped_index(len).as_index();
+            // SAFETY: At most limit elements fit in the spare ring starting at dst.
+            let result = unsafe {
+                deque.write_iter_wrapping(
+                    WrappedIndex::from_arbitrary_number(dst),
+                    SymbolicIter::new(count),
+                    limit,
+                )
+            };
+            assert_eq!(result, count);
+            assert_eq!(deque.len, len + count);
+            cover(cap, dst, count, limit);
+        }
+        // SAFETY: This is the sole owner of the allocation and it is manually dropped.
+        unsafe { ptr::drop_in_place(&mut deque.buf) };
+    }
+
+    trait SkipRepeatAdvance: Iterator {
+        fn advance_by(&mut self, count: usize) -> Result<(), core::num::NonZeroUsize> {
+            self.advance_for_model(count)
+        }
+
+        fn advance_for_model(&mut self, count: usize) -> Result<(), core::num::NonZeroUsize>;
+    }
+
+    impl<I: Iterator> SkipRepeatAdvance for I {
+        default fn advance_for_model(
+            &mut self,
+            count: usize,
+        ) -> Result<(), core::num::NonZeroUsize> {
+            // Kani resolves the default Iterator method by definition. Preserve
+            // its Sized behavior for other iterators reached in these harnesses.
+            let Some(count) = core::num::NonZeroUsize::new(count) else { return Ok(()) };
+            self.try_fold(count, |left, _| core::num::NonZeroUsize::new(left.get() - 1))
+                .map_or(Ok(()), Err)
+        }
+    }
+
+    impl<T> SkipRepeatAdvance for core::iter::RepeatWith<fn() -> T> {
+        fn advance_for_model(&mut self, _: usize) -> Result<(), core::num::NonZeroUsize> {
+            // The growth harnesses supply a constant generator and the skipped
+            // values have inert destructors. The real nth still calls next once.
+            Ok(())
+        }
+    }
+
+    // The common iterator stubs use the u8 path to identify the generic Iterator method.
+    // The optional write_iter stub is instantiated with the harness's element type.
+    macro_rules! iter_harnesses {
+        (
+            #[kani::$proof:ident $((VecDeque::<T>::$target:ident))?]
+            $([#[kani::stub(VecDeque::<T>::$method:ident, $model:ident::<T, Global>::$replacement:ident)]])?
+            $(#[kani::stub $stub_args:tt])*
+            $verify:ident($($arg:expr),* $(,)?);
+            $($name:ident: $ty:ty),+ $(,)?
+        ) => {
+            iter_harnesses!(@cases [
+                #[kani::$proof $((VecDeque::<T>::$target))?]
+                $([#[kani::stub(VecDeque::<T>::$method, $model::<T, Global>::$replacement)]])?
+                $(#[kani::stub $stub_args])*
+                $verify($($arg),*)
+            ]; $($name: $ty),+);
+        };
+        (@cases $spec:tt; $($name:ident: $ty:ty),+) => {
+            $(iter_harnesses!(@case $spec; $name: $ty);)+
+        };
+        (@case [
+            #[kani::$proof:ident $((VecDeque::<T>::$target:ident))?]
+            $([#[kani::stub(VecDeque::<T>::$method:ident, $model:ident::<T, Global>::$replacement:ident)]])?
+            $(#[$stub:meta])*
+            $verify:ident($($arg:expr),*)
+        ]; $name:ident: $ty:ty) => {
+            #[kani::$proof $((VecDeque::<$ty>::$target))?]
+            $(#[kani::stub(VecDeque::<$ty>::$method, $model::<$ty, Global>::$replacement)])?
+            $(#[$stub])*
+            fn $name() {
+                $verify::<$ty>($($arg),*);
+            }
+        };
+    }
+
+    iter_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::write_iter)]
+        #[kani::stub(
+            <core::iter::Enumerate<SymbolicIter<u8>> as core::iter::Iterator>::fold,
+            SingleStepEnumerateFold::<SymbolicIter<u8>>::fold
+        )]
+        verify_write_iter_step(|cap, count, initial, overwrites_head| {
+            kani::cover(cap > 1024 && count != 0, "write into a buffer larger than 1024 slots");
+            kani::cover(count == 1, "callback index is zero");
+            kani::cover(count > 1, "callback index is nonzero");
+            kani::cover(count != 0 && initial != 0, "increment a nonzero write count");
+            kani::cover(overwrites_head, "write starts at the head of a nonempty deque");
+        });
+        check_write_iter_step_u8: u8,
+    );
+    iter_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::write_iter)]
+        #[kani::stub(
+            <core::iter::Enumerate<SymbolicIter<u8>> as core::iter::Iterator>::fold,
+            SingleStepEnumerateFold::<SymbolicIter<u8>>::fold
+        )]
+        verify_write_iter_step(|_, _, _, _| {});
+        check_write_iter_step_u64: u64,
+        check_write_iter_step_bool: bool,
+        check_write_iter_step_nonzero: NonZeroU8,
+        check_write_iter_step_arr3: [u8; 3],
+        check_write_iter_step_align16: Align16,
+        check_write_iter_step_zst: (),
+        check_write_iter_step_align16_zst: Align16Zst,
+        check_write_iter_step_drop: NoopDrop,
+    );
+
+    iter_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::write_iter_wrapping)]
+        [#[kani::stub(VecDeque::<T>::write_iter, WriteIterLoopModel::<T, Global>::write_iter)]]
+        verify_write_iter_wrapping(|cap, dst, n, limit| {
+            let room = cap - dst;
+            kani::cover(cap > 1024 && n != 0, "write into a buffer larger than 1024 slots");
+            kani::cover(n == 0, "iterator yields zero items");
+            kani::cover(n != 0 && n < room && limit <= room, "write strictly before the end");
+            kani::cover(n != 0 && n == room && limit == room, "write exactly to the end");
+            kani::cover(n > room, "write in both segments");
+        });
+        check_write_iter_wrapping_u8: u8,
+    );
+    iter_harnesses!(
+        #[kani::proof_for_contract(VecDeque::<T>::write_iter_wrapping)]
+        [#[kani::stub(VecDeque::<T>::write_iter, WriteIterLoopModel::<T, Global>::write_iter)]]
+        verify_write_iter_wrapping(|_, _, _, _| {});
+        check_write_iter_wrapping_u64: u64,
+        check_write_iter_wrapping_bool: bool,
+        check_write_iter_wrapping_nonzero: NonZeroU8,
+        check_write_iter_wrapping_arr3: [u8; 3],
+        check_write_iter_wrapping_align16: Align16,
+        check_write_iter_wrapping_zst: (),
+        check_write_iter_wrapping_align16_zst: Align16Zst,
+        check_write_iter_wrapping_drop: NoopDrop,
+    );
+
+    trait ConstantValue {
+        fn constant() -> Self;
+    }
+
+    impl ConstantValue for u8 {
+        fn constant() -> Self {
+            1
+        }
+    }
+
+    impl ConstantValue for u64 {
+        fn constant() -> Self {
+            1
+        }
+    }
+
+    impl ConstantValue for bool {
+        fn constant() -> Self {
+            true
+        }
+    }
+
+    impl ConstantValue for NonZeroU8 {
+        fn constant() -> Self {
+            Self::MIN
+        }
+    }
+
+    impl ConstantValue for [u8; 3] {
+        fn constant() -> Self {
+            [1; 3]
+        }
+    }
+
+    impl ConstantValue for Align16 {
+        fn constant() -> Self {
+            Self([1; 2])
+        }
+    }
+
+    impl ConstantValue for [u8; 2048] {
+        fn constant() -> Self {
+            [1; 2048]
+        }
+    }
+
+    impl ConstantValue for () {
+        fn constant() -> Self {
+            ()
+        }
+    }
+
+    impl ConstantValue for Align16Zst {
+        fn constant() -> Self {
+            Self
+        }
+    }
+
+    impl ConstantValue for NoopDrop {
+        fn constant() -> Self {
+            Self(1)
+        }
+    }
+
+    enum GrowthKind {
+        InPlace,
+        Realloc,
+        Either,
+    }
+
+    fn verify_resize_with_grow<T: ValidOnesPattern + Clone + ConstantValue>(
+        growth: GrowthKind,
+        cover: impl FnOnce(usize, usize, usize, usize),
+    ) {
+        let (cap, head, len, new_len) = kani::any();
+        let cap = if T::IS_ZST { usize::MAX } else { cap };
+        if new_len <= len || len > cap || !valid_index(head, cap) {
+            return;
+        }
+        if !T::IS_ZST {
+            // Leave room for RawVec's capacity doubling within the Kani object.
+            let max_slots = MAX_ALLOCATION_BYTES / mem::size_of::<T>();
+            if new_len > max_slots || (new_len > cap && cap > max_slots / 2) {
+                return;
+            }
+        }
+        if match growth {
+            GrowthKind::InPlace => new_len > cap,
+            GrowthKind::Realloc => new_len <= cap,
+            GrowthKind::Either => false,
+        } {
+            return;
+        }
+
+        let Some(deque) = deque_with_initialized_elements::<T>(cap, head, len) else { return };
+        let mut deque = ManuallyDrop::new(deque);
+        deque.resize_with(new_len, T::constant as fn() -> T);
+        assert_growth(&deque, cap, head, new_len);
+        cover(cap, head, len, new_len);
+        // SAFETY: The modeled elements have inert destructors and the deque is manually dropped.
+        unsafe { ptr::drop_in_place(&mut deque.buf) };
+    }
+
+    fn assert_growth<T>(deque: &VecDeque<T>, old_cap: usize, old_head: usize, new_len: usize) {
+        assert_eq!(deque.len, new_len);
+        assert!(deque.capacity() >= new_len);
+        if new_len <= old_cap {
+            assert_eq!(deque.capacity(), old_cap);
+            assert_eq!(deque.head.as_index(), old_head);
+        }
+    }
+
+    iter_harnesses!(
+        #[kani::proof]
+        [#[kani::stub(VecDeque::<T>::write_iter, WriteIterLoopModel::<T, Global>::write_iter)]]
+        #[kani::stub(
+            <core::iter::RepeatWith<fn() -> u8> as core::iter::Iterator>::advance_by,
+            SkipRepeatAdvance::advance_by
+        )]
+        verify_resize_with_grow(GrowthKind::InPlace, |cap, head, len, new_len| {
+            let room = cap - ring_add(head, len, cap);
+            kani::cover(cap > 1024, "grow in a buffer larger than 1024 slots");
+            kani::cover(cap > MAX_ALLOCATION_BYTES / 2, "grow in place above half the allocation limit");
+            kani::cover(new_len - len <= room, "grow in a single segment without allocating");
+            kani::cover(new_len - len > room, "grow across the end without allocating");
+        });
+        check_resize_with_grow_in_place_u8: u8,
+    );
+
+    iter_harnesses!(
+        #[kani::proof]
+        [#[kani::stub(VecDeque::<T>::write_iter, WriteIterLoopModel::<T, Global>::write_iter)]]
+        #[kani::stub(
+            <core::iter::RepeatWith<fn() -> u8> as core::iter::Iterator>::advance_by,
+            SkipRepeatAdvance::advance_by
+        )]
+        verify_resize_with_grow(GrowthKind::Realloc, |cap, head, len, _| {
+            kani::cover(cap == 0, "allocate for an empty deque");
+            kani::cover(len != 0 && len <= cap - head, "reallocate a contiguous deque");
+            kani::cover(len > cap - head, "reallocate a wrapped deque");
+        });
+        check_resize_with_grow_realloc_u8: u8,
+    );
+
+    iter_harnesses!(
+        #[kani::proof]
+        [#[kani::stub(VecDeque::<T>::write_iter, WriteIterLoopModel::<T, Global>::write_iter)]]
+        #[kani::stub(
+            <core::iter::RepeatWith<fn() -> u8> as core::iter::Iterator>::advance_by,
+            SkipRepeatAdvance::advance_by
+        )]
+        verify_resize_with_grow(GrowthKind::Either, |_, _, _, _| {});
+        check_resize_with_grow_u64: u64,
+        check_resize_with_grow_bool: bool,
+        check_resize_with_grow_nonzero: NonZeroU8,
+        check_resize_with_grow_arr3: [u8; 3],
+        check_resize_with_grow_align16: Align16,
+        check_resize_with_grow_zst: (),
+        check_resize_with_grow_align16_zst: Align16Zst,
+    );
+
+    iter_harnesses!(
+        #[kani::proof]
+        [#[kani::stub(VecDeque::<T>::write_iter, WriteIterLoopModel::<T, Global>::write_iter)]]
+        #[kani::stub(
+            <core::iter::RepeatWith<fn() -> u8> as core::iter::Iterator>::advance_by,
+            SkipRepeatAdvance::advance_by
+        )]
+        verify_resize_with_grow(GrowthKind::Realloc, |cap, _, _, new_len| {
+            kani::cover(cap == 0 && new_len == 1, "allocate one slot for a large element");
+        });
+        check_resize_with_grow_large: [u8; 2048],
+    );
+
+    #[kani::proof]
+    #[kani::stub(VecDeque::<NoopDrop>::write_iter, WriteIterLoopModel::<NoopDrop, Global>::write_iter)]
+    #[kani::stub(
+        <core::iter::RepeatWith<fn() -> u8> as core::iter::Iterator>::advance_by,
+        SkipRepeatAdvance::advance_by
+    )]
+    fn check_resize_with_grow_empty_drop() {
+        let (cap, head, new_len) = kani::any();
+        let max_slots = MAX_ALLOCATION_BYTES / mem::size_of::<NoopDrop>();
+        if new_len == 0 || new_len > max_slots || (new_len > cap && cap > max_slots / 2) {
+            return;
+        }
+        let Some(buf) = alloc_raw_buffer::<NoopDrop>(cap) else { return };
+        let cap = buf.capacity();
+        if !valid_index(head, cap) {
+            return;
+        }
+        // A literal empty length keeps the symbolic growth path out of the drop loop.
+        let mut deque = ManuallyDrop::new(VecDeque {
+            head: WrappedIndex::from_arbitrary_number(head),
+            len: 0,
+            buf,
+        });
+        deque.resize_with(new_len, NoopDrop::constant as fn() -> NoopDrop);
+        assert_growth(&deque, cap, head, new_len);
+        kani::cover(new_len > 1024 && new_len <= cap, "grow an empty deque in place past 1024");
+        kani::cover(new_len > cap, "reallocate an empty deque");
+        // SAFETY: NoopDrop's destructor is inert and ManuallyDrop leaves buf to release once.
+        unsafe { ptr::drop_in_place(&mut deque.buf) };
+    }
+
+    fn verify_resize_with_shrink_or_equal<T: ValidOnesPattern + Copy>(
+        cover: impl FnOnce(usize, usize, usize, usize),
+    ) {
+        let Some(mut deque) = deque_with_initialized_buffer::<T>() else { return };
+        let (cap, head, len, base) =
+            (deque.capacity(), deque.head.as_index(), deque.len, deque.ptr());
+        let new_len = kani::any_where(|&n| n <= len);
+        deque.resize_with(new_len, || panic!("generator called without growth"));
+        assert_eq!(deque.len, new_len);
+        assert!(deque.capacity() == cap && deque.head.as_index() == head && deque.ptr() == base);
+        cover(cap, head, len, new_len);
+    }
+
+    #[kani::proof]
+    fn check_resize_with_shrink_or_equal_u8() {
+        verify_resize_with_shrink_or_equal::<u8>(|cap, head, len, new_len| {
+            kani::cover(new_len == len, "equal length skips the generator");
+            kani::cover(new_len < len && len <= cap - head, "shrink a contiguous deque");
+            kani::cover(new_len < len && len > cap - head, "shrink a wrapped deque");
+            kani::cover(new_len < len && cap > 1024, "shrink in a buffer larger than 1024 slots");
+        });
+    }
+
+    #[kani::proof]
+    fn check_resize_with_shrink_or_equal_u64() {
+        verify_resize_with_shrink_or_equal::<u64>(|_, _, _, _| {});
+    }
+
+    #[kani::proof]
+    fn check_resize_with_shrink_or_equal_zst() {
+        verify_resize_with_shrink_or_equal::<()>(|_, _, _, _| {});
+    }
+
+    mod exact_companions {
+        //! Concrete-length checks exercise exact values, drop counts, and stateful
+        //! generators alongside the symbolic-length proofs. Only the wrapped Drop
+        //! growth check uses the iterator models, with symbolic capacity and head.
+
+        use core::cell::Cell;
+        use core::{kani, mem, ptr};
+
+        use super::{
+            ConstantValue, Global, ManuallyDrop, NoopDrop, SkipRepeatAdvance, VecDeque,
+            WrappedIndex, WriteIterLoopModel, alloc_raw_buffer, assert_growth, cmp,
+        };
+
+        #[kani::proof]
+        fn check_write_iter_exact_u8() {
+            let mut deque = VecDeque::with_capacity(4);
+            let values: [u8; 3] = kani::any();
+            let count = kani::any_where(|&n: &usize| n <= 3);
+            let initial = kani::any_where(|&n: &usize| n <= usize::MAX - count);
+            let mut written = initial;
+            // SAFETY: Slots 1 through count fit in the allocation and are all spare.
+            unsafe {
+                deque.write_iter(
+                    WrappedIndex::from_arbitrary_number(1),
+                    values.into_iter().take(count),
+                    &mut written,
+                );
+                let index: usize = kani::any();
+                if index < count {
+                    assert_eq!(deque.ptr().add(1 + index).read(), values[index]);
+                }
+            }
+            assert_eq!(written, initial + count);
+            kani::cover(count == 0, "write zero items");
+            kani::cover(count == 1, "write one item");
+            kani::cover(count == 2, "write two items");
+            kani::cover(
+                count == 3 && initial != 0,
+                "write three items with a nonzero initial count",
+            );
+        }
+
+        #[kani::proof]
+        fn check_write_iter_wrapping_exact_u8() {
+            let mut deque = VecDeque::with_capacity(5);
+            let two_segments: bool = kani::any();
+            let head = if two_segments { 3 } else { 0 };
+            deque.head = WrappedIndex::from_arbitrary_number(head);
+            deque.push_back(7u8);
+            let values: [u8; 3] = kani::any();
+            let count = kani::any_where(|&n: &usize| n <= 3);
+            // SAFETY: Three spare slots are available starting at the deque's tail.
+            let written = unsafe {
+                deque.write_iter_wrapping(
+                    deque.to_wrapped_index(1),
+                    values.into_iter().take(count),
+                    3,
+                )
+            };
+            assert_eq!(written, count);
+            assert_eq!(deque.len(), 1 + count);
+            assert_eq!(deque[0], 7);
+            let index: usize = kani::any();
+            if index < count {
+                let physical = deque.to_wrapped_index(1 + index).as_index();
+                // SAFETY: The write initialized this slot in one of the two segments.
+                unsafe { assert_eq!(deque.ptr().add(physical).read(), values[index]) };
+                assert_eq!(deque[1 + index], values[index]);
+            }
+            kani::cover(count == 0 && two_segments, "empty iterator in the two-segment branch");
+            kani::cover(count == 1, "write one item");
+            kani::cover(count == 2 && two_segments, "write two items across the end");
+            kani::cover(count == 3 && two_segments, "write three items across the end");
+            kani::cover(count == 3 && !two_segments, "write three contiguous items");
+        }
+
+        struct CountedDrop<'a>(&'a Cell<usize>);
+
+        impl Drop for CountedDrop<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+
+        fn verify_resize_with_shrink_drop_exact<const NEW_LEN: usize>() {
+            let drops = Cell::new(0);
+            let mut deque = VecDeque::with_capacity(4);
+            deque.push_back(CountedDrop(&drops));
+            deque.push_back(CountedDrop(&drops));
+            deque.push_front(CountedDrop(&drops));
+            let old_len = deque.len();
+            let mut generated = 0;
+            deque.resize_with(NEW_LEN, || {
+                generated += 1;
+                CountedDrop(&drops)
+            });
+            assert_eq!(deque.len(), NEW_LEN);
+            assert_eq!(drops.get(), old_len - NEW_LEN);
+            assert_eq!(generated, 0);
+            drop(deque);
+            assert_eq!(drops.get(), old_len);
+        }
+
+        #[kani::proof]
+        fn check_resize_with_shrink_drop_exact() {
+            let new_len: u8 = kani::any();
+            match new_len {
+                0 => verify_resize_with_shrink_drop_exact::<0>(),
+                1 => verify_resize_with_shrink_drop_exact::<1>(),
+                2 => verify_resize_with_shrink_drop_exact::<2>(),
+                3 => verify_resize_with_shrink_drop_exact::<3>(),
+                _ => return,
+            }
+            kani::cover(new_len == 3, "drop zero elements");
+            kani::cover(new_len == 2, "drop one element");
+            kani::cover(new_len == 1, "drop two elements");
+            kani::cover(new_len == 0, "drop three elements");
+        }
+
+        fn verify_resize_with_stateful_growth<const COUNT: usize, const REALLOC: bool>() {
+            let (cap, head) = if REALLOC {
+                (1, 0)
+            } else if COUNT == 1 {
+                (4, 3)
+            } else {
+                (4, 2)
+            };
+            let mut deque = VecDeque::with_capacity(cap);
+            deque.head = WrappedIndex::from_arbitrary_number(head);
+            deque.push_back(7u8);
+            let mut next = kani::any_where(|&n: &u8| n <= u8::MAX - COUNT as u8);
+            let initial = next;
+            let cap = deque.capacity();
+            deque.resize_with(1 + COUNT, || {
+                next += 1;
+                next
+            });
+            assert_eq!(deque.len(), 1 + COUNT);
+            assert_eq!(deque[0], 7);
+            assert_eq!(next, initial + COUNT as u8);
+            let index: usize = kani::any();
+            if index < COUNT {
+                assert_eq!(deque[1 + index], initial + (index + 1) as u8);
+            }
+            assert_eq!(deque.capacity() > cap, REALLOC);
+            if !REALLOC {
+                assert!(!deque.as_slices().1.is_empty());
+            }
+        }
+
+        #[kani::proof]
+        fn check_resize_with_exact_stateful_u8() {
+            let realloc: bool = kani::any();
+            let count: u8 = kani::any();
+            // Instantiate the actual adapter loops at concrete lengths.
+            match (realloc, count) {
+                (false, 1) => verify_resize_with_stateful_growth::<1, false>(),
+                (false, 2) => verify_resize_with_stateful_growth::<2, false>(),
+                (false, 3) => verify_resize_with_stateful_growth::<3, false>(),
+                (true, 1) => verify_resize_with_stateful_growth::<1, true>(),
+                (true, 2) => verify_resize_with_stateful_growth::<2, true>(),
+                (true, 3) => verify_resize_with_stateful_growth::<3, true>(),
+                _ => return,
+            }
+            kani::cover(!realloc && count == 1, "grow across the end with one new item");
+            kani::cover(!realloc && count == 2, "grow across the end with two new items");
+            kani::cover(!realloc && count == 3, "grow across the end with three new items");
+            kani::cover(realloc && count == 1, "reallocate and generate one item");
+            kani::cover(realloc && count == 2, "reallocate and generate two items");
+            kani::cover(realloc && count == 3, "reallocate and generate three items");
+        }
+
+        #[kani::proof]
+        #[kani::stub(VecDeque::<NoopDrop>::write_iter, WriteIterLoopModel::<NoopDrop, Global>::write_iter)]
+        #[kani::stub(
+            <core::iter::RepeatWith<fn() -> u8> as core::iter::Iterator>::advance_by,
+            SkipRepeatAdvance::advance_by
+        )]
+        fn check_resize_with_grow_wrapped_exact_drop() {
+            let (cap, head): (usize, usize) = kani::any();
+            let Some(buf) = alloc_raw_buffer::<NoopDrop>(cap) else { return };
+            let cap = buf.capacity();
+            if cap < 2 || head >= cap {
+                return;
+            }
+            let first = cmp::min(2, cap - head);
+            // SAFETY: The two ring slots are distinct and belong to buf.
+            // NoopDrop accepts the 0x01 byte pattern.
+            unsafe {
+                ptr::write_bytes(buf.ptr().add(head), 1, first);
+                ptr::write_bytes(buf.ptr(), 1, 2 - first);
+            }
+            // Keep the literal length visible to the backend's drop analysis.
+            let mut deque = ManuallyDrop::new(VecDeque {
+                head: WrappedIndex::from_arbitrary_number(head),
+                len: 2,
+                buf,
+            });
+            deque.resize_with(4, NoopDrop::constant as fn() -> NoopDrop);
+            assert_growth(&deque, cap, head, 4);
+            kani::cover(head == cap - 1 && cap >= 4, "grow a wrapped deque in place");
+            kani::cover(head == cap - 1 && cap < 4, "reallocate a wrapped deque");
+            // SAFETY: NoopDrop's destructor is inert and ManuallyDrop leaves buf to release once.
+            unsafe { ptr::drop_in_place(&mut deque.buf) };
         }
     }
 }

@@ -1,0 +1,176 @@
+mod num {
+    impl usize {
+        unsafe fn unchecked_sub(self: usize, other: usize) -> usize;
+        //@ req other <= self;
+        //@ ens result == self - other;
+        //@ on_unwind_ens false;
+
+        fn abs_diff(self: usize, other: usize) -> usize;
+        //@ req true;
+        //@ ens result == if self < other { other - self } else { self - other };
+        //@ on_unwind_ens false;
+
+        fn wrapping_add(self: usize, other: usize) -> usize;
+        //@ req true;
+        //@ ens result == if self + other <= usize::MAX { self + other } else { self + other - (usize::MAX + 1) };
+        //@ on_unwind_ens false;
+    }
+}
+
+mod num {
+    impl std::cmp::PartialEq<usize> for usize {
+        fn eq<'a, 'b>(self: &'a usize, other: &'b usize) -> bool;
+        //@ req [?f](*self |-> ?a) &*& [?g](*other |-> ?b);
+        //@ ens [f](*self |-> a) &*& [g](*other |-> b) &*& result == (a == b);
+        //@ on_unwind_ens false;
+    }
+}
+
+mod cmp {
+    impl<T> for T = usize {
+        fn min<T>(a: usize, b: usize) -> usize;
+        //@ req true;
+        //@ ens result == if a < b { a } else { b };
+        //@ on_unwind_ens false;
+    }
+}
+
+mod ptr {
+    unsafe fn swap<T>(x: *mut T, y: *mut T);
+    /*@
+    req if x == y {
+        if std::mem::size_of::<T>() == 0 {
+            x != 0 &*& x as usize % std::mem::align_of::<T>() == 0 &*& ens true
+        } else {
+            *x |-> ?v &*& x as usize % std::mem::align_of::<T>() == 0 &*& ens *x |-> v
+        }
+    } else {
+        *x |-> ?a &*& *y |-> ?b &*&
+        x as usize % std::mem::align_of::<T>() == 0 &*& y as usize % std::mem::align_of::<T>() == 0 &*&
+        ens *x |-> b &*& *y |-> a
+    };
+    @*/
+    //@ ens true;
+    //@ on_unwind_ens false;
+}
+
+mod ops {
+    struct RangeFull {}
+    //@ pred_fam_inst RangeFull_own()(t: thread_id_t, r: RangeFull) = true;
+
+    struct RangeInclusive<Idx> {
+        start: Idx,
+        end: Idx,
+        exhausted: bool,
+    }
+
+    impl<Idx> RangeInclusive<Idx> {
+        fn new(start: Idx, end: Idx) -> RangeInclusive<Idx>;
+        //@ req true;
+        //@ ens result == RangeInclusive::<Idx> { start: start, end: end, exhausted: false };
+        //@ on_unwind_ens false;
+
+    }
+}
+
+mod slice {
+    // Stock std/lib.rsspec declares Iter<'a, T> and IterMut<'a, T> as opaque types.
+    // Reuse their own and share predicates and provide the laws needed to
+    // package two opaque iterator values in a deque iterator.
+    /*@
+    lem deque_iter_own_mono<'a0, 'a1, T0, T1>(t: thread_id_t, iter: Iter<'a0, T0>);
+        req lifetime_inclusion('a1, 'a0) == true &*& is_subtype_of::<T0, T1>() == true &*&
+            <Iter<'a0, T0>>.own(t, iter);
+        ens <Iter<'a1, T1>>.own(t, upcast(iter));
+
+    lem deque_iter_mut_own_mono<'a0, 'a1, T>(t: thread_id_t, iter: IterMut<'a0, T>);
+        req lifetime_inclusion('a1, 'a0) == true &*& <IterMut<'a0, T>>.own(t, iter);
+        ens <IterMut<'a1, T>>.own(t, upcast(iter));
+
+    lem deque_iter_send<'a, T>(t0: thread_id_t, t1: thread_id_t, iter: Iter<'a, T>);
+        req is_Sync(typeid(T)) == true &*& <Iter<'a, T>>.own(t0, iter);
+        ens <Iter<'a, T>>.own(t1, iter);
+
+    lem deque_iter_mut_send<'a, T>(t0: thread_id_t, t1: thread_id_t, iter: IterMut<'a, T>);
+        req is_Send(typeid(T)) == true &*& <IterMut<'a, T>>.own(t0, iter);
+        ens <IterMut<'a, T>>.own(t1, iter);
+    @*/
+
+    // Pair ownership for slice references, analogous to close_tuple_4_own.
+    /*@
+    lem close_shared_slice_pair<'a, T>(t: thread_id_t, first: &'a [T], second: &'a [T]);
+        req [_]array_share('a, t, strip_pointer_metadata(first as pointer) as *T, first.len()) &*&
+            if strip_pointer_metadata(first as pointer) == strip_pointer_metadata(second as pointer) && first.len() == second.len() {
+                true
+            } else {
+                [_]array_share('a, t, strip_pointer_metadata(second as pointer) as *T, second.len())
+            };
+        ens <(&'a [T], &'a [T])>.own(t, std_tuple_2_::<&'a [T], &'a [T]> { 0: first, 1: second });
+
+    lem close_mut_slice_pair<'a, T>(t: thread_id_t, slices: (&'a mut [T], &'a mut [T]));
+        req full_borrow('a, <[T]>.full_borrow_content(t, slices.0)) &*&
+            full_borrow('a, <[T]>.full_borrow_content(t, slices.1));
+        ens <(&'a mut [T], &'a mut [T])>.own(t, slices);
+
+    // Slice counterpart of the stock Sized full_borrow_at_lft_to_full_borrow.
+    pred_ctor slice_at_lft<T>(storage: lifetime_t, t: thread_id_t, slice: *[T])() =
+        array_at_lft::<T>(storage, strip_pointer_metadata(slice as pointer) as *T, slice.len(), ?vs) &*&
+        foreach::<T>(vs, own::<T>(t));
+
+    lem slice_at_lft_to_full_borrow<T>(k: lifetime_t, storage: lifetime_t, t: thread_id_t, slice: *[T]);
+        req lifetime_inclusion(k, storage) == true &*& full_borrow(k, slice_at_lft::<T>(storage, t, slice));
+        ens full_borrow(k, <[T]>.full_borrow_content(t, slice));
+    @*/
+}
+
+/*@
+// The stock array decoder reads consecutive, element-sized byte sequences.
+lem deque_decode_slot<T>(bytes: list<option<u8>>, cap: usize, i: usize);
+    req length(bytes) == cap * std::mem::size_of::<T>() &*& 0 <= i &*& i < cap;
+    ens length(vals__of_u8s_::<T>(bytes, cap)) == cap &*&
+        nth(i, vals__of_u8s_::<T>(bytes, cap)) ==
+            of_u8s_::<T>(take(std::mem::size_of::<T>(), drop(i * std::mem::size_of::<T>(), bytes)));
+@*/
+
+// Representation-preserving lifetime coercions for Drain's frozen storage.
+// Each borrow requires the same header or slots back. Element and allocator
+// ownership are handled separately by the deque proof.
+mod ptr {
+    /*@
+    fix deque_slot_upcast<T0, T1>(slot: option<T0>) -> option<T1> {
+        match slot {
+            none => none,
+            some(value) => some(upcast::<T0, T1>(value)),
+        }
+    }
+
+    pred_ctor deque_frozen_slots<T>(storage: lifetime_t, base: *T, cap: usize, slots: list<option<T>>)() =
+        array_at_lft_(storage, base, cap, slots);
+
+    lem deque_frozen_slots_upcast<T0, T1>(k: lifetime_t, storage: lifetime_t, p: *T0, cap: usize, slots: list<option<T0>>);
+        req is_subtype_of::<T0, T1>() == true &*& full_borrow(k, deque_frozen_slots(storage, p, cap, slots));
+        ens full_borrow(k, deque_frozen_slots(storage, p as *T1, cap, map::<option<T0>, option<T1>>(deque_slot_upcast, slots)));
+
+    lem deque_frozen_header_upcast<D0, D1>(k: lifetime_t, p: *D0, d: D0);
+        req is_subtype_of::<D0, D1>() == true &*& full_borrow(k, mk_points_to::<D0>(p, d));
+        ens full_borrow(k, mk_points_to::<D1>(p as *D1, upcast::<D0, D1>(d)));
+    @*/
+}
+
+mod ops {
+    /*@
+    lem close_deque_usize_range_own(t: thread_id_t, range: Range<usize>);
+        req <usize>.own(t, range.start) &*& <usize>.own(t, range.end);
+        ens <Range<usize>>.own(t, range);
+
+    lem close_tuple_2_own<X, Y>(t: thread_id_t, pair: (X, Y));
+        req <X>.own(t, pair.0) &*& <Y>.own(t, pair.1);
+        ens <(X, Y)>.own(t, pair);
+
+    fix deque_normalized_range<R>(range: R) -> Range<usize>;
+
+    lem deque_normalized_range_self(range: Range<usize>);
+        req true;
+        ens deque_normalized_range::<Range<usize>>(range) == range;
+    @*/
+}
