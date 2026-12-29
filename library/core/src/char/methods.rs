@@ -242,6 +242,7 @@ impl char {
     #[rustc_const_stable(feature = "const_char_from_u32_unchecked", since = "1.81.0")]
     #[must_use]
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(i: u32{is_valid_char_u32(i)}) -> char))]
     pub const unsafe fn from_u32_unchecked(i: u32) -> char {
         // SAFETY: the safety contract must be upheld by the caller.
         unsafe { super::convert::from_u32_unchecked(i) }
@@ -2711,3 +2712,10 @@ mod verify {
         as_ascii_clone(&non_ascii);
     }
 }
+
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::is_valid_char_u32;
+}]
+#[cfg(flux)]
+const _: () = ();

@@ -31,7 +31,10 @@ use crate::slice::{self, Split as SliceSplit};
 #[derive(Clone)]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::refined_by(iter: slice::Iter))]
+#[cfg_attr(flux, flux::invariant(iter.utf8_tail))]
 pub struct Chars<'a> {
+    #[cfg_attr(flux, flux::field(slice::Iter<u8>[iter]))]
     pub(super) iter: slice::Iter<'a, u8>,
 }
 
@@ -40,6 +43,7 @@ impl<'a> Iterator for Chars<'a> {
     type Item = char;
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Chars[@s]) -> Option<char> ensures self: Chars))]
     fn next(&mut self) -> Option<char> {
         // SAFETY: `str` invariant says `self.iter` is a valid UTF-8 string and
         // the resulting `ch` is a valid Unicode Scalar Value.
@@ -52,6 +56,7 @@ impl<'a> Iterator for Chars<'a> {
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Chars, remainder: usize) -> Result<(), NonZero<usize>> ensures self: Chars))]
     fn advance_by(&mut self, mut remainder: usize) -> Result<(), NonZero<usize>> {
         const CHUNK_SIZE: usize = 32;
 
@@ -126,6 +131,7 @@ impl fmt::Debug for Chars<'_> {
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<'a> DoubleEndedIterator for Chars<'a> {
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Chars[@s]) -> Option<char> ensures self: Chars))]
     fn next_back(&mut self) -> Option<char> {
         // SAFETY: `str` invariant says `self.iter` is a valid UTF-8 string and
         // the resulting `ch` is a valid Unicode Scalar Value.
@@ -285,13 +291,16 @@ impl<'a> CharIndices<'a> {
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 #[stable(feature = "rust1", since = "1.0.0")]
 #[derive(Clone, Debug)]
-pub struct Bytes<'a>(pub(super) Copied<slice::Iter<'a, u8>>);
+#[cfg_attr(flux, flux::refined_by(inner: Copied<slice::Iter>))]
+pub struct Bytes<'a>(#[cfg_attr(flux, flux::field(Copied<slice::Iter<u8>>[inner]))] pub(super) Copied<slice::Iter<'a, u8>>);
 
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::assoc(fn size(self: Bytes) -> int { self.inner.it.len }))]
 impl Iterator for Bytes<'_> {
     type Item = u8;
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Bytes[@s]) -> Option<u8> ensures self: Bytes))]
     fn next(&mut self) -> Option<u8> {
         self.0.next()
     }
@@ -312,6 +321,7 @@ impl Iterator for Bytes<'_> {
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Bytes, n: usize) -> Option<Self::Item> ensures self: Bytes))]
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
         self.0.nth(n)
     }
@@ -333,6 +343,7 @@ impl Iterator for Bytes<'_> {
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Bytes, predicate: P) -> Option<Self::Item> ensures self: Bytes))]
     fn find<P>(&mut self, predicate: P) -> Option<Self::Item>
     where
         P: FnMut(&Self::Item) -> bool,
@@ -358,6 +369,7 @@ impl Iterator for Bytes<'_> {
 
     #[inline]
     #[requires(idx < self.0.len())]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Bytes[@b], idx: usize{0 <= idx && idx < b.inner.it.len}) -> u8))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> u8 {
         // SAFETY: the caller must uphold the safety contract
         // for `Iterator::__iterator_get_unchecked`.
@@ -373,11 +385,13 @@ impl DoubleEndedIterator for Bytes<'_> {
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Bytes, n: usize) -> Option<Self::Item> ensures self: Bytes))]
     fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
         self.0.nth_back(n)
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Bytes, predicate: P) -> Option<Self::Item> ensures self: Bytes))]
     fn rfind<P>(&mut self, predicate: P) -> Option<Self::Item>
     where
         P: FnMut(&Self::Item) -> bool,
@@ -423,6 +437,7 @@ macro_rules! derive_pattern_clone {
         where
             P: Pattern<Searcher<'a>: Clone>,
         {
+            #[cfg_attr(flux, flux::spec(fn(&Self[@x]) -> Self[x]))]
             fn clone(&self) -> Self {
                 let $s = self;
                 $e
@@ -619,9 +634,14 @@ derive_pattern_clone! {
     with |s| SplitInternal { matcher: s.matcher.clone(), ..*s }
 }
 
+#[cfg_attr(flux, flux::refined_by(start: int, end: int))]
+#[cfg_attr(flux, flux::invariant(0 <= start && start <= end))]
 pub(super) struct SplitInternal<'a, P: Pattern> {
+    #[cfg_attr(flux, flux::field(usize[start]))]
     pub(super) start: usize,
+    #[cfg_attr(flux, flux::field(usize[end]))]
     pub(super) end: usize,
+    #[cfg_attr(flux, flux::field(P::Searcher{m: start <= <P::Searcher as Searcher>::cur_start(m) && <P::Searcher as Searcher>::cur_start(m) <= <P::Searcher as Searcher>::cur_end(m) && <P::Searcher as Searcher>::cur_end(m) <= end && end <= str_len(<P::Searcher as Searcher>::haystack_of(m)) && str_is_char_boundary(<P::Searcher as Searcher>::haystack_of(m), start) && str_is_char_boundary(<P::Searcher as Searcher>::haystack_of(m), end)}))]
     pub(super) matcher: P::Searcher<'a>,
     pub(super) allow_trailing_empty: bool,
     pub(super) finished: bool,
@@ -644,6 +664,7 @@ where
 
 impl<'a, P: Pattern> SplitInternal<'a, P> {
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Self) -> Option<&str> ensures self: Self))]
     fn get_end(&mut self) -> Option<&'a str> {
         if !self.finished {
             self.finished = true;
@@ -659,6 +680,7 @@ impl<'a, P: Pattern> SplitInternal<'a, P> {
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Self) -> Option<&str> ensures self: Self))]
     fn next(&mut self) -> Option<&'a str> {
         if self.finished {
             return None;
@@ -679,6 +701,7 @@ impl<'a, P: Pattern> SplitInternal<'a, P> {
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Self) -> Option<&str> ensures self: Self))]
     fn next_inclusive(&mut self) -> Option<&'a str> {
         if self.finished {
             return None;
@@ -701,6 +724,7 @@ impl<'a, P: Pattern> SplitInternal<'a, P> {
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Self) -> Option<&str> ensures self: Self))]
     fn next_back(&mut self) -> Option<&'a str>
     where
         P::Searcher<'a>: ReverseSearcher<'a>,
@@ -742,6 +766,7 @@ impl<'a, P: Pattern> SplitInternal<'a, P> {
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Self) -> Option<&str> ensures self: Self))]
     fn next_back_inclusive(&mut self) -> Option<&'a str>
     where
         P::Searcher<'a>: ReverseSearcher<'a>,
@@ -1058,7 +1083,7 @@ derive_pattern_clone! {
     with |s| MatchIndicesInternal(s.0.clone())
 }
 
-pub(super) struct MatchIndicesInternal<'a, P: Pattern>(pub(super) P::Searcher<'a>);
+pub(super) struct MatchIndicesInternal<'a, P: Pattern>(#[cfg_attr(flux, flux::field(P::Searcher{m: 0 <= <P::Searcher as Searcher>::cur_start(m) && <P::Searcher as Searcher>::cur_start(m) <= <P::Searcher as Searcher>::cur_end(m) && <P::Searcher as Searcher>::cur_end(m) <= str_len(<P::Searcher as Searcher>::haystack_of(m))}))] pub(super) P::Searcher<'a>);
 
 impl<'a, P> fmt::Debug for MatchIndicesInternal<'a, P>
 where
@@ -1071,6 +1096,7 @@ where
 
 impl<'a, P: Pattern> MatchIndicesInternal<'a, P> {
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Self) -> Option<(usize, &str)> ensures self: Self))]
     fn next(&mut self) -> Option<(usize, &'a str)> {
         self.0
             .next_match()
@@ -1079,6 +1105,7 @@ impl<'a, P: Pattern> MatchIndicesInternal<'a, P> {
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Self) -> Option<(usize, &str)> ensures self: Self))]
     fn next_back(&mut self) -> Option<(usize, &'a str)>
     where
         P::Searcher<'a>: ReverseSearcher<'a>,
@@ -1113,7 +1140,7 @@ derive_pattern_clone! {
     with |s| MatchesInternal(s.0.clone())
 }
 
-pub(super) struct MatchesInternal<'a, P: Pattern>(pub(super) P::Searcher<'a>);
+pub(super) struct MatchesInternal<'a, P: Pattern>(#[cfg_attr(flux, flux::field(P::Searcher{m: 0 <= <P::Searcher as Searcher>::cur_start(m) && <P::Searcher as Searcher>::cur_start(m) <= <P::Searcher as Searcher>::cur_end(m) && <P::Searcher as Searcher>::cur_end(m) <= str_len(<P::Searcher as Searcher>::haystack_of(m))}))] pub(super) P::Searcher<'a>);
 
 impl<'a, P> fmt::Debug for MatchesInternal<'a, P>
 where
@@ -1126,6 +1153,7 @@ where
 
 impl<'a, P: Pattern> MatchesInternal<'a, P> {
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Self) -> Option<&str> ensures self: Self))]
     fn next(&mut self) -> Option<&'a str> {
         // SAFETY: `Searcher` guarantees that `start` and `end` lie on unicode boundaries.
         self.0.next_match().map(|(a, b)| unsafe {
@@ -1135,6 +1163,7 @@ impl<'a, P: Pattern> MatchesInternal<'a, P> {
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Self) -> Option<&str> ensures self: Self))]
     fn next_back(&mut self) -> Option<&'a str>
     where
         P::Searcher<'a>: ReverseSearcher<'a>,
@@ -1608,6 +1637,7 @@ impl<'a> EscapeDefault<'a> {
     /// Disassembles the iterator into its internal state.
     /// Used by alloc for an optimized to_string impl.
     #[unstable(feature = "std_internals", issue = "none")]
+    #[cfg_attr(flux, flux::ignore)]
     pub fn into_parts(
         self,
     ) -> (Option<impl Iterator<Item = char>>, Option<Chars<'a>>, Option<impl Iterator<Item = char>>)
@@ -1663,3 +1693,10 @@ macro_rules! escape_types_impls {
 }
 
 escape_types_impls!(EscapeDebug, EscapeDefault, EscapeUnicode);
+
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::{str_len, str_is_char_boundary};
+}]
+#[cfg(flux)]
+const _: () = ();

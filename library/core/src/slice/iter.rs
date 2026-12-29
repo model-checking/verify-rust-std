@@ -69,6 +69,9 @@ impl<'a, T> IntoIterator for &'a mut [T] {
 #[stable(feature = "rust1", since = "1.0.0")]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 #[rustc_diagnostic_item = "SliceIter"]
+#[cfg_attr(flux, flux::opaque)]
+#[cfg_attr(flux, flux::refined_by(len: int, utf8: bool, utf8_tail: bool))]
+#[cfg_attr(flux, flux::invariant(0 <= len && (utf8 => utf8_tail)))]
 pub struct Iter<'a, T: 'a> {
     /// The pointer to the next element to return, or the past-the-end location
     /// if the iterator is empty.
@@ -137,6 +140,7 @@ impl<'a, T> Iter<'a, T> {
     #[must_use]
     #[stable(feature = "iter_to_slice", since = "1.4.0")]
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &Self[@it]) -> &[T{x: it.utf8_tail => byte_utf8_width(x) <= it.len}][it.len]))]
     pub fn as_slice(&self) -> &'a [T] {
         self.make_slice()
     }
@@ -155,6 +159,7 @@ iterator! {struct Iter -> *const T, &'a T, const, {/* no mut */}, as_ref, each_r
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<T> Clone for Iter<'_, T> {
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@x]) -> Self[x]))]
     fn clone(&self) -> Self {
         Iter { ptr: self.ptr, end_or_len: self.end_or_len, _marker: self._marker }
     }
@@ -3402,3 +3407,10 @@ mod verify {
     check_iter_with_ty!(verify_char, char, 50);
     check_iter_with_ty!(verify_tup, (char, u8), 50);
 }
+
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::byte_utf8_width;
+}]
+#[cfg(flux)]
+const _: () = ();
