@@ -916,6 +916,8 @@ impl Duration {
     #[ensures(|duration| rhs != 1 || *duration == Some(self))]
     #[ensures(|duration| rhs != 2 || *duration == self.checked_add(self))]
     #[ensures(|duration| self.secs > u32::MAX as u64 || duration.is_some())]
+    #[ensures(|duration| rhs <= 2 || self == Duration::ZERO
+        || duration.is_none() || duration.unwrap() > self)]
     pub const fn checked_mul(self, rhs: u32) -> Option<Duration> {
         // Multiply nanoseconds as u64, because it cannot overflow that way.
         let total_nanos = self.nanos.as_inner() as u64 * rhs as u64;
@@ -979,6 +981,7 @@ impl Duration {
         let nanos = (self.secs % 2) as u32 * (NANOS_PER_SEC / 2) + self.nanos.as_inner() / 2;
         *duration == Some(Duration::new(self.secs / 2, nanos))
     })]
+    #[ensures(|duration| rhs <= 2 || self == Duration::ZERO || duration.unwrap() < self)]
     #[rustc_const_stable(feature = "duration_consts_2", since = "1.58.0")]
     pub const fn checked_div(self, rhs: u32) -> Option<Duration> {
         if rhs != 0 {
