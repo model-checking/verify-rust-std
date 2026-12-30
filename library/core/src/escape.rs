@@ -1,8 +1,12 @@
 //! Helper code for character escaping.
 
 use crate::ascii;
+use crate::fmt::{self, Write};
 #[cfg(kani)]
 use crate::kani;
+use crate::marker::PhantomData;
+use crate::num::NonZero;
+use crate::ops::Range;
 
 #[cfg(kani)]
 fn slice_is_ascii_bounded<const N: usize>(bytes: &[u8]) -> bool {
@@ -15,10 +19,83 @@ fn slice_is_ascii_bounded<const N: usize>(bytes: &[u8]) -> bool {
     }
     true
 }
-use crate::fmt::{self, Write};
-use crate::marker::PhantomData;
-use crate::num::NonZero;
-use crate::ops::Range;
+
+#[cfg(kani)]
+fn escape_seq_is_valid_ascii<const N: usize>(
+    data: &MaybeEscapedCharacter<N>,
+    start: u8,
+    end: u8,
+) -> bool {
+    if start > end || (end as usize) > N {
+        return false;
+    }
+    let base = (&raw const *data).cast::<ascii::Char>();
+    let mut i = 0usize;
+    while i < N {
+        if i >= usize::from(start) && i < usize::from(end) {
+            // SAFETY: `i < end <= N <= size_of::<MaybeEscapedCharacter<N>>()`,
+            // so `base.add(i)` is in-bounds of `data`. `can_dereference::<ascii::Char>`
+            // checks alignment, bounds, byte initialization, and `ascii::Char` validity
+            // (`0..=0x7F`) without performing a typed union read.
+            let elem = unsafe { base.add(i) };
+            if !kani::mem::can_dereference(elem) {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg(kani)]
+fn escape_seq_matches_bytes<const N: usize>(
+    data: &MaybeEscapedCharacter<N>,
+    start: u8,
+    end: u8,
+    bytes: &[u8],
+) -> bool {
+    if start > end || (end as usize) > N || bytes.len() != usize::from(end - start) {
+        return false;
+    }
+    let base = (&raw const *data).cast::<u8>();
+    let mut i = 0usize;
+    while i < N {
+        if i < bytes.len() {
+            let idx = usize::from(start) + i;
+            // SAFETY: `idx < end <= N` and callers invoke this only after
+            // `escape_seq_is_valid_ascii` guarantees bytes in `start..end` are initialized ASCII.
+            if unsafe { *base.add(idx) } != bytes[i] {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg(kani)]
+fn literal_is_valid_char<const N: usize>(data: &MaybeEscapedCharacter<N>) -> bool {
+    // `MaybeEscapedCharacter<N>` stores `literal: char` at offset 0 with alignment >= align_of::<char>().
+    // `can_dereference::<char>` checks bounds, alignment, byte initialization, and `char`
+    // scalar validity without performing a typed union read.
+    kani::mem::can_dereference((&raw const *data).cast::<char>())
+}
+
+#[cfg(kani)]
+fn valid_inner_repr<const N: usize>(data: &MaybeEscapedCharacter<N>, start: u8, end: u8) -> bool {
+    const LITERAL_ESCAPE_START: u8 = 128;
+    if end <= LITERAL_ESCAPE_START {
+        start <= end
+            && (end as usize) <= N
+            && N < LITERAL_ESCAPE_START as usize
+            && escape_seq_is_valid_ascii(data, start, end)
+    } else {
+        end == LITERAL_ESCAPE_START + 1
+            && start >= LITERAL_ESCAPE_START
+            && start <= LITERAL_ESCAPE_START + 1
+            && literal_is_valid_char(data)
+    }
+}
 
 const HEX_DIGITS: [ascii::Char; 16] = *b"0123456789abcdef".as_ascii().unwrap();
 
@@ -228,8 +305,22 @@ impl<const N: usize, ESCAPING> EscapeIterInner<N, ESCAPING> {
     ///
     /// `data.escape_seq` must contain an escape sequence in the range given by `alive`.
     #[inline]
-    #[cfg_attr(kani, kani::requires(alive.start <= alive.end && (alive.end as usize) <= N))]
-    #[cfg_attr(kani, kani::ensures(|result| result.alive.start == old(alive.start) && result.alive.end == old(alive.end) && result.alive.end <= Self::LITERAL_ESCAPE_START))]
+    #[cfg_attr(
+        kani,
+        kani::requires(
+            alive.start <= alive.end
+                && (alive.end as usize) <= N
+                && N < Self::LITERAL_ESCAPE_START as usize
+                && escape_seq_is_valid_ascii(&data, alive.start, alive.end)
+        )
+    )]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|result| result.alive.start == old(alive.start)
+            && result.alive.end == old(alive.end)
+            && result.alive.end < Self::LITERAL_ESCAPE_START
+            && escape_seq_is_valid_ascii(&result.data, result.alive.start, result.alive.end))
+    )]
     const unsafe fn new(data: MaybeEscapedCharacter<N>, alive: Range<u8>) -> Self {
         // Longer escape sequences are not useful given `alive.end` is at most
         // `Self::LITERAL_ESCAPE_START`.
@@ -242,21 +333,40 @@ impl<const N: usize, ESCAPING> EscapeIterInner<N, ESCAPING> {
         Self { data, alive, escaping: PhantomData }
     }
 
-    #[cfg_attr(kani, kani::ensures(|result| result.alive.start == 0 && result.alive.end == 2 && (result.alive.end as usize) <= N))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|result| result.alive.start == 0
+            && result.alive.end == 2
+            && (result.alive.end as usize) <= N
+            && escape_seq_is_valid_ascii(&result.data, result.alive.start, result.alive.end))
+    )]
     pub(crate) const fn backslash(c: ascii::Char) -> Self {
         let (escape_seq, alive) = backslash(c);
         // SAFETY: `escape_seq` contains an escape sequence in the range given by `alive`.
         unsafe { Self::new(MaybeEscapedCharacter { escape_seq }, alive) }
     }
 
-    #[cfg_attr(kani, kani::ensures(|result| result.alive.start == 0 && result.alive.end >= 1 && result.alive.end <= 4 && (result.alive.end as usize) <= N))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|result| result.alive.start == 0
+            && result.alive.end >= 1
+            && result.alive.end <= 4
+            && (result.alive.end as usize) <= N
+            && escape_seq_is_valid_ascii(&result.data, result.alive.start, result.alive.end))
+    )]
     pub(crate) const fn ascii(c: u8) -> Self {
         let (escape_seq, alive) = escape_ascii(c);
         // SAFETY: `escape_seq` contains an escape sequence in the range given by `alive`.
         unsafe { Self::new(MaybeEscapedCharacter { escape_seq }, alive) }
     }
 
-    #[cfg_attr(kani, kani::ensures(|result| result.alive.start <= 5 && result.alive.end == N as u8 && result.alive.end < Self::LITERAL_ESCAPE_START))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|result| result.alive.start <= 5
+            && result.alive.end == N as u8
+            && result.alive.end < Self::LITERAL_ESCAPE_START
+            && escape_seq_is_valid_ascii(&result.data, result.alive.start, result.alive.end))
+    )]
     pub(crate) const fn unicode(c: char) -> Self {
         let (escape_seq, alive) = escape_unicode(c);
         // SAFETY: `escape_seq` contains an escape sequence in the range given by `alive`.
@@ -264,7 +374,12 @@ impl<const N: usize, ESCAPING> EscapeIterInner<N, ESCAPING> {
     }
 
     #[inline]
-    #[cfg_attr(kani, kani::ensures(|result| result.alive.start == 0 && result.alive.end == 0))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|result| result.alive.start == 0
+            && result.alive.end == 0
+            && escape_seq_is_valid_ascii(&result.data, result.alive.start, result.alive.end))
+    )]
     pub(crate) const fn empty() -> Self {
         // SAFETY: `0..0` ensures an empty escape sequence.
         unsafe { Self::new(MaybeEscapedCharacter { escape_seq: [ascii::Char::Null; N] }, 0..0) }
@@ -278,24 +393,68 @@ impl<const N: usize, ESCAPING> EscapeIterInner<N, ESCAPING> {
     }
 
     #[inline]
-    #[cfg_attr(kani, kani::requires(self.alive.start <= self.alive.end))]
+    #[cfg_attr(kani, kani::requires(valid_inner_repr(&self.data, self.alive.start, self.alive.end)))]
     #[cfg_attr(kani, kani::modifies(self))]
-    #[cfg_attr(kani, kani::ensures(|result| self.alive.end == old(self.alive.end) && self.alive.start >= old(self.alive.start) && self.alive.start <= self.alive.end && match *result { Ok(()) => usize::from(self.alive.start - old(self.alive.start)) == n, Err(rem) => self.alive.start == self.alive.end && usize::from(old(self.alive.end) - old(self.alive.start)) + rem.get() == n }))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|result| self.alive.end == old(self.alive.end)
+            && self.alive.start >= old(self.alive.start)
+            && self.alive.start <= self.alive.end
+            && valid_inner_repr(&self.data, self.alive.start, self.alive.end)
+            && match *result {
+                Ok(()) => usize::from(self.alive.start - old(self.alive.start)) == n,
+                Err(rem) => {
+                    self.alive.start == self.alive.end
+                        && usize::from(old(self.alive.end) - old(self.alive.start)) + rem.get() == n
+                }
+            })
+    )]
     pub(crate) fn advance_by(&mut self, n: usize) -> Result<(), NonZero<usize>> {
         self.alive.advance_by(n)
     }
 
     #[inline]
-    #[cfg_attr(kani, kani::requires(self.alive.start <= self.alive.end && (self.alive.end as usize) <= N && N < Self::LITERAL_ESCAPE_START as usize))]
+    #[cfg_attr(
+        kani,
+        kani::requires(
+            self.alive.start <= self.alive.end
+                && (self.alive.end as usize) <= N
+                && N < Self::LITERAL_ESCAPE_START as usize
+                && escape_seq_is_valid_ascii(&self.data, self.alive.start, self.alive.end)
+        )
+    )]
     #[cfg_attr(kani, kani::modifies(self))]
-    #[cfg_attr(kani, kani::ensures(|result| self.alive.start == old(self.alive.start) && self.alive.end <= old(self.alive.end) && self.alive.start <= self.alive.end && (self.alive.end as usize) <= N && match *result { Ok(()) => usize::from(old(self.alive.end) - self.alive.end) == n, Err(rem) => self.alive.start == self.alive.end && usize::from(old(self.alive.end) - old(self.alive.start)) + rem.get() == n }))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|result| self.alive.start == old(self.alive.start)
+            && self.alive.end <= old(self.alive.end)
+            && self.alive.start <= self.alive.end
+            && (self.alive.end as usize) <= N
+            && escape_seq_is_valid_ascii(&self.data, self.alive.start, self.alive.end)
+            && match *result {
+                Ok(()) => usize::from(old(self.alive.end) - self.alive.end) == n,
+                Err(rem) => {
+                    self.alive.start == self.alive.end
+                        && usize::from(old(self.alive.end) - old(self.alive.start)) + rem.get() == n
+                }
+            })
+    )]
     pub(crate) fn advance_back_by(&mut self, n: usize) -> Result<(), NonZero<usize>> {
         self.alive.advance_back_by(n)
     }
 
     /// Returns a `char` if `self.data` contains one in its `literal` variant.
     #[inline]
-    #[cfg_attr(kani, kani::requires(self.alive.end <= Self::LITERAL_ESCAPE_START || (self.alive.end == Self::LITERAL_ESCAPE_START + 1 && self.alive.start >= Self::LITERAL_ESCAPE_START && self.alive.start <= Self::LITERAL_ESCAPE_START + 1)))]
+    #[cfg_attr(
+        kani,
+        kani::requires(
+            self.alive.end <= Self::LITERAL_ESCAPE_START
+                || (self.alive.end == Self::LITERAL_ESCAPE_START + 1
+                    && self.alive.start >= Self::LITERAL_ESCAPE_START
+                    && self.alive.start <= Self::LITERAL_ESCAPE_START + 1
+                    && literal_is_valid_char(&self.data))
+        )
+    )]
     #[cfg_attr(kani, kani::ensures(|result| result.is_some() == (self.alive.end > Self::LITERAL_ESCAPE_START)))]
     const fn to_char(&self) -> Option<char> {
         if self.alive.end > Self::LITERAL_ESCAPE_START {
@@ -315,8 +474,21 @@ impl<const N: usize, ESCAPING> EscapeIterInner<N, ESCAPING> {
     /// - `self.data` must contain printable ASCII characters in its `escape_seq` variant.
     /// - `self.alive` must be a valid range for `self.data.escape_seq`.
     #[inline]
-    #[cfg_attr(kani, kani::requires(self.alive.start <= self.alive.end && (self.alive.end as usize) <= N && N < Self::LITERAL_ESCAPE_START as usize))]
-    #[cfg_attr(kani, kani::ensures(|result| result.len() == usize::from(self.alive.end - self.alive.start) && slice_is_ascii_bounded::<N>(result.as_bytes())))]
+    #[cfg_attr(
+        kani,
+        kani::requires(
+            self.alive.start <= self.alive.end
+                && (self.alive.end as usize) <= N
+                && N < Self::LITERAL_ESCAPE_START as usize
+                && escape_seq_is_valid_ascii(&self.data, self.alive.start, self.alive.end)
+        )
+    )]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|result| result.len() == usize::from(self.alive.end - self.alive.start)
+            && slice_is_ascii_bounded::<N>(result.as_bytes())
+            && escape_seq_matches_bytes::<N>(&self.data, self.alive.start, self.alive.end, result.as_bytes()))
+    )]
     unsafe fn to_str_unchecked(&self) -> &str {
         debug_assert!(self.alive.end <= Self::LITERAL_ESCAPE_START);
 
@@ -333,9 +505,28 @@ impl<const N: usize, ESCAPING> EscapeIterInner<N, ESCAPING> {
 }
 
 impl<const N: usize> EscapeIterInner<N, AlwaysEscaped> {
-    #[cfg_attr(kani, kani::requires(self.alive.start <= self.alive.end && (self.alive.end as usize) <= N && N < Self::LITERAL_ESCAPE_START as usize))]
+    #[cfg_attr(
+        kani,
+        kani::requires(
+            self.alive.start <= self.alive.end
+                && (self.alive.end as usize) <= N
+                && N < Self::LITERAL_ESCAPE_START as usize
+                && escape_seq_is_valid_ascii(&self.data, self.alive.start, self.alive.end)
+        )
+    )]
     #[cfg_attr(kani, kani::modifies(self))]
-    #[cfg_attr(kani, kani::ensures(|result| self.alive.end == old(self.alive.end) && self.alive.start <= self.alive.end && match *result { Some(b) => b <= 0x7F && self.alive.start == old(self.alive.start) + 1, None => self.alive.start == old(self.alive.start) && self.alive.start == self.alive.end }))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|result| self.alive.end == old(self.alive.end)
+            && self.alive.start <= self.alive.end
+            && escape_seq_is_valid_ascii(&self.data, self.alive.start, self.alive.end)
+            && match *result {
+                Some(b) => b <= 0x7F && self.alive.start == old(self.alive.start) + 1,
+                None => {
+                    self.alive.start == old(self.alive.start) && self.alive.start == self.alive.end
+                }
+            })
+    )]
     pub(crate) fn next(&mut self) -> Option<u8> {
         let i = self.alive.next()?;
 
@@ -346,9 +537,26 @@ impl<const N: usize> EscapeIterInner<N, AlwaysEscaped> {
         unsafe { Some(self.data.escape_seq.get_unchecked(usize::from(i)).to_u8()) }
     }
 
-    #[cfg_attr(kani, kani::requires(self.alive.start <= self.alive.end && (self.alive.end as usize) <= N && N < Self::LITERAL_ESCAPE_START as usize))]
+    #[cfg_attr(
+        kani,
+        kani::requires(
+            self.alive.start <= self.alive.end
+                && (self.alive.end as usize) <= N
+                && N < Self::LITERAL_ESCAPE_START as usize
+                && escape_seq_is_valid_ascii(&self.data, self.alive.start, self.alive.end)
+        )
+    )]
     #[cfg_attr(kani, kani::modifies(self))]
-    #[cfg_attr(kani, kani::ensures(|result| self.alive.start == old(self.alive.start) && self.alive.start <= self.alive.end && match *result { Some(b) => b <= 0x7F && self.alive.end + 1 == old(self.alive.end), None => self.alive.end == old(self.alive.end) && self.alive.start == self.alive.end }))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|result| self.alive.start == old(self.alive.start)
+            && self.alive.start <= self.alive.end
+            && escape_seq_is_valid_ascii(&self.data, self.alive.start, self.alive.end)
+            && match *result {
+                Some(b) => b <= 0x7F && self.alive.end + 1 == old(self.alive.end),
+                None => self.alive.end == old(self.alive.end) && self.alive.start == self.alive.end,
+            })
+    )]
     pub(crate) fn next_back(&mut self) -> Option<u8> {
         let i = self.alive.next_back()?;
 
@@ -365,7 +573,14 @@ impl<const N: usize> EscapeIterInner<N, MaybeEscaped> {
     // the `literal` variant of its `self.data`, meaning the `AlwaysEscaped` marker
     // guarantees that `self.data` contains printable ASCII characters in its
     // `escape_seq` variant.
-    #[cfg_attr(kani, kani::ensures(|result| result.alive.start == Self::LITERAL_ESCAPE_START && result.alive.end == Self::LITERAL_ESCAPE_START + 1 && result.len() == 1))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|result| result.alive.start == Self::LITERAL_ESCAPE_START
+            && result.alive.end == Self::LITERAL_ESCAPE_START + 1
+            && result.len() == 1
+            && literal_is_valid_char(&result.data)
+            && result.to_char() == Some(c))
+    )]
     pub(crate) const fn printable(c: char) -> Self {
         Self {
             data: MaybeEscapedCharacter { literal: c },
@@ -376,9 +591,23 @@ impl<const N: usize> EscapeIterInner<N, MaybeEscaped> {
         }
     }
 
-    #[cfg_attr(kani, kani::requires((self.alive.start <= self.alive.end && (self.alive.end as usize) <= N && N < Self::LITERAL_ESCAPE_START as usize) || (self.alive.end == Self::LITERAL_ESCAPE_START + 1 && self.alive.start >= Self::LITERAL_ESCAPE_START && self.alive.start <= Self::LITERAL_ESCAPE_START + 1)))]
+    #[cfg_attr(kani, kani::requires(valid_inner_repr(&self.data, self.alive.start, self.alive.end)))]
     #[cfg_attr(kani, kani::modifies(self))]
-    #[cfg_attr(kani, kani::ensures(|result| self.alive.end == old(self.alive.end) && self.alive.start <= self.alive.end && match *result { Some(ch) => self.alive.start == old(self.alive.start) + 1 && (self.alive.end > Self::LITERAL_ESCAPE_START || ch.is_ascii()), None => self.alive.start == old(self.alive.start) && self.alive.start == self.alive.end }))]
+    #[cfg_attr(
+        kani,
+        kani::ensures(|result| self.alive.end == old(self.alive.end)
+            && self.alive.start <= self.alive.end
+            && valid_inner_repr(&self.data, self.alive.start, self.alive.end)
+            && match *result {
+                Some(ch) => {
+                    self.alive.start == old(self.alive.start) + 1
+                        && (self.alive.end > Self::LITERAL_ESCAPE_START || ch.is_ascii())
+                }
+                None => {
+                    self.alive.start == old(self.alive.start) && self.alive.start == self.alive.end
+                }
+            })
+    )]
     pub(crate) fn next(&mut self) -> Option<char> {
         let i = self.alive.next()?;
 
@@ -546,56 +775,178 @@ mod verify {
 
     #[kani::proof_for_contract(EscapeIterInner::new)]
     fn verify_inner_new_n4() {
+        let choice: u8 = kani::any();
+        kani::assume(choice < 2);
         let start: u8 = kani::any();
         let end: u8 = kani::any();
         kani::assume(start <= end && end <= 4);
-        let escape_seq = [any_ascii_char(); 4];
-        // SAFETY: `start <= end <= 4` and all elements are valid `ascii::Char`.
-        let it: EscapeIterInner<4, AlwaysEscaped> =
-            unsafe { EscapeIterInner::new(MaybeEscapedCharacter { escape_seq }, start..end) };
-        kani::cover(start == 0 && end == 0, "new empty 0..0");
-        kani::cover(start == 1 && end == 3, "new partial 1..3");
-        kani::cover(start == 0 && end == 4, "new full 0..4");
-        assert!(it.len() == usize::from(end - start));
+        match choice {
+            0 => {
+                let escape_seq =
+                    [any_ascii_char(), any_ascii_char(), any_ascii_char(), any_ascii_char()];
+                // SAFETY: `start <= end <= 4` and all elements are initialized valid `ascii::Char`.
+                let it: EscapeIterInner<4, AlwaysEscaped> = unsafe {
+                    EscapeIterInner::new(MaybeEscapedCharacter { escape_seq }, start..end)
+                };
+                kani::cover(start == 0 && end == 0, "new empty 0..0");
+                kani::cover(start == 1 && end == 3, "new partial 1..3");
+                kani::cover(start == 0 && end == 4, "new full 0..4");
+                assert!(it.len() == usize::from(end - start));
+                assert!(escape_seq_is_valid_ascii(&it.data, it.alive.start, it.alive.end));
+            }
+            _ => {
+                let c: char = kani::any();
+                let data = MaybeEscapedCharacter::<4> { literal: c };
+                // Precondition filters `data` so every byte in `start..end` is initialized ASCII.
+                // SAFETY: Enforced by `EscapeIterInner::new`'s contract precondition.
+                let it: EscapeIterInner<4, AlwaysEscaped> =
+                    unsafe { EscapeIterInner::new(data, start..end) };
+                if start == 0 && end == 4 {
+                    assert!(c != '\u{80}');
+                }
+                kani::cover(start == 0 && end == 4 && c == 'a', "new literal valid ascii 0..4");
+                kani::cover(
+                    start == 1 && end == 4 && c == '\u{80}',
+                    "new literal non-ascii outside alive 1..4",
+                );
+                assert!(it.len() == usize::from(end - start));
+                assert!(escape_seq_is_valid_ascii(&it.data, it.alive.start, it.alive.end));
+            }
+        }
     }
 
-    #[kani::proof]
-    fn verify_inner_constructors_multi_n() {
+    #[kani::proof_for_contract(EscapeIterInner::backslash)]
+    fn verify_inner_backslash() {
         let a = any_ascii_char();
-        let b: u8 = kani::any();
-        let c: char = kani::any();
-
         let bs4: EscapeIterInner<4, AlwaysEscaped> = EscapeIterInner::backslash(a);
         let bs6: EscapeIterInner<6, AlwaysEscaped> = EscapeIterInner::backslash(a);
-        let bs10: EscapeIterInner<10, AlwaysEscaped> = EscapeIterInner::backslash(a);
+        let bs10: EscapeIterInner<10, MaybeEscaped> = EscapeIterInner::backslash(a);
+        assert!(bs4.alive == (0..2) && bs6.alive == (0..2) && bs10.alive == (0..2));
         assert!(bs4.len() == 2 && bs6.len() == 2 && bs10.len() == 2);
+        let expected = [b'\\', a.to_u8()];
+        // SAFETY: `backslash` establishes valid ASCII bytes in `0..2`.
+        assert!(slices_eq_bounded::<4>(unsafe { bs4.to_str_unchecked() }.as_bytes(), &expected));
+        // SAFETY: `backslash` establishes valid ASCII bytes in `0..2`.
+        assert!(slices_eq_bounded::<10>(unsafe { bs10.to_str_unchecked() }.as_bytes(), &expected));
+        kani::cover(a == ascii::Char::Null, "inner backslash null");
+        kani::cover(a == ascii::Char::ReverseSolidus, "inner backslash reverse solidus");
+        kani::cover(a == ascii::Char::Delete, "inner backslash del");
+    }
 
+    #[kani::proof_for_contract(EscapeIterInner::ascii)]
+    fn verify_inner_ascii() {
+        let b: u8 = kani::any();
         let as4: EscapeIterInner<4, AlwaysEscaped> = EscapeIterInner::ascii(b);
         let as6: EscapeIterInner<6, AlwaysEscaped> = EscapeIterInner::ascii(b);
-        let as10: EscapeIterInner<10, AlwaysEscaped> = EscapeIterInner::ascii(b);
-        assert!(as4.len() >= 1 && as4.len() <= 4);
-        assert!(as6.len() == as4.len() && as10.len() == as4.len());
+        let as10: EscapeIterInner<10, MaybeEscaped> = EscapeIterInner::ascii(b);
+        assert!(as4.alive.start == 0 && as4.alive.end >= 1 && as4.alive.end <= 4);
+        assert!(as6.alive == as4.alive && as10.alive == as4.alive);
+        assert!(as4.len() == as6.len() && as4.len() == as10.len());
+        kani::cover(as4.len() == 1, "inner ascii len 1");
+        kani::cover(as4.len() == 2, "inner ascii len 2");
+        kani::cover(as4.len() == 4 && b == 0xFF, "inner ascii N=4,6,10 hex 0xFF");
+        kani::cover(b == 0x00, "inner ascii 0x00");
+        kani::cover(b == 0x7F, "inner ascii 0x7F");
+        kani::cover(b == 0x80, "inner ascii 0x80");
+    }
 
+    #[kani::proof_for_contract(EscapeIterInner::unicode)]
+    fn verify_inner_unicode() {
+        let c: char = kani::any();
+        let uni10: EscapeIterInner<10, AlwaysEscaped> = EscapeIterInner::unicode(c);
+        let uni10_maybe: EscapeIterInner<10, MaybeEscaped> = EscapeIterInner::unicode(c);
+        assert!(uni10.alive.start <= 5 && uni10.alive.end == 10);
+        assert!(uni10_maybe.alive == uni10.alive);
+        assert!(uni10.len() >= 5 && uni10.len() <= 10);
+        kani::cover(c == '\0' && uni10.len() == 5, "inner unicode null len 5");
+        kani::cover(c == '🦀' && uni10.len() == 9, "inner unicode multibyte crab len 9");
+        kani::cover(c == char::MAX && uni10.len() == 10, "inner unicode char::MAX len 10");
+    }
+
+    #[kani::proof_for_contract(EscapeIterInner::empty)]
+    fn verify_inner_empty() {
         let em4: EscapeIterInner<4, AlwaysEscaped> = EscapeIterInner::empty();
         let em6: EscapeIterInner<6, AlwaysEscaped> = EscapeIterInner::empty();
         let em10: EscapeIterInner<10, MaybeEscaped> = EscapeIterInner::empty();
+        assert!(em4.alive == (0..0) && em6.alive == (0..0) && em10.alive == (0..0));
         assert!(em4.len() == 0 && em6.len() == 0 && em10.len() == 0);
+        kani::cover(em4.alive == (0..0) && em10.alive == (0..0), "inner empty 0..0");
+    }
 
+    #[kani::proof_for_contract(EscapeIterInner::printable)]
+    fn verify_inner_printable() {
+        let c: char = kani::any();
         let pr4: EscapeIterInner<4, MaybeEscaped> = EscapeIterInner::printable(c);
         let pr6: EscapeIterInner<6, MaybeEscaped> = EscapeIterInner::printable(c);
         let pr10: EscapeIterInner<10, MaybeEscaped> = EscapeIterInner::printable(c);
+        assert!(pr4.alive == (128..129) && pr6.alive == (128..129) && pr10.alive == (128..129));
         assert!(pr4.len() == 1 && pr6.len() == 1 && pr10.len() == 1);
+        assert!(pr10.to_char() == Some(c));
+        kani::cover(c == '\0', "inner printable null");
+        kani::cover(c == '🦀', "inner printable crab");
+        kani::cover(
+            c == char::MAX && pr10.to_char() == Some(char::MAX),
+            "inner printable char::MAX",
+        );
+    }
 
-        let uni10: EscapeIterInner<10, AlwaysEscaped> = EscapeIterInner::unicode(c);
-        assert!(uni10.len() >= 5 && uni10.len() <= 10);
-
-        kani::cover(as4.len() == 4 && b == 0xFF, "ascii N=4,6,10 hex 0xFF");
-        kani::cover(c == '🦀' && uni10.len() == 9, "unicode multibyte crab len 9");
-        kani::cover(c == char::MAX && uni10.len() == 10, "unicode char::MAX len 10");
-        kani::cover(c == char::MAX && pr10.to_char() == Some(char::MAX), "printable char::MAX");
-        kani::cover(b == 0x00, "constructor byte 0x00");
-        kani::cover(b == 0x7F, "constructor byte 0x7F");
-        kani::cover(b == 0x80, "constructor byte 0x80");
+    #[kani::proof_for_contract(EscapeIterInner::len)]
+    fn verify_inner_len() {
+        let choice: u8 = kani::any();
+        kani::assume(choice < 5);
+        match choice {
+            0 => {
+                let start: u8 = kani::any();
+                let end: u8 = kani::any();
+                kani::assume(start <= end && end <= 4);
+                let escape_seq = [ascii::Char::Null; 4];
+                // SAFETY: `start <= end <= 4` and all elements are initialized valid `ascii::Char`.
+                let it: EscapeIterInner<4, AlwaysEscaped> = unsafe {
+                    EscapeIterInner::new(MaybeEscapedCharacter { escape_seq }, start..end)
+                };
+                let len = it.len();
+                assert!(len == usize::from(end - start));
+                kani::cover(len == 0, "inner len N=4 empty");
+                kani::cover(len == 4, "inner len N=4 full");
+            }
+            1 => {
+                let mut it: EscapeIterInner<6, AlwaysEscaped> = EscapeIterInner::ascii(kani::any());
+                let skip: usize = kani::any();
+                kani::assume(skip <= 6);
+                let _ = it.advance_by(skip);
+                let len = it.len();
+                assert!(len == usize::from(it.alive.end - it.alive.start));
+                kani::cover(len == 2, "inner len N=6 partial");
+            }
+            2 => {
+                let mut it: EscapeIterInner<10, AlwaysEscaped> =
+                    EscapeIterInner::unicode(kani::any());
+                let skip: usize = kani::any();
+                kani::assume(skip <= 10);
+                let _ = it.advance_by(skip);
+                let len = it.len();
+                assert!(len == usize::from(it.alive.end - it.alive.start));
+                kani::cover(len == 10, "inner len N=10 full");
+            }
+            3 => {
+                let mut it: EscapeIterInner<10, MaybeEscaped> =
+                    EscapeIterInner::printable(kani::any());
+                let drain: bool = kani::any();
+                if drain {
+                    let _ = it.advance_by(1);
+                }
+                let len = it.len();
+                assert!(len == usize::from(it.alive.end - it.alive.start));
+                kani::cover(!drain && len == 1, "inner len printable active");
+                kani::cover(drain && len == 0, "inner len printable drained");
+            }
+            _ => {
+                let it: EscapeIterInner<10, MaybeEscaped> = EscapeIterInner::empty();
+                let len = it.len();
+                assert!(len == 0);
+                kani::cover(len == 0, "inner len empty");
+            }
+        }
     }
 
     #[kani::proof_for_contract(EscapeIterInner::to_char)]
@@ -740,16 +1091,46 @@ mod verify {
                 let _ = p.advance_by(1);
                 p
             }
-            2 => EscapeIterInner::backslash(any_ascii_char()),
-            3 => EscapeIterInner::unicode(c),
+            2 => {
+                let mut b = EscapeIterInner::backslash(any_ascii_char());
+                let skip: usize = kani::any();
+                kani::assume(skip <= 2);
+                let _ = b.advance_by(skip);
+                b
+            }
+            3 => {
+                let mut u = EscapeIterInner::unicode(c);
+                let skip: usize = kani::any();
+                kani::assume(skip <= 10);
+                let _ = u.advance_by(skip);
+                u
+            }
             _ => EscapeIterInner::empty(),
         };
+        let start_before = it.alive.start;
         let prev_len = it.len();
         let got = it.next();
         kani::cover(choice == 0 && got.is_some() && c == '🦀', "maybe next literal multibyte");
         kani::cover(choice == 0 && got.is_some() && c == char::MAX, "maybe next literal char::MAX");
         kani::cover(choice == 1 && got.is_none(), "maybe next exhausted literal None");
-        kani::cover(choice == 3 && got.is_some(), "maybe next unicode Some");
+        kani::cover(
+            choice == 2 && start_before == 1 && got.is_some(),
+            "maybe next backslash final byte index 1",
+        );
+        kani::cover(choice == 2 && got.is_none(), "maybe next backslash exhausted None");
+        kani::cover(
+            choice == 3 && start_before == 6 && got.is_some(),
+            "maybe next unicode later index 6",
+        );
+        kani::cover(
+            choice == 3 && start_before == 9 && got == Some('}'),
+            "maybe next unicode final byte index 9",
+        );
+        kani::cover(
+            choice == 3 && c == char::MAX && start_before == 9 && got == Some('}'),
+            "maybe next unicode char::MAX final byte index 9",
+        );
+        kani::cover(choice == 3 && got.is_none(), "maybe next unicode exhausted None");
         kani::cover(choice == 4 && got.is_none(), "maybe next empty None");
         match got {
             Some(ch) => {
@@ -771,7 +1152,6 @@ mod verify {
         let choice: u8 = kani::any();
         kani::assume(choice < 3);
         let n: usize = kani::any();
-        kani::assume(n <= 12);
         let c: char = kani::any();
         match choice {
             0 => {
@@ -781,19 +1161,33 @@ mod verify {
                 kani::cover(n == 0, "advance_by n == 0");
                 kani::cover(res.is_ok() && it.len() == 0, "advance_by exact drain");
                 kani::cover(res.is_err(), "advance_by over-advance");
-                assert!(it.len() <= prev);
+                kani::cover(n == usize::MAX, "advance_by n == usize::MAX");
+                match res {
+                    Ok(()) => assert!(prev - it.len() == n),
+                    Err(rem) => assert!(it.len() == 0 && prev + rem.get() == n),
+                }
             }
             1 => {
                 let mut it: EscapeIterInner<10, AlwaysEscaped> = EscapeIterInner::unicode(c);
                 let prev = it.len();
                 let res = it.advance_by(n);
                 kani::cover(res.is_ok() && n > 0 && it.len() > 0, "advance_by partial n10");
-                assert!(it.len() <= prev);
+                kani::cover(n == usize::MAX, "advance_by unicode n == usize::MAX");
+                match res {
+                    Ok(()) => assert!(prev - it.len() == n),
+                    Err(rem) => assert!(it.len() == 0 && prev + rem.get() == n),
+                }
             }
             _ => {
                 let mut it: EscapeIterInner<10, MaybeEscaped> = EscapeIterInner::printable(c);
+                let prev = it.len();
                 let res = it.advance_by(n);
                 kani::cover(res.is_ok() && n == 1, "advance_by printable drain");
+                kani::cover(n == usize::MAX, "advance_by printable n == usize::MAX");
+                match res {
+                    Ok(()) => assert!(prev - it.len() == n),
+                    Err(rem) => assert!(it.len() == 0 && prev + rem.get() == n),
+                }
                 assert!(it.to_char() == Some(c));
             }
         }
@@ -804,7 +1198,6 @@ mod verify {
         let choice: u8 = kani::any();
         kani::assume(choice < 3);
         let n: usize = kani::any();
-        kani::assume(n <= 12);
         match choice {
             0 => {
                 let mut it: EscapeIterInner<4, AlwaysEscaped> = EscapeIterInner::ascii(kani::any());
@@ -813,22 +1206,33 @@ mod verify {
                 kani::cover(n == 0, "advance_back_by n == 0");
                 kani::cover(res.is_ok() && it.len() == 0, "advance_back_by exact drain");
                 kani::cover(res.is_err(), "advance_back_by over-advance");
-                assert!(it.len() <= prev);
+                kani::cover(n == usize::MAX, "advance_back_by n == usize::MAX");
+                match res {
+                    Ok(()) => assert!(prev - it.len() == n),
+                    Err(rem) => assert!(it.len() == 0 && prev + rem.get() == n),
+                }
             }
             1 => {
                 let mut it: EscapeIterInner<6, AlwaysEscaped> = EscapeIterInner::ascii(kani::any());
                 let prev = it.len();
-                let _ = it.advance_back_by(n);
+                let res = it.advance_back_by(n);
                 kani::cover(it.len() > 0 && n > 0, "advance_back_by partial n6");
-                assert!(it.len() <= prev);
+                match res {
+                    Ok(()) => assert!(prev - it.len() == n),
+                    Err(rem) => assert!(it.len() == 0 && prev + rem.get() == n),
+                }
             }
             _ => {
                 let mut it: EscapeIterInner<10, AlwaysEscaped> =
                     EscapeIterInner::unicode(kani::any());
                 let prev = it.len();
-                let _ = it.advance_back_by(n);
+                let res = it.advance_back_by(n);
                 kani::cover(it.len() == 0, "advance_back_by drained n10");
-                assert!(it.len() <= prev);
+                kani::cover(n == usize::MAX, "advance_back_by unicode n == usize::MAX");
+                match res {
+                    Ok(()) => assert!(prev - it.len() == n),
+                    Err(rem) => assert!(it.len() == 0 && prev + rem.get() == n),
+                }
             }
         }
     }
