@@ -119,6 +119,7 @@ impl<T> [T] {
     #[rustc_no_implicit_autorefs]
     #[inline]
     #[must_use]
+    #[cfg_attr(flux, flux::sig(fn(&[T][@n]) -> usize[n]))]
     pub const fn len(&self) -> usize {
         ptr::metadata(self)
     }
@@ -603,6 +604,10 @@ impl<T> [T] {
     #[inline]
     #[must_use]
     #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+    #[cfg_attr(flux, flux::sig(fn(&[T][@n], I[@i]) -> Option<&I::Output>{some:
+        (<I as SliceIndex<[T]>>::in_bounds(i, n) => some) &&
+        (some => <I as SliceIndex<[T]>>::get_is_some(i, n))
+    }))]
     pub const fn get<I>(&self, index: I) -> Option<&I::Output>
     where
         I: [const] SliceIndex<Self>,
@@ -673,6 +678,9 @@ impl<T> [T] {
     #[rustc_const_unstable(feature = "const_index", issue = "143775")]
     #[cfg_attr(rapx, rapx::verify)]
     #[cfg_attr(rapx, rapx::requires(InBound(self, index)))]
+    #[cfg_attr(flux, flux::sig(fn(&[T][@n], I[@i]) -> &I::Output
+        requires <I as SliceIndex<[T]>>::in_bounds(i, n)
+    ))]
     pub const unsafe fn get_unchecked<I>(&self, index: I) -> &I::Output
     where
         I: [const] SliceIndex<Self>,

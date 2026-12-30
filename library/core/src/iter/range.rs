@@ -1092,6 +1092,10 @@ const impl<A: [const] Step + [const] Destruct> RangeIteratorImpl for ops::Range<
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::sig(fn(self: &mut Self[@r])
+        -> Option<A{x: <A as Step>::in_range(x, r.start, r.end)}>
+        ensures self: Self{after: after.start == r.start && <A as Step>::ordered(after.end, r.end)}
+    ))]
     default fn spec_next_back(&mut self) -> Option<A> {
         if self.start < self.end {
             self.end =

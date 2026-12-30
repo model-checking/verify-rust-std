@@ -15,6 +15,10 @@ where
     type Output = I::Output;
 
     #[inline(always)]
+    #[cfg_attr(flux, flux::sig(fn(&[T][@n], I[@i])
+        -> &I::Output{out: <I as SliceIndex<[T]>>::index_output(i, n, out)}
+        requires <I as SliceIndex<[T]>>::in_bounds(i, n)
+    ))]
     fn index(&self, index: I) -> &I::Output {
         index.index(self)
     }
@@ -328,6 +332,11 @@ const unsafe impl<T> SliceIndex<[T]> for ops::IndexRange {
 /// - the end of the range is out of bounds.
 #[stable(feature = "slice_get_slice_impls", since = "1.15.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(
+    fn in_bounds(index: Self, len: int) -> bool { index.start <= index.end && index.end <= len }
+    fn get_is_some(index: Self, len: int) -> bool { index.start <= index.end && index.end <= len }
+    fn index_output(index: Self, len: int, out: int) -> bool { out == index.end - index.start }
+))]
 const unsafe impl<T> SliceIndex<[T]> for ops::Range<usize> {
     type Output = [T];
 
@@ -431,6 +440,11 @@ const unsafe impl<T> SliceIndex<[T]> for ops::Range<usize> {
 
 #[stable(feature = "new_range_api", since = "1.96.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(
+    fn in_bounds(index: Self, len: int) -> bool { index.start <= index.end && index.end <= len }
+    fn get_is_some(index: Self, len: int) -> bool { index.start <= index.end && index.end <= len }
+    fn index_output(index: Self, len: int, out: int) -> bool { out == index.end - index.start }
+))]
 const unsafe impl<T> SliceIndex<[T]> for range::Range<usize> {
     type Output = [T];
 
@@ -472,6 +486,11 @@ const unsafe impl<T> SliceIndex<[T]> for range::Range<usize> {
 /// The methods `index` and `index_mut` panic if the end of the range is out of bounds.
 #[stable(feature = "slice_get_slice_impls", since = "1.15.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(
+    fn in_bounds(index: Self, len: int) -> bool { index.end <= len }
+    fn get_is_some(index: Self, len: int) -> bool { index.end <= len }
+    fn index_output(index: Self, len: int, out: int) -> bool { out == index.end }
+))]
 const unsafe impl<T> SliceIndex<[T]> for ops::RangeTo<usize> {
     type Output = [T];
 
@@ -513,6 +532,11 @@ const unsafe impl<T> SliceIndex<[T]> for ops::RangeTo<usize> {
 /// The methods `index` and `index_mut` panic if the start of the range is out of bounds.
 #[stable(feature = "slice_get_slice_impls", since = "1.15.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(
+    fn in_bounds(index: Self, len: int) -> bool { index.start <= len }
+    fn get_is_some(index: Self, len: int) -> bool { index.start <= len }
+    fn index_output(index: Self, len: int, out: int) -> bool { out == len - index.start }
+))]
 const unsafe impl<T> SliceIndex<[T]> for ops::RangeFrom<usize> {
     type Output = [T];
 
@@ -567,6 +591,11 @@ const unsafe impl<T> SliceIndex<[T]> for ops::RangeFrom<usize> {
 
 #[stable(feature = "new_range_from_api", since = "1.96.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(
+    fn in_bounds(index: Self, len: int) -> bool { index.start <= len }
+    fn get_is_some(index: Self, len: int) -> bool { index.start <= len }
+    fn index_output(index: Self, len: int, out: int) -> bool { out == len - index.start }
+))]
 const unsafe impl<T> SliceIndex<[T]> for range::RangeFrom<usize> {
     type Output = [T];
 
@@ -607,6 +636,7 @@ const unsafe impl<T> SliceIndex<[T]> for range::RangeFrom<usize> {
 
 #[stable(feature = "slice_get_slice_impls", since = "1.15.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(fn in_bounds(index: Self, len: int) -> bool { true }))]
 const unsafe impl<T> SliceIndex<[T]> for ops::RangeFull {
     type Output = [T];
 
@@ -648,6 +678,17 @@ const unsafe impl<T> SliceIndex<[T]> for ops::RangeFull {
 /// - the end of the range is out of bounds.
 #[stable(feature = "inclusive_range", since = "1.26.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(
+    fn in_bounds(index: Self, len: int) -> bool {
+        index.end < len && (index.exhausted || index.start <= index.end + 1)
+    }
+    fn get_is_some(index: Self, len: int) -> bool {
+        index.end < len && (index.exhausted || index.start <= index.end + 1)
+    }
+    fn index_output(index: Self, len: int, out: int) -> bool {
+        out == if index.exhausted { 0 } else { index.end + 1 - index.start }
+    }
+))]
 const unsafe impl<T> SliceIndex<[T]> for ops::RangeInclusive<usize> {
     type Output = [T];
 
@@ -708,6 +749,11 @@ const unsafe impl<T> SliceIndex<[T]> for ops::RangeInclusive<usize> {
 
 #[stable(feature = "new_range_inclusive_api", since = "1.95.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(
+    fn in_bounds(index: Self, len: int) -> bool { index.last < len && index.start <= index.last + 1 }
+    fn get_is_some(index: Self, len: int) -> bool { index.last < len && index.start <= index.last + 1 }
+    fn index_output(index: Self, len: int, out: int) -> bool { out == index.last + 1 - index.start }
+))]
 const unsafe impl<T> SliceIndex<[T]> for range::RangeInclusive<usize> {
     type Output = [T];
 
@@ -749,6 +795,11 @@ const unsafe impl<T> SliceIndex<[T]> for range::RangeInclusive<usize> {
 /// The methods `index` and `index_mut` panic if the end of the range is out of bounds.
 #[stable(feature = "inclusive_range", since = "1.26.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(
+    fn in_bounds(index: Self, len: int) -> bool { 0 <= index.end && index.end < len }
+    fn get_is_some(index: Self, len: int) -> bool { 0 <= index.end && index.end < len }
+    fn index_output(index: Self, len: int, out: int) -> bool { out == index.end + 1 }
+))]
 const unsafe impl<T> SliceIndex<[T]> for ops::RangeToInclusive<usize> {
     type Output = [T];
 
@@ -790,6 +841,11 @@ const unsafe impl<T> SliceIndex<[T]> for ops::RangeToInclusive<usize> {
 /// The methods `index` and `index_mut` panic if the end of the range is out of bounds.
 #[stable(feature = "new_range_to_inclusive_api", since = "1.96.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(
+    fn in_bounds(index: Self, len: int) -> bool { index.last < len }
+    fn get_is_some(index: Self, len: int) -> bool { index.last < len }
+    fn index_output(index: Self, len: int, out: int) -> bool { out == index.last + 1 }
+))]
 const unsafe impl<T> SliceIndex<[T]> for range::RangeToInclusive<usize> {
     type Output = [T];
 

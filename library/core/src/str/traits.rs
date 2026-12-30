@@ -92,6 +92,10 @@ where
 /// Equivalent to `&self[0 .. len]` or `&mut self[0 .. len]`.
 #[stable(feature = "str_checked_slicing", since = "1.20.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(
+    fn in_bounds(index: Self, len: int) -> bool { true }
+    fn index_output(index: Self, len: int, out: str) -> bool { crate::flux_info::utf8_len(out) == len }
+))]
 const unsafe impl SliceIndex<str> for ops::RangeFull {
     type Output = str;
     #[inline]
@@ -186,6 +190,10 @@ const fn check_range(slice: &str, range: crate::range::Range<usize>) -> bool {
 /// ```
 #[stable(feature = "str_checked_slicing", since = "1.20.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(
+    fn in_bounds(index: Self, len: int) -> bool { index.start <= index.end && index.end <= len }
+    fn index_output(index: Self, len: int, out: str) -> bool { crate::flux_info::utf8_len(out) == index.end - index.start }
+))]
 const unsafe impl SliceIndex<str> for ops::Range<usize> {
     type Output = str;
     #[inline]
@@ -419,6 +427,10 @@ unsafe impl SliceIndex<str> for (ops::Bound<usize>, ops::Bound<usize>) {
 /// character (as defined by `is_char_boundary`), or if `end > len`.
 #[stable(feature = "str_checked_slicing", since = "1.20.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(
+    fn in_bounds(index: Self, len: int) -> bool { index.end <= len }
+    fn index_output(index: Self, len: int, out: str) -> bool { crate::flux_info::utf8_len(out) == index.end }
+))]
 const unsafe impl SliceIndex<str> for ops::RangeTo<usize> {
     type Output = str;
     #[inline]
@@ -488,6 +500,10 @@ const unsafe impl SliceIndex<str> for ops::RangeTo<usize> {
 /// a character (as defined by `is_char_boundary`), or if `begin > len`.
 #[stable(feature = "str_checked_slicing", since = "1.20.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(
+    fn in_bounds(index: Self, len: int) -> bool { index.start <= len }
+    fn index_output(index: Self, len: int, out: str) -> bool { crate::flux_info::utf8_len(out) == len - index.start }
+))]
 const unsafe impl SliceIndex<str> for ops::RangeFrom<usize> {
     type Output = str;
     #[inline]
