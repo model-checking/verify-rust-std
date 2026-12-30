@@ -2373,6 +2373,10 @@ mod verify {
         let mut uninit: MaybeUninit<bool> = MaybeUninit::uninit();
         let ptr = NonNull::new(uninit.as_mut_ptr()).unwrap();
 
+        // SAFETY: `ptr` points to the live, properly aligned stack local `uninit: MaybeUninit<bool>`
+        // (layout-compatible with `bool` and `MaybeUninit<bool>`). No writes alias `uninit` during
+        // the returned shared reference's lifetime, and constructing `&MaybeUninit<bool>` does not
+        // require the memory to hold an initialized or valid `bool`.
         unsafe {
             let _ = ptr.as_uninit_ref();
         }
@@ -2386,6 +2390,10 @@ mod verify {
         let mut uninit: MaybeUninit<bool> = MaybeUninit::uninit();
         let ptr = NonNull::new(uninit.as_mut_ptr()).unwrap();
 
+        // SAFETY: `ptr` points to the live, properly aligned stack local `uninit: MaybeUninit<bool>`
+        // (layout-compatible with `bool` and `MaybeUninit<bool>`). `ptr` has exclusive access to
+        // `uninit` for the returned mutable reference's lifetime, and constructing
+        // `&mut MaybeUninit<bool>` does not require an initialized or valid `bool`.
         unsafe {
             let _ = ptr.as_uninit_mut();
         }
@@ -2397,6 +2405,10 @@ mod verify {
         let mut byte: u8 = kani::any();
         let ptr = NonNull::from(&mut byte).cast::<bool>();
 
+        // SAFETY: `ptr` points to the live stack local `byte: u8`, which has the same size and
+        // alignment as `bool` and `MaybeUninit<bool>`. No writes alias `byte` during the returned
+        // shared reference's lifetime, and constructing `&MaybeUninit<bool>` does not require the
+        // underlying byte to be a valid `bool` bit pattern.
         unsafe {
             let _ = ptr.as_uninit_ref();
         }
@@ -2408,6 +2420,10 @@ mod verify {
         let mut byte: u8 = kani::any();
         let ptr = NonNull::from(&mut byte).cast::<bool>();
 
+        // SAFETY: `ptr` points to the live stack local `byte: u8`, which has the same size and
+        // alignment as `bool` and `MaybeUninit<bool>`. `ptr` has exclusive access to `byte` for the
+        // returned mutable reference's lifetime (which ends before `byte` is read below), and
+        // constructing `&mut MaybeUninit<bool>` does not require a valid `bool` bit pattern.
         unsafe {
             let _ = ptr.as_uninit_mut();
         }
@@ -2419,6 +2435,12 @@ mod verify {
         static READONLY_BYTE: u8 = 2;
         let ptr = NonNull::new((&raw const READONLY_BYTE as *mut u8).cast::<bool>()).unwrap();
 
+        // SAFETY: `ptr` points to the live `'static` allocation `READONLY_BYTE: u8`, which has the
+        // same size and alignment as `bool` and `MaybeUninit<bool>`. Although `NonNull` wraps a
+        // `*mut` pointer, `as_uninit_ref` only creates a shared `&MaybeUninit<bool>` (with no
+        // `UnsafeCell`) and performs no write, so shared access to the read-only static is valid
+        // and no mutation occurs. Constructing `&MaybeUninit<bool>` does not require a valid
+        // `bool` bit pattern.
         unsafe {
             let _ = ptr.as_uninit_ref();
         }
