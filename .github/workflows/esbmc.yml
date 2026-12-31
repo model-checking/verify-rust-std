@@ -12,6 +12,8 @@ on:
       - '.github/workflows/esbmc.yml'
       - 'scripts/run-kani.sh'
       - 'scripts/run-esbmc.sh'
+      - 'tool_config/esbmc.toml'
+      - 'tool_config/kani-version.toml'
 
 defaults:
   run:
@@ -21,6 +23,7 @@ jobs:
   verify-rust-std:
     name: Verify contracts with ESBMC
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       # Step 1: Check out the repository
       - name: Checkout Repository
@@ -30,8 +33,14 @@ jobs:
 
       # Step 2: Generate contracts programs
       - name: Generate contracts
-        run: ./scripts/run-kani.sh --kani-args --keep-temps --only-codegen --target-dir kani/contracts
+        id: contracts
+        run: |
+          target_dir=$(mktemp -d "$RUNNER_TEMP/kani-contracts.XXXXXX")
+          ./scripts/run-kani.sh --kani-args --keep-temps --only-codegen --target-dir "$target_dir"
+          echo "target-dir=$target_dir" >> "$GITHUB_OUTPUT"
 
       # Step 3: Run ESBMC on the GOTO binaries Kani generated
       - name: Run ESBMC
-        run: ./scripts/run-esbmc.sh kani/contracts checked_unchecked.*.out
+        env:
+          CONTRACT_TARGET_DIR: ${{ steps.contracts.outputs.target-dir }}
+        run: ./scripts/run-esbmc.sh "$CONTRACT_TARGET_DIR"

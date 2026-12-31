@@ -770,7 +770,7 @@ impl<T: PointeeSized> NonNull<T> {
         (count == 0 || core::mem::size_of::<T>() == 0 ||
             core::ub_checks::same_allocation(self.as_ptr(), self.as_ptr().wrapping_sub(count)))
     )]
-    #[ensures(|result: &NonNull<T>| result.as_ptr() == self.as_ptr().offset(-(count as isize)))]
+    #[ensures(|result: &NonNull<T>| result.as_ptr() == self.as_ptr().wrapping_sub(count))]
     pub const unsafe fn sub(self, count: usize) -> Self
     where
         T: Sized,
@@ -1147,8 +1147,9 @@ impl<T: PointeeSized> NonNull<T> {
     #[requires(count.checked_mul(core::mem::size_of::<T>()).map_or_else(|| false, |size| size <= isize::MAX as usize)
         && ub_checks::can_dereference(NonNull::slice_from_raw_parts(self, count).as_ptr())
         && ub_checks::can_write(NonNull::slice_from_raw_parts(dest, count).as_ptr()))]
-    #[ensures(|result: &()| ub_checks::can_dereference(self.as_ptr() as *const u8)
-        && ub_checks::can_dereference(dest.as_ptr() as *const u8))]
+    #[ensures(|result: &()| count == 0 || core::mem::size_of::<T>() == 0
+        || (ub_checks::can_dereference(self.as_ptr() as *const u8)
+        && ub_checks::can_dereference(dest.as_ptr() as *const u8)))]
     pub const unsafe fn copy_to(self, dest: NonNull<T>, count: usize)
     where
         T: Sized,
@@ -1176,8 +1177,9 @@ impl<T: PointeeSized> NonNull<T> {
         && ub_checks::can_dereference(NonNull::slice_from_raw_parts(self, count).as_ptr())
         && ub_checks::can_write(NonNull::slice_from_raw_parts(dest, count).as_ptr())
         && ub_checks::maybe_is_nonoverlapping(self.as_ptr() as *const (), dest.as_ptr() as *const (), count, core::mem::size_of::<T>()))]
-    #[ensures(|result: &()| ub_checks::can_dereference(self.as_ptr() as *const u8)
-        && ub_checks::can_dereference(dest.as_ptr() as *const u8))]
+    #[ensures(|result: &()| count == 0 || core::mem::size_of::<T>() == 0
+        || (ub_checks::can_dereference(self.as_ptr() as *const u8)
+        && ub_checks::can_dereference(dest.as_ptr() as *const u8)))]
     pub const unsafe fn copy_to_nonoverlapping(self, dest: NonNull<T>, count: usize)
     where
         T: Sized,
@@ -1204,8 +1206,9 @@ impl<T: PointeeSized> NonNull<T> {
     #[requires(count.checked_mul(core::mem::size_of::<T>()).map_or_else(|| false, |size| size <= isize::MAX as usize)
         && ub_checks::can_dereference(NonNull::slice_from_raw_parts(src, count).as_ptr())
         && ub_checks::can_write(NonNull::slice_from_raw_parts(self, count).as_ptr()))]
-    #[ensures(|result: &()| ub_checks::can_dereference(src.as_ptr() as *const u8)
-        && ub_checks::can_dereference(self.as_ptr() as *const u8))]
+    #[ensures(|result: &()| count == 0 || core::mem::size_of::<T>() == 0
+        || (ub_checks::can_dereference(src.as_ptr() as *const u8)
+        && ub_checks::can_dereference(self.as_ptr() as *const u8)))]
     pub const unsafe fn copy_from(self, src: NonNull<T>, count: usize)
     where
         T: Sized,
@@ -1233,8 +1236,9 @@ impl<T: PointeeSized> NonNull<T> {
         && ub_checks::can_dereference(NonNull::slice_from_raw_parts(src, count).as_ptr())
         && ub_checks::can_write(NonNull::slice_from_raw_parts(self, count).as_ptr())
         && ub_checks::maybe_is_nonoverlapping(src.as_ptr() as *const (), self.as_ptr() as *const (), count, core::mem::size_of::<T>()))]
-    #[ensures(|result: &()| ub_checks::can_dereference(src.as_ptr() as *const u8)
-        && ub_checks::can_dereference(self.as_ptr() as *const u8))]
+    #[ensures(|result: &()| count == 0 || core::mem::size_of::<T>() == 0
+        || (ub_checks::can_dereference(src.as_ptr() as *const u8)
+        && ub_checks::can_dereference(self.as_ptr() as *const u8)))]
     pub const unsafe fn copy_from_nonoverlapping(self, src: NonNull<T>, count: usize)
     where
         T: Sized,
@@ -3074,5 +3078,168 @@ mod verify {
         unsafe {
             src.copy_from_nonoverlapping(dest, count);
         }
+    }
+
+    #[kani::proof_for_contract(NonNull::sub)]
+    pub fn non_null_check_sub_zst() {
+        let ptr = NonNull::<()>::dangling();
+        let count: usize = kani::any();
+
+        // SAFETY: `()` is zero-sized, so any `count` yields a 0-byte offset.
+        let result = unsafe { ptr.sub(count) };
+        assert_eq!(result, ptr);
+        kani::cover(count == isize::MIN as usize, "sub on ZST accepts isize::MIN as usize");
+    }
+
+    #[kani::proof_for_contract(NonNull::sub)]
+    pub fn non_null_check_sub_zst_isize_min() {
+        let ptr = NonNull::<()>::dangling();
+        let count: usize = isize::MIN as usize;
+
+        // SAFETY: `()` is zero-sized, so any `count` yields a 0-byte offset.
+        let result = unsafe { ptr.sub(count) };
+        assert_eq!(result, ptr);
+    }
+
+    #[kani::proof_for_contract(NonNull::<T>::copy_to)]
+    pub fn non_null_check_copy_to_zero_count() {
+        let mut a: [i32; 4] = kani::any();
+        let mut b: [i32; 4] = kani::any();
+        let src_offset: usize = kani::any_where(|&i| i <= 4);
+        let dest_offset: usize = kani::any_where(|&i| i <= 4);
+        let src = NonNull::new(a.as_mut_ptr().wrapping_add(src_offset)).unwrap();
+        let dest = NonNull::new(b.as_mut_ptr().wrapping_add(dest_offset)).unwrap();
+
+        // SAFETY: Both pointers are aligned and valid for 0-byte reads/writes when `count == 0`,
+        // including one-past-the-end pointers (`offset == 4`).
+        unsafe {
+            src.copy_to(dest, 0);
+        }
+        kani::cover(
+            src_offset == 4 && dest_offset == 4,
+            "copy_to with count == 0 accepts one-past-the-end pointers",
+        );
+    }
+
+    #[kani::proof_for_contract(NonNull::<T>::copy_to_nonoverlapping)]
+    pub fn non_null_check_copy_to_nonoverlapping_zero_count() {
+        let mut a: [i32; 4] = kani::any();
+        let mut b: [i32; 4] = kani::any();
+        let src_offset: usize = kani::any_where(|&i| i <= 4);
+        let dest_offset: usize = kani::any_where(|&i| i <= 4);
+        let src = NonNull::new(a.as_mut_ptr().wrapping_add(src_offset)).unwrap();
+        let dest = NonNull::new(b.as_mut_ptr().wrapping_add(dest_offset)).unwrap();
+
+        // SAFETY: `a` and `b` are distinct allocations and both pointers are aligned and valid for
+        // 0-byte reads/writes when `count == 0`, including one-past-the-end pointers.
+        unsafe {
+            src.copy_to_nonoverlapping(dest, 0);
+        }
+        kani::cover(
+            src_offset == 4 && dest_offset == 4,
+            "copy_to_nonoverlapping with count == 0 accepts one-past-the-end pointers",
+        );
+    }
+
+    #[kani::proof_for_contract(NonNull::<T>::copy_from)]
+    pub fn non_null_check_copy_from_zero_count() {
+        let mut a: [i32; 4] = kani::any();
+        let mut b: [i32; 4] = kani::any();
+        let src_offset: usize = kani::any_where(|&i| i <= 4);
+        let dest_offset: usize = kani::any_where(|&i| i <= 4);
+        let src = NonNull::new(a.as_mut_ptr().wrapping_add(src_offset)).unwrap();
+        let dest = NonNull::new(b.as_mut_ptr().wrapping_add(dest_offset)).unwrap();
+
+        // SAFETY: Both pointers are aligned and valid for 0-byte reads/writes when `count == 0`,
+        // including one-past-the-end pointers (`offset == 4`).
+        unsafe {
+            dest.copy_from(src, 0);
+        }
+        kani::cover(
+            src_offset == 4 && dest_offset == 4,
+            "copy_from with count == 0 accepts one-past-the-end pointers",
+        );
+    }
+
+    #[kani::proof_for_contract(NonNull::<T>::copy_from_nonoverlapping)]
+    pub fn non_null_check_copy_from_nonoverlapping_zero_count() {
+        let mut a: [i32; 4] = kani::any();
+        let mut b: [i32; 4] = kani::any();
+        let src_offset: usize = kani::any_where(|&i| i <= 4);
+        let dest_offset: usize = kani::any_where(|&i| i <= 4);
+        let src = NonNull::new(a.as_mut_ptr().wrapping_add(src_offset)).unwrap();
+        let dest = NonNull::new(b.as_mut_ptr().wrapping_add(dest_offset)).unwrap();
+
+        // SAFETY: `a` and `b` are distinct allocations and both pointers are aligned and valid for
+        // 0-byte reads/writes when `count == 0`, including one-past-the-end pointers.
+        unsafe {
+            dest.copy_from_nonoverlapping(src, 0);
+        }
+        kani::cover(
+            src_offset == 4 && dest_offset == 4,
+            "copy_from_nonoverlapping with count == 0 accepts one-past-the-end pointers",
+        );
+    }
+
+    #[kani::proof_for_contract(NonNull::<T>::copy_to)]
+    pub fn non_null_check_copy_to_zst() {
+        let mut a: [(); 4] = [(); 4];
+        let mut b: [(); 4] = [(); 4];
+        let src = NonNull::new(a.as_mut_ptr()).unwrap();
+        let dest = NonNull::new(b.as_mut_ptr()).unwrap();
+        let count: usize = kani::any();
+
+        // SAFETY: `()` is zero-sized, so copying any `count` elements accesses 0 bytes.
+        unsafe {
+            src.copy_to(dest, count);
+        }
+        kani::cover(count > 0, "copy_to on ZST accepts nonzero count");
+    }
+
+    #[kani::proof_for_contract(NonNull::<T>::copy_to_nonoverlapping)]
+    pub fn non_null_check_copy_to_nonoverlapping_zst() {
+        let mut a: [(); 4] = [(); 4];
+        let mut b: [(); 4] = [(); 4];
+        let src = NonNull::new(a.as_mut_ptr()).unwrap();
+        let dest = NonNull::new(b.as_mut_ptr()).unwrap();
+        let count: usize = kani::any();
+
+        // SAFETY: `()` is zero-sized, so copying any `count` elements accesses 0 bytes and does not
+        // overlap.
+        unsafe {
+            src.copy_to_nonoverlapping(dest, count);
+        }
+        kani::cover(count > 0, "copy_to_nonoverlapping on ZST accepts nonzero count");
+    }
+
+    #[kani::proof_for_contract(NonNull::<T>::copy_from)]
+    pub fn non_null_check_copy_from_zst() {
+        let mut a: [(); 4] = [(); 4];
+        let mut b: [(); 4] = [(); 4];
+        let src = NonNull::new(a.as_mut_ptr()).unwrap();
+        let dest = NonNull::new(b.as_mut_ptr()).unwrap();
+        let count: usize = kani::any();
+
+        // SAFETY: `()` is zero-sized, so copying any `count` elements accesses 0 bytes.
+        unsafe {
+            dest.copy_from(src, count);
+        }
+        kani::cover(count > 0, "copy_from on ZST accepts nonzero count");
+    }
+
+    #[kani::proof_for_contract(NonNull::<T>::copy_from_nonoverlapping)]
+    pub fn non_null_check_copy_from_nonoverlapping_zst() {
+        let mut a: [(); 4] = [(); 4];
+        let mut b: [(); 4] = [(); 4];
+        let src = NonNull::new(a.as_mut_ptr()).unwrap();
+        let dest = NonNull::new(b.as_mut_ptr()).unwrap();
+        let count: usize = kani::any();
+
+        // SAFETY: `()` is zero-sized, so copying any `count` elements accesses 0 bytes and does not
+        // overlap.
+        unsafe {
+            dest.copy_from_nonoverlapping(src, count);
+        }
+        kani::cover(count > 0, "copy_from_nonoverlapping on ZST accepts nonzero count");
     }
 }
