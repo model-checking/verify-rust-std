@@ -776,3 +776,589 @@ pub fn format_exact<'a>(
         None => fallback(d, buf, limit),
     }
 }
+
+#[cfg(kani)]
+mod verify {
+    //! The raw-pointer reborrows in `format_shortest` and `format_exact` use the same
+    //! live-range argument under Stacked Borrows and Tree Borrows. Each wrapper casts
+    //! `buf: &'a mut [MaybeUninit<u8>]` to `*mut [MaybeUninit<u8>]` and derives
+    //! `reborrow: &'b mut [MaybeUninit<u8>]` for the corresponding `format_*_opt` call.
+    //! On `Some((digits, exp))`, the wrapper returns `digits: &'b [u8]` directly as
+    //! `&'a [u8]`. That return ends the wrapper's use of `buf`, preserving a single
+    //! borrow lineage. On `None`, `Option<(&'b [u8], i16)>::None` carries no reference
+    //! derived from `reborrow`. Its live range ends before `fallback` accesses `buf`,
+    //! so the Grisu and Dragon mutable accesses occur in disjoint intervals.
+    //!
+    //! Stock Kani checks pointer validity and allocation bounds on both paths. Digit
+    //! witnesses check byte initialization, including post-return reads while `buf`
+    //! is live. Dynamic reference-aliasing tags are outside this Kani configuration's
+    //! model (verify-rust-std #733, Kani #314).
+
+    use super::{
+        ALPHA, CACHED_POW10_FIRST_E, GAMMA, MAX_SIG_DIGITS, MaybeUninit, cached_power,
+        format_exact, format_exact_opt, format_shortest, format_shortest_opt,
+        max_pow10_no_more_than,
+    };
+    use crate::kani;
+    use crate::num::imp::flt2dec::Decoded;
+    #[cfg(target_has_reliable_f16)]
+    use crate::num::imp::flt2dec::verify::decoded_f16_bin;
+    use crate::num::imp::flt2dec::verify::{
+        MAX_EXACT_LEN, MAX_MODEL_LEN, assert_exact_output, assert_shortest_output, finite,
+        prefix_is_ascii_digits, scratch_with_probe,
+    };
+
+    const POW10: [u64; 11] = [
+        1,
+        10,
+        100,
+        1_000,
+        10_000,
+        100_000,
+        1_000_000,
+        10_000_000,
+        100_000_000,
+        1_000_000_000,
+        10_000_000_000,
+    ];
+
+    #[kani::proof]
+    fn harness_cached_power() {
+        let gamma = kani::any_where(|gamma| (CACHED_POW10_FIRST_E..=1065).contains(gamma));
+        let alpha = gamma - (GAMMA - ALPHA);
+        let (k, power) = cached_power(alpha, gamma);
+        kani::assert((alpha..=gamma).contains(&power.e), "cached exponent is in the window");
+        kani::assert(gamma - power.e <= 26, "cached exponent is within 26 of gamma");
+        kani::assert(power.f >= 1 << 63, "cached significand is normalized");
+        kani::assert((-308..=332).contains(&k), "cached decimal exponent is in range");
+
+        kani::cover(k == -308, "first cached power");
+        kani::cover(k == 332, "last cached power");
+    }
+
+    #[kani::proof]
+    fn harness_max_pow10_no_more_than() {
+        let x = kani::any_where(|x: &u32| *x != 0);
+        let (k, power) = max_pow10_no_more_than(x);
+        kani::assert(k < 10, "power index is in range");
+        let k = usize::from(k);
+        kani::assert(u64::from(power) == POW10[k], "power is ten to the returned exponent");
+        kani::assert(power <= x && u64::from(x) < POW10[k + 1], "returned power is maximal");
+
+        kani::cover(k == 0, "first power");
+        kani::cover(k == 9, "last power");
+    }
+
+    fn check_shortest(d: &Decoded, rejected_len: Option<usize>) -> Option<usize> {
+        let cap = kani::any::<usize>() & MAX_MODEL_LEN;
+        kani::assume(cap >= MAX_SIG_DIGITS);
+        let probe: usize = kani::any();
+        let mut scratch = scratch_with_probe(cap, probe);
+        let buf = scratch.as_mut_slice();
+        let base_ptr = buf.as_ptr().cast();
+        let result = format_shortest_opt(d, buf).map(|(digits, _)| {
+            assert_shortest_output(digits, base_ptr, cap, probe);
+            digits.len()
+        });
+        if let (None, Some(len)) = (result, rejected_len) {
+            kani::assert(prefix_is_ascii_digits(buf, len, probe), "rejected shortest digits");
+            if probe == len && len < cap {
+                // SAFETY: `scratch_with_probe` initialized `buf[probe]` to `0xFF`.
+                kani::assert(
+                    unsafe { buf[len].assume_init() } == 0xFF,
+                    "weeding left the first unwritten slot untouched",
+                );
+            }
+        }
+        result
+    }
+
+    fn check_shortest_rejection(d: &Decoded, len: usize) -> Option<usize> {
+        let result = check_shortest(d, Some(len));
+        kani::assert(result.is_none(), "weeding rejects this input");
+        result
+    }
+
+    // Fix the shared high bits when generating each bin so the solver can simplify scaling.
+    #[cfg(target_has_reliable_f16)]
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(6)]
+    fn harness_format_shortest_opt_f16_unit_bin() {
+        let bits = 0x3C00 | (kani::any::<u16>() & 0x03FF);
+        let d = if bits == 0x3C00 { finite(1.0_f16) } else { decoded_f16_bin::<0x3C00>(bits) };
+        let result = check_shortest(&d, None);
+        kani::assert(result.is_some(), "all unit-bin inputs succeed");
+        kani::cover(bits == 0x3C00, "power of two");
+        kani::cover(matches!(result, Some(len) if len > 1), "multiple digits");
+    }
+
+    #[cfg(target_has_reliable_f16)]
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(5)]
+    fn harness_format_shortest_opt_f16_frac_and_reject_bin() {
+        let bits = 0x2000 | (kani::any::<u16>() & 0x01FF);
+        kani::assume(bits <= 0x211E);
+        let d = if bits == 0x2000 {
+            finite(f16::from_bits(0x2000))
+        } else {
+            decoded_f16_bin::<0x2000>(bits)
+        };
+        let rejected_len = if bits == 0x2000 { Some(4) } else { None };
+        let result = check_shortest(&d, rejected_len);
+        kani::assert(result.is_none() == (bits == 0x2000), "only the power of two needs Dragon");
+        kani::cover(result == Some(1), "single digit");
+        kani::cover(matches!(result, Some(len) if len > 1), "multiple digits");
+        kani::cover(result.is_none(), "weeding rejection");
+    }
+
+    #[cfg(target_has_reliable_f16)]
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(6)]
+    fn harness_format_shortest_opt_f16_int_reject_bin() {
+        let bits = 0x6C00 | (kani::any::<u16>() & 0x00FF);
+        kani::assume(bits != 0x6C00);
+        let d = decoded_f16_bin::<0x6C00>(bits);
+        let result = check_shortest(&d, Some(3));
+        kani::assert(bits != 0x6C03 || result.is_none(), "weeding rejects the integral witness");
+        kani::cover(result.is_some(), "integral digits accepted");
+        kani::cover(result.is_none(), "integral weeding rejection");
+    }
+
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(19)]
+    fn harness_format_shortest_opt_boundaries() {
+        // Dispatch before calling Grisu so each arm has a concrete input.
+        let cases = if cfg!(target_has_reliable_f16) { 13 } else { 12 };
+        let result = match kani::any_where(|case: &u8| *case < cases) {
+            0 => check_shortest(&finite(f32::from_bits(1)), None),
+            1 => check_shortest(&finite(f32::MIN_POSITIVE), None),
+            2 => check_shortest(&finite(f32::MAX), None),
+            3 => check_shortest(&finite(f64::from_bits(1)), None),
+            4 => check_shortest(&finite(f64::MIN_POSITIVE), None),
+            5 => check_shortest(&finite(0.95_f64), None),
+            6 => check_shortest(&finite(1.0_f64), None),
+            7 => check_shortest(&finite(1.25_f64), None),
+            8 => check_shortest_rejection(&finite(f64::from_bits(0x3FF3_C4E7_600C_2E55)), 17),
+            9 => check_shortest_rejection(&finite(1.00000762939453125_f64), 17),
+            10 => check_shortest(&finite(99_999_999_999_999_999.0_f64), None),
+            11 => check_shortest(&finite(f64::MAX), None),
+            #[cfg(target_has_reliable_f16)]
+            12 => check_shortest_rejection(&finite(f16::from_bits(0x3840)), 4),
+            _ => unreachable!(),
+        };
+        kani::cover(result == Some(1), "single digit");
+        kani::cover(result == Some(17), "17 digits");
+        kani::cover(result.is_none(), "weeding rejection");
+    }
+
+    fn check_exact<'a>(
+        d: &Decoded,
+        buf: &'a mut [MaybeUninit<u8>],
+        limit: i16,
+        probe: usize,
+    ) -> Option<(&'a [u8], i16)> {
+        let base_ptr = buf.as_ptr().cast();
+        let cap = buf.len();
+        let result = format_exact_opt(d, buf, limit);
+        if let Some((digits, exp)) = result {
+            assert_exact_output(digits, exp, limit, base_ptr, cap, probe);
+        }
+        result
+    }
+
+    fn assert_exact_rejection(
+        buf: &[MaybeUninit<u8>],
+        exp: i16,
+        limit: i16,
+        max_digits: usize,
+        probe: usize,
+    ) {
+        // SAFETY: The callers use nonempty scratch initialized entirely to 0xFF.
+        if limit >= exp || unsafe { buf[0].assume_init() } == 0xFF {
+            kani::assert(
+                probe >= buf.len() || unsafe { buf[probe].assume_init() } == 0xFF,
+                "rejection left no digits",
+            );
+        } else {
+            let req_len = buf.len().min((i32::from(exp) - i32::from(limit)) as usize);
+            let written = req_len.min(max_digits);
+            kani::assert(prefix_is_ascii_digits(buf, written, probe), "rejected exact digits");
+            kani::assert(
+                written == buf.len() || unsafe { buf[written].assume_init() } == 0xFF,
+                "rejection left the first unwritten slot untouched",
+            );
+        }
+    }
+
+    #[cfg(target_has_reliable_f16)]
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(6)]
+    fn harness_format_exact_opt_f16_unit_bin() {
+        let bits = 0x3C00 | (kani::any::<u16>() & 0x03FF);
+        kani::assume(bits != 0x3C00);
+        let d = decoded_f16_bin::<0x3C00>(bits);
+        let cap = usize::from(kani::any::<u8>() & 7);
+        kani::assume((1..=5).contains(&cap));
+        let limit = kani::any::<i16>();
+        let probe: usize = kani::any();
+        let mut raw = [MaybeUninit::new(0xFF); 5];
+        let buf = &mut raw[..cap];
+        let result = check_exact(&d, buf, limit, probe);
+
+        kani::cover(matches!(result, Some(([], _))), "empty prefix");
+        let fast = bits == 0x3C01 && cap == 1 && limit == -1;
+        let fractional = bits == 0x3C01 && cap == 5 && limit == -5;
+        let midpoint = bits == 0x3D00 && cap == 2 && limit == -1;
+        kani::assert(!fast || matches!(result, Some(([b'1'], 1))), "Grisu fast path");
+        kani::assert(!(fractional || midpoint) || result.is_none(), "Grisu rejects both witnesses");
+        kani::cover(fast && result.is_some(), "exact fast path");
+        kani::cover(fractional && result.is_none(), "exact fractional rejection");
+        kani::cover(midpoint && result.is_none(), "exact midpoint rejection");
+        if result.is_none() {
+            assert_exact_rejection(buf, 1, limit, 5, probe);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(5)]
+    fn harness_format_exact_opt_short_boundaries() {
+        let case = kani::any_where(|case: &u8| *case < 5);
+        let (d, exp) = match case {
+            0 => (finite(0.95_f64), 0),
+            1 => (finite(9.75_f64), 1),
+            2 => (finite(1.0_f64), 1),
+            3 => (finite(2.5_f64), 1),
+            _ => (finite(3.5_f64), 1),
+        };
+        let cap = kani::any_where(|cap| (1..=4).contains(cap));
+        let limit = kani::any::<i16>();
+        let probe: usize = kani::any();
+        let mut raw = [MaybeUninit::new(0xFF); 4];
+        let buf = &mut raw[..cap];
+        let result = check_exact(&d, buf, limit, probe);
+        kani::cover(matches!(result, Some(([], _))), "empty prefix");
+        kani::cover(
+            case == 0 && limit == 0 && matches!(result, Some(([b'1'], 1))),
+            "carry out of an empty prefix",
+        );
+        kani::cover(
+            case == 1 && cap == 2 && limit == 0 && matches!(result, Some(([b'1', b'0'], 2))),
+            "carry grows a nonempty prefix",
+        );
+        let rejected = result.is_none();
+        if rejected {
+            assert_exact_rejection(buf, exp, limit, 4, probe);
+        }
+        let tie = matches!(case, 3 | 4) && cap == 1 && limit == i16::MIN;
+        if tie {
+            kani::assert(
+                rejected && prefix_is_ascii_digits(buf, 1, probe),
+                "integral rounding rejection",
+            );
+        }
+        kani::cover(tie && case == 3 && rejected, "even integral tie rejection");
+        kani::cover(tie && case == 4 && rejected, "odd integral tie rejection");
+    }
+
+    // Isolate the decoded exponents so CBMC can specialize cached-power selection
+    // and unwind the digit loops separately for each concrete input.
+    fn check_deep_exact(
+        d: &Decoded,
+        exp: i16,
+        max_digits: usize,
+        witness_cap: Option<usize>,
+    ) -> (Option<bool>, bool) {
+        let cap = usize::from(kani::any::<u8>() & 31);
+        kani::assume((1..=21).contains(&cap));
+        let limit = kani::any::<i16>();
+        let probe: usize = kani::any();
+        let mut raw = [MaybeUninit::new(0xFF); 21];
+        let buf = &mut raw[..cap];
+        let empty = check_exact(d, buf, limit, probe).map(|(digits, _)| digits.is_empty());
+        if empty.is_none() {
+            assert_exact_rejection(buf, exp, limit, max_digits, probe);
+        }
+        let witness = witness_cap == Some(cap) && limit == i16::MIN;
+        if witness {
+            // SAFETY: The nonempty scratch buffer was initialized to the sentinel.
+            kani::assert(
+                empty.is_none() && unsafe { buf[0].assume_init() } != 0xFF,
+                "Grisu rejects the witness after writing digits",
+            );
+        }
+        (empty, witness)
+    }
+
+    macro_rules! deep_exact_harnesses {
+        ($(
+            $(#[$attr:meta])*
+            $name:ident($value:expr, $exp:expr, $max_digits:literal, $witness_cap:expr)
+                => |$empty:ident, $witness:ident| $covers:block;
+        )+) => {
+            $(
+                $(#[$attr])*
+                #[kani::proof]
+                #[kani::solver(cadical)]
+                #[kani::unwind(22)]
+                fn $name() {
+                    let ($empty, $witness) =
+                        check_deep_exact(&finite($value), $exp, $max_digits, $witness_cap);
+                    $covers
+                }
+            )+
+        };
+    }
+
+    deep_exact_harnesses! {
+        // The smallest subnormal exhausts Grisu's fractional precision after 19 digits.
+        harness_format_exact_opt_deep_boundaries_min_subnormal(f64::from_bits(1), -323, 19, None) =>
+            |empty, _witness| {
+                kani::cover(empty == Some(true), "empty prefix");
+                kani::cover(empty == Some(false), "accepted digits");
+            };
+        harness_format_exact_opt_deep_boundaries_min_normal(f64::MIN_POSITIVE, -307, 20, None) =>
+            |empty, _witness| {
+                kani::cover(empty == Some(true), "empty prefix");
+                kani::cover(empty == Some(false), "accepted digits");
+            };
+        harness_format_exact_opt_deep_boundaries_max_normal(f64::MAX, 309, 20, Some(21)) =>
+            |empty, witness| {
+                kani::cover(witness && empty.is_none(), "fractional error limit");
+            };
+
+        // The ten-byte witness rejects after ten digits. Larger requests can write 20.
+        #[cfg(target_has_reliable_f16)]
+        harness_format_exact_opt_deep_boundaries_fraction(f16::from_bits(0x3C01), 1, 20, Some(10)) =>
+            |empty, witness| {
+                kani::cover(witness && empty.is_none(), "fractional rejection after ten writes");
+            };
+        #[cfg(not(target_has_reliable_f16))]
+        harness_format_exact_opt_deep_boundaries_fraction(1.25_f64, 1, 5, None) =>
+            |empty, _witness| {
+                kani::cover(empty == Some(false), "accepted digits");
+            };
+    }
+
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(22)]
+    fn harness_format_exact_opt_max_caller_buf_828() {
+        let probe: usize = kani::any();
+        // The caller needs this capacity for `format!("{:.827e}", f64::MIN_POSITIVE)`.
+        let mut buf = [MaybeUninit::new(0xFF); MAX_EXACT_LEN];
+        let result = format_exact_opt(&finite(f64::MIN_POSITIVE), &mut buf, i16::MIN);
+        let rejected = result.is_none();
+        kani::assert(rejected, "Grisu rejects at the fractional error limit");
+        kani::assert(prefix_is_ascii_digits(&buf, 20, probe), "Grisu wrote 20 ASCII digits");
+        if (20..MAX_EXACT_LEN).contains(&probe) {
+            // SAFETY: Every slot in the scratch buffer was initialized to the sentinel.
+            kani::assert(
+                unsafe { buf[probe].assume_init() } == 0xFF,
+                "Grisu leaves the tail untouched",
+            );
+        }
+        kani::cover(rejected, "828-byte exact request hands off cleanly after 20 digits");
+    }
+
+    fn check_shortest_wrapper(d: &Decoded) -> usize {
+        let cap = kani::any::<usize>() & MAX_MODEL_LEN;
+        kani::assume(cap >= MAX_SIG_DIGITS);
+        let probe: usize = kani::any();
+        let mut scratch = scratch_with_probe(cap, probe);
+        let buf = scratch.as_mut_slice();
+        let base_ptr = buf.as_ptr().cast();
+        let (digits, _) = format_shortest(d, buf);
+        assert_shortest_output(digits, base_ptr, cap, probe);
+        digits.len()
+    }
+
+    #[cfg(target_has_reliable_f16)]
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(6)]
+    fn harness_format_shortest_f16_fallback_bin() {
+        let case = kani::any_where(|case: &u8| *case < 3);
+        let len = match case {
+            0 => check_shortest_wrapper(&finite(f16::from_bits(0x2000))),
+            1 => check_shortest_wrapper(&finite(f16::from_bits(0x6C03))),
+            _ => check_shortest_wrapper(&finite(f16::from_bits(0x2001))),
+        };
+        // The _opt proofs check the fractional and integral weeding rejections.
+        kani::cover(case == 0 && len == 4, "fractional fallback after four Grisu writes");
+        kani::cover(case == 1 && len == 4, "integral fallback after three Grisu writes");
+        kani::cover(case == 2 && len == 3, "shortest fast path");
+    }
+
+    macro_rules! shortest_wrapper_harnesses {
+        ($(
+            $name:ident($unwind:literal, $value:expr, $len:literal)
+                => |$d:ident, $rejected:ident| $expected_path:expr, $cover:literal;
+        )+) => {
+            $(
+                #[kani::proof]
+                #[kani::solver(cadical)]
+                #[kani::unwind($unwind)]
+                fn $name() {
+                    let $d = finite($value);
+                    let mut probe_buf = [MaybeUninit::new(0xFF); MAX_SIG_DIGITS];
+                    let $rejected = format_shortest_opt(&$d, &mut probe_buf).is_none();
+                    let expected_path = $expected_path;
+                    kani::assert(expected_path, "Grisu takes the expected shortest path");
+                    let len = check_shortest_wrapper(&$d);
+                    kani::assert(len == $len, "shortest wrapper digit count");
+                    kani::cover(expected_path && len == $len, $cover);
+                }
+            )+
+        };
+    }
+
+    shortest_wrapper_harnesses! {
+        harness_format_shortest_f64_fallback(7, 1e23_f64, 1) =>
+            |d, rejected| d.inclusive && rejected, "inclusive weeding fallback";
+        // Grisu rejects 9.7e25 after two writes, and Dragon returns two digits.
+        harness_format_shortest_f64_fallback_exclusive(7, f64::from_bits(0x4554_0F23_2256_E983), 2) =>
+            |d, rejected| !d.inclusive && rejected, "exclusive weeding fallback";
+        harness_format_shortest_f64_fallback_fast(6, 1.25_f64, 3) =>
+            |d, rejected| !rejected, "shortest fast path";
+    }
+
+    fn check_exact_wrapper<'a>(
+        d: &Decoded,
+        buf: &'a mut [MaybeUninit<u8>],
+        limit: i16,
+        probe: usize,
+    ) -> (&'a [u8], i16) {
+        let base_ptr = buf.as_ptr().cast();
+        let cap = buf.len();
+        let (digits, exp) = format_exact(d, buf, limit);
+        assert_exact_output(digits, exp, limit, base_ptr, cap, probe);
+        (digits, exp)
+    }
+
+    #[cfg(target_has_reliable_f16)]
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(4)]
+    fn harness_format_exact_f16_fallback_bin() {
+        let midpoint_input: bool = kani::any();
+        let full: bool = kani::any();
+        let limit = kani::any::<i16>();
+        let probe: usize = kani::any();
+        let mut buf = [MaybeUninit::new(0xFF); 2];
+        // Keep the mantissa and slice length concrete on the Dragon path.
+        let (digits, exp) = match (midpoint_input, full) {
+            (false, false) => {
+                check_exact_wrapper(&finite(f16::from_bits(0x3C01)), &mut buf[..1], limit, probe)
+            }
+            (false, true) => {
+                check_exact_wrapper(&finite(f16::from_bits(0x3C01)), &mut buf, limit, probe)
+            }
+            (true, false) => check_exact_wrapper(&finite(1.25_f16), &mut buf[..1], limit, probe),
+            (true, true) => check_exact_wrapper(&finite(1.25_f16), &mut buf, limit, probe),
+        };
+        // The _opt proof checks the fast path and the rejection of this midpoint.
+        let fast = !midpoint_input && !full && limit == -1;
+        let midpoint = midpoint_input && full && limit == -1;
+        kani::assert(!fast || (digits, exp) == (b"1", 1), "exact fast path result");
+        kani::assert(!midpoint || (digits, exp) == (b"12", 1), "exact midpoint fallback result");
+        kani::cover(fast, "exact fast path");
+        kani::cover(midpoint, "midpoint fallback");
+    }
+
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(6)]
+    fn harness_format_exact_fallback_boundaries() {
+        let even = kani::any();
+        let probe: usize = kani::any();
+        let mut buf = [MaybeUninit::new(0xFF); 1];
+        let (digits, exp) = if even {
+            check_exact_wrapper(&finite(2.5_f64), &mut buf, i16::MIN, probe)
+        } else {
+            check_exact_wrapper(&finite(3.5_f64), &mut buf, i16::MIN, probe)
+        };
+        kani::assert((digits, exp) == (if even { b"2" } else { b"4" }, 1), "midpoint fallback");
+        kani::cover(even && digits == b"2", "even midpoint fallback");
+        kani::cover(!even && digits == b"4", "odd midpoint fallback");
+    }
+
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(6)]
+    fn harness_format_exact_fallback_boundaries_fast() {
+        let d = finite(1.25_f64);
+        let mut probe_buf = [MaybeUninit::new(0xFF); 3];
+        let fast = format_exact_opt(&d, &mut probe_buf, i16::MIN).is_some();
+        kani::assert(fast, "Grisu exact accepts the fast-path input");
+        let probe: usize = kani::any();
+        let mut buf = [MaybeUninit::new(0xFF); 3];
+        let (digits, exp) = check_exact_wrapper(&d, &mut buf, i16::MIN, probe);
+        kani::assert((digits, exp) == (b"125", 1), "exact wrapper result");
+        kani::cover(fast && digits == b"125", "exact fast path");
+    }
+
+    #[cfg(target_has_reliable_f16)]
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(12)]
+    fn harness_format_exact_fallback_boundaries_fractional() {
+        let probe: usize = kani::any();
+        let mut buf = [MaybeUninit::new(0xFF); 10];
+        let (digits, exp) =
+            check_exact_wrapper(&finite(f16::from_bits(0x3C01)), &mut buf, i16::MIN, probe);
+        kani::assert((digits, exp) == (b"1000976562", 1), "exact wrapper result");
+        kani::cover(digits == b"1000976562", "ten-digit fractional fallback");
+    }
+
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(8)]
+    fn harness_format_exact_fallback_boundaries_zerofill() {
+        let fallback = kani::any();
+        let probe: usize = kani::any();
+        let d = finite(1.0_f64);
+        let mut buf = [MaybeUninit::new(0xFF); 6];
+        let mut probe_buf = [MaybeUninit::new(0xFF); 6];
+        let (rejected, (digits, exp)) = if fallback {
+            (
+                format_exact_opt(&d, &mut probe_buf, i16::MIN).is_none(),
+                check_exact_wrapper(&d, &mut buf, i16::MIN, probe),
+            )
+        } else {
+            (
+                format_exact_opt(&d, &mut probe_buf[..4], i16::MIN).is_none(),
+                check_exact_wrapper(&d, &mut buf[..4], i16::MIN, probe),
+            )
+        };
+        kani::assert(rejected == fallback, "Grisu exact rejects only the six-byte buffer");
+        let expected: &[u8] = if fallback { b"100000" } else { b"1000" };
+        kani::assert((digits, exp) == (expected, 1), "zero-filled integer");
+        kani::cover(!fallback && !rejected && digits == b"1000", "zero-fill by Grisu");
+        kani::cover(
+            fallback && rejected && digits == b"100000",
+            "early rejection and Dragon zero-fill",
+        );
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn harness_format_shortest_opt_short_buf_panics() {
+        let cap = kani::any_where(|cap| *cap < MAX_SIG_DIGITS);
+        let mut raw = [MaybeUninit::uninit(); MAX_SIG_DIGITS - 1];
+        format_shortest_opt(&finite(1.0_f64), &mut raw[..cap]);
+        kani::assert(false, "invalid input returned without panicking");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn harness_format_exact_opt_empty_buf_panics() {
+        format_exact_opt(&finite(1.0_f64), &mut [], i16::MIN);
+        kani::assert(false, "invalid input returned without panicking");
+    }
+}

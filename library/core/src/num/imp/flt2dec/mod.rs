@@ -683,3 +683,621 @@ where
         }
     }
 }
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+pub(crate) mod verify {
+    use super::{
+        DecodableFloat, Decoded, FullDecoded, MAX_SIG_DIGITS, MaybeUninit, Part, Sign, decode,
+        digits_to_dec_str, digits_to_exp_str, estimate_max_buf_len, to_exact_exp_str,
+        to_exact_fixed_str, to_shortest_exp_str, to_shortest_str,
+    };
+    use crate::kani;
+    use crate::ptr::{self, NonNull};
+    use crate::slice;
+
+    #[allow(dead_code)] // Shared with the strategy proofs.
+    pub(crate) const MAX_MODEL_LEN: usize = (1 << 51) - 1;
+    pub(super) const MAX_EXACT_LEN: usize = 828;
+    const INITIAL_PART: MaybeUninit<Part<'static>> =
+        MaybeUninit::new(Part::Copy(&INITIAL_PART_MARKER));
+    static INITIAL_PART_MARKER: [u8; 1] = [0xFF];
+
+    pub(crate) const fn is_ascii_digit(b: u8) -> bool {
+        b >= b'0' && b <= b'9'
+    }
+
+    fn is_digit_slice_24(d: &[u8]) -> bool {
+        macro_rules! check_digits {
+            ($($index:literal),+ $(,)?) => {
+                d.len() <= 24 $(&& ($index >= d.len() || is_ascii_digit(d[$index])))+
+            };
+        }
+        check_digits!(
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+        )
+    }
+
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(26)]
+    fn harness_round_up() {
+        let mut raw = kani::any::<[u8; 24]>();
+        let len = symbolic_len(0, raw.len());
+        let d = &mut raw[..len];
+        kani::assume(is_digit_slice_24(d));
+        let keep_nonzero = !d.is_empty() && (d[0] >= b'1' || d.len() == 1);
+        let res = super::round_up(d);
+
+        kani::assert(is_digit_slice_24(d), "rounded prefix contains only ASCII digits");
+        kani::assert(!keep_nonzero || d[0] >= b'1', "rounded leading digit is nonzero");
+        kani::assert(
+            match res {
+                None => !d.is_empty(),
+                Some(b'1') => d.is_empty(),
+                Some(b'0') => !d.is_empty() && d[0] == b'1',
+                Some(_) => false,
+            },
+            "carry follows the rounding protocol",
+        );
+        kani::cover(res == Some(b'1'), "carry out of an empty prefix");
+        kani::cover(res == Some(b'0'), "carry out of a nonempty prefix");
+        kani::cover(res.is_none(), "carry stays within the prefix");
+    }
+
+    pub(crate) fn prefix_is_ascii_digits(
+        buf: &[MaybeUninit<u8>],
+        len: usize,
+        probe: usize,
+    ) -> bool {
+        // SAFETY: Callers initialize the probe slot when it lies within the scratch buffer.
+        len <= buf.len() && (probe >= len || is_ascii_digit(unsafe { buf[probe].assume_init() }))
+    }
+
+    #[allow(dead_code)] // Shared with the strategy proofs.
+    pub(crate) fn assert_valid_digits(
+        digits: &[u8],
+        base_ptr: *const u8,
+        cap: usize,
+        probe: usize,
+    ) {
+        kani::assert(digits.len() <= cap, "returned digits must fit in the scratch buffer");
+        if cap > 0 {
+            let start = digits.as_ptr();
+            kani::assert(
+                kani::mem::same_allocation(start, base_ptr)
+                    && start >= base_ptr
+                    // SAFETY: Both pointers are in the same allocation and ordered.
+                    && unsafe { start.offset_from_unsigned(base_ptr) }
+                        <= cap.saturating_sub(digits.len()),
+                "returned digits must be a subslice of the scratch buffer",
+            );
+        }
+        if probe < digits.len() {
+            kani::assert(
+                is_ascii_digit(digits[probe]),
+                "returned byte must be initialized ASCII digit",
+            );
+        }
+    }
+
+    pub(crate) fn assert_shortest_output(
+        digits: &[u8],
+        base_ptr: *const u8,
+        cap: usize,
+        probe: usize,
+    ) {
+        kani::assert((1..=MAX_SIG_DIGITS).contains(&digits.len()), "shortest digit count");
+        kani::assert((b'1'..=b'9').contains(&digits[0]), "shortest leading digit");
+        assert_valid_digits(digits, base_ptr, cap, probe);
+        crate::hint::black_box((digits[0], digits[digits.len() - 1]));
+    }
+
+    pub(crate) fn assert_exact_output(
+        digits: &[u8],
+        exp: i16,
+        limit: i16,
+        base_ptr: *const u8,
+        cap: usize,
+        probe: usize,
+    ) {
+        assert_valid_digits(digits, base_ptr, cap, probe);
+        if digits.is_empty() {
+            kani::assert(exp <= limit, "empty output exponent");
+        } else {
+            kani::assert((b'1'..=b'9').contains(&digits[0]), "exact leading digit");
+            crate::hint::black_box((digits[0], digits[digits.len() - 1]));
+        }
+    }
+
+    unsafe extern "C" {
+        fn malloc(size: usize) -> *mut crate::ffi::c_void;
+        fn free(ptr: *mut crate::ffi::c_void);
+    }
+
+    #[allow(dead_code)] // Heap-backed scratch is shared with the strategy proofs.
+    pub(crate) struct SymbolicScratch {
+        ptr: *mut MaybeUninit<u8>,
+        len: usize,
+    }
+
+    #[allow(dead_code)]
+    impl SymbolicScratch {
+        pub(crate) fn new(len: usize) -> Self {
+            assert!(len <= isize::MAX as usize);
+            let ptr = if len == 0 {
+                NonNull::<MaybeUninit<u8>>::dangling().as_ptr()
+            } else {
+                // SAFETY: This allocation is owned by the scratch buffer until Drop.
+                let ptr = unsafe { malloc(len) }.cast::<MaybeUninit<u8>>();
+                kani::assume(!ptr.is_null());
+                ptr
+            };
+            Self { ptr, len }
+        }
+
+        pub(crate) fn as_mut_slice(&mut self) -> &mut [MaybeUninit<u8>] {
+            // SAFETY: The pointer is either dangling for an empty slice or owns len bytes.
+            unsafe { slice::from_raw_parts_mut(self.ptr, self.len) }
+        }
+    }
+
+    impl Drop for SymbolicScratch {
+        fn drop(&mut self) {
+            if self.len > 0 {
+                // SAFETY: Only nonempty buffers were allocated by malloc.
+                unsafe { free(self.ptr.cast::<crate::ffi::c_void>()) };
+            }
+        }
+    }
+
+    pub(crate) fn scratch_with_probe(cap: usize, probe: usize) -> SymbolicScratch {
+        let mut scratch = SymbolicScratch::new(cap);
+        if probe < cap {
+            scratch.as_mut_slice()[probe] = MaybeUninit::new(0xFF);
+        }
+        scratch
+    }
+
+    pub(crate) const fn is_primitive_decoded(d: &Decoded) -> bool {
+        d.mant >= 2
+            && d.mant <= (1u64 << 54)
+            && d.minus == 1
+            && (d.plus == 1 || d.plus == 2)
+            && d.exp >= -1076
+            && d.exp <= 970
+    }
+
+    pub(crate) fn finite<T: DecodableFloat>(value: T) -> Decoded {
+        let (_, FullDecoded::Finite(decoded)) = decode(value) else { unreachable!() };
+        decoded
+    }
+
+    #[cfg(target_has_reliable_f16)]
+    pub(crate) fn decoded_f16_bin<const BASE: u16>(bits: u16) -> Decoded {
+        let fraction = bits & 0x03FF;
+        let decoded = Decoded {
+            mant: u64::from((0x0400 | fraction) << 1),
+            minus: 1,
+            plus: 1,
+            exp: (BASE >> 10) as i16 - 15 - 11,
+            inclusive: fraction & 1 == 0,
+        };
+        // Powers of two use the decoder's asymmetric interval.
+        kani::assert(decoded == finite(f16::from_bits(bits)), "bin agrees with decode");
+        decoded
+    }
+
+    fn symbolic_len(min: usize, max: usize) -> usize {
+        kani::any_where(|len| (min..=max).contains(len))
+    }
+
+    fn digit_scratch<const N: usize>() -> [MaybeUninit<u8>; N] {
+        [MaybeUninit::new(kani::any_where(|b: &u8| is_ascii_digit(*b))); N]
+    }
+
+    fn symbolic_parts<'a, 'b>(
+        storage: &'a mut [MaybeUninit<Part<'b>>; 8],
+        min: usize,
+    ) -> &'a mut [MaybeUninit<Part<'b>>] {
+        let cap = symbolic_len(min, storage.len());
+        &mut storage[8 - cap..]
+    }
+
+    fn assert_initialized_parts(parts: &[Part<'_>], max_len: usize) {
+        kani::assert(!parts.is_empty() && parts.len() <= max_len, "invalid returned Part count");
+        for part in parts {
+            match part {
+                Part::Copy(bytes) => {
+                    kani::assert(
+                        !ptr::eq(bytes.as_ptr(), INITIAL_PART_MARKER.as_ptr()),
+                        "uninitialized Part slot exposed",
+                    );
+                    kani::assert(!bytes.is_empty(), "Part::Copy must be non-empty");
+                    crate::hint::black_box((bytes[0], bytes[bytes.len() - 1]));
+                }
+                Part::Zero(_) | Part::Num(_) => {}
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[cfg_attr(target_has_reliable_f16, kani::unwind(6))]
+    #[cfg_attr(not(target_has_reliable_f16), kani::unwind(9))]
+    fn harness_end_to_end_grisu_dragon() {
+        use super::strategy::grisu;
+
+        fn check<T: DecodableFloat>(value: T, expected: impl FnOnce(&[Part<'_>]) -> bool) -> bool {
+            let mut buf = [MaybeUninit::new(0xFF); MAX_SIG_DIGITS];
+            let mut parts = [INITIAL_PART; 8];
+            let formatted = to_shortest_str(
+                grisu::format_shortest,
+                value,
+                Sign::Minus,
+                0,
+                &mut buf,
+                &mut parts,
+            );
+            assert_initialized_parts(formatted.parts, 4);
+            let correct = expected(formatted.parts);
+            kani::assert(correct, "shortest digit parts");
+            correct
+        }
+
+        let fallback: bool = kani::any();
+        #[cfg(target_has_reliable_f16)]
+        let (fallback_value, fallback_parts) = (f16::from_bits(0x2000), |parts: &[Part<'_>]| {
+            matches!(parts, [Part::Copy(b"0."), Part::Zero(2), Part::Copy(b"7813")])
+        });
+        #[cfg(not(target_has_reliable_f16))]
+        let (fallback_value, fallback_parts) =
+            (f32::from_bits(0x3E81_0000), |parts: &[Part<'_>]| {
+                matches!(parts, [Part::Copy(b"0."), Part::Zero(0), Part::Copy(b"25195313")])
+            });
+        let (opt_rejected, rendered) = if fallback {
+            let mut probe_buf = [MaybeUninit::new(0xFF); MAX_SIG_DIGITS];
+            let opt_rejected =
+                grisu::format_shortest_opt(&finite(fallback_value), &mut probe_buf).is_none();
+            kani::assert(opt_rejected, "Grisu rejects the shortest fallback input");
+            (opt_rejected, check(fallback_value, fallback_parts))
+        } else {
+            (
+                false,
+                check(1.25_f64, |parts| {
+                    matches!(parts, [Part::Copy(b"1"), Part::Copy(b"."), Part::Copy(b"25")])
+                }),
+            )
+        };
+        kani::cover(!fallback && rendered, "Grisu fast path renders a decimal fraction");
+        kani::cover(
+            fallback && opt_rejected && rendered,
+            "Dragon fallback renders a decimal fraction",
+        );
+    }
+
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(10)]
+    fn harness_end_to_end_grisu_dragon_exact() {
+        use super::strategy::grisu;
+
+        let integer = kani::any();
+        // estimate_max_buf_len(-52) is 60 for both decoded inputs.
+        let probe: usize = kani::any();
+        let mut probe_buf = [MaybeUninit::new(0xFF); 60];
+        let opt_rejected = if integer {
+            let rejected = grisu::format_exact_opt(&finite(3.5_f64), &mut probe_buf, 0).is_none();
+            // SAFETY: Every slot in the probe buffer was initialized to the sentinel.
+            rejected && unsafe { probe_buf[0].assume_init() } == 0xFF
+        } else {
+            let rejected =
+                grisu::format_exact_opt(&finite(3.09375_f64), &mut probe_buf, -4).is_none();
+            // SAFETY: Every slot in the probe buffer was initialized to the sentinel.
+            rejected
+                && prefix_is_ascii_digits(&probe_buf, 5, probe)
+                && unsafe { probe_buf[5].assume_init() } == 0xFF
+        };
+        kani::assert(opt_rejected, "Grisu rejects each midpoint with the expected writes");
+
+        let mut exact_buf = [MaybeUninit::new(0xFF); 60];
+        let mut exact_parts = [INITIAL_PART; 8];
+        let exact = if integer {
+            // At capacity 60, Grisu rejects this midpoint before writing.
+            to_exact_fixed_str(
+                grisu::format_exact,
+                3.5_f64,
+                Sign::Minus,
+                0,
+                &mut exact_buf,
+                &mut exact_parts,
+            )
+        } else {
+            // This midpoint reaches possibly_round after writing five digits.
+            to_exact_fixed_str(
+                grisu::format_exact,
+                3.09375_f64,
+                Sign::Minus,
+                4,
+                &mut exact_buf,
+                &mut exact_parts,
+            )
+        };
+        assert_initialized_parts(exact.parts, 4);
+        let rounded_integer = matches!(exact.parts, [Part::Copy(b"4"), Part::Zero(0)]);
+        let rounded_fraction =
+            matches!(exact.parts, [Part::Copy(b"3"), Part::Copy(b"."), Part::Copy(b"0938")]);
+        kani::assert(
+            if integer { rounded_integer } else { rounded_fraction },
+            "ties round to even",
+        );
+        kani::cover(
+            integer && opt_rejected && rounded_integer,
+            "integer midpoint after early rejection",
+        );
+        kani::cover(
+            !integer && opt_rejected && rounded_fraction,
+            "fractional midpoint after a partial write",
+        );
+    }
+
+    fn symbolic_digits(raw: &[u8; MAX_EXACT_LEN]) -> &[u8] {
+        let len = symbolic_len(1, raw.len());
+        let digits = &raw[raw.len() - len..];
+        let probe: usize = kani::any();
+        kani::assume((b'1'..=b'9').contains(&digits[0]));
+        kani::assume(probe >= len || is_ascii_digit(digits[probe]));
+        digits
+    }
+
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn harness_digits_to_dec_str() {
+        let raw = kani::any();
+        let digits = symbolic_digits(&raw);
+        let exp: i16 = kani::any();
+        let frac_digits = kani::any();
+        let mut storage = [INITIAL_PART; 8];
+        let parts = digits_to_dec_str(digits, exp, frac_digits, symbolic_parts(&mut storage, 4));
+        assert_initialized_parts(parts, 4);
+
+        // Each decimal point position has a return with and without fractional padding.
+        let inside = exp > 0 && (exp as usize) < digits.len();
+        let after = exp > 0 && (exp as usize) >= digits.len();
+        kani::cover(exp <= 0 && parts.len() == 3, "before digits, without padding");
+        kani::cover(exp <= 0 && parts.len() == 4, "before digits, with padding");
+        kani::cover(inside && parts.len() == 3, "inside digits, without padding");
+        kani::cover(inside && parts.len() == 4, "inside digits, with padding");
+        kani::cover(after && parts.len() == 2, "after digits, without padding");
+        kani::cover(after && parts.len() == 4, "after digits, with padding");
+        kani::cover(frac_digits == usize::MAX, "maximum requested precision");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn harness_digits_to_exp_str() {
+        let raw = kani::any();
+        let digits = symbolic_digits(&raw);
+        let exp = kani::any();
+        let frac_digits = kani::any();
+        let upper = kani::any();
+        let mut storage = [INITIAL_PART; 8];
+        let parts =
+            digits_to_exp_str(digits, exp, frac_digits, upper, symbolic_parts(&mut storage, 6));
+        assert_initialized_parts(parts, 6);
+        kani::assert(matches!(parts.len(), 3 | 5 | 6), "unexpected exponential Part count");
+
+        // Observe all layouts and the exponent subtraction boundary at return.
+        kani::cover(parts.len() == 3, "integral digit only");
+        kani::cover(parts.len() == 5, "fraction or padding");
+        kani::cover(parts.len() == 6, "fraction and padding");
+        kani::cover(exp == i16::MIN, "minimum exponent");
+    }
+
+    fn cover_decoded(decoded: FullDecoded) {
+        // Each category must reach the end of the harness.
+        kani::cover(matches!(decoded, FullDecoded::Nan), "NaN");
+        kani::cover(matches!(decoded, FullDecoded::Infinite), "infinity");
+        kani::cover(matches!(decoded, FullDecoded::Zero), "zero");
+        kani::cover(matches!(decoded, FullDecoded::Finite(_)), "finite nonzero");
+    }
+
+    fn symbolic_sign() -> Sign {
+        if kani::any() { Sign::Minus } else { Sign::MinusPlus }
+    }
+
+    fn write_digits(out: &mut [MaybeUninit<u8>], max_len: usize) -> &[u8] {
+        let len = symbolic_len(1, max_len);
+        out[0].write(kani::any_where(|b| (b'1'..=b'9').contains(b)));
+        // SAFETY: The harness fills the backing array with an ASCII digit before the callback.
+        unsafe { out[..len].assume_init_ref() }
+    }
+
+    fn model_shortest<'a>(d: &Decoded, out: &'a mut [MaybeUninit<u8>]) -> &'a [u8] {
+        kani::assert(is_primitive_decoded(d), "invalid primitive Decoded");
+        kani::assert(out.len() >= MAX_SIG_DIGITS, "shortest scratch buffer too small");
+        write_digits(out, out.len().min(MAX_SIG_DIGITS))
+    }
+
+    fn exact_buf_len(decoded: FullDecoded) -> usize {
+        match decoded {
+            FullDecoded::Finite(d) => {
+                let max_len = estimate_max_buf_len(d.exp);
+                kani::assert(max_len <= MAX_EXACT_LEN, "exact scratch bound exceeded");
+                max_len
+            }
+            _ => 0,
+        }
+    }
+
+    macro_rules! float_harnesses {
+        ($ty:ty, $decode:ident, $shortest:ident, $shortest_exp:ident, $exact_exp:ident, $fixed:ident) => {
+            #[kani::proof]
+            fn $decode() {
+                let (_, decoded) = decode(<$ty>::from_bits(kani::any()));
+                if let FullDecoded::Finite(d) = decoded {
+                    kani::assert(
+                        is_primitive_decoded(&d) && estimate_max_buf_len(d.exp) <= MAX_EXACT_LEN,
+                        "primitive decode shape and scratch bound",
+                    );
+                }
+                cover_decoded(decoded);
+            }
+
+            #[kani::proof]
+            #[kani::unwind(9)]
+            fn $shortest() {
+                let v = <$ty>::from_bits(kani::any());
+                let (_, decoded) = decode(v);
+                let mut raw = digit_scratch::<64>();
+                let start = raw.len() - symbolic_len(MAX_SIG_DIGITS, raw.len());
+                let mut storage = [INITIAL_PART; 8];
+                let formatted = to_shortest_str(
+                    |d, out| (model_shortest(d, out), kani::any()),
+                    v,
+                    symbolic_sign(),
+                    kani::any(),
+                    &mut raw[start..],
+                    symbolic_parts(&mut storage, 4),
+                );
+                assert_initialized_parts(formatted.parts, 4);
+                cover_decoded(decoded);
+            }
+
+            #[kani::proof]
+            #[kani::unwind(9)]
+            fn $shortest_exp() {
+                let v = <$ty>::from_bits(kani::any());
+                let (_, decoded) = decode(v);
+                let mut raw = digit_scratch::<64>();
+                let start = raw.len() - symbolic_len(MAX_SIG_DIGITS, raw.len());
+                let mut storage = [INITIAL_PART; 8];
+                let dec_bounds = kani::any_where::<(i16, i16), _>(|bounds| bounds.0 <= bounds.1);
+                let exp: i16 = kani::any();
+                let formatted = to_shortest_exp_str(
+                    |d, out| (model_shortest(d, out), exp),
+                    v,
+                    symbolic_sign(),
+                    dec_bounds,
+                    kani::any(),
+                    &mut raw[start..],
+                    symbolic_parts(&mut storage, 6),
+                );
+                assert_initialized_parts(formatted.parts, 6);
+                cover_decoded(decoded);
+
+                // On finite inputs, only the exponential layout ends with a numeric exponent.
+                let finite = matches!(decoded, FullDecoded::Finite(_));
+                let exponential = matches!(formatted.parts.last(), Some(Part::Num(_)));
+                kani::cover(finite && !exponential, "decimal dispatch");
+                kani::cover(finite && exponential, "exponential dispatch");
+            }
+
+            #[kani::proof]
+            #[kani::unwind(9)]
+            fn $exact_exp() {
+                let v = <$ty>::from_bits(kani::any());
+                let (_, decoded) = decode(v);
+                let max_len = exact_buf_len(decoded);
+                let frac_digits: usize = kani::any();
+                let min_len = match decoded {
+                    FullDecoded::Finite(_) => frac_digits.saturating_add(1).min(max_len),
+                    _ => 0,
+                };
+                let buf_cap = symbolic_len(min_len, max_len + 16);
+                let mut raw = digit_scratch::<{ MAX_EXACT_LEN + 16 }>();
+                let start = raw.len() - buf_cap;
+                let mut storage = [INITIAL_PART; 8];
+                let formatted = to_exact_exp_str(
+                    |d, out, limit| {
+                        kani::assert(is_primitive_decoded(d), "invalid primitive Decoded");
+                        let needed = frac_digits.saturating_add(1).min(estimate_max_buf_len(d.exp));
+                        kani::assert(out.len() == needed, "incorrect exponential scratch length");
+                        kani::assert(limit == i16::MIN, "incorrect exponential digit limit");
+                        (write_digits(out, out.len()), kani::any())
+                    },
+                    v,
+                    symbolic_sign(),
+                    frac_digits,
+                    kani::any(),
+                    &mut raw[start..],
+                    symbolic_parts(&mut storage, 6),
+                );
+                assert_initialized_parts(formatted.parts, 6);
+                cover_decoded(decoded);
+                kani::cover(
+                    matches!(decoded, FullDecoded::Finite(_))
+                        && buf_cap == min_len
+                        && min_len < max_len,
+                    "tight exponential buffer below max_len",
+                );
+            }
+
+            #[kani::proof]
+            #[kani::unwind(9)]
+            fn $fixed() {
+                let v = <$ty>::from_bits(kani::any());
+                let (_, decoded) = decode(v);
+                let max_len = exact_buf_len(decoded);
+                let mut raw = digit_scratch::<{ MAX_EXACT_LEN + 16 }>();
+                let start = raw.len() - symbolic_len(max_len, raw.len());
+                let mut storage = [INITIAL_PART; 8];
+                let mut met_limit = None;
+                let formatted = to_exact_fixed_str(
+                    |d, out, limit| {
+                        kani::assert(is_primitive_decoded(d), "invalid primitive Decoded");
+                        kani::assert(
+                            out.len() >= estimate_max_buf_len(d.exp),
+                            "fixed scratch buffer too small",
+                        );
+                        let exp: i16 = kani::any();
+                        met_limit = Some(exp > limit);
+                        if exp <= limit {
+                            // SAFETY: The empty prefix has no bytes to initialize.
+                            (unsafe { out[..0].assume_init_ref() }, exp)
+                        } else {
+                            (write_digits(out, out.len()), exp)
+                        }
+                    },
+                    v,
+                    symbolic_sign(),
+                    kani::any(),
+                    &mut raw[start..],
+                    symbolic_parts(&mut storage, 4),
+                );
+                assert_initialized_parts(formatted.parts, 4);
+                cover_decoded(decoded);
+
+                // Observe both finite callback outcomes after the formatter returns.
+                kani::cover(met_limit == Some(false), "exponent at or below the limit");
+                kani::cover(met_limit == Some(true), "exponent above the limit");
+            }
+        };
+    }
+
+    #[cfg(target_has_reliable_f16)]
+    float_harnesses!(
+        f16,
+        harness_decode_shape_f16,
+        harness_to_shortest_str_f16,
+        harness_to_shortest_exp_str_f16,
+        harness_to_exact_exp_str_f16,
+        harness_to_exact_fixed_str_f16
+    );
+    float_harnesses!(
+        f32,
+        harness_decode_shape_f32,
+        harness_to_shortest_str_f32,
+        harness_to_shortest_exp_str_f32,
+        harness_to_exact_exp_str_f32,
+        harness_to_exact_fixed_str_f32
+    );
+    float_harnesses!(
+        f64,
+        harness_decode_shape_f64,
+        harness_to_shortest_str_f64,
+        harness_to_shortest_exp_str_f64,
+        harness_to_exact_exp_str_f64,
+        harness_to_exact_fixed_str_f64
+    );
+}
