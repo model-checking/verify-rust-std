@@ -692,9 +692,8 @@ pub(crate) mod verify {
         digits_to_dec_str, digits_to_exp_str, estimate_max_buf_len, to_exact_exp_str,
         to_exact_fixed_str, to_shortest_exp_str, to_shortest_str,
     };
-    use crate::kani;
     use crate::ptr::{self, NonNull};
-    use crate::slice;
+    use crate::{kani, slice};
 
     #[allow(dead_code)] // Shared with the strategy proofs.
     pub(crate) const MAX_MODEL_LEN: usize = (1 << 51) - 1;
