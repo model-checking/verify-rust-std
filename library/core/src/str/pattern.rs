@@ -2144,7 +2144,7 @@ trait TwoWayStrategy {
         (<Self as TwoWayStrategy>::is_match_only() => !<Self as TwoWayStrategy>::matched(step))
     }))]
     fn rejecting(a: usize, b: usize) -> Self::Output;
-    #[cfg_attr(flux, flux::sig(fn(usize[@a], b: usize{a <= b && b <= isize::MAX}) -> Self::Output{step:
+    #[cfg_attr(flux, flux::sig(fn(usize[@a], b: usize{a + 2 <= b && b <= isize::MAX}) -> Self::Output{step:
         (<Self as TwoWayStrategy>::has_endpoints() =>
             <Self as TwoWayStrategy>::kind(step) == 1 &&
             <Self as TwoWayStrategy>::start(step) == a && <Self as TwoWayStrategy>::end(step) == b) &&
@@ -2177,7 +2177,7 @@ impl TwoWayStrategy for MatchOnly {
     }
     #[inline]
     #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
-    #[cfg_attr(flux, flux::sig(fn(usize[@a], b: usize{a <= b && b <= isize::MAX}) -> Self::Output[true]))]
+    #[cfg_attr(flux, flux::sig(fn(usize[@a], b: usize{a + 2 <= b && b <= isize::MAX}) -> Self::Output[true]))]
     fn matching(a: usize, b: usize) -> Self::Output {
         Some((a, b))
     }
@@ -2210,7 +2210,7 @@ impl TwoWayStrategy for RejectAndMatch {
     }
     #[inline]
     #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
-    #[cfg_attr(flux, flux::sig(fn(usize[@a], b: usize{a <= b && b <= isize::MAX}) -> Self::Output[1, a, b]))]
+    #[cfg_attr(flux, flux::sig(fn(usize[@a], b: usize{a + 2 <= b && b <= isize::MAX}) -> Self::Output[1, a, b]))]
     fn matching(a: usize, b: usize) -> Self::Output {
         SearchStep::Match(a, b)
     }
@@ -2442,10 +2442,10 @@ unsafe fn small_slice_eq(x: &[u8], y: &[u8]) -> bool {
 
 // Challenge 21 splits invariant C across Stock Flux and Stock Kani:
 // - Flux proves 0..=isize::MAX memory safety, strict overflow-freedom, cursor
-//   monotonicity, endpoint bounds, and Done/None exhaustion across all 17 functions.
-// - Kani proves 0..=isize::MAX loop-free UTF-8 match-edge and short-period cache
-//   boundary theorems, 0..=2^51 - 1 pointer identity (#753) and Empty/Byte/char-boundary
-//   contracts, and bounded-needle Two-Way / MatchOnly / into_searcher state preservation.
+//   monotonicity, step adjacency, and Done/None exhaustion across all 17 functions.
+// - Kani proves 0..=isize::MAX loop-free UTF-8 match-edge, short-period cache, and
+//   MatchOnly endpoint-bridge theorems, 0..=2^51 - 1 pointer identity (#753) and
+//   Empty/Byte/char-boundary contracts, and dual-window Two-Way / next_match steps.
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
 pub mod verify {
@@ -3312,7 +3312,7 @@ pub mod verify {
     macro_rules! next_match_harness {
         ($(#[$attr:meta])* fn $name:ident($forward:literal, $next_match:ident)) => {
             #[kani::proof]
-            // On a four-byte haystack, Byte memchr and TwoWay MatchOnly run at most four iterations.
+            // A four-byte haystack window needs at most four Byte or TwoWay MatchOnly steps.
             #[kani::unwind(5)]
             $(#[$attr])*
             fn $name() {
@@ -3340,7 +3340,11 @@ pub mod verify {
                     let old_cursor = if $forward { state.position } else { state.end };
                     let old_other = if $forward { state.end } else { state.position };
                     (
-                        StrSearcher { haystack, needle, searcher: StrSearcherImpl::TwoWay(state) },
+                        StrSearcher {
+                            haystack,
+                            needle,
+                            searcher: StrSearcherImpl::TwoWay(state),
+                        },
                         old_cursor,
                         old_other,
                     )
@@ -3374,7 +3378,7 @@ pub mod verify {
                         assert_eq!(new_cursor, if $forward { old_haystack.len() } else { 0 });
                     }
                 }
-                kani::cover(!is_twoway && out.is_some(), "single-byte match");
+                kani::cover(!is_twoway && out.is_some(), "single-byte next_match hit");
                 kani::cover(
                     is_twoway && !old_needle.is_char_boundary(1) && out.is_some(),
                     "multibyte TwoWay MatchOnly hit",
@@ -3390,6 +3394,104 @@ pub mod verify {
     next_match_harness!(
         fn check_str_searcher_next_match_back(false, next_match_back)
     );
+
+    fn two_byte_utf8_needle(bytes: &mut [u8; 2]) -> &str {
+        if kani::any() {
+            let (b0, b1): (u8, u8) = kani::any();
+            kani::assume(b0 < 0x80 && b1 < 0x80);
+            *bytes = [b0, b1];
+        } else {
+            let (lead, cont): (u8, u8) = kani::any();
+            kani::assume((0xc2..=0xdf).contains(&lead) && (0x80..=0xbf).contains(&cont));
+            *bytes = [lead, cont];
+        }
+        // SAFETY: either two ASCII bytes or a complete two-byte UTF-8 scalar (U+0080..=U+07FF).
+        unsafe { str::from_utf8_unchecked(bytes) }
+    }
+
+    /// Executes real `StrSearcher::{next_match, next_match_back}` (`TwoWay` `MatchOnly`)
+    /// on an unbounded `0..=2^51 - 1` `Utf8Buffer` haystack (`<= 2`-byte terminal window
+    /// plus arbitrary-offset reverse hit) across all valid two-byte UTF-8 needles,
+    /// complementing `check_str_searcher_next_match_{fwd,back}` and the 0-unwind bridge.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn check_str_searcher_twoway_next_match_large() {
+        let mut n_bytes = [0; 2];
+        let needle = two_byte_utf8_needle(&mut n_bytes);
+        let (buf, (a0, b0)) = empty_haystack();
+        let haystack = buf.as_str();
+        let boundary = |i: usize| i <= haystack.len() && (i <= a0 || b0 <= i);
+        let forward: bool = kani::any();
+        let mut state = candidate_state(haystack, needle, kani::any());
+        let rem = usize::from(kani::any::<u8>() & 3);
+        kani::assume(rem <= 2 && rem <= haystack.len());
+        if forward {
+            state.position = haystack.len() - rem;
+        } else if kani::any() {
+            state.end = rem;
+        } else {
+            let (hb, nb) = (haystack.as_bytes(), needle.as_bytes());
+            kani::assume(
+                2 <= state.end
+                    && state.byteset_contains(nb[0])
+                    && hb[state.end - 2] == nb[0]
+                    && hb[state.end - 1] == nb[1],
+            );
+        }
+        kani::assume(boundary(state.position) && boundary(state.end));
+        let old_cursor = if forward { state.position } else { state.end };
+        let old_other = if forward { state.end } else { state.position };
+        let mut searcher =
+            StrSearcher { haystack, needle, searcher: StrSearcherImpl::TwoWay(state) };
+        kani::assume(public_valid(&searcher));
+        let (old_haystack, old_needle) = (searcher.haystack(), searcher.needle);
+        let out = if forward { searcher.next_match() } else { searcher.next_match_back() };
+        assert_public_state(&searcher, old_haystack, old_needle);
+        let StrSearcherImpl::TwoWay(ref s) = searcher.searcher else { unreachable!() };
+        let new_cursor = if forward { s.position } else { s.end };
+        let new_other = if forward { s.end } else { s.position };
+        assert_eq!(new_other, old_other);
+        assert!(if forward { old_cursor <= new_cursor } else { new_cursor <= old_cursor });
+        match out {
+            Some((a, b)) => {
+                assert!(boundary_range(old_haystack, a, b));
+                assert!(if forward {
+                    old_cursor <= a && b == new_cursor
+                } else {
+                    new_cursor == a && b <= old_cursor
+                });
+                assert_eq!(b - a, old_needle.len());
+            }
+            None => {
+                assert_eq!(new_cursor, if forward { old_haystack.len() } else { 0 });
+            }
+        }
+        kani::cover(
+            forward
+                && !old_needle.is_char_boundary(1)
+                && old_haystack.len() > 1 << 30
+                && matches!(out, Some((a, _)) if a > 1 << 30),
+            "large haystack forward multibyte TwoWay MatchOnly hit",
+        );
+        kani::cover(
+            !forward
+                && !old_needle.is_char_boundary(1)
+                && old_haystack.len() > 1 << 30
+                && matches!(out, Some((a, _)) if a > 1 << 30),
+            "large haystack reverse multibyte TwoWay MatchOnly hit",
+        );
+        kani::cover(
+            forward
+                && old_haystack.len() > 1 << 30
+                && old_cursor + 2 == old_haystack.len()
+                && out.is_none(),
+            "large haystack forward TwoWay MatchOnly mismatch exhaustion",
+        );
+        kani::cover(
+            !forward && old_haystack.len() > 1 << 30 && old_cursor == 2 && out.is_none(),
+            "large haystack reverse TwoWay MatchOnly mismatch exhaustion",
+        );
+    }
 
     fn assert_twoway_unchanged(s: &TwoWaySearcher, old: &TwoWaySearcher, forward: bool) {
         assert!(s.crit_pos == old.crit_pos && s.crit_pos_back == old.crit_pos_back);
@@ -3590,6 +3692,104 @@ pub mod verify {
         kani::cover(a == b && hit == Some((a, b)), "match returns an empty range");
         kani::cover(a < b && hit == Some((a, b)), "match returns both distinct endpoints");
         kani::cover(a < b && reject.is_none(), "reject is suppressed");
+    }
+
+    /// Compositional 0-unwind bridge across 0..=isize::MAX connecting Flux's
+    /// `TwoWaySearcher::{next, next_back}::<MatchOnly>` call-site invariants,
+    /// `MatchOnly` contract (`strategy_match_only`), and UTF-8 match-edge byte
+    /// equalities to `StrSearcher::{next_match, next_match_back}` tuple endpoints.
+    #[kani::proof]
+    #[kani::stub_verified(strategy_match_only)]
+    fn check_str_searcher_twoway_next_match_bridge() {
+        let (n, m, old_pos, new_pos, old_end, new_end, match_pos): (
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+        ) = kani::any();
+        let (forward, found_match): (bool, bool) = kani::any();
+        kani::assume(n <= isize::MAX as usize && 2 <= m && old_pos <= n && old_end <= n);
+
+        let (early, out) = if found_match {
+            if forward {
+                kani::assume(
+                    new_end == old_end && m <= n && old_pos <= match_pos && match_pos <= n - m,
+                );
+                kani::assume(new_pos == match_pos + m);
+            } else {
+                kani::assume(new_pos == old_pos && m <= old_end && match_pos <= old_end - m);
+                kani::assume(new_end == match_pos);
+            }
+            let (early, _, matched) = strategy_match_only(match_pos, match_pos + m);
+            (early, matched)
+        } else {
+            if forward {
+                kani::assume(new_end == old_end && old_pos <= new_pos && new_pos == n);
+            } else {
+                kani::assume(new_pos == old_pos && new_end == 0);
+            }
+            let (arg_a, arg_b) = if forward { (old_pos, new_pos) } else { (0, old_end) };
+            let (early, rejected, _) = strategy_match_only(arg_a, arg_b);
+            (early, rejected)
+        };
+        assert!(!early);
+
+        match out {
+            Some((a, b)) => {
+                assert!(a + 2 <= b && b - a == m && b <= n);
+                if forward {
+                    assert!(old_pos <= a && a < new_pos && b == new_pos && new_end == old_end);
+                } else {
+                    assert!(a == new_end && new_end < b && b <= old_end && new_pos == old_pos);
+                }
+
+                let (first, last, h_first, h_last): (char, char, char, char) = kani::any();
+                let (mut first_bytes, mut last_bytes) = ([0; 4], [0; 4]);
+                let (mut h_first_bytes, mut h_last_bytes) = ([0; 4], [0; 4]);
+                let first = first.encode_utf8(&mut first_bytes);
+                let last = last.encode_utf8(&mut last_bytes);
+                let h_first = h_first.encode_utf8(&mut h_first_bytes);
+                let h_last = h_last.encode_utf8(&mut h_last_bytes);
+                kani::assume(first.len() <= m && last.len() <= m);
+                let q = m - last.len();
+                let (h_first_offset, h_last_offset): (usize, usize) = kani::any();
+                kani::assume(h_first_offset < h_first.len() && h_last_offset < h_last.len());
+                kani::assume(first.as_bytes()[0] == h_first.as_bytes()[h_first_offset]);
+                kani::assume(last.as_bytes()[0] == h_last.as_bytes()[h_last_offset]);
+
+                assert!(h_first.is_char_boundary(h_first_offset));
+                assert!(h_last.is_char_boundary(h_last_offset));
+                assert_eq!(a + q + h_last.len(), b);
+                assert!(h_last.is_char_boundary(h_last.len()));
+            }
+            None => {
+                assert!(if forward {
+                    new_pos == n && new_end == old_end
+                } else {
+                    new_end == 0 && new_pos == old_pos
+                });
+            }
+        }
+
+        kani::cover(
+            forward && matches!(out, Some((a, b)) if a > 1 << 40 && b - a > 1 << 20),
+            "unbounded forward TwoWay next_match range",
+        );
+        kani::cover(
+            !forward && matches!(out, Some((a, b)) if a > 1 << 40 && b - a > 1 << 20),
+            "unbounded reverse TwoWay next_match_back range",
+        );
+        kani::cover(
+            forward && out.is_none() && n > 1 << 40,
+            "unbounded forward TwoWay next_match exhaustion",
+        );
+        kani::cover(
+            !forward && out.is_none() && old_end > 1 << 40,
+            "unbounded reverse TwoWay next_match_back exhaustion",
+        );
     }
 
     #[kani::modifies()]
