@@ -1,10 +1,11 @@
 # Challenge 29: Safety of boxed
 
-- **Status:** *Open*
-- **Solution:** *Option field to point to the PR that solved this challenge.*
+- **Status:** Solution merged (pending [#733](https://github.com/model-checking/verify-rust-std/issues/733))
+- **Solution:** [#639](https://github.com/model-checking/verify-rust-std/pull/639)
 - **Tracking Issue:** [#526](https://github.com/model-checking/verify-rust-std/issues/526)
 - **Start date:** *2026/01/01*
 - **Reward:** *15,000 USD*
+- **Contributors:** [Sankalp Thakur](https://github.com/sankalpsthakur)
 
 -------------------
 

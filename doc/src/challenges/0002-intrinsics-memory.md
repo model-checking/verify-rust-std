@@ -1,9 +1,11 @@
 # Challenge 2: Verify the memory safety of core intrinsics using raw pointers
 
-- **Status:** Open
+- **Status:** Solution merged (pending [#733](https://github.com/model-checking/verify-rust-std/issues/733))
+- **Solution:** [#649](https://github.com/model-checking/verify-rust-std/pull/649)
 - **Tracking Issue:** [#16](https://github.com/model-checking/verify-rust-std/issues/16)
 - **Start date:** *2024/06/12*
 - **Reward:** *10000 USD*
+- **Contributors:** [Stefan Zetzsche](https://github.com/stefanzetzsche)
 
 -------------------
 
