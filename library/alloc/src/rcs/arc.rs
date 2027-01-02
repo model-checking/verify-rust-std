@@ -7,6 +7,8 @@ use core::cmp::Ordering;
 use core::hash::{Hash, Hasher};
 #[cfg(not(no_global_oom_handling))]
 use core::iter;
+#[cfg(kani)]
+use core::kani;
 use core::marker::{PhantomData, Unsize};
 use core::mem::{self, Alignment, ManuallyDrop};
 use core::num::NonZeroUsize;
@@ -20,7 +22,11 @@ use core::ptr::{self, NonNull};
 use core::slice::from_raw_parts_mut;
 use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use core::sync::atomic::{self, Atomic};
+#[cfg(kani)]
+use core::ub_checks;
 use core::{borrow, fmt, hint, intrinsics};
+
+use safety::{ensures, requires};
 
 #[cfg(not(no_global_oom_handling))]
 use crate::alloc::handle_alloc_error;
@@ -1493,6 +1499,8 @@ impl<T, A: Allocator> Arc<mem::MaybeUninit<T>, A> {
     #[stable(feature = "new_uninit", since = "1.82.0")]
     #[must_use = "`self` will be dropped if the result is not used"]
     #[inline]
+    #[requires(ub_checks::can_dereference((&*self as *const mem::MaybeUninit<T>).cast::<T>()))]
+    #[ensures(|result| ub_checks::can_dereference(&**result as *const T))]
     pub unsafe fn assume_init(self) -> Arc<T, A> {
         let (ptr, alloc) = Arc::into_inner_with_allocator(self);
         // ignore-tidy-undocumented-unsafe
@@ -1630,6 +1638,8 @@ impl<T, A: Allocator> Arc<[mem::MaybeUninit<T>], A> {
     #[stable(feature = "new_uninit", since = "1.82.0")]
     #[must_use = "`self` will be dropped if the result is not used"]
     #[inline]
+    #[requires(ub_checks::can_dereference(&*self as *const [mem::MaybeUninit<T>] as *const [T]))]
+    #[ensures(|result| ub_checks::can_dereference(&**result as *const [T]))]
     pub unsafe fn assume_init(self) -> Arc<[T], A> {
         let (ptr, alloc) = Arc::into_inner_with_allocator(self);
         // SAFETY: Upheld by caller.
@@ -1704,6 +1714,8 @@ impl<T: ?Sized> Arc<T> {
     /// ```
     #[inline]
     #[stable(feature = "rc_raw", since = "1.17.0")]
+    #[requires(ub_checks::can_dereference(ptr))]
+    #[ensures(|result| (Arc::as_ptr(result) as *const ()) == (ptr as *const ()))]
     pub unsafe fn from_raw(ptr: *const T) -> Self {
         // SAFETY: Upheld by caller.
         unsafe { Arc::from_raw_in(ptr, Global) }
@@ -1767,6 +1779,8 @@ impl<T: ?Sized> Arc<T> {
     /// ```
     #[inline]
     #[stable(feature = "arc_mutate_strong_count", since = "1.51.0")]
+    #[requires(ub_checks::can_dereference(ptr))]
+    #[cfg_attr(kani, kani::modifies(unsafe { &raw const (*(ptr.byte_sub(data_offset(ptr)) as *const ArcInner<T>)).strong }))]
     pub unsafe fn increment_strong_count(ptr: *const T) {
         // SAFETY: Upheld by caller.
         unsafe { Arc::increment_strong_count_in(ptr, Global) }
@@ -1808,6 +1822,8 @@ impl<T: ?Sized> Arc<T> {
     /// ```
     #[inline]
     #[stable(feature = "arc_mutate_strong_count", since = "1.51.0")]
+    #[requires(ub_checks::can_dereference(ptr))]
+    #[cfg_attr(kani, kani::modifies(unsafe { &raw const (*(ptr.byte_sub(data_offset(ptr)) as *const ArcInner<T>)).strong }))]
     pub unsafe fn decrement_strong_count(ptr: *const T) {
         // SAFETY: Upheld by caller.
         unsafe { Arc::decrement_strong_count_in(ptr, Global) }
@@ -2006,6 +2022,8 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
     /// ```
     #[inline]
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
+    #[requires(ub_checks::can_dereference(ptr))]
+    #[ensures(|result| (Arc::as_ptr(result) as *const ()) == (ptr as *const ()))]
     pub unsafe fn from_raw_in(ptr: *const T, alloc: A) -> Self {
         // SAFETY: Upheld by caller.
         unsafe {
@@ -2164,6 +2182,8 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
     /// ```
     #[inline]
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
+    #[requires(ub_checks::can_dereference(ptr))]
+    #[cfg_attr(kani, kani::modifies(unsafe { &raw const (*(ptr.byte_sub(data_offset(ptr)) as *const ArcInner<T>)).strong }))]
     pub unsafe fn increment_strong_count_in(ptr: *const T, alloc: A)
     where
         A: AllocatorClone,
@@ -2214,6 +2234,8 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
     /// ```
     #[inline]
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
+    #[requires(ub_checks::can_dereference(ptr))]
+    #[cfg_attr(kani, kani::modifies(unsafe { &raw const (*(ptr.byte_sub(data_offset(ptr)) as *const ArcInner<T>)).strong }))]
     pub unsafe fn decrement_strong_count_in(ptr: *const T, alloc: A) {
         // SAFETY: Upheld by caller.
         unsafe { drop(Arc::from_raw_in(ptr, alloc)) };
@@ -2856,6 +2878,8 @@ impl<T: ?Sized, A: Allocator> Arc<T, A> {
     /// ```
     #[inline]
     #[unstable(feature = "get_mut_unchecked", issue = "63292")]
+    #[requires(ub_checks::can_dereference(Arc::as_ptr(this)))]
+    #[ensures(|result| ub_checks::can_dereference(*result as *const T))]
     pub unsafe fn get_mut_unchecked(this: &mut Self) -> &mut T {
         // We are careful to *not* create a reference covering the "count" fields, as
         // this would alias with concurrent access to the reference counts (e.g. by `Weak`).
@@ -3096,6 +3120,8 @@ impl<A: Allocator> Arc<dyn Any + Send + Sync, A> {
     /// [`downcast`]: Self::downcast
     #[inline]
     #[unstable(feature = "downcast_unchecked", issue = "90850")]
+    #[requires(self.is::<T>())]
+    #[ensures(|result| ub_checks::can_dereference(&**result as *const T))]
     pub unsafe fn downcast_unchecked<T>(self) -> Arc<T, A>
     where
         T: Any + Send + Sync,
@@ -3207,6 +3233,8 @@ impl<T: ?Sized> Weak<T> {
     /// [`upgrade`]: Weak::upgrade
     #[inline]
     #[stable(feature = "weak_into_raw", since = "1.45.0")]
+    #[requires(!ptr.is_null())]
+    #[ensures(|result| (Weak::as_ptr(result) as *const ()) == (ptr as *const ()))]
     pub unsafe fn from_raw(ptr: *const T) -> Self {
         // SAFETY: Upheld by caller.
         unsafe { Weak::from_raw_in(ptr, Global) }
@@ -3379,6 +3407,8 @@ impl<T: ?Sized, A: Allocator> Weak<T, A> {
     /// [`upgrade`]: Weak::upgrade
     #[inline]
     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
+    #[requires(!ptr.is_null())]
+    #[ensures(|result| (Weak::as_ptr(result) as *const ()) == (ptr as *const ()))]
     pub unsafe fn from_raw_in(ptr: *const T, alloc: A) -> Self {
         // See Weak::as_ptr for context on how the input pointer is derived.
 
@@ -5217,3 +5247,503 @@ impl<T: ?Sized + Allocator, A: Allocator> AllocatorNightly for Arc<T, A> {}
 
 #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")]
 unsafe impl<T: Allocator + ?Sized, A: AllocatorClone> AllocatorClone for Arc<T, A> {}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    #![allow(missing_docs)]
+
+    use core::ffi::CStr;
+    use core::mem::MaybeUninit;
+
+    use super::*;
+
+    const SLICE_CAP: usize = 2;
+
+    #[derive(Clone, PartialEq, Eq, Debug)]
+    struct NonCopyByte(u8);
+
+    #[repr(align(32))]
+    struct Align32(u8);
+
+    // ---- 12/12 pub unsafe functions (proof_for_contract) ----
+
+    #[kani::proof_for_contract(Arc::<core::mem::MaybeUninit<T>, A>::assume_init)]
+    pub fn verify_arc_contract_assume_init_u64() {
+        let v: u64 = kani::any();
+        let mut uninit: Arc<MaybeUninit<u64>> = Arc::new_uninit();
+        unsafe { Arc::get_mut_unchecked(&mut uninit).write(v) };
+        let init: Arc<u64> = unsafe { uninit.assume_init() };
+        assert_eq!(*init, v);
+        kani::cover(true, "assume_init u64 non-vacuity");
+    }
+
+    #[kani::proof_for_contract(Arc::<core::mem::MaybeUninit<T>, A>::assume_init)]
+    pub fn verify_arc_contract_assume_init_zst() {
+        let mut uninit: Arc<MaybeUninit<()>> = Arc::new_uninit();
+        unsafe { Arc::get_mut_unchecked(&mut uninit).write(()) };
+        let init: Arc<()> = unsafe { uninit.assume_init() };
+        assert_eq!(*init, ());
+        kani::cover(true, "assume_init zst non-vacuity");
+    }
+
+    #[kani::proof_for_contract(Arc::<core::mem::MaybeUninit<T>, A>::assume_init)]
+    pub fn verify_arc_contract_assume_init_bool() {
+        let b: bool = kani::any();
+        let mut uninit: Arc<MaybeUninit<bool>> = Arc::new_uninit();
+        unsafe { Arc::get_mut_unchecked(&mut uninit).write(b) };
+        let init: Arc<bool> = unsafe { uninit.assume_init() };
+        assert_eq!(*init, b);
+        kani::cover(true, "assume_init bool non-vacuity");
+    }
+
+    #[kani::proof_for_contract(Arc::<[core::mem::MaybeUninit<T>], A>::assume_init)]
+    #[kani::unwind(4)]
+    pub fn verify_arc_contract_slice_assume_init() {
+        let len: usize = kani::any();
+        if len > SLICE_CAP {
+            return;
+        }
+        let fill: u8 = kani::any();
+        let mut uninit: Arc<[MaybeUninit<u8>]> = Arc::new_uninit_slice(len);
+        let slice = unsafe { Arc::get_mut_unchecked(&mut uninit) };
+        for slot in slice.iter_mut() {
+            slot.write(fill);
+        }
+        let init: Arc<[u8]> = unsafe { uninit.assume_init() };
+        assert_eq!(init.len(), len);
+        for &b in init.iter() {
+            assert_eq!(b, fill);
+        }
+        kani::cover(len == 0, "empty slice assume_init");
+        kani::cover(len == SLICE_CAP, "full slice assume_init");
+    }
+
+    #[kani::proof_for_contract(Arc::<u64>::from_raw)]
+    pub fn verify_arc_contract_from_raw_u64() {
+        let v: u64 = kani::any();
+        let raw = Arc::into_raw(Arc::new(v));
+        let rebuilt = unsafe { Arc::from_raw(raw) };
+        assert_eq!(*rebuilt, v);
+        kani::cover(true, "from_raw u64 non-vacuity");
+    }
+
+    #[kani::proof_for_contract(Arc::<()>::from_raw)]
+    pub fn verify_arc_contract_from_raw_zst() {
+        let raw = Arc::into_raw(Arc::new(()));
+        let rebuilt = unsafe { Arc::from_raw(raw) };
+        assert_eq!(*rebuilt, ());
+        kani::cover(true, "from_raw zst non-vacuity");
+    }
+
+    #[kani::proof_for_contract(Arc::<[u8]>::from_raw)]
+    #[kani::unwind(4)]
+    pub fn verify_arc_contract_from_raw_slice() {
+        let b0: u8 = kani::any();
+        let b1: u8 = kani::any();
+        let raw = Arc::into_raw(Arc::<[u8]>::from([b0, b1].as_slice()));
+        let rebuilt = unsafe { Arc::<[u8]>::from_raw(raw) };
+        assert_eq!(&*rebuilt, &[b0, b1]);
+        kani::cover(true, "from_raw slice non-vacuity");
+    }
+
+    #[kani::proof_for_contract(Arc::<u64>::increment_strong_count)]
+    pub fn verify_arc_contract_inc_strong_count() {
+        let v: u64 = kani::any();
+        let raw = Arc::into_raw(Arc::new(v));
+        unsafe { Arc::increment_strong_count(raw) };
+        unsafe { Arc::decrement_strong_count(raw) };
+        let rebuilt = unsafe { Arc::from_raw(raw) };
+        assert_eq!(*rebuilt, v);
+    }
+
+    #[kani::proof_for_contract(Arc::<u64>::decrement_strong_count)]
+    pub fn verify_arc_contract_dec_strong_count() {
+        let v: u64 = kani::any();
+        let a = Arc::new(v);
+        let c = Arc::clone(&a);
+        let r1 = Arc::into_raw(a);
+        let _r2 = Arc::into_raw(c);
+        unsafe { Arc::decrement_strong_count(r1) };
+        let rebuilt = unsafe { Arc::from_raw(r1) };
+        assert_eq!(*rebuilt, v);
+    }
+
+    #[kani::proof_for_contract(Arc::<u64, Global>::from_raw_in)]
+    pub fn verify_arc_contract_from_raw_in() {
+        let v: u64 = kani::any();
+        let (raw, alloc) = Arc::into_raw_with_allocator(Arc::new_in(v, Global));
+        let rebuilt = unsafe { Arc::from_raw_in(raw, alloc) };
+        assert_eq!(*rebuilt, v);
+    }
+
+    #[kani::proof_for_contract(Arc::<u64, Global>::increment_strong_count_in)]
+    pub fn verify_arc_contract_inc_strong_count_in() {
+        let v: u64 = kani::any();
+        let (raw, alloc) = Arc::into_raw_with_allocator(Arc::new_in(v, Global));
+        unsafe { Arc::increment_strong_count_in(raw, Global) };
+        unsafe { Arc::decrement_strong_count_in(raw, Global) };
+        let rebuilt = unsafe { Arc::from_raw_in(raw, alloc) };
+        assert_eq!(*rebuilt, v);
+    }
+
+    #[kani::proof_for_contract(Arc::<u64, Global>::decrement_strong_count_in)]
+    pub fn verify_arc_contract_dec_strong_count_in() {
+        let v: u64 = kani::any();
+        let a = Arc::new_in(v, Global);
+        let c = Arc::clone(&a);
+        let (r1, alloc) = Arc::into_raw_with_allocator(a);
+        let _ = Arc::into_raw_with_allocator(c);
+        unsafe { Arc::decrement_strong_count_in(r1, Global) };
+        let rebuilt = unsafe { Arc::from_raw_in(r1, alloc) };
+        assert_eq!(*rebuilt, v);
+    }
+
+    #[kani::proof_for_contract(Arc::<u64, Global>::get_mut_unchecked)]
+    pub fn verify_arc_contract_get_mut_unchecked() {
+        let v1: u64 = kani::any();
+        let v2: u64 = kani::any();
+        let mut a = Arc::new(v1);
+        let r = unsafe { Arc::get_mut_unchecked(&mut a) };
+        *r = v2;
+        assert_eq!(*a, v2);
+    }
+
+    #[kani::proof_for_contract(Arc::<dyn core::any::Any + core::marker::Send + core::marker::Sync + 'static, A>::downcast_unchecked::<u64>)]
+    pub fn verify_arc_contract_downcast_unchecked() {
+        let v: u64 = kani::any();
+        let a: Arc<dyn Any + Send + Sync> = Arc::new(v);
+        let typed = unsafe { a.downcast_unchecked::<u64>() };
+        assert_eq!(*typed, v);
+    }
+
+    #[kani::proof_for_contract(Weak::<u64>::from_raw)]
+    #[kani::unwind(4)]
+    pub fn verify_arc_contract_weak_from_raw() {
+        let v: u64 = kani::any();
+        let a = Arc::new(v);
+        let w = Arc::downgrade(&a);
+        let ptr = w.as_ptr();
+        let raw = Weak::into_raw(w);
+        assert_eq!(ptr, raw);
+        let rebuilt = unsafe { Weak::from_raw(raw) };
+        let up = rebuilt.upgrade();
+        assert!(up.is_some());
+        if let Some(u) = up {
+            assert_eq!(*u, v);
+        }
+        drop(a);
+    }
+
+    #[kani::proof_for_contract(Weak::<u64, Global>::from_raw_in)]
+    #[kani::unwind(4)]
+    pub fn verify_arc_contract_weak_from_raw_in() {
+        let w: Weak<u64, Global> = Weak::new_in(Global);
+        let (raw, alloc) = Weak::into_raw_with_allocator(w);
+        let rebuilt = unsafe { Weak::from_raw_in(raw, alloc) };
+        assert!(rebuilt.upgrade().is_none());
+    }
+
+    // ---- Atomic Safe Abstraction Proofs (58/58 SPEC.md Targets) ----
+
+    #[kani::proof]
+    pub fn verify_arc_new_clone_into_inner_with_allocator() {
+        let v: u64 = kani::any();
+        let a = Arc::new(v);
+        let cloned = Arc::clone(&a);
+        assert_eq!(Arc::as_ptr(&a), Arc::as_ptr(&cloned));
+        let _inner_ref = a.inner();
+        assert!(Arc::into_inner(a).is_none());
+        let (ptr, _alloc) = Arc::into_inner_with_allocator(cloned);
+        // SAFETY: sole remaining strong ref; reclaim allocation cleanly.
+        let recovered = unsafe { Arc::from_inner_in(ptr, Global) };
+        assert_eq!(Arc::into_inner(recovered), Some(v));
+    }
+
+    #[kani::proof]
+    pub fn verify_arc_new_in_and_try_unwrap() {
+        let v: u64 = kani::any();
+        let a = Arc::new_in(v, Global);
+        assert_eq!(Arc::try_unwrap(a), Ok(v));
+    }
+
+    #[kani::proof]
+    pub fn verify_arc_new_zeroed_and_uninit_in() {
+        let v: u64 = kani::any();
+        let z: Arc<MaybeUninit<u64>> = Arc::new_zeroed();
+        let z_init: Arc<u64> = unsafe { z.assume_init() };
+        assert_eq!(*z_init, 0);
+
+        let mut u_in: Arc<MaybeUninit<u64>, Global> = Arc::new_uninit_in(Global);
+        unsafe { Arc::get_mut_unchecked(&mut u_in).write(v) };
+        let ui: Arc<u64, Global> = unsafe { u_in.assume_init() };
+        assert_eq!(*ui, v);
+
+        let z_in: Arc<MaybeUninit<u64>, Global> = Arc::new_zeroed_in(Global);
+        let zi_in: Arc<u64, Global> = unsafe { z_in.assume_init() };
+        assert_eq!(*zi_in, 0);
+    }
+
+    #[kani::proof]
+    pub fn verify_arc_pin_and_try_pin() {
+        let v: u64 = kani::any();
+        let p = Arc::pin(v);
+        assert_eq!(*p.deref(), v);
+        let p_in = Arc::pin_in(v, Global);
+        assert_eq!(*p_in.deref(), v);
+        if let Ok(tp) = Arc::try_pin(v) {
+            assert_eq!(*tp.deref(), v);
+        }
+        if let Ok(tpi) = Arc::try_pin_in(v, Global) {
+            assert_eq!(*tpi.deref(), v);
+        }
+    }
+
+    #[kani::proof]
+    pub fn verify_arc_try_new_uninit_zeroed() {
+        let v: u64 = kani::any();
+        if let Ok(t) = Arc::try_new(v) {
+            assert_eq!(*t, v);
+        }
+        if let Ok(t_in) = Arc::try_new_in(v, Global) {
+            assert_eq!(*t_in, v);
+        }
+        if let Ok(pz) = Arc::<u64>::try_new_zeroed() {
+            let pi: Arc<u64> = unsafe { pz.assume_init() };
+            assert_eq!(*pi, 0);
+        }
+        if let Ok(mut pu) = Arc::<u64>::try_new_uninit() {
+            unsafe { Arc::get_mut_unchecked(&mut pu).write(v) };
+            let pi: Arc<u64> = unsafe { pu.assume_init() };
+            assert_eq!(*pi, v);
+        }
+        let _ = Arc::<u64, Global>::try_new_uninit_in(Global);
+        if let Ok(tz_in) = Arc::<u64, Global>::try_new_zeroed_in(Global) {
+            let pi: Arc<u64, Global> = unsafe { tz_in.assume_init() };
+            assert_eq!(*pi, 0);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_arc_new_cyclic() {
+        let v: u64 = kani::any();
+        let a: Arc<(u64, Weak<u64>)> = Arc::new_cyclic(|weak_self| {
+            assert!(weak_self.upgrade().is_none());
+            (v, Weak::new())
+        });
+        assert_eq!(a.0, v);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_arc_new_cyclic_in() {
+        let v: u64 = kani::any();
+        let b: Arc<u64, Global> = Arc::new_cyclic_in(
+            |weak_self| {
+                assert!(weak_self.upgrade().is_none());
+                v
+            },
+            Global,
+        );
+        assert_eq!(*b, v);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_arc_new_zeroed_slice() {
+        let len: usize = kani::any();
+        if len > SLICE_CAP {
+            return;
+        }
+        let z: Arc<[MaybeUninit<u8>]> = Arc::new_zeroed_slice(len);
+        let zi: Arc<[u8]> = unsafe { z.assume_init() };
+        assert_eq!(zi.len(), len);
+        for &b in zi.iter() {
+            assert_eq!(b, 0);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_arc_new_uninit_slice_in() {
+        let len: usize = kani::any();
+        if len > SLICE_CAP {
+            return;
+        }
+        let fill: u8 = kani::any();
+        let mut u_in: Arc<[MaybeUninit<u8>], Global> = Arc::new_uninit_slice_in(len, Global);
+        for slot in unsafe { Arc::get_mut_unchecked(&mut u_in) }.iter_mut() {
+            slot.write(fill);
+        }
+        let ui: Arc<[u8], Global> = unsafe { u_in.assume_init() };
+        assert_eq!(ui.len(), len);
+        for &b in ui.iter() {
+            assert_eq!(b, fill);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_arc_new_zeroed_slice_in() {
+        let len: usize = kani::any();
+        if len > SLICE_CAP {
+            return;
+        }
+        let z_in: Arc<[MaybeUninit<u8>], Global> = Arc::new_zeroed_slice_in(len, Global);
+        let zi_in: Arc<[u8], Global> = unsafe { z_in.assume_init() };
+        assert_eq!(zi_in.len(), len);
+        for &b in zi_in.iter() {
+            assert_eq!(b, 0);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    pub fn verify_arc_into_array_and_try_from() {
+        let b0: u8 = kani::any();
+        let b1: u8 = kani::any();
+        let s: Arc<[u8]> = Arc::from([b0, b1].as_slice());
+        assert_eq!(*s.into_array::<2>().unwrap(), [b0, b1]);
+        let s2: Arc<[u8]> = Arc::from([b0, b1].as_slice());
+        assert!(Arc::<[u8; 2]>::try_from(s2).is_ok());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_arc_get_mut_make_mut_downcast() {
+        let v1: u64 = kani::any();
+        let v2: u64 = kani::any();
+        let mut a = Arc::new(v1);
+        if let Some(m) = Arc::get_mut(&mut a) {
+            *m = v2;
+        }
+        assert_eq!(*a, v2);
+        let mut a2 = Arc::clone(&a);
+        assert!(Arc::get_mut(&mut a).is_none());
+        *Arc::make_mut(&mut a2) = v1;
+        assert_eq!(*a, v2);
+        assert_eq!(*a2, v1);
+
+        let dyn_a: Arc<dyn Any + Send + Sync> = a2;
+        let dc = dyn_a.downcast::<u64>();
+        assert!(dc.is_ok());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    pub fn verify_arc_defaults_and_froms() {
+        let d_u64: Arc<u64> = Arc::default();
+        assert_eq!(*d_u64, 0);
+        let d_heap_slice: Arc<[Align32]> = Arc::default();
+        assert_eq!(d_heap_slice.len(), 0);
+
+        let s_str: Arc<str> = Arc::from("ok");
+        assert_eq!(&*s_str, "ok");
+        let s_bytes: Arc<[u8]> = Arc::from(s_str);
+        assert_eq!(&*s_bytes, b"ok");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    pub fn verify_arc_from_slices_box_vec_collect() {
+        let v: u64 = kani::any();
+        let b0: u8 = kani::any();
+        let b1: u8 = kani::any();
+        let bx: Box<u64, Global> = Box::new_in(v, Global);
+        let from_bx: Arc<u64, Global> = Arc::from_box_in(bx);
+        assert_eq!(*from_bx, v);
+
+        let vec = Vec::from([b0, b1]);
+        let from_vec: Arc<[u8]> = Arc::from(vec);
+        assert_eq!(&*from_vec, &[b0, b1]);
+
+        let non_copy = [NonCopyByte(b0), NonCopyByte(b1)];
+        let from_non_copy: Arc<[NonCopyByte]> = Arc::from(non_copy.as_slice());
+        assert_eq!(from_non_copy[0], NonCopyByte(b0));
+        assert_eq!(from_non_copy[1], NonCopyByte(b1));
+
+        let collected: Arc<[u8]> = [b0, b1].into_iter().collect();
+        assert_eq!(&*collected, &[b0, b1]);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_arc_unique_arc_and_weak_inner() {
+        let v1: u64 = kani::any();
+        let v2: u64 = kani::any();
+        let mut u = UniqueArc::new(v1);
+        *u = v2;
+        assert_eq!(*u, v2);
+        let w = UniqueArc::downgrade(&u);
+        assert!(w.inner().is_some());
+        assert!(w.upgrade().is_none());
+        assert!(Weak::<u64>::new().inner().is_none());
+        let a = UniqueArc::into_arc(u);
+        assert!(w.inner().is_some());
+        assert!(w.upgrade().is_some());
+        assert_eq!(*a, v2);
+
+        let u_drop = UniqueArc::new_in(v1, Global);
+        assert_eq!(*u_drop, v1);
+        drop(u_drop);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_arc_drop_last_strong_ref() {
+        let v: u64 = kani::any();
+        let a = Arc::new(v);
+        let c = Arc::clone(&a);
+        let w = Arc::downgrade(&a);
+        assert_eq!(Arc::strong_count(&a), 2);
+        drop(a);
+        assert_eq!(Arc::strong_count(&c), 1);
+        assert!(w.upgrade().is_some());
+        drop(c);
+        assert!(w.upgrade().is_none());
+        assert_eq!(w.strong_count(), 0);
+        kani::cover(true, "drop last strong ref non-vacuity");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    pub fn verify_arc_drop_weak() {
+        let v: u64 = kani::any();
+        let a = Arc::new(v);
+        let w1 = Arc::downgrade(&a);
+        let w2 = Weak::clone(&w1);
+        assert_eq!(Arc::weak_count(&a), 2);
+        drop(w1);
+        assert_eq!(Arc::weak_count(&a), 1);
+        drop(w2);
+        assert_eq!(Arc::weak_count(&a), 0);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    pub fn verify_arc_default_cstr() {
+        let d_cstr: Arc<CStr> = Arc::default();
+        assert_eq!(d_cstr.to_bytes().len(), 0);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    pub fn verify_arc_default_u8_slice() {
+        let d_slice: Arc<[u8]> = Arc::default();
+        assert_eq!(d_slice.len(), 0);
+    }
+
+    #[kani::proof]
+    pub fn verify_arc_unique_arc_uninit() {
+        let v: u64 = kani::any();
+        let mut u_init = UniqueArcUninit::new(&0u64, Global);
+        unsafe { ptr::write(u_init.data_ptr(), v) };
+        let a: Arc<u64, Global> = unsafe { u_init.into_arc() };
+        assert_eq!(*a, v);
+
+        let mut u_drop = UniqueArcUninit::new(&0u64, Global);
+        let _ = u_drop.data_ptr();
+        drop(u_drop);
+    }
+}
