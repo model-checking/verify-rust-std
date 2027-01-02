@@ -1,0 +1,56 @@
+name: VeriFast Challenge 7
+
+# The Challenge 7 proof needs VeriFast master 0a83dba with the patch series
+# applied, which build-verifast.sh checks against the tree of the last pull
+# request (see verifast-proofs/core/sync/atomic.rs/verifast-upstream.md). Once a VeriFast
+# release includes the patch, verify.sh moves to check-verifast-proofs.sh and
+# this workflow can be removed.
+
+on:
+  workflow_dispatch:
+  merge_group:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'library/core/**'
+      - 'rust-toolchain.toml'
+      - 'verifast-proofs/core/sync/atomic.rs/**'
+      - '.github/workflows/verifast-challenge-7.yml'
+  push:
+    paths:
+      - 'library/core/**'
+      - 'rust-toolchain.toml'
+      - 'verifast-proofs/core/sync/atomic.rs/**'
+      - '.github/workflows/verifast-challenge-7.yml'
+
+permissions:
+  contents: read
+
+env:
+  PROOF: verifast-proofs/core/sync/atomic.rs
+  VERIFIER_NIGHTLY: nightly-2026-09-25
+
+jobs:
+  module-proof:
+    name: Verify core::sync::atomic
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install the verifier toolchain
+        run: rustup toolchain install "$VERIFIER_NIGHTLY" --profile minimal --component rustc-dev,rust-src --target aarch64-unknown-linux-gnu
+
+      - name: Build the patched VeriFast
+        run: bash "$PROOF/build-verifast.sh" "$RUNNER_TEMP/verifast"
+
+      - name: Verify, refinement-check and diff the module and its intrinsic interface
+        run: |
+          bin="$RUNNER_TEMP/verifast/verifast-26.10/bin"
+          export PATH="$bin:$PATH" LD_LIBRARY_PATH="$bin:$RUNNER_TEMP/verifast/vfdeps-adf88dc/lib"
+          export RUSTUP_TOOLCHAIN="$VERIFIER_NIGHTLY"
+          bash "$PROOF/verify.sh"
+          python3 "$PROOF/check-module.py"

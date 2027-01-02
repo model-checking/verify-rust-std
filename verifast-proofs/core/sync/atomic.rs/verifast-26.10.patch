@@ -1,0 +1,3525 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 7554f15..c7ed49b 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -28,6 +28,14 @@ jobs:
+           fi
+           ./build.sh
+ 
++      - name: Check read-only atomic load limits on other Rust targets
++        run: |
++          . ./config.sh
++          rustup target add i686-unknown-linux-gnu riscv64gc-unknown-linux-gnu aarch64-apple-darwin arm64ec-pc-windows-msvc
++          export PATH="$PWD/bin:/tmp/$VFDEPS_NAME/bin:$PATH"
++          export LD_LIBRARY_PATH="$PWD/bin:$LD_LIBRARY_PATH"
++          python3 tests/rust/purely_unsafe/check_atomic_relaxed_targets.py
++
+       - name: Rename artifact
+         id: rename_artifact
+         run: |
+diff --git a/bin/rust/std/lib.rsspec b/bin/rust/std/lib.rsspec
+index a5d925d..da6618d 100644
+--- a/bin/rust/std/lib.rsspec
++++ b/bin/rust/std/lib.rsspec
+@@ -148,6 +148,13 @@ mod num {
+         
+     }
+ 
++    impl usize {
++        fn wrapping_mul(self: usize, other: usize) -> usize;
++        //@ req true;
++        //@ ens true;
++        //@ on_unwind_ens false;
++    }
++
+     /*@
+     
+     lem init_ref_usize(p: *usize, coef: real);
+@@ -327,6 +334,50 @@ mod intrinsics {
+         req true;
+         ens atomic_align_of::<u8>() == 1;
+     
++    lem_auto atomic_align_of_u16();
++        req true;
++        ens atomic_align_of::<u16>() == 2;
++    lem_auto atomic_align_of_i8();
++        req true;
++        ens atomic_align_of::<i8>() == 1;
++
++    lem_auto atomic_align_of_i16();
++        req true;
++        ens atomic_align_of::<i16>() == 2;
++
++    lem_auto atomic_align_of_i32();
++        req true;
++        ens atomic_align_of::<i32>() == 4;
++
++    lem_auto atomic_align_of_u32();
++        req true;
++        ens atomic_align_of::<u32>() == 4;
++
++    lem_auto atomic_align_of_i64();
++        req true;
++        ens atomic_align_of::<i64>() == 8;
++
++    lem_auto atomic_align_of_u64();
++        req true;
++        ens atomic_align_of::<u64>() == 8;
++
++    lem_auto atomic_align_of_i128();
++        req true;
++        ens atomic_align_of::<i128>() == 16;
++
++    lem_auto atomic_align_of_u128();
++        req true;
++        ens atomic_align_of::<u128>() == 16;
++
++    lem_auto atomic_align_of_isize();
++        req true;
++        ens atomic_align_of::<isize>() == std::mem::size_of::<usize>();
++
++    // Thin pointer storage on the target uses the pointer-sized atomic ABI.
++    lem atomic_align_of_ptr<T>();
++        req true;
++        ens atomic_align_of::<*T>() == std::mem::size_of::<usize>();
++
+     lem_auto atomic_align_of_usize();
+         req true;
+         ens atomic_align_of::<usize>() == std::mem::size_of::<usize>();
+@@ -358,6 +409,173 @@ mod intrinsics {
+     //@ ens [f]atomic_points_to(dst, 1, inv_);
+     //@ on_unwind_ens false;
+     
++    // Atomic accesses to read-only memory are undefined behavior, except that
++    // sufficiently small Relaxed loads work there (see the core::sync::atomic
++    // module docs). A load therefore needs the full underlying byte permission,
++    // which denotes writable Rust storage, unless the translator dispatches it
++    // to atomic_load_relaxed_up_to_eight_bytes below.
++
++    unsafe fn atomic_load_relaxed<T>(src: *const T) -> T;
++    //@ req [?f]atomic_points_to(src as *T, 1, ?valid);
++    //@ ens [f]atomic_points_to(src as *T, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_load_acquire<T>(src: *const T) -> T;
++    //@ req [?f]atomic_points_to(src as *T, 1, ?valid);
++    //@ ens [f]atomic_points_to(src as *T, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_load_seqcst<T>(src: *const T) -> T;
++    //@ req [?f]atomic_points_to(src as *T, 1, ?valid);
++    //@ ens [f]atomic_points_to(src as *T, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    // A non-volatile Relaxed load that works on read-only memory, so any byte
++    // fraction suffices. The translator uses it only for a concrete operand within
++    // the target's limit in the core::sync::atomic docs: 4 bytes for target_arch
++    // x86, arm, loongarch32, mips, mips32r6, powerpc, riscv32, sparc and hexagon;
++    // 8 bytes for x86_64, aarch64, loongarch64, mips64, mips64r6, powerpc64,
++    // riscv64, sparc64 and s390x; none on other targets, such as arm64ec. The
++    // name predates the 4-byte targets.
++    unsafe fn atomic_load_relaxed_up_to_eight_bytes<T>(src: *const T) -> T;
++    //@ req [?f]atomic_points_to(src as *T, ?permission, ?valid);
++    //@ ens [f]atomic_points_to(src as *T, permission, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    // Exchange preserves the slot invariant and returns a value satisfying it.
++    unsafe fn atomic_xchg_relaxed<T>(dst: *mut T, val: T) -> T;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(val) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_xchg_acquire<T>(dst: *mut T, val: T) -> T;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(val) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_xchg_release<T>(dst: *mut T, val: T) -> T;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(val) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_xchg_acqrel<T>(dst: *mut T, val: T) -> T;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(val) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_xchg_seqcst<T>(dst: *mut T, val: T) -> T;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(val) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++
++    // Both forms may write, so both require full byte permission. The
++    // safety model permits either outcome and constrains the observed value.
++    // The expected value need not satisfy the invariant: if the comparison
++    // succeeds, it equals the current value, which does.
++    unsafe fn atomic_cxchg_safety<T>(dst: *mut T, old: T, new: T) -> (T, bool);
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(new) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result.0) == true;
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_cxchgweak_safety<T>(dst: *mut T, old: T, new: T) -> (T, bool);
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(new) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result.0) == true;
++    //@ on_unwind_ens false;
++
++    //@ fix atomic_value_allowed<T>(allowed: bool, value: T) -> bool { allowed }
++
++    // Arithmetic is closed over the supported slot types. It may break
++    // a narrower invariant, such as a byte restricted to 0 and 1.
++    unsafe fn atomic_xadd_safety<T, U>(dst: *mut T, delta: U) -> T;
++    //@ req [?f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
++    //@ ens [f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_xsub_safety<T, U>(dst: *mut T, delta: U) -> T;
++    //@ req [?f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
++    //@ ens [f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
++    //@ on_unwind_ens false;
++
++    //@ fix atomic_bool_byte(value: u8) -> bool { value == 0 || value == 1 }
++
++    /*@
++
++    // atomic_bool_byte at a generic operand type. It is specified only at u8,
++    // which lets a generic caller, such as a helper that is generic in the
++    // operand type, keep the Boolean invariant of a byte slot.
++    fix atomic_bool_byte_at<T>() -> fix(T, bool);
++
++    lem atomic_bool_byte_at_u8();
++        req true;
++        ens atomic_bool_byte_at::<u8>() == atomic_bool_byte;
++
++    // And, or and xor are closed over every slot type, and over bytes holding 0 or 1.
++    fix atomic_bitwise_allowed<T, U>(valid: fix(T, bool), delta: U) -> bool {
++        valid == (atomic_value_allowed)(true) ||
++        typeid(T) == typeid(u8) && typeid(U) == typeid(u8) &&
++        valid == atomic_bool_byte_at::<T>() && (atomic_bool_byte_at::<U>())(delta)
++    }
++
++    @*/
++
++    unsafe fn atomic_and_safety<T, U>(dst: *mut T, delta: U) -> T;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& atomic_bitwise_allowed(valid, delta) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_and_byte_safety(dst: *mut u8, delta: u8) -> u8;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& (valid == (atomic_value_allowed)(true) || (valid == atomic_bool_byte && atomic_bool_byte(delta) == true));
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_nand_safety<T, U>(dst: *mut T, delta: U) -> T;
++    //@ req [?f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
++    //@ ens [f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_or_safety<T, U>(dst: *mut T, delta: U) -> T;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& atomic_bitwise_allowed(valid, delta) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_or_byte_safety(dst: *mut u8, delta: u8) -> u8;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& (valid == (atomic_value_allowed)(true) || (valid == atomic_bool_byte && atomic_bool_byte(delta) == true));
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_xor_safety<T, U>(dst: *mut T, delta: U) -> T;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& atomic_bitwise_allowed(valid, delta) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_xor_byte_safety(dst: *mut u8, delta: u8) -> u8;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& (valid == (atomic_value_allowed)(true) || (valid == atomic_bool_byte && atomic_bool_byte(delta) == true));
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    // Min and max select either the resident value or the supplied value.
++    // They preserve any invariant that also accepts the supplied value.
++    unsafe fn atomic_max_safety<T>(dst: *mut T, candidate: T) -> T;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(candidate) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_min_safety<T>(dst: *mut T, candidate: T) -> T;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(candidate) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_umax_safety<T>(dst: *mut T, candidate: T) -> T;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(candidate) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
++    unsafe fn atomic_umin_safety<T>(dst: *mut T, candidate: T) -> T;
++    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(candidate) == true;
++    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
++    //@ on_unwind_ens false;
++
+ }
+ 
+ mod mem {
+diff --git a/src/frontend/ast.ml b/src/frontend/ast.ml
+index e55645c..04f596e 100644
+--- a/src/frontend/ast.ml
++++ b/src/frontend/ast.ml
+@@ -1119,7 +1119,8 @@ and
+ and
+   struct_attr =
+   | Packed
+-  | ReprC
++  | ReprC | RustcAbiAlignment of int
++  | RustcInstanceAlignment of string list (* quantified type parameters *) * type_expr list (* struct type arguments *) * int
+ and constant_value = (* ?constant_value *)
+   IntConst of big_int
+ | BoolConst of bool
+diff --git a/src/frontend/ocaml_expr_of_ast.ml b/src/frontend/ocaml_expr_of_ast.ml
+index 959ce64..c53c6da 100644
+--- a/src/frontend/ocaml_expr_of_ast.ml
++++ b/src/frontend/ocaml_expr_of_ast.ml
+@@ -1170,6 +1170,8 @@ and of_ctor = function
+ and of_struct_attr = function
+   Packed -> c "Packed"
+ | ReprC -> c "ReprC"
++| RustcAbiAlignment n -> C ("RustcAbiAlignment", [I n])
++| RustcInstanceAlignment (xs, targs, n) -> C ("RustcInstanceAlignment", [of_list (fun x -> S x) xs; of_list of_type_expr targs; I n])
+ and of_constant_value = function
+   IntConst n -> C ("IntConst", [BigInt n])
+ | BoolConst b -> C ("BoolConst", [B b])
+diff --git a/src/refinement_checker/refinement_checker.ml b/src/refinement_checker/refinement_checker.ml
+index 77c3c28..1108c4e 100644
+--- a/src/refinement_checker/refinement_checker.ml
++++ b/src/refinement_checker/refinement_checker.ml
+@@ -105,6 +105,7 @@ type literal_const_expr =
+ and const_expr =
+   ParamConstExpr of string
+ | LiteralConstExpr of literal_const_expr
++| BranchConstExpr of ty * const_expr list (* An ADT, tuple or array value, such as an enum variant *)
+ and ty =
+   Bool
+ | Int of int_width
+@@ -145,9 +146,10 @@ let string_of_literal_const_expr = function
+ | USizeValue (size, i) -> Printf.sprintf "USizeValue %d %s" size (Stdint.Uint64.to_string i)
+ | CharValue i -> Printf.sprintf "CharValue %s" (Stdint.Uint32.to_string i)
+ 
+-let string_of_const_expr = function
++let rec string_of_const_expr = function
+   ParamConstExpr param -> Printf.sprintf "ParamConstExpr %s" param
+ | LiteralConstExpr literal -> string_of_literal_const_expr literal
++| BranchConstExpr (_, elems) -> Printf.sprintf "BranchConstExpr [%s]" (String.concat "; " (List.map string_of_const_expr elems))
+ 
+ let rec string_of_ty = function
+   Bool -> "Bool"
+@@ -297,7 +299,7 @@ and decode_const_expr genv const_cpn =
+     let valtree = value_cpn.val_tree in
+     match valtree with
+       Leaf scalar_int_cpn -> LiteralConstExpr (decode_scalar_int ty scalar_int_cpn)
+-    | Branch _ -> failwith "Branch not supported"
++    | Branch elems -> BranchConstExpr (ty, List.map (decode_const_expr genv) elems)
+ 
+ type call_path = basic_block_path option
+ and basic_block_path = {bb_caller: basic_block_path option; bb_index: int}
+@@ -427,10 +429,10 @@ let fns_to_be_inlined: (string * body) list =
+       [
+         {id={name="result"}; ty={kind=Param "T"}; mutability=Not; source_info={span}};
+         {id={name="self"}; ty={kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}; {kind=Type {kind=Param "A"}}]}}; mutability=Not; source_info={span}};
+-        {id={name="contents_ptr"}; ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}}}; mutability=Not; source_info={span}};
++        {id={name="contents_ptr"}; ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}; is_thin=false}}; mutability=Not; source_info={span}};
+         {id={name="ref_self"}; ty={kind=Ref {region={id="'<erased>"}; mutability=Mut; ty={kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}; {kind=Type {kind=Param "A"}}]}}}}; mutability=Not; source_info={span}};
+         {id={name="drop_result"}; ty={kind=Tuple []}; mutability=Not; source_info={span}};
+-        {id={name="contents_ptr2"}; ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}}}; mutability=Not; source_info={span}};
++        {id={name="contents_ptr2"}; ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}; is_thin=false}}; mutability=Not; source_info={span}};
+       ]
+     in
+     let basic_blocks: basic_block list =
+@@ -451,7 +453,7 @@ let fns_to_be_inlined: (string * body) list =
+                     local_is_mutable=false;
+                     kind=Other
+                   };
+-                  ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}}}
++                  ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}; is_thin=false}}
+                 }
+               };
+               source_info={span}
+@@ -481,7 +483,7 @@ let fns_to_be_inlined: (string * body) list =
+                     local_is_mutable=false;
+                     kind=Other
+                   };
+-                  ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}}}
++                  ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}; is_thin=false}}
+                 }
+               };
+               source_info={span}
+@@ -619,6 +621,8 @@ let fns_to_be_inlined: (string * body) list =
+       clauses=[];
+       is_trait_fn=false;
+       is_drop_fn=false;
++      is_inherent_impl_fn=false;
++      inherent_impl_self_ty={kind=Tuple []};
+       visibility=Public;
+     }
+   );
+@@ -632,7 +636,7 @@ let fns_to_be_inlined: (string * body) list =
+   in
+   let local_decls: local_decl list =
+     [
+-      {id={name="result"}; ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}}}; mutability=Not; source_info={span}};
++      {id={name="result"}; ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}; is_thin=false}}; mutability=Not; source_info={span}};
+       {id={name="self"}; ty={kind=Ref {region={id="'<erased>"}; mutability=Not; ty={kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}]}}}}; mutability=Not; source_info={span}};
+       {id={name="b"}; ty={kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}]}}; mutability=Not; source_info={span}};
+     ]
+@@ -667,7 +671,7 @@ let fns_to_be_inlined: (string * body) list =
+                   local_is_mutable=false;
+                   kind=Other
+                 };
+-                ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}}}
++                ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}; is_thin=false}}
+               }
+             };
+             source_info={span}
+@@ -684,7 +688,7 @@ let fns_to_be_inlined: (string * body) list =
+     def_path="std::boxed::Box::<T, A>::as_ptr";
+     module_def_path="std::boxed";
+     contract={annotations=[]; span};
+-    output={kind=RawPtr {mutability=Not; ty={kind=Param "T"}}};
++    output={kind=RawPtr {mutability=Not; ty={kind=Param "T"}; is_thin=false}};
+     inputs=[
+       {kind=Ref {region={id="'<erased>"}; mutability=Not; ty={kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}]}}}};
+     ];
+@@ -716,6 +720,8 @@ let fns_to_be_inlined: (string * body) list =
+     clauses=[];
+     is_trait_fn=false;
+     is_drop_fn=false;
++    is_inherent_impl_fn=false;
++    inherent_impl_self_ty={kind=Tuple []};
+     visibility=Public;
+   }
+   );
+@@ -955,6 +961,8 @@ let fns_to_be_inlined: (string * body) list =
+     clauses=[];
+     is_trait_fn=false;
+     is_drop_fn=false;
++    is_inherent_impl_fn=false;
++    inherent_impl_self_ty={kind=Tuple []};
+     visibility=Public;
+   });
+   ("std::result::Result::<T, E>::map_err",
+@@ -1193,6 +1201,8 @@ let fns_to_be_inlined: (string * body) list =
+     clauses=[];
+     is_trait_fn=false;
+     is_drop_fn=false;
++    is_inherent_impl_fn=false;
++    inherent_impl_self_ty={kind=Tuple []};
+     visibility=Public;
+   });
+   ("std::option::Option::<T>::map",
+@@ -1409,6 +1419,8 @@ let fns_to_be_inlined: (string * body) list =
+     clauses=[];
+     is_trait_fn=false;
+     is_drop_fn=false;
++    is_inherent_impl_fn=false;
++    inherent_impl_self_ty={kind=Tuple []};
+     visibility=Public;
+   });
+   "std::option::Option::<T>::unwrap_or_else",
+@@ -1589,6 +1601,8 @@ let fns_to_be_inlined: (string * body) list =
+     clauses=[];
+     is_trait_fn=false;
+     is_drop_fn=false;
++    is_inherent_impl_fn=false;
++    inherent_impl_self_ty={kind=Tuple []};
+     visibility=Public;
+   }
+ ]
+@@ -2257,6 +2271,13 @@ let check_clause_refines_clause genv0 clause0 genv1 clause1 =
+       let generic_args0 = trait_clause0.args in
+       let generic_args1 = trait_clause1.args in
+       if List.map (decode_gen_arg genv0) generic_args0 <> List.map (decode_gen_arg genv1) generic_args1 then failwith "The two trait clauses have different generic arguments"
++  | ConstArgHasType const_arg0, ConstArgHasType const_arg1 ->
++      let arg0 = decode_gen_arg genv0 {kind = Const const_arg0.const} in
++      let arg1 = decode_gen_arg genv1 {kind = Const const_arg1.const} in
++      if arg0 <> arg1 then failwith "The two const argument type clauses have different constants";
++      let ty0 = decode_gen_arg genv0 {kind = Type const_arg0.ty} in
++      let ty1 = decode_gen_arg genv1 {kind = Type const_arg1.ty} in
++      if ty0 <> ty1 then failwith "The two const argument type clauses have different types"
+   | Projection projection_clause0, Projection projection_clause1 ->
+       let proj_term0 = projection_clause0.projection_term in
+       let proj_term1 = projection_clause1.projection_term in
+@@ -2335,6 +2356,10 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+   let projection_clauses1, clauses1 = List.partition (function Projection _ -> true | _ -> false) clauses1 in
+   if List.length projection_clauses0 <> List.length projection_clauses1 then failwith "The two functions have a different number of projection clauses";
+   List.iter2 (fun clause0 clause1 -> check_clause_refines_clause root_genv0 clause0 root_genv1 clause1) projection_clauses0 projection_clauses1;
++  let const_arg_clauses0, clauses0 = List.partition (function ConstArgHasType _ -> true | _ -> false) clauses0 in
++  let const_arg_clauses1, clauses1 = List.partition (function ConstArgHasType _ -> true | _ -> false) clauses1 in
++  if List.length const_arg_clauses0 <> List.length const_arg_clauses1 then failwith "The two functions have a different number of const argument type clauses";
++  List.iter2 (fun clause0 clause1 -> check_clause_refines_clause root_genv0 clause0 root_genv1 clause1) const_arg_clauses0 const_arg_clauses1;
+   if clauses0 <> [] || clauses1 <> [] then failwith "Clause kind not supported";
+   let inputs0 = body0.inputs in
+   let inputs1 = body1.inputs in
+diff --git a/src/rust_frontend/vf_mir/vf_mir.capnp b/src/rust_frontend/vf_mir/vf_mir.capnp
+index 9e81d09..db8f5d7 100644
+--- a/src/rust_frontend/vf_mir/vf_mir.capnp
++++ b/src/rust_frontend/vf_mir/vf_mir.capnp
+@@ -279,6 +279,17 @@ struct AdtDef {
+     clauses @7: List(Clause);
+     implementsDrop @8: Bool;
+     isReprC @11: Bool;
++    knownAlignment @12: UInt64; # Zero if unavailable or generic.
++    struct InstanceAlignment {
++        # The ABI alignment that rustc computes for this ADT applied to genericArgs,
++        # in the typing environment of a local function whose signature mentions
++        # the instance. typeParams lists the function's type parameters occurring
++        # in genericArgs; the layout was computed without knowing them.
++        genericArgs @0: List(GenericArg);
++        typeParams @1: List(Text);
++        alignment @2: UInt64;
++    }
++    instanceAlignments @13: List(InstanceAlignment);
+ }
+ 
+ enum AliasTyKind {
+@@ -312,6 +323,7 @@ struct TyKind {
+     struct RawPtrTy {
+         ty @0: Ty;
+         mutability @1: Mutability;
++        isThin @2: Bool; # Concrete pointer has a single scalar layout.
+     }
+ 
+     struct RefTy {
+@@ -418,11 +430,16 @@ struct Clause {
+         projectionTerm @0: AliasTerm;
+         term @1: Term; # G
+     }
++    struct ConstArgHasType { # const parameter C has type T
++        const @0: TyConst;
++        ty @1: Ty;
++    }
+     union {
+         outlives @0: Outlives;
+         trait @2: Trait;
+         projection @3: Projection;
+         ignored @1: Void; # A clause that we are ignoring for now
++        constArgHasType @4: ConstArgHasType;
+     }
+ }
+ 
+@@ -872,6 +889,8 @@ struct Body {
+     isTraitFn @12: Bool;
+     isDropFn @13: Bool; # Implements std::ops::Drop::drop
+     visibility @22: Visibility;
++    isInherentImplFn @26: Bool; # Defined in an inherent impl block
++    inherentImplSelfTy @27: Ty; # The impl block's self type, if isInherentImplFn
+ }
+ 
+ struct Trait {
+@@ -888,6 +907,9 @@ struct Trait {
+ 
+     name @0: Text;
+     requiredFns @1: IndList(RequiredFn);
++    # Associated types with a Sized bound and no generics of their own.
++    # Empty if the trait has generic parameters other than Self.
++    sizedAssocTypes @2: List(Text);
+ }
+ 
+ struct TyAlias {
+@@ -931,6 +953,8 @@ struct VfMir {
+     # do this is capnp `orphans` which are not supported for Rust plugin at the time.
+     adtDefs @0: IndList(AdtDef);
+     tyAliases @9: List(TyAlias);
++    # rustc's target_arch, such as x86_64, aarch64 or arm64ec.
++    targetArch @10: Text;
+     traits @5: IndList(Trait);
+     traitImpls @3: List(TraitImpl);
+     bodies @1: List(Body);
+diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+index 9621ba9..e4d4919 100644
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -34,10 +34,12 @@ extern crate rustc_borrowck;
+ extern crate rustc_driver;
+ extern crate rustc_hir;
+ extern crate rustc_index;
++extern crate rustc_infer;
+ extern crate rustc_interface;
+ extern crate rustc_middle;
+ extern crate rustc_session;
+ extern crate rustc_span;
++extern crate rustc_trait_selection;
+ 
+ mod hir_utils;
+ mod preprocessor;
+@@ -628,6 +630,13 @@ use rustc_span::RemapPathScopeComponents;
+         Adt,
+         Other,
+     }
++    /// The instances of each generic local struct, with their type parameters and
++    /// alignment; see `instance_alignments`.
++    type InstanceAlignments<'tcx> = std::collections::HashMap<
++        rustc_span::def_id::DefId,
++        Vec<(ty::GenericArgsRef<'tcx>, Vec<String>, u64)>,
++    >;
++
+     struct EncCtx<'tcx, 'a> {
+         req_adts: Vec<ty::AdtDef<'tcx>>,
+         tcx: TyCtxt<'tcx>,
+@@ -726,6 +735,7 @@ use rustc_span::RemapPathScopeComponents;
+             let mut msg_cpn = ::capnp::message::TypedBuilder::<vf_mir_cpn::Owned>::new_default();
+             let mut vf_mir_cpn = msg_cpn.init_root();
+             vf_mir_cpn.set_target_triple(&compiler.sess.target.llvm_target);
++            vf_mir_cpn.set_target_arch(compiler.sess.target.arch.desc());
+             vf_mir_cpn.set_pointer_width(compiler.sess.target.pointer_width.try_into().unwrap());
+             self.encode_trait_impls(&mut vf_mir_cpn);
+             self.encode_mir(vf_mir_cpn);
+@@ -786,6 +796,36 @@ use rustc_span::RemapPathScopeComponents;
+                 let mut trait_cpn = traits_cons_cpn.reborrow().init_h();
+                 let name = self.tcx.def_path_str(trait_def_id);
+                 trait_cpn.set_name(&name);
++                // VeriFast names the typeid of <T as Trait>::Assoc after the trait and the
++                // associated type. Export those that are known to be Sized.
++                let sized_trait = self.tcx.lang_items().sized_trait();
++                let sized_assoc_types: Vec<String> =
++                    if self.tcx.generics_of(trait_def_id).count() != 1 {
++                        Vec::new()
++                    } else {
++                        self.tcx
++                            .associated_items(trait_def_id)
++                            .in_definition_order()
++                            .filter(|item| {
++                                item.kind.as_def_kind() == rustc_hir::def::DefKind::AssocTy
++                                    && self.tcx.generics_of(item.def_id).own_params.is_empty()
++                                    && self.tcx.item_bounds(item.def_id).skip_binder().iter().any(
++                                        |clause| match clause.as_trait_clause() {
++                                            Some(trait_clause) => {
++                                                Some(trait_clause.def_id()) == sized_trait
++                                            }
++                                            None => false,
++                                        },
++                                    )
++                            })
++                            .map(|item| item.name().to_string())
++                            .collect()
++                    };
++                let mut sized_assoc_types_cpn =
++                    trait_cpn.reborrow().init_sized_assoc_types(sized_assoc_types.len());
++                for (i, assoc_type) in sized_assoc_types.iter().enumerate() {
++                    sized_assoc_types_cpn.set(i, assoc_type);
++                }
+                 let mut required_fns_cpn = trait_cpn.reborrow().init_required_fns();
+                 for item in self
+                     .tcx
+@@ -930,6 +970,7 @@ use rustc_span::RemapPathScopeComponents;
+             // Encode traits (consumes annotations)
+             self.encode_traits(&mut req_adt_defs, vf_mir_cpn.reborrow());
+ 
++            let mut expansion_spans = Vec::new();
+             vf_mir_cpn.fill_bodies(&self.bodies, |mut body_cpn, (body, span)| {
+                 Self::encode_span_data(
+                     self.tcx,
+@@ -937,17 +978,24 @@ use rustc_span::RemapPathScopeComponents;
+                     body_cpn.reborrow().init_fn_sig_span(),
+                 );
+                 let body_span = body.span.data();
+-                let mut annots = self
+-                    .annots
+-                    .extract_if(|annot| {
+-                        body_span.contains(
+-                            annot
+-                                .span()
+-                                .expect("Dummy annot found during serialization")
+-                                .data(),
+-                        )
+-                    })
+-                    .collect::<LinkedList<_>>();
++                let in_body = |annot: &Box<GhostRange>| {
++                    body_span.contains(
++                        annot
++                            .span()
++                            .expect("Dummy annot found during serialization")
++                            .data(),
++                    )
++                };
++                // All expansions of a macro share the annotations written in the macro
++                // body, so each such body gets its own copy. They are removed once all
++                // bodies are encoded.
++                let mut annots = if body.span.from_expansion() {
++                    let shared = self.annots.iter().filter(|annot| in_body(annot)).cloned().collect::<LinkedList<_>>();
++                    expansion_spans.push(body_span);
++                    shared
++                } else {
++                    self.annots.extract_if(|annot| in_body(annot)).collect::<LinkedList<_>>()
++                };
+                 let mut_annots = annots.extract_if(|annot| {
+                     annot.kind == GhostRangeKind::Mut
+                 }).map(|annot| {
+@@ -958,6 +1006,12 @@ use rustc_span::RemapPathScopeComponents;
+                 Self::encode_body(&mut enc_ctx, body_cpn);
+                 req_adt_defs.extend(enc_ctx.get_req_adts());
+             });
++            for span in expansion_spans {
++                let _ = self
++                    .annots
++                    .extract_if(|annot| span.contains(annot.span().expect("Dummy annot").data()))
++                    .count();
++            }
+ 
+             // Encode directives
+             vf_mir_cpn.fill_directives(&self.directives, |directive_cpn, directive| {
+@@ -1001,6 +1055,7 @@ use rustc_span::RemapPathScopeComponents;
+             // Encode Required Definitions
+             let mut adt_defs_cpn = vf_mir_cpn.init_adt_defs();
+             let mut encoded_adt_defs = Vec::new();
++            let instance_alignments = Self::instance_alignments(self.tcx);
+             while !req_adt_defs.is_empty() {
+                 let it = req_adt_defs.into_iter();
+                 req_adt_defs = Vec::new();
+@@ -1020,7 +1075,7 @@ use rustc_span::RemapPathScopeComponents;
+                             let adt_def_cpn = adt_defs_cons_cpn.reborrow().init_h();
+                             let mut enc_ctx =
+                                 EncCtx::new(self.tcx, EncKind::Adt, LinkedList::new(), Vec::new());
+-                            Self::encode_adt_def(self.tcx, &mut enc_ctx, &adt_def, adt_def_cpn);
++                            Self::encode_adt_def(self.tcx, &mut enc_ctx, &instance_alignments, &adt_def, adt_def_cpn);
+                             req_adt_defs.extend(enc_ctx.get_req_adts());
+                             encoded_adt_defs.push(adt_def);
+                             adt_defs_cpn = adt_defs_cons_cpn.init_t();
+@@ -1043,6 +1098,7 @@ use rustc_span::RemapPathScopeComponents;
+         fn encode_adt_def(
+             tcx: TyCtxt<'tcx>,
+             enc_ctx: &mut EncCtx<'tcx, 'a>,
++            instance_alignments: &InstanceAlignments<'tcx>,
+             adt_def: &ty::AdtDef<'tcx>,
+             mut adt_def_cpn: adt_def_cpn::Builder<'_>,
+         ) {
+@@ -1098,6 +1154,445 @@ use rustc_span::RemapPathScopeComponents;
+             });
+             adt_def_cpn.set_implements_drop(adt_def.has_dtor(tcx));
+             adt_def_cpn.set_is_repr_c(adt_def.repr().c());
++            if is_local && adt_def.is_struct() && tcx.generics_of(adt_def.did()).count() == 0 {
++                let adt_ty = tcx.type_of(adt_def.did()).instantiate_identity().skip_normalization();
++                let env = ty::TypingEnv::fully_monomorphized();
++                if let Ok(layout) = tcx.layout_of(env.as_query_input(adt_ty)) {
++                    adt_def_cpn.set_known_alignment(layout.align.abi.bytes());
++                }
++            }
++            if is_local && adt_def.is_struct() {
++                let instances: &[_] = instance_alignments
++                    .get(&adt_def.did())
++                    .map_or(&[], |instances| instances.as_slice());
++                let mut instances_cpn =
++                    adt_def_cpn.reborrow().init_instance_alignments(instances.len());
++                for (i, (args, type_params, alignment)) in instances.iter().enumerate() {
++                    let mut instance_cpn = instances_cpn.reborrow().get(i);
++                    instance_cpn.fill_generic_args(args.iter(), |arg_cpn, arg| {
++                        Self::encode_gen_arg(tcx, enc_ctx, arg, arg_cpn);
++                    });
++                    instance_cpn.fill_type_params(type_params.iter().map(|x| x.as_str()));
++                    instance_cpn.set_alignment(*alignment);
++                }
++            }
++        }
++
++        /// Collects, in one pass over the signatures of local functions, the instances of
++        /// generic local structs that occur there, with the ABI alignment rustc computes
++        /// for each, indexed by the struct's definition. A nongeneric struct gets its
++        /// alignment from `knownAlignment` instead. An instance is
++        /// skipped if its layout depends on the function's generic parameters, if it has
++        /// lifetime or const arguments, or if its arguments mention projections, which may
++        /// have no VeriFast typeid.
++        ///
++        /// VeriFast asserts a fact for an instance that mentions type parameters for every
++        /// type argument, so rustc computes the layout in an environment that keeps only the
++        /// `Sized` bounds of the function. A bound such as `T: Trait` or
++        /// `T: Trait<Assoc = u8>` can select the impl that fixes the layout of a field of
++        /// type `<T as Trait>::Assoc`, and must not be assumed.
++        ///
++        /// VeriFast also gives some distinct Rust types the same type, and asserts the fact
++        /// for all of them, including types that never occur in a signature. A fact must
++        /// therefore hold for every Rust type with the same VeriFast type:
++        /// * `UnsafeCell<X>` and `ManuallyDrop<X>` have the type of `X`, and closures have
++        ///   the type `()`. An instance whose arguments contain one of these is skipped.
++        ///   If some struct in the instance has a field type that goes through a trait, the
++        ///   fact also requires that no variant with a wrapper inserted can exist; see
++        ///   `wrapped_variants_may_exist`. Otherwise the layout depends only on the layouts
++        ///   of the type arguments. Both wrappers are `repr(transparent)`, but
++        ///   `UnsafeCell` hides the niche of the wrapped type, which can change the layout
++        ///   of an enum that contains it; see `unsafe_cell_variants_agree`. A closure can
++        ///   capture anything, so `()` is never safe.
++        /// * `*const X` and `*mut X`, and function pointers that differ only in their
++        ///   parameters. An instance whose arguments contain a function pointer, a function
++        ///   item or a trait object is skipped. For raw pointers, each variant with the
++        ///   mutability of some pointers changed must have the same alignment, or must not
++        ///   exist because the struct's bounds cannot hold for it.
++        fn instance_alignments(tcx: TyCtxt<'tcx>) -> InstanceAlignments<'tcx> {
++            use rustc_middle::ty::TypeVisitableExt;
++            let mut index: InstanceAlignments<'tcx> = std::collections::HashMap::new();
++            for fn_did in tcx.hir_body_owners() {
++                let fn_did = fn_did.to_def_id();
++                if !matches!(tcx.def_kind(fn_did), hir::def::DefKind::Fn | hir::def::DefKind::AssocFn) {
++                    continue;
++                }
++                let sig = tcx.fn_sig(fn_did).instantiate_identity().skip_normalization().skip_binder();
++                let env = Self::sized_bounds_env(tcx, fn_did);
++                for sig_ty in sig.inputs_and_output.iter() {
++                    for arg in sig_ty.walk() {
++                        let Some(ty) = arg.as_type() else { continue };
++                        let ty::Adt(def, args) = ty.kind() else { continue };
++                        if !def.did().is_local() || !def.is_struct() || args.is_empty()
++                            || ty.has_free_regions() || ty.has_escaping_bound_vars()
++                            || ty.has_aliases()
++                            || args.iter().any(|a| a.as_type().is_none())
++                            || Self::mentions_identified_types(args)
++                        {
++                            continue;
++                        }
++                        let instances = index.entry(def.did()).or_default();
++                        if instances.iter().any(|(a, _, _)| *a == *args) {
++                            continue;
++                        }
++                        let Ok(layout) = tcx.layout_of(env.as_query_input(ty)) else { continue };
++                        if !Self::pointer_variants_agree(tcx, env, ty, layout.align.abi.bytes()) {
++                            continue;
++                        }
++                        if Self::layout_depends_on_traits(tcx, ty) {
++                            if Self::wrapped_variants_may_exist(tcx, ty) {
++                                continue;
++                            }
++                        } else if !Self::unsafe_cell_variants_agree(tcx, env, ty, layout.align.abi.bytes()) {
++                            continue;
++                        }
++                        let mut type_params: Vec<String> = Vec::new();
++                        for inner in ty.walk() {
++                            if let Some(inner_ty) = inner.as_type() {
++                                if let ty::Param(param) = inner_ty.kind() {
++                                    let name = param.name.to_string();
++                                    if !type_params.contains(&name) {
++                                        type_params.push(name);
++                                    }
++                                }
++                            }
++                        }
++                        instances.push((args, type_params, layout.align.abi.bytes()));
++                    }
++                }
++            }
++            index
++        }
++
++        /// Whether `args` contain a type that VeriFast gives the type of another Rust type:
++        /// `UnsafeCell<X>` or `ManuallyDrop<X>`, which VeriFast treats as `X`, or `()`,
++        /// which is also VeriFast's type for closures.
++        fn mentions_identified_types(args: ty::GenericArgsRef<'tcx>) -> bool {
++            args.iter().any(|arg| {
++                arg.walk().any(|inner| match inner.as_type().map(|t| t.kind()) {
++                    Some(ty::Adt(def, _)) => def.is_unsafe_cell() || def.is_manually_drop(),
++                    Some(ty::Tuple(tys)) => tys.is_empty(),
++                    _ => false,
++                })
++            })
++        }
++
++        /// Whether the layout of `ty` may depend on trait impls: whether some struct, enum
++        /// or union in `ty`, or in the field types of those, transitively, has a field type
++        /// that mentions an associated type or another alias. Otherwise rustc computes the
++        /// layout from the layouts of the type arguments alone.
++        fn layout_depends_on_traits(tcx: TyCtxt<'tcx>, ty: ty::Ty<'tcx>) -> bool {
++            use rustc_middle::ty::TypeVisitableExt;
++            let mut seen = std::collections::HashSet::new();
++            let mut todo = vec![ty];
++            while let Some(t) = todo.pop() {
++                for inner in t.walk() {
++                    let Some(inner_ty) = inner.as_type() else { continue };
++                    let ty::Adt(def, _) = inner_ty.kind() else { continue };
++                    if !seen.insert(def.did()) {
++                        continue;
++                    }
++                    for field in def.all_fields() {
++                        let field_ty = tcx.type_of(field.did).instantiate_identity().skip_normalization();
++                        if field_ty.has_aliases() {
++                            return true;
++                        }
++                        todo.push(field_ty);
++                    }
++                }
++            }
++            false
++        }
++
++        /// Whether wrapping parts of the type arguments of `ty` in `UnsafeCell` leaves its
++        /// alignment `alignment`, for an instance whose layout does not depend on trait
++        /// impls. Its layout then depends only on the layouts of the arguments' parts.
++        /// `ManuallyDrop` does not change a layout, nor does a second `UnsafeCell` around
++        /// or inside one, and a part at or under a type parameter is covered by the
++        /// generic fact. So it suffices to wrap each set of positions in the arguments that
++        /// are not type parameters.
++        fn unsafe_cell_variants_agree(
++            tcx: TyCtxt<'tcx>,
++            env: ty::TypingEnv<'tcx>,
++            ty: ty::Ty<'tcx>,
++            alignment: u64,
++        ) -> bool {
++            use rustc_middle::ty::TypeFoldable;
++            let ty::Adt(def, args) = ty.kind() else { return false };
++            let Some(unsafe_cell) = tcx.lang_items().unsafe_cell_type() else { return false };
++            let unsafe_cell = tcx.adt_def(unsafe_cell);
++            // Wraps the positions in `mask`, numbered in the order in which the fold visits
++            // them, and returns the number of positions.
++            let wrap = |mask: u64| {
++                let mut index = 0u32;
++                let new_args = args.fold_with(&mut ty::BottomUpFolder {
++                    tcx,
++                    ty_op: |t: ty::Ty<'tcx>| {
++                        if let ty::Param(_) = t.kind() {
++                            return t;
++                        }
++                        let i = index;
++                        index += 1;
++                        if i < 64 && (mask >> i) & 1 == 1 {
++                            ty::Ty::new_adt(tcx, unsafe_cell, tcx.mk_args(&[t.into()]))
++                        } else {
++                            t
++                        }
++                    },
++                    lt_op: |r| r,
++                    ct_op: |c| c,
++                });
++                (ty::Ty::new_adt(tcx, *def, new_args), index)
++            };
++            let (_, positions) = wrap(0);
++            if positions > 6 {
++                return false;
++            }
++            (1u64..(1 << positions)).all(|mask| {
++                let (variant, _) = wrap(mask);
++                matches!(tcx.layout_of(env.as_query_input(variant)),
++                    Ok(layout) if layout.align.abi.bytes() == alignment)
++            })
++        }
++
++        /// Whether a Rust type that VeriFast cannot tell apart from the instance `ty` may
++        /// exist that contains `UnsafeCell` or `ManuallyDrop`. Such a type has an outermost
++        /// wrapper, at some position of `ty`'s arguments that is not a type parameter. (A
++        /// wrapper at or under a type parameter gives an instance of the generic fact.) For
++        /// each such position, the generalization that has a wrapper of an unknown type
++        /// there, the same type constructors on the path to it, with either mutability for
++        /// raw pointers, and unknown types everywhere else, must be known not to be well
++        /// formed.
++        fn wrapped_variants_may_exist(tcx: TyCtxt<'tcx>, ty: ty::Ty<'tcx>) -> bool {
++            use rustc_infer::infer::TyCtxtInferExt;
++            use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt;
++            const LIMIT: usize = 64;
++            if !matches!(ty.kind(), ty::Adt(..)) {
++                return true;
++            }
++            let wrappers: Vec<ty::AdtDef<'tcx>> = [tcx.lang_items().unsafe_cell_type(), tcx.lang_items().manually_drop()]
++                .into_iter()
++                .flatten()
++                .map(|did| tcx.adt_def(did))
++                .collect();
++            if wrappers.len() != 2 {
++                return true;
++            }
++            let infcx = tcx.infer_ctxt().build(ty::TypingMode::PostAnalysis);
++            let fresh = || infcx.next_ty_var(rustc_span::DUMMY_SP);
++            // The generalizations with the outermost wrapper at or under `t`.
++            fn variants<'tcx>(
++                tcx: TyCtxt<'tcx>,
++                wrappers: &[ty::AdtDef<'tcx>],
++                fresh: &dyn Fn() -> ty::Ty<'tcx>,
++                t: ty::Ty<'tcx>,
++                out: &mut Vec<ty::Ty<'tcx>>,
++            ) -> bool {
++                if out.len() > LIMIT {
++                    return false;
++                }
++                if let ty::Param(_) = t.kind() {
++                    return true;
++                }
++                for w in wrappers {
++                    out.push(ty::Ty::new_adt(tcx, *w, tcx.mk_args(&[fresh().into()])));
++                }
++                let mut inner = Vec::new();
++                match *t.kind() {
++                    ty::Adt(def, args) => {
++                        for (i, arg) in args.iter().enumerate() {
++                            let Some(arg_ty) = arg.as_type() else { continue };
++                            inner.clear();
++                            if !variants(tcx, wrappers, fresh, arg_ty, &mut inner) {
++                                return false;
++                            }
++                            for v in &inner {
++                                let new_args = tcx.mk_args_from_iter(args.iter().enumerate().map(|(j, a)| {
++                                    if j == i { (*v).into() } else if a.as_type().is_some() { fresh().into() } else { a }
++                                }));
++                                out.push(ty::Ty::new_adt(tcx, def, new_args));
++                            }
++                        }
++                    }
++                    ty::Tuple(tys) => {
++                        for (i, elem) in tys.iter().enumerate() {
++                            inner.clear();
++                            if !variants(tcx, wrappers, fresh, elem, &mut inner) {
++                                return false;
++                            }
++                            for v in &inner {
++                                let elems: Vec<_> = (0..tys.len()).map(|j| if j == i { *v } else { fresh() }).collect();
++                                out.push(ty::Ty::new_tup(tcx, &elems));
++                            }
++                        }
++                    }
++                    ty::Array(elem, len) => {
++                        if !variants(tcx, wrappers, fresh, elem, &mut inner) {
++                            return false;
++                        }
++                        out.extend(inner.iter().map(|v| ty::Ty::new_array_with_const_len(tcx, *v, len)));
++                    }
++                    ty::Slice(elem) => {
++                        if !variants(tcx, wrappers, fresh, elem, &mut inner) {
++                            return false;
++                        }
++                        out.extend(inner.iter().map(|v| ty::Ty::new_slice(tcx, *v)));
++                    }
++                    ty::RawPtr(pointee, _) => {
++                        if !variants(tcx, wrappers, fresh, pointee, &mut inner) {
++                            return false;
++                        }
++                        for v in &inner {
++                            out.push(ty::Ty::new_ptr(tcx, *v, ty::Mutability::Not));
++                            out.push(ty::Ty::new_ptr(tcx, *v, ty::Mutability::Mut));
++                        }
++                    }
++                    ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_) | ty::Str | ty::Never => {}
++                    _ => return false,
++                }
++                out.len() <= LIMIT
++            }
++            // The variants of the whole instance, without the two that wrap the instance
++            // itself.
++            let mut candidates = Vec::new();
++            if !variants(tcx, &wrappers, &fresh, ty, &mut candidates) {
++                return true;
++            }
++            candidates.into_iter().skip(wrappers.len()).any(|candidate| {
++                let obligation = rustc_infer::traits::Obligation::new(
++                    tcx,
++                    rustc_infer::traits::ObligationCause::dummy(),
++                    ty::ParamEnv::empty(),
++                    ty::ClauseKind::WellFormed(candidate.into()),
++                );
++                infcx.predicate_may_hold(&obligation)
++            })
++        }
++
++        /// The typing environment of a function with only the `Sized` and `MetaSized`
++        /// bounds on its type parameters. VeriFast's fact requires only that the type
++        /// parameters are sized, so a bound such as `T::Tail: Sized`, which a sized `T`
++        /// need not satisfy, must not be used.
++        fn sized_bounds_env(tcx: TyCtxt<'tcx>, fn_did: rustc_span::def_id::DefId) -> ty::TypingEnv<'tcx> {
++            let sized_traits = [
++                tcx.lang_items().sized_trait(),
++                tcx.lang_items().meta_sized_trait(),
++                tcx.lang_items().pointee_sized_trait(),
++            ];
++            let clauses: Vec<ty::Clause<'tcx>> = tcx
++                .param_env(fn_did)
++                .caller_bounds()
++                .filter(|clause| match clause.kind().skip_binder() {
++                    ty::ClauseKind::Trait(pred) => {
++                        sized_traits.contains(&Some(pred.def_id()))
++                            && matches!(pred.self_ty().kind(), ty::Param(_))
++                    }
++                    _ => false,
++                })
++                .collect();
++            ty::TypingEnv::new(ty::ParamEnv::new(tcx, clauses), ty::TypingMode::PostAnalysis)
++        }
++
++        /// Whether every type that VeriFast cannot tell apart from the instance `ty` has
++        /// alignment `alignment` or does not exist. See `instance_alignments`.
++        fn pointer_variants_agree(
++            tcx: TyCtxt<'tcx>,
++            env: ty::TypingEnv<'tcx>,
++            ty: ty::Ty<'tcx>,
++            alignment: u64,
++        ) -> bool {
++            use rustc_middle::ty::TypeFoldable;
++            for inner in ty.walk() {
++                let Some(inner_ty) = inner.as_type() else { continue };
++                if matches!(inner_ty.kind(), ty::FnPtr(..) | ty::FnDef(..) | ty::Closure(..) | ty::Dynamic(..)) {
++                    return false;
++                }
++            }
++            // walk() visits each distinct type once, but every occurrence of a pointer
++            // can be changed separately, so count occurrences with the same fold that
++            // changes them.
++            let mut pointers = 0u32;
++            let _ = ty.fold_with(&mut ty::BottomUpFolder {
++                tcx,
++                ty_op: |t: ty::Ty<'tcx>| {
++                    if let ty::RawPtr(..) = t.kind() {
++                        pointers += 1;
++                    }
++                    t
++                },
++                lt_op: |r| r,
++                ct_op: |c| c,
++            });
++            if pointers > 4 {
++                return false;
++            }
++            for mask in 1u32..(1 << pointers) {
++                let mut index = 0u32;
++                let variant = ty.fold_with(&mut ty::BottomUpFolder {
++                    tcx,
++                    ty_op: |t: ty::Ty<'tcx>| match *t.kind() {
++                        ty::RawPtr(pointee, mutbl) => {
++                            let flip = (mask >> index) & 1 == 1;
++                            index += 1;
++                            if flip {
++                                let other = match mutbl {
++                                    ty::Mutability::Mut => ty::Mutability::Not,
++                                    ty::Mutability::Not => ty::Mutability::Mut,
++                                };
++                                ty::Ty::new_ptr(tcx, pointee, other)
++                            } else {
++                                t
++                            }
++                        }
++                        _ => t,
++                    },
++                    lt_op: |r| r,
++                    ct_op: |c| c,
++                });
++                match tcx.layout_of(env.as_query_input(variant)) {
++                    Ok(layout) => {
++                        if layout.align.abi.bytes() != alignment {
++                            return false;
++                        }
++                    }
++                    Err(_) => {
++                        if Self::may_be_well_formed(tcx, variant) {
++                            return false;
++                        }
++                    }
++                }
++            }
++            true
++        }
++
++        /// Whether the bounds of the struct `ty` may hold for some choice of the type
++        /// parameters that `ty` mentions.
++        fn may_be_well_formed(tcx: TyCtxt<'tcx>, ty: ty::Ty<'tcx>) -> bool {
++            use rustc_infer::infer::TyCtxtInferExt;
++            use rustc_middle::ty::TypeFoldable;
++            use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt;
++            let ty::Adt(def, _) = ty.kind() else { return true };
++            let infcx = tcx.infer_ctxt().build(ty::TypingMode::PostAnalysis);
++            let open_ty = ty.fold_with(&mut ty::BottomUpFolder {
++                tcx,
++                ty_op: |t: ty::Ty<'tcx>| match t.kind() {
++                    ty::Param(_) => infcx.next_ty_var(rustc_span::DUMMY_SP),
++                    _ => t,
++                },
++                lt_op: |r| r,
++                ct_op: |c| c,
++            });
++            let ty::Adt(_, open_args) = open_ty.kind() else { return true };
++            let clauses = tcx.clauses_of(def.did()).instantiate(tcx, open_args);
++            clauses.clauses.into_iter().all(|clause| {
++                let obligation = rustc_infer::traits::Obligation::new(
++                    tcx,
++                    rustc_infer::traits::ObligationCause::dummy(),
++                    ty::ParamEnv::empty(),
++                    clause.skip_normalization(),
++                );
++                infcx.predicate_may_hold(&obligation)
++            })
+         }
+ 
+         fn encode_adt_kind(adt_kind: ty::AdtKind, mut adt_kind_cpn: adt_kind_cpn::Builder<'_>) {
+@@ -1224,6 +1719,11 @@ use rustc_span::RemapPathScopeComponents;
+                             Self::encode_typesystem_constant(enc_ctx.tcx, enc_ctx, &const_, term_cpn.init_const()),
+                     }
+                 }
++                ty::ClauseKind::ConstArgHasType(const_, ty) => {
++                    let mut const_arg_cpn = clause_cpn.init_const_arg_has_type();
++                    Self::encode_typesystem_constant(enc_ctx.tcx, enc_ctx, &const_, const_arg_cpn.reborrow().init_const());
++                    Self::encode_ty(enc_ctx.tcx, enc_ctx, ty, const_arg_cpn.init_ty());
++                }
+                 _ => clause_cpn.set_ignored(()),
+             }
+         }
+@@ -1325,6 +1825,12 @@ use rustc_span::RemapPathScopeComponents;
+                         Self::encode_generic_param_def(generic_param, generic_param_cpn);
+                     },
+                 );
++                // Lets ghost code in inherent impls refer to the impl's self type as Self.
++                if tcx.impl_opt_trait_id(impl_did).is_none() {
++                    body_cpn.set_is_inherent_impl_fn(true);
++                    let self_ty = tcx.type_of(impl_did).instantiate_identity().skip_normalization();
++                    Self::encode_ty(tcx, enc_ctx, self_ty, body_cpn.reborrow().init_inherent_impl_self_ty());
++                }
+ 
+                 let impl_clauses = tcx.clauses_of(impl_did).clauses;
+                 body_cpn.fill_impl_block_clauses(impl_clauses, |clause_cpn, clause| {
+@@ -1826,9 +2332,27 @@ use rustc_span::RemapPathScopeComponents;
+                     Self::encode_ty_adt(tcx, enc_ctx, *adt_def, substs, adt_ty_cpn);
+                 }
+                 ty::TyKind::Foreign(_) => ty_kind_cpn.set_foreign(()),
+-                ty::TyKind::RawPtr(ty, mutability) => {
+-                    let raw_ptr_ty_cpn = ty_kind_cpn.init_raw_ptr();
+-                    Self::encode_ty_raw_ptr(tcx, enc_ctx, *ty, *mutability, raw_ptr_ty_cpn);
++                ty::TyKind::RawPtr(pointee, mutability) => {
++                    use rustc_middle::ty::TypeVisitableExt;
++                    let mut raw_ptr_ty_cpn = ty_kind_cpn.init_raw_ptr();
++                    // A pointer to a generic pointee is thin if rustc can lay it out in the
++                    // enclosing function's typing environment, e.g. *mut T with T: Sized.
++                    let env = if !ty.has_param() {
++                        Some(ty::TypingEnv::fully_monomorphized())
++                    } else if let EncKind::Body(body) = enc_ctx.mode {
++                        Some(ty::TypingEnv::post_analysis(tcx, body.source.def_id()))
++                    } else {
++                        None
++                    };
++                    if let (Some(env), false, false) = (env, ty.has_aliases(), ty.has_escaping_bound_vars()) {
++                        if let Ok(layout) = tcx.layout_of(env.as_query_input(ty)) {
++                            raw_ptr_ty_cpn.set_is_thin(
++                                matches!(layout.backend_repr, rustc_abi::BackendRepr::Scalar(_))
++                                    && layout.size == tcx.data_layout.pointer_size(),
++                            );
++                        }
++                    }
++                    Self::encode_ty_raw_ptr(tcx, enc_ctx, *pointee, *mutability, raw_ptr_ty_cpn);
+                 }
+                 ty::TyKind::Ref(region, ty, mutability) => {
+                     let ref_ty_cpn = ty_kind_cpn.init_ref();
+diff --git a/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs b/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
+index e0fcd7c..4c5ca4f 100644
+--- a/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
+@@ -68,7 +68,7 @@ pub enum GhostRangeKind {
+     Mut,
+ }
+ 
+-#[derive(Debug)]
++#[derive(Clone, Debug)]
+ pub struct GhostRange {
+     in_fn_body: bool,
+     pub kind: GhostRangeKind,
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml b/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml
+index c575614..7026899 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_annot_parser.ml
+@@ -8,16 +8,52 @@ module Make (Args : VF_MIR_ANNOT_PARSER_ARGS) = struct
+   type src_pos = Ast.srcpos
+   type src_span = Ast.loc0
+ 
++  let make_lexer start_pos text =
++    Lexer.make_lexer_core
++      Parser.rust_keywords
++      Parser.rust_ghost_keywords start_pos
++      text
++      Args.report_range (* inComment *) false (* inGhostRange *) false
++      (* exceptionOnError *) true Args.report_should_fail
++      Lexer.default_file_options.annot_char
++
++  (* In a function of an inherent impl block, the type that ghost code names
++     Self, written as an alias applied to the impl's generic parameters. *)
++  let self_type_alias : string option ref = ref None
++
++  (* Replaces each Self token with the tokens of [alias]. The replacement tokens
++     get the location of the Self token, so the locations of all other tokens
++     stay those of the source. *)
++  let substitute_self alias token_stream =
++    let _, _, alias_stream, _, _ = make_lexer ("<Self>", 1, 1) alias in
++    let rec alias_tokens acc =
++      match Lexer.Stream.peek alias_stream with
++      | None | Some (_, Lexer.Eof) -> List.rev acc
++      | Some (_, tk) -> Lexer.Stream.junk alias_stream; alias_tokens (tk :: acc)
++    in
++    let alias_tokens = alias_tokens [] in
++    let pending = ref [] in
++    Lexer.Stream.from (fun _ ->
++      match !pending with
++      | tk :: rest -> pending := rest; Some tk
++      | [] ->
++        match Lexer.Stream.peek token_stream with
++        | Some (l, Lexer.Kwd "Self") ->
++          Lexer.Stream.junk token_stream;
++          begin match List.map (fun tk -> (l, tk)) alias_tokens with
++          | tk :: rest -> pending := rest; Some tk
++          | [] -> None
++          end
++        | Some _ as tk -> Lexer.Stream.junk token_stream; tk
++        | None -> None)
++
+   let token_stream_from_annot ((start_pos, text) : src_pos * string) =
+-    let get_current_loc, _, token_stream, _, _ =
+-      Lexer.make_lexer_core
+-        Parser.rust_keywords
+-        Parser.rust_ghost_keywords start_pos
+-        (* append a newline to be able to parse //@ annotations *)
+-        (text ^ "\n")
+-        Args.report_range (* inComment *) false (* inGhostRange *) false
+-        (* exceptionOnError *) true Args.report_should_fail
+-        Lexer.default_file_options.annot_char
++    (* append a newline to be able to parse //@ annotations *)
++    let get_current_loc, _, token_stream, _, _ = make_lexer start_pos (text ^ "\n") in
++    let token_stream =
++      match !self_type_alias with
++      | None -> token_stream
++      | Some alias -> substitute_self alias token_stream
+     in
+     (get_current_loc, token_stream)
+ 
+diff --git a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+index 4e237a6..0998f7a 100644
+--- a/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
++++ b/src/rust_frontend/vf_mir_translator/vf_mir_translator.ml
+@@ -484,6 +484,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     let annot : Mir.annot = { span; raw } in
+     Ok annot
+ 
++  (* The largest Relaxed atomic load, in bytes, that the core::sync::atomic
++     docs guarantee to work on read-only memory for the target, if any, and the
++     target's pointer size in bytes. *)
++  type read_only_loads = { size_limit : int option; pointer_size : int }
++
++  (* In a function of an inherent impl block, the name that stands for Self in
++     ghost code, applied to the impl's generic parameters. The annotation parser
++     substitutes it for each Self token. *)
++  let self_type_alias = VfMirAnnotParser.self_type_alias
++
+   let translate_annot_to_vf_parser_inp ({ span; raw } : Mir.annot) =
+     let spos, epos = Ast.lexed_loc span in
+     (spos, raw)
+@@ -1456,6 +1466,170 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+         "std::mem::ManuallyDrop::deref_mut"
+     | _ -> name
+ 
++  (* Dispatch concrete atomic operations to the matching primitive contract.
++     The pinned compiler exports AtomicOrdering as the enum variant index. *)
++  and specialize_atomic_access (read_only_loads : read_only_loads) (fn_ty : D.ty_kind_fn_def_ty) loc =
++    match fn_ty.id.name with
++    | ("core::intrinsics::atomic_store" | "std::intrinsics::atomic_store" |
++       "core::intrinsics::atomic_load" | "std::intrinsics::atomic_load" |
++       "core::intrinsics::atomic_xchg" | "std::intrinsics::atomic_xchg" |
++       "core::intrinsics::atomic_max" | "std::intrinsics::atomic_max" |
++       "core::intrinsics::atomic_min" | "std::intrinsics::atomic_min" |
++       "core::intrinsics::atomic_umax" | "std::intrinsics::atomic_umax" |
++       "core::intrinsics::atomic_umin" | "std::intrinsics::atomic_umin") as name ->
++        let operation = List.hd (List.rev (String.split_on_char ':' name)) in
++        let extremum = List.mem operation ["atomic_min"; "atomic_max"; "atomic_umin"; "atomic_umax"] in
++        let has_volatile_arg = operation = "atomic_store" || operation = "atomic_load" in
++        let reject reason = Ast.static_error loc (operation ^ ": " ^ reason) None in
++        let shape_error () =
++          let operand_order = "expected a concrete integer or thin pointer, a concrete AtomicOrdering" in
++          reject (if extremum then "expected a concrete integer and a concrete AtomicOrdering"
++                  else if operation = "atomic_xchg" then "expected a concrete integer or thin pointer and a concrete AtomicOrdering"
++                  else operand_order ^ ", and VOLATILE=false")
++        in
++        (match fn_ty.substs with
++        | ({kind = Type {kind = operand_type}} as operand) ::
++          {kind = Const {kind = Value {
++             ty = {kind = Adt {
++               id = {name = ("core::intrinsics::AtomicOrdering" |
++                             "std::intrinsics::AtomicOrdering")};
++               kind = EnumKind; substs = [];
++             }};
++             val_tree = Branch [{kind = Value {ty = {kind = UInt U32};
++               val_tree = Leaf {data = order; size = 4}}}];
++           }}} :: rest when fn_ty.late_bound_generic_param_count = 0 ->
++            (match operation, operand_type with
++            (* A generic operand is verified once for all instantiations, since
++               the primitive contract is parametric in T. Rustc rejects
++               non-integer, non-pointer instantiations during monomorphization.
++               The concrete cases above check the instantiations used by
++               core::sync::atomic, including the thin-pointer restriction. *)
++            | _, Param _ -> ()
++            | ("atomic_max" | "atomic_min"), Int _ -> ()
++            | ("atomic_umax" | "atomic_umin"), UInt _ -> ()
++            | _, _ when extremum -> reject "expected an integer operand matching the comparison signedness"
++            | _, (Int _ | UInt _ | RawPtr {is_thin = true; _}) -> ()
++            | _ -> shape_error ());
++            (* [known_ordinary] holds when the access is known not to be volatile. *)
++            let known_ordinary =
++              match rest with
++              | [] when not has_volatile_arg -> true
++              | [{kind = Const {kind = Value {
++                   ty = {kind = Bool};
++                   val_tree = Leaf {data = volatile; size = 1};
++                 }}}] when has_volatile_arg ->
++                  if Stdint.Uint128.to_string (DecoderAux.uint128_get volatile) <> "0" then
++                    reject "only ordinary accesses (VOLATILE=false) are modeled";
++                  true
++              (* A generic VOLATILE flag gets the ordinary-access contract that
++                 requires writable storage. It is at least as strong as the
++                 requirements of a volatile access. *)
++              | [{kind = Const {kind = Param _}}] when has_volatile_arg -> false
++              | _ -> shape_error ()
++            in
++            let suffix =
++              match Stdint.Uint128.to_string (DecoderAux.uint128_get order) with
++              | "0" -> "relaxed"
++              | "1" when operation <> "atomic_load" -> "release"
++              | "2" when operation <> "atomic_store" -> "acquire"
++              | "3" when not has_volatile_arg -> "acqrel"
++              | "4" -> "seqcst"
++              | _ -> reject "unsupported ordering for an ordinary access"
++            in
++            (* Only a non-volatile Relaxed load whose operand fits the target's
++               size limit may use a read fraction (see the core::sync::atomic
++               module docs and read_only_loads). *)
++            let operand_size =
++              match operand_type with
++              | Int I8 | UInt U8 -> Some 1
++              | Int I16 | UInt U16 -> Some 2
++              | Int I32 | UInt U32 -> Some 4
++              | Int I64 | UInt U64 -> Some 8
++              | Int I128 | UInt U128 -> Some 16
++              | Int ISize | UInt USize | RawPtr {is_thin = true; _} ->
++                Some read_only_loads.pointer_size
++              | _ -> None
++            in
++            let fits_read_only_limit =
++              match read_only_loads.size_limit, operand_size with
++              | Some limit, Some size -> size <= limit
++              | _ -> false
++            in
++            let contract =
++              if extremum then "safety"
++              else if operation = "atomic_load" && suffix = "relaxed"
++                      && known_ordinary && fits_read_only_limit
++              then "relaxed_up_to_eight_bytes"
++              else suffix
++            in
++            Some ("std::intrinsics::" ^ operation ^ "_" ^ contract, [operand])
++        | _ -> shape_error ())
++    | ("core::intrinsics::atomic_cxchg" | "std::intrinsics::atomic_cxchg" |
++       "core::intrinsics::atomic_cxchgweak" | "std::intrinsics::atomic_cxchgweak") as name ->
++        let operation = if Filename.check_suffix name "atomic_cxchgweak" then "atomic_cxchgweak" else "atomic_cxchg" in
++        let reject reason = Ast.static_error loc (operation ^ ": " ^ reason) None in
++        let decode_order (arg : D.generic_arg) =
++          match arg.kind with
++          | Const {kind = Value {
++              ty = {kind = Adt {
++                id = {name = ("core::intrinsics::AtomicOrdering" |
++                              "std::intrinsics::AtomicOrdering")};
++                kind = EnumKind; substs = [];
++              }};
++              val_tree = Branch [{kind = Value {ty = {kind = UInt U32};
++                val_tree = Leaf {data = order; size = 4}}}];
++            }} -> Stdint.Uint128.to_string (DecoderAux.uint128_get order)
++          | _ -> reject "expected a concrete AtomicOrdering"
++        in
++        (match fn_ty.substs with
++        | [({kind = Type {kind = (Int _ | UInt _ | RawPtr {is_thin = true; _} | Param _)}} as operand);
++           success; failure] when fn_ty.late_bound_generic_param_count = 0 ->
++            (match decode_order success, decode_order failure with
++            | ("0" | "1" | "2" | "3" | "4"), ("0" | "2" | "4") ->
++                (* Ordering variants share the storage-safety contract. *)
++                Some ("std::intrinsics::" ^ operation ^ "_safety", [operand])
++            | _ -> reject "unsupported success or failure ordering")
++        | _ -> reject "expected a concrete integer or thin pointer and two orderings")
++    | ("core::intrinsics::atomic_xadd" | "std::intrinsics::atomic_xadd" |
++       "core::intrinsics::atomic_xsub" | "std::intrinsics::atomic_xsub" |
++       "core::intrinsics::atomic_and" | "std::intrinsics::atomic_and" |
++       "core::intrinsics::atomic_nand" | "std::intrinsics::atomic_nand" |
++       "core::intrinsics::atomic_or" | "std::intrinsics::atomic_or" |
++       "core::intrinsics::atomic_xor" | "std::intrinsics::atomic_xor") as name ->
++        let operation = List.hd (List.rev (String.split_on_char ':' name)) in
++        let reject reason = Ast.static_error loc (operation ^ ": " ^ reason) None in
++        (match fn_ty.substs with
++        | [({kind = Type {kind = slot_ty}} as slot);
++           ({kind = Type {kind = delta_ty}} as delta);
++           {kind = Const {kind = Value {
++              ty = {kind = Adt {
++                id = {name = ("core::intrinsics::AtomicOrdering" |
++                              "std::intrinsics::AtomicOrdering")};
++                kind = EnumKind; substs = [];
++              }};
++              val_tree = Branch [{kind = Value {ty = {kind = UInt U32};
++                val_tree = Leaf {data = order; size = 4}}}];
++            }}}] when fn_ty.late_bound_generic_param_count = 0 ->
++            (match slot_ty, delta_ty with
++            | Int slot, Int delta when slot = delta -> ()
++            | UInt slot, UInt delta when slot = delta -> ()
++            | RawPtr {is_thin = true; _}, UInt USize when operation <> "atomic_nand" -> ()
++            | Param _, Param _ -> ()
++            | _ -> reject "expected matching integer operands or a concrete thin pointer with a usize delta");
++            (match Stdint.Uint128.to_string (DecoderAux.uint128_get order) with
++            | "0" | "1" | "2" | "3" | "4" ->
++                (* Each ordering uses the same storage-safety contract. *)
++                let contract, operands =
++                  match operation, slot_ty with
++                  | ("atomic_and" | "atomic_or" | "atomic_xor"), UInt U8 ->
++                      "_byte_safety", []
++                  | _ -> "_safety", [slot; delta]
++                in
++                Some ("std::intrinsics::" ^ operation ^ contract, operands)
++            | _ -> reject "unsupported arithmetic ordering")
++        | _ -> reject "expected two concrete operand types and a concrete AtomicOrdering")
++    | _ -> None
++
+   and translate_fn_def_ty (fn_def_ty_cpn : D.ty_kind_fn_def_ty) (loc : Ast.loc)
+       =
+     let id_cpn = fn_def_ty_cpn.id in
+@@ -1929,6 +2103,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+   type body_tr_defs_ctx = {
+     adt_defs : Mir.adt_def_tr list;
+     directives : Mir.annot list;
++    read_only_loads : read_only_loads;
+     fn_specializer : string -> D.generic_arg list -> string * D.generic_arg list;
+   }
+ 
+@@ -2386,17 +2561,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       | `TrOperandMove (Var (_, fn_name), place_is_mutable) ->
+           translate_regular_fn_call [] fn_name
+       | `TrTypedConstantFn fn_def_ty_cpn -> (
+-          let fn_name = fn_def_ty_cpn.id.name in
+-          let substs_cpn = fn_def_ty_cpn.substs in
+-          let fn_name = translate_fn_name fn_name substs_cpn in
+-          let substs_cpn =
+-            substs_cpn
+-            @ List.init fn_def_ty_cpn.late_bound_generic_param_count
+-                (fun i : D.generic_arg ->
+-                  { kind = Lifetime { id = "'erased" } })
+-          in
+           let fn_name, substs_cpn =
+-            Args.body_tr_defs_ctx.fn_specializer fn_name substs_cpn
++            match specialize_atomic_access Args.body_tr_defs_ctx.read_only_loads fn_def_ty_cpn call_loc with
++            | Some specialization -> specialization
++            | None ->
++                let substs = fn_def_ty_cpn.substs in
++                let fn_name = translate_fn_name fn_def_ty_cpn.id.name substs in
++                let substs =
++                  substs @ List.init fn_def_ty_cpn.late_bound_generic_param_count
++                    (fun _ : D.generic_arg -> {kind = Lifetime {id = "'erased"}})
++                in
++                Args.body_tr_defs_ctx.fn_specializer fn_name substs
+           in
+           let* substs =
+             ListAux.try_map
+@@ -4801,7 +4976,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                     (TraitRd.RequiredFn.contract_get required_fn_cpn)))
+       else required_fns
+     in
+-    ListAux.try_map (translate_trait_required_fn adt_defs name) required_fns
++    let* required_fn_decls =
++      ListAux.try_map (translate_trait_required_fn adt_defs name) required_fns
++    in
++    (* <T as Trait>::Assoc has typeid Trait::Assoc_typeid<T>(), as for traits
++       declared in .rsspec files. *)
++    let assoc_typeid_decls =
++      TraitRd.sized_assoc_types_get_list trait_cpn
++      |> List.map (fun assoc_type ->
++             let loc = Ast.dummy_loc in
++             Ast.Func
++               ( loc,
++                 Ast.Fixpoint,
++                 Ast.unbounded_tparams [ "Self" ],
++                 Some (Ast.PtrTypeExpr (loc, Ast.ManifestTypeExpr (loc, Ast.Void))),
++                 Printf.sprintf "%s::%s_typeid" name assoc_type,
++                 [],
++                 false,
++                 (None, None),
++                 None,
++                 false,
++                 None,
++                 false,
++                 [] ))
++    in
++    Ok (assoc_typeid_decls @ required_fn_decls)
+ 
+   let decode_clause (clause_cpn : D.clause) =
+     match clause_cpn with
+@@ -6267,6 +6466,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+             let [ variant_def_no_zst ] = variants_no_zst in
+             let fds_no_zst = variant_def_no_zst.fields in
+             let field_defs_no_zst = List.map translate_to_vf_field_def fds_no_zst in
++            (* Alignments of instances such as Atomic<i16>, computed by rustc. *)
++            (* An instance whose type arguments VeriFast cannot represent, such as
++               Box<str> or Wrap<Tag<'x'>> with a char const argument, gets no fact. *)
++            let instance_alignments =
++              instance_alignments_get_list adt_def_cpn
++              |> List.filter_map @@ fun instance_cpn ->
++                 let open AdtDefRd.InstanceAlignment in
++                 let alignment = alignment_get instance_cpn in
++                 if alignment = Stdint.Uint64.zero || alignment > Stdint.Uint64.of_int (1 lsl 29) then
++                   Ast.static_error def_loc "Invalid compiler-exported instance alignment" None;
++                 let translate arg_cpn =
++                   match translate_generic_arg (D.decode_generic_arg arg_cpn) def_loc with
++                   | Ok (Mir.GenArgType ty_info) -> Some ty_info.vf_ty
++                   | _ -> None
++                   | exception (Ast.StaticError _ | Failure _) -> None
++                 in
++                 let targs = List.map translate (generic_args_get_list instance_cpn) in
++                 if List.mem None targs then None
++                 else
++                   Some (Ast.RustcInstanceAlignment (type_params_get_list instance_cpn,
++                     List.map Option.get targs, Stdint.Uint64.to_int alignment))
++            in
+             let struct_decl =
+               Ast.Struct
+                 ( def_loc,
+@@ -6278,7 +6499,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+                       (*instance_pred_decl list*) [],
+                       (*is polymorphic*) false ),
+                   (*struct_attr list*)
+-                  if is_repr_c_get adt_def_cpn then [ ReprC ] else [] )
++                  let repr = if is_repr_c_get adt_def_cpn then [ Ast.ReprC ] else [] in
++                  let alignment = known_alignment_get adt_def_cpn in
++                  let attrs =
++                    if alignment = Stdint.Uint64.zero then repr
++                    else begin
++                      if vf_tparams <> [] || alignment > Stdint.Uint64.of_int (1 lsl 29) then
++                        Ast.static_error def_loc "Invalid compiler-exported concrete ABI alignment" None;
++                      Ast.RustcAbiAlignment (Stdint.Uint64.to_int alignment) :: repr
++                    end
++                  in
++                  attrs @ instance_alignments )
+             in
+             let struct_typedef_aux =
+               Ast.TypedefDecl
+@@ -7636,8 +7867,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+     | UInt uintTy1, UInt uintTy2 -> if uintTy1 = uintTy2 then Some env else None
+     | Adt { id = id1; substs = substs1 }, Adt { id = id2; substs = substs2 } ->
+         if canonicalize_item_name id1.name = canonicalize_item_name id2.name then match_gen_arg_lists env substs1 substs2 else None
+-    | ( RawPtr { ty = ty1; mutability = mut1 },
+-        RawPtr { ty = ty2; mutability = mut2 } ) ->
++    | ( RawPtr { ty = ty1; mutability = mut1; _ },
++        RawPtr { ty = ty2; mutability = mut2; _ } ) ->
+         if mut1 = mut2 then match_types env ty1 ty2 else None
+     | _ -> None
+ 
+@@ -8106,15 +8337,73 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+             bodies_cpn
+         else bodies_cpn
+       in
++      (* The core::sync::atomic docs ("Atomic accesses to read-only memory")
++         guarantee that Relaxed loads up to a size limit work on read-only
++         memory, by rustc's target_arch. The LLVM triple would not do: Apple's
++         aarch64 triples begin with arm64, and so does Windows ARM64EC, whose
++         target_arch is arm64ec and which has no guarantee. *)
++      let read_only_loads =
++        let target_arch = VfMirRd.VfMir.target_arch_get vf_mir_cpn in
++        let size_limit =
++          if List.mem target_arch
++               ["x86"; "arm"; "loongarch32"; "mips"; "mips32r6"; "powerpc";
++                "riscv32"; "sparc"; "hexagon"] then Some 4
++          else if List.mem target_arch
++               ["x86_64"; "aarch64"; "loongarch64"; "mips64"; "mips64r6";
++                "powerpc64"; "riscv64"; "sparc64"; "s390x"] then Some 8
++          else None
++        in
++        { size_limit; pointer_size = VfMirRd.VfMir.pointer_width_get vf_mir_cpn / 8 }
++      in
+       let body_tr_defs_ctx =
+-        { adt_defs; directives = vf_mir_translator_directives; fn_specializer }
++        { adt_defs; directives = vf_mir_translator_directives; read_only_loads; fn_specializer }
+       in
++      (* Ghost code in an inherent impl refers to the impl's self type as Self. Each
++         such function gets a type alias for it, generic over the impl's parameters. *)
++      let self_alias_decls = ref [] in
+       let* bodies_tr_res =
+         Rocq_writer.rocq_print Args.rocq_writer "Definition bodies := ";
+         Rocq_writer.rocq_print_big_list Args.rocq_writer @@ fun () ->
+-        bodies_cpn |> ListAux.try_map @@ fun body_cpn ->
++        bodies_cpn |> List.mapi (fun i body_cpn -> (i, body_cpn)) |> ListAux.try_map @@ fun (i, body_cpn) ->
+           Rocq_writer.rocq_print_big_list_element Args.rocq_writer @@ fun () ->
+-          translate_body body_tr_defs_ctx body_cpn
++          let* () =
++            if BodyRd.is_inherent_impl_fn_get body_cpn then begin
++              let* loc = translate_span_data (BodyRd.fn_sig_span_get body_cpn) in
++              (* A self type that ghost code cannot name, for example one with
++                 lifetime arguments, or that cannot be translated, gets no
++                 alias. Ghost code that uses Self there is then reported as
++                 using an unknown type. *)
++              let self_ty =
++                try
++                  match translate_ty (BodyRd.inherent_impl_self_ty_get body_cpn) loc with
++                  | Ok self_ty -> Some self_ty
++                  | Error _ -> None
++                with Ast.StaticError _ | Failure _ -> None
++              in
++              match self_ty with
++              | None -> self_type_alias := None; Ok ()
++              | Some self_ty ->
++              let impl_params =
++                BodyRd.impl_block_generics_get_list body_cpn
++                |> List.map translate_generic_param_def |> List.map fst
++              in
++              (* Rust identifiers cannot contain $, so the alias cannot clash with a
++                 source type name. *)
++              let alias = Printf.sprintf "Self$%d" i in
++              let module_path = BodyRd.module_def_path_get body_cpn in
++              let full_name = if module_path = "" then alias else module_path ^ "::" ^ alias in
++              self_alias_decls := Ast.TypedefDecl (loc, self_ty.vf_ty, full_name, impl_params) :: !self_alias_decls;
++              self_type_alias :=
++                Some (if impl_params = [] then alias else alias ^ "<" ^ String.concat ", " impl_params ^ ">");
++              Ok ()
++            end else begin
++              self_type_alias := None;
++              Ok ()
++            end
++          in
++          let result = translate_body body_tr_defs_ctx body_cpn in
++          self_type_alias := None;
++          result
+       in
+       Rocq_writer.rocq_print Args.rocq_writer ".\n";
+       let body_sig_opts, body_decls, debug_infos =
+@@ -8138,7 +8427,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
+       let decls =
+         List.map
+           (modularize_decl module_imports_map)
+-          (ty_alias_decls @ traits_decls @ trait_impl_prototypes @ adt_decls @ aux_decls
++          (ty_alias_decls @ !self_alias_decls @ traits_decls @ trait_impl_prototypes @ adt_decls @ aux_decls
+          @ adts_full_bor_content_preds @ adts_proof_obligs)
+         @ ghost_decls
+         @ List.map
+diff --git a/src/verifast.ml b/src/verifast.ml
+index 2b64679..a7775cb 100644
+--- a/src/verifast.ml
++++ b/src/verifast.ml
+@@ -172,6 +172,52 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+           assume_not_null lval_ref_params
+         | _ -> cont ()
+ 
++  (* The order in which the arguments of a predicate constructor are checked when
++     its type arguments are inferred. An argument whose declared type is a bare
++     type parameter takes the type of the expression, and an integer expression
++     without a type, such as 1 + 0, fixes it to a default integer type. Such
++     arguments are therefore checked after those whose declared type constrains
++     the parameter, such as p: *T, and integer expressions last. *)
++  let rec is_int_literal_expr = function
++      IntLit _ | WIntLit _ -> true
++    | Operation (_, _, es) -> es <> [] && List.for_all is_int_literal_expr es
++    | _ -> false
++  let predctor_arg_check_rank tpenv = function
++      (LitPat e, (_, (GhostTypeParam x | RealTypeParam x))) when List.mem_assoc x tpenv ->
++      if is_int_literal_expr e then 2 else 1
++    | (LitPat e, _) when is_int_literal_expr e -> 2
++    | _ -> 0
++
++  (* Binds the still unresolved lifetime type arguments of a predicate constructor
++     by matching a declared parameter type against the type of the argument, for
++     example 'a in r: &'a u8 against an argument of type &'b u8. Only lifetime
++     parameters of the constructor are bound, and only to a named or 'static
++     lifetime. *)
++  let rec infer_predctor_lifetime_targs tpenv declared actual =
++    let is_lifetime = function
++        StaticLifetime -> true
++      | GhostTypeParam x | BoundedGhostTypeParam (x, _) -> x <> "" && x.[0] = '\''
++      | _ -> false
++    in
++    match declared, unfold_inferred_type actual with
++      RustRefType (GhostTypeParam x, _, d), RustRefType (lft, _, a) ->
++      begin match List.assoc_opt x tpenv with
++        Some tp ->
++        begin match unfold_inferred_type tp, unfold_inferred_type lft with
++          InferredType _, lft when is_lifetime lft -> ignore (unify_relaxed tp lft)
++        | _ -> ()
++        end
++      | None -> ()
++      end;
++      infer_predctor_lifetime_targs tpenv d a
++    | (PtrType d | RustRefType (_, _, d)), (PtrType a | RustRefType (_, _, a)) ->
++      infer_predctor_lifetime_targs tpenv d a
++    | InductiveType (i1, ds), InductiveType (i2, as_) when i1 = i2 && List.length ds = List.length as_ ->
++      List.iter2 (infer_predctor_lifetime_targs tpenv) ds as_
++    | StructType (s1, ds), StructType (s2, as_) when s1 = s2 && List.length ds = List.length as_ ->
++      List.iter2 (infer_predctor_lifetime_targs tpenv) ds as_
++    | _ -> ()
++
+   let rec verify_stmt (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env s tcont return_cont econt =
+     let l = stmt_loc s in
+     if not (is_transparent_stmt s) then begin !stats#stmtExec l; reportStmtExec l end;
+@@ -1399,7 +1445,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+             end
+           | Some (PredCtorInfo (lp, predctor_tparams, ps1, ps2, inputParamCount, body, funcsym)) ->
+             reportUseSite DeclKind_Predicate lp l;
++            (* Without explicit type arguments, they are inferred from the constructor arguments. *)
++            let infer_targs = targs = [] && predctor_tparams <> [] in
+             let tpenv =
++              if infer_targs then List.map (fun x -> (x, InferredType (object end, ref Unconstrained))) predctor_tparams else
+               match zip predctor_tparams targs with
+                 Some bs -> bs
+               | None -> static_error l "Incorrect number of type arguments" None
+@@ -1408,14 +1457,34 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+               match zip pats0 ps1 with
+                 None -> static_error l "Incorrect number of predicate constructor arguments." None
+               | Some bs ->
+-                bs |> List.map begin function
+-                  (LitPat e, (x, t)) ->
+-                  let t' = instantiate_type tpenv t in
+-                  let w = check_expr_t (pn,ilist) tparams tenv e t' in
+-                  let v = ev w in
+-                  (x, prover_convert_term v t' t)
+-                | _ -> static_error l "Predicate constructor arguments must be expressions." None
+-                end
++                (* Check every argument before evaluating any, so that an inferred type
++                   argument is resolved by all arguments; see predctor_arg_check_rank for the
++                   order. *)
++                let checked =
++                  let check_arg = function
++                    (LitPat e, (x, t)) ->
++                    if infer_targs then begin
++                      let (_, actual) = check_expr (pn,ilist) tparams tenv e in
++                      infer_predctor_lifetime_targs tpenv t actual
++                    end;
++                    let t' = instantiate_type tpenv t in
++                    (x, t, t', check_expr_t (pn,ilist) tparams tenv e t')
++                  | _ -> static_error l "Predicate constructor arguments must be expressions." None
++                  in
++                  let indexed = List.mapi (fun i b -> (i, b)) bs in
++                  let ranked = if infer_targs then List.stable_sort (fun (_, b1) (_, b2) -> compare (predctor_arg_check_rank tpenv b1) (predctor_arg_check_rank tpenv b2)) indexed else indexed in
++                  ranked |> List.map (fun (i, b) -> (i, check_arg b))
++                  |> List.sort (fun (i, _) (j, _) -> compare i j) |> List.map snd
++                in
++                checked |> List.map (fun (x, t, t', w) -> (x, prover_convert_term (ev w) t' t))
++            in
++            let tpenv =
++              if not infer_targs then tpenv else
++              tpenv |> List.map begin fun (x, tp) ->
++                match unfold_inferred_type tp with
++                  InferredType _ -> static_error l ("Cannot infer type argument " ^ x ^ " of this predicate constructor; please supply the type arguments.") None
++                | tp -> (x, tp)
++              end
+             in
+             let targs_typeids = List.map (fun (x, tp) -> (x ^ "_typeid", typeid_of_core l env tp)) tpenv in
+             let g_symb = mk_app funcsym (List.map snd targs_typeids @ List.map (fun (x, t) -> t) bs0) in
+@@ -1751,23 +1820,46 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+               end
+             | Some (PredCtorInfo (lpred, predctor_tparams, ps1, ps2, inputParamCount, body, funcsym)) ->
+               reportUseSite DeclKind_Predicate lpred l;
++              (* Without explicit type arguments, they are inferred from the constructor arguments. *)
++              let infer_targs = targs = [] && predctor_tparams <> [] in
+               let tpenv =
++                if infer_targs then List.map (fun x -> (x, InferredType (object end, ref Unconstrained))) predctor_tparams else
+                 match zip predctor_tparams targs with
+-                  Some tpenv -> tpenv
++                  Some bs -> bs
+                 | None -> static_error l "Incorrect number of type arguments" None
+               in
+               let bs0 =
+                 match zip pats0 ps1 with
+                   None -> static_error l "Incorrect number of predicate constructor arguments." None
+                 | Some bs ->
+-                  bs |> List.map begin function
+-                    (LitPat e, (x, t)) ->
+-                    let t' = instantiate_type tpenv t in
+-                    let w = check_expr_t (pn,ilist) tparams tenv e t' in
+-                    let v = ev w in
+-                    (x, prover_convert_term v t' t)
+-                  | _ -> static_error l "Predicate constructor arguments must be expressions." None
+-                  end
++                  (* Check every argument before evaluating any, so that an inferred type
++                     argument is resolved by all arguments; see predctor_arg_check_rank for the
++                     order. *)
++                  let checked =
++                    let check_arg = function
++                      (LitPat e, (x, t)) ->
++                      if infer_targs then begin
++                        let (_, actual) = check_expr (pn,ilist) tparams tenv e in
++                        infer_predctor_lifetime_targs tpenv t actual
++                      end;
++                      let t' = instantiate_type tpenv t in
++                      (x, t, t', check_expr_t (pn,ilist) tparams tenv e t')
++                    | _ -> static_error l "Predicate constructor arguments must be expressions." None
++                    in
++                    let indexed = List.mapi (fun i b -> (i, b)) bs in
++                    let ranked = if infer_targs then List.stable_sort (fun (_, b1) (_, b2) -> compare (predctor_arg_check_rank tpenv b1) (predctor_arg_check_rank tpenv b2)) indexed else indexed in
++                    ranked |> List.map (fun (i, b) -> (i, check_arg b))
++                    |> List.sort (fun (i, _) (j, _) -> compare i j) |> List.map snd
++                  in
++                  checked |> List.map (fun (x, t, t', w) -> (x, prover_convert_term (ev w) t' t))
++              in
++              let tpenv =
++                if not infer_targs then tpenv else
++                tpenv |> List.map begin fun (x, tp) ->
++                  match unfold_inferred_type tp with
++                    InferredType _ -> static_error l ("Cannot infer type argument " ^ x ^ " of this predicate constructor; please supply the type arguments.") None
++                  | tp -> (x, tp)
++                end
+               in
+               let targs_typeids = List.map (fun (x, tp) -> (x ^ "_typeid", typeid_of_core l env tp)) tpenv in
+               let g_symb = mk_app funcsym (List.map snd targs_typeids @ List.map (fun (x, t) -> t) bs0) in
+@@ -3313,6 +3405,13 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       else
+         []
+     in
++    (* Rustc checks the Sized bounds of a Rust function at its call sites. *)
++    if dialect = Some Rust && k = Regular then
++      tparams'_with_bounds |> List.iter (fun (x, {sized}) ->
++        if sized then
++          match List.assoc_opt (x ^ "_typeid") tparam_typeid_env with
++            Some t -> ctxt#assert_term (ctxt#mk_app rust_type_is_sized_symb [t])
++          | None -> ());
+     let tparam_typeid_tenv = tparam_typeid_env |> List.map (fun (x, t) -> (x, voidPtrType)) in
+     let pre_tenv = tparam_typeid_tenv @ pre_tenv in
+     let env = env @ tparam_typeid_env in
+diff --git a/src/verifast1.ml b/src/verifast1.ml
+index e0bff63..9b9b891 100644
+--- a/src/verifast1.ml
++++ b/src/verifast1.ml
+@@ -454,6 +454,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+   (** For higher-order function application *)
+   let apply_symbol = ctxt#mk_symbol "@" [ctxt#type_inductive; ctxt#type_inductive] ctxt#type_inductive Uninterp
+ 
++  (** rust_type_is_sized(t): the Rust type with typeid t is Sized. It is assumed only
++      for the Sized type parameters of the Rust function being verified, whose
++      callers rustc has checked. *)
++  let rust_type_is_sized_symb = ctxt#mk_symbol "rust_type_is_sized" [ctxt#type_inductive] ctxt#type_bool Uninterp
++
+   (** Generate a fresh SMT solver symbol based on string [s]. *)  
+   let mk_func_symbol s domain range kind =
+     let s = mk_ident s in
+@@ -2473,6 +2478,18 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+     in
+     iter [] structmap0 [] (List.rev structdeclmap)
+ 
++  let sized_projection_typeids =
++    (ps |> flatmap @@ fun (PackageDecl (_, pn, _, ds)) ->
++      ds |> flatmap @@ function
++        Func (_, Fixpoint, _, _, g, [], _, _, _, _, None, _, _) ->
++          [if pn = "" then g else pn ^ "::" ^ g]
++      | _ -> []) @
++    (* Typeid functions of associated types of traits in imported .rsspec files. A
++       .rsspec trait cannot declare a ?Sized associated type, so each one is Sized,
++       which holds for FnOnce::Output, Iterator::Item and AtomicPrimitive::AtomicInner. *)
++    (purefuncmap0 |> flatmap @@ fun (g, (_, _, _, params, _)) ->
++      if params = [] && String.ends_with ~suffix:"_typeid" g then [g] else [])
++
+   let struct_sizedness_map1 =
+     let rec sizedness_of_type t: (bool, string) Either.t =
+       match unfold_inferred_type t with
+@@ -2491,7 +2508,14 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       | BoundedGhostTypeParam (x, _) -> Right x
+       | InferredType _ -> failwith "sizedness_of_type: called on unresolved inferred type"
+       | ProjectionType (t, traitName, traitArgs, assocTypeName) ->
+-        failwith "sizedness_of_type: TODO: projection types"
++        (* Only Sized associated types receive a typeid function: the Rust
++           frontend exports them from the trait's item bounds, and .rsspec
++           files cannot declare ?Sized associated types. Other projections
++           are still rejected. *)
++        if List.mem (traitName ^ "::" ^ assocTypeName ^ "_typeid") sized_projection_typeids then
++          Left true
++        else
++          failwith "sizedness_of_type: TODO: projection types"
+     and get_struct_sizedness sn =
+       match try_assoc sn struct_sizedness_map1 with
+         Some (l, state_ref) -> finish_struct_sizedness_checking l sn state_ref
+@@ -6514,6 +6538,36 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+         ctxt#assume_forall name [trigger] (List.map (fun x -> ctxt#type_inductive) tparams) fact
+       end
+     in
++    List.iter (function
++      | RustcAbiAlignment n ->
++        if dialect <> Some Rust || tparams <> [] || n <= 0 || n land (n - 1) <> 0 then
++          static_error l "Invalid compiler-exported concrete ABI alignment" None;
++        let type_info = ctxt#mk_app type_info_func [] in
++        ctxt#assert_term (ctxt#mk_eq (mk_alignof type_info) (ctxt#mk_intlit n))
++      | RustcInstanceAlignment (qtparams, targ_tes, n) ->
++        (* The alignment rustc computed for this instance. If the instance mentions
++           type parameters, rustc computed it without knowing them, except that they
++           are Sized. *)
++        if dialect <> Some Rust || n <= 0 || n land (n - 1) <> 0 || List.length targ_tes <> List.length tparams then
++          static_error l "Invalid compiler-exported instance alignment" None;
++        (* An instance mentioning a type that VeriFast does not know gets no fact. *)
++        begin match List.map (check_pure_type ("", []) qtparams Ghost) targ_tes with
++          exception StaticError _ -> ()
++        | targs ->
++        if qtparams = [] then
++          ctxt#assert_term (ctxt#mk_eq (mk_alignof (ctxt#mk_app type_info_func (List.map (typeid_of_core l []) targs))) (ctxt#mk_intlit n))
++        else begin
++          ctxt#begin_formal;
++          let env = List.mapi (fun i x -> (tparam_typeid_varname x, ctxt#mk_bound i ctxt#type_inductive)) qtparams in
++          let a = mk_alignof (ctxt#mk_app type_info_func (List.map (typeid_of_core l env) targs)) in
++          (* Rustc computed the layout for Sized type arguments only. *)
++          let sized = List.fold_left (fun acc (_, t) -> ctxt#mk_and acc (ctxt#mk_app rust_type_is_sized_symb [t])) ctxt#mk_true env in
++          let fact = ctxt#mk_implies sized (ctxt#mk_eq a (ctxt#mk_intlit n)) in
++          ctxt#end_formal;
++          ctxt#assume_forall (sn ^ "_instance_alignment") [a] (List.map (fun _ -> ctxt#type_inductive) qtparams) fact
++        end
++        end
++      | _ -> ()) attrs;
+     let packed = List.mem Packed attrs in
+     let repr_c = dialect <> Some Rust || List.mem ReprC attrs in
+     assume_axiom (fun _ _ s -> (sn ^ "_size_limits", s, ctxt#mk_and (ctxt#mk_lt (ctxt#mk_intlit 0) s) (ctxt#mk_le s max_uintptr_term)));
+@@ -7036,6 +7090,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+               | Some bs -> (targs, bs, [])
+           in
+           if List.length ps0 <> List.length ts0 then static_error l "Incorrect number of indexes." None;
++          (* The arguments of a generic predicate constructor have types that mention
++             its type parameters, like the predicate's own parameters. *)
++          let ts0 = List.map (instantiate_type tpenv) ts0 in
+           let (wps0, tenv) = check_pats (pn,ilist) l tparams tenv ts0 ps0 in
+           let xs' = List.map (instantiate_type tpenv) xs in
+           let (wps, tenv) = check_pats (pn,ilist) l tparams tenv xs' ps in
+diff --git a/tests/rust/assoc_type_projection.rs b/tests/rust/assoc_type_projection.rs
+new file mode 100644
+index 0000000..755052c
+--- /dev/null
++++ b/tests/rust/assoc_type_projection.rs
+@@ -0,0 +1,42 @@
++// A struct whose field type is a projection of an associated type with an
++// explicit or implicit Sized bound.
++use std::cell::UnsafeCell;
++
++pub trait Primitive {
++    type Storage;
++}
++
++pub trait ExplicitlySized {
++    type Storage: Sized;
++}
++
++impl Primitive for u8 {
++    type Storage = u8;
++}
++
++#[repr(C)]
++pub struct Cell<T: Primitive> {
++    v: UnsafeCell<T::Storage>,
++}
++
++#[repr(C)]
++pub struct Cell2<T: ExplicitlySized> {
++    v: T::Storage,
++}
++
++// A projection of an associated type of a trait declared in an .rsspec file.
++pub struct Peeked<I: Iterator> {
++    item: Option<I::Item>,
++    iter: I,
++}
++
++// The same projection as the last field, which the sizedness check inspects.
++pub struct Yielded<I: Iterator> {
++    iter: I,
++    item: I::Item,
++}
++
++pub fn smoke()
++//@ req true;
++//@ ens true;
++{}
+diff --git a/tests/rust/instance_alignment.rs b/tests/rust/instance_alignment.rs
+new file mode 100644
+index 0000000..058e68a
+--- /dev/null
++++ b/tests/rust/instance_alignment.rs
+@@ -0,0 +1,230 @@
++// Rustc's alignment for instances of a generic struct that appear in local
++// function signatures.
++#[repr(C, align(2))]
++pub struct Align2<T>(T);
++
++#[repr(C)]
++pub struct Wrap<T> {
++    x: T,
++}
++
++pub fn concrete(_p: *mut Align2<u8>, _q: *mut Wrap<u64>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Align2<u8> >() == 2;
++    //@ assert std::mem::align_of::<Wrap<u64> >() == 8;
++}
++
++// The layout of Wrap<*mut T> does not depend on T: Sized.
++pub fn generic<T>(_p: *mut Wrap<*mut T>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Wrap<*mut T> >() == std::mem::size_of::<usize>();
++}
++
++pub fn not_exported(_p: *mut Wrap<u32>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Wrap<u16> >() == 2; //~should_fail
++}
++
++// A bound on an associated type can fix the layout of an instance in one
++// function. The fact must not be generalized to every type argument.
++pub trait Primitive {
++    type Storage;
++}
++
++#[repr(C)]
++pub struct Cell<T: Primitive> {
++    v: T::Storage,
++}
++
++pub fn narrowed<T: Primitive<Storage = u8>>(_p: *mut Cell<T>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Cell<T> >() == 1; //~should_fail
++}
++
++pub fn widened<T: Primitive<Storage = u64>>(_p: *mut Cell<T>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Cell<T> >() == 8; //~should_fail
++}
++
++// VeriFast gives *const X and *mut X the same type, but a trait can select a
++// different layout for each. Neither instance may get a fact.
++pub trait Slot {
++    type Storage;
++}
++
++impl Slot for *const u8 {
++    type Storage = u8;
++}
++
++impl Slot for *mut u8 {
++    type Storage = u64;
++}
++
++#[repr(C)]
++pub struct Holder<T: Slot> {
++    v: T::Storage,
++}
++
++pub fn holder_const(_p: *mut Holder<*const u8>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Holder<*const u8> >() == 8; //~should_fail
++}
++
++pub fn holder_mut(_p: *mut Holder<*mut u8>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Holder<*mut u8> >() == 1; //~should_fail
++}
++
++// A trait bound of the function can select the impl that fixes the layout.
++// The fact must not be generalized to type arguments outside the bound.
++pub trait Marker {}
++
++pub struct Unmarked;
++
++pub trait Pick {
++    type Storage;
++}
++
++impl<T: Marker> Pick for *mut T {
++    type Storage = u64;
++}
++
++impl Pick for *mut Unmarked {
++    type Storage = u8;
++}
++
++#[repr(C)]
++pub struct Picked<T: Pick> {
++    v: T::Storage,
++}
++
++pub fn marked<T: Marker>(_p: *mut Picked<*mut T>)
++//@ req true;
++//@ ens true;
++{
++}
++
++pub fn unmarked(_p: *mut Picked<*mut Unmarked>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Picked<*mut Unmarked> >() == 8; //~should_fail
++}
++
++// A trait implemented only for *mut pointers, as AtomicPrimitive is: the
++// *const instance does not exist, so the fact for the *mut instance is kept.
++pub trait MutOnly {
++    type Storage;
++}
++
++impl<T> MutOnly for *mut T {
++    type Storage = usize;
++}
++
++#[repr(C)]
++pub struct MutCell<T: MutOnly> {
++    v: T::Storage,
++}
++
++pub fn mut_only<T>(_p: *mut MutCell<*mut T>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<MutCell<*mut T> >() == std::mem::size_of::<usize>();
++}
++
++// A pointer type that occurs twice in the arguments is checked at each
++// occurrence: changing only the second *const u8 changes the layout.
++pub trait Same {
++    type Unit;
++}
++
++impl Same for *const u8 {
++    type Unit = u8;
++}
++
++impl Same for *mut u8 {
++    type Unit = u8;
++}
++
++#[repr(C)]
++pub struct Second<A: Same, B: Slot> {
++    a: A::Unit,
++    b: B::Storage,
++}
++
++pub fn second_same(_p: *mut Second<*const u8, *const u8>)
++//@ req true;
++//@ ens true;
++{
++}
++
++pub fn second_mixed(_p: *mut Second<*const u8, *mut u8>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Second<*const u8, *mut u8> >() == 1; //~should_fail
++}
++
++// A fact computed under T: Sized must not apply to an unsized T. *mut Bytes is
++// itself sized, so Stored<*mut Bytes> exists and has its own layout.
++pub struct Bytes {
++    data: [u8],
++}
++
++pub trait Store {
++    type St;
++}
++
++impl<T> Store for *mut T {
++    type St = u8;
++}
++
++impl Store for *mut Bytes {
++    type St = u64;
++}
++
++#[repr(C)]
++pub struct Stored<T: Store> {
++    v: T::St,
++}
++
++pub fn stored<T>(_p: *mut Stored<*mut T>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Stored<*mut T> >() == 1;
++}
++
++// Ghost code is not checked by rustc, so a lemma cannot assume that its type
++// parameters are Sized, and cannot use the fact.
++/*@
++lem stored_lemma<T>()
++    req true;
++    ens std::mem::align_of::<Stored<*mut T> >() == 1; //~should_fail
++{
++}
++@*/
++
++pub fn stored_bytes(_p: *mut Stored<*mut Bytes>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Stored<*mut Bytes> >() == 1; //~should_fail
++}
++
++fn main() {}
+diff --git a/tests/rust/instance_alignment_const_arg.rs b/tests/rust/instance_alignment_const_arg.rs
+new file mode 100644
+index 0000000..780aa1f
+--- /dev/null
++++ b/tests/rust/instance_alignment_const_arg.rs
+@@ -0,0 +1,20 @@
++// An instance whose type arguments VeriFast cannot translate, here because of a
++// char const argument, gets no alignment fact instead of stopping VeriFast. The
++// function that mentions it has no contract and is skipped.
++pub struct Tag<const C: char> {
++    x: u8,
++}
++
++pub struct Wrap<T> {
++    v: T,
++}
++
++pub fn unannotated(_p: *mut Wrap<Tag<'x'>>) {}
++
++pub fn annotated()
++//@ req true;
++//@ ens true;
++{
++}
++
++fn main() {}
+diff --git a/tests/rust/instance_alignment_wrappers.rs b/tests/rust/instance_alignment_wrappers.rs
+new file mode 100644
+index 0000000..1947615
+--- /dev/null
++++ b/tests/rust/instance_alignment_wrappers.rs
+@@ -0,0 +1,420 @@
++// VeriFast gives UnsafeCell<X> and ManuallyDrop<X> the type of X, and a
++// closure the type (). A trait can still give a generic struct a different
++// layout for each of these Rust types, so an alignment fact about one instance
++// would also be asserted for the others.
++use std::cell::UnsafeCell;
++use std::mem::ManuallyDrop;
++
++pub trait Pick {
++    type Out;
++}
++
++impl Pick for u8 {
++    type Out = u8;
++}
++
++impl Pick for UnsafeCell<u8> {
++    type Out = u32;
++}
++
++impl Pick for ManuallyDrop<u8> {
++    type Out = u64;
++}
++
++#[repr(C)]
++pub struct Sel<T: Pick> {
++    v: T::Out,
++}
++
++// The fact for Sel<u8> would also cover Sel<UnsafeCell<u8>> and
++// Sel<ManuallyDrop<u8>>, whose alignments are 4 and 8.
++pub fn plain(_p: *mut Sel<u8>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Sel<u8> >() == 1; //~should_fail
++}
++
++pub fn cell(_p: *mut Sel<UnsafeCell<u8>>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Sel<u8> >() == 4; //~should_fail
++}
++
++pub fn manual(_p: *mut Sel<ManuallyDrop<u8>>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Sel<u8> >() == 8; //~should_fail
++}
++
++// With all three instances in one signature, the facts would contradict each
++// other.
++pub fn all(_p: *mut Sel<u8>, _q: *mut Sel<UnsafeCell<u8>>, _r: *mut Sel<ManuallyDrop<u8>>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert false; //~should_fail
++}
++
++// A wrapper inside a pointer argument is not visible to VeriFast either.
++impl Pick for *mut u8 {
++    type Out = u8;
++}
++
++impl Pick for *mut UnsafeCell<u8> {
++    type Out = u64;
++}
++
++pub fn pointer(_p: *mut Sel<*mut u8>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Sel<*mut u8> >() == 1; //~should_fail
++}
++
++// A struct whose layout does not depend on a trait keeps its facts: the
++// wrappers are repr(transparent).
++#[repr(C)]
++pub struct Plain<T> {
++    v: T,
++}
++
++pub fn structural(_p: *mut Plain<u16>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Plain<u16> >() == 2;
++}
++
++// A closure that captures a u64 has the type () in VeriFast, but Plain of it is
++// 8-aligned.
++pub fn unit(_p: *mut Plain<()>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Plain<()> >() == 1; //~should_fail
++}
++
++// UnsafeCell hides the niche of the type it wraps, which changes layouts even
++// without a trait. Holding a char, P has alignment 1 and a niche large enough for
++// the 300 other variants of Big; UnsafeCell<P> has none, so Big<UnsafeCell<P>>
++// needs a u16 tag. Niched<P> has alignment 1, Niched<UnsafeCell<P>> alignment 2.
++#[repr(C, packed)]
++pub struct P(char);
++
++pub enum Big<T> {
++    V(T),
++    A0,
++    A1,
++    A2,
++    A3,
++    A4,
++    A5,
++    A6,
++    A7,
++    A8,
++    A9,
++    A10,
++    A11,
++    A12,
++    A13,
++    A14,
++    A15,
++    A16,
++    A17,
++    A18,
++    A19,
++    A20,
++    A21,
++    A22,
++    A23,
++    A24,
++    A25,
++    A26,
++    A27,
++    A28,
++    A29,
++    A30,
++    A31,
++    A32,
++    A33,
++    A34,
++    A35,
++    A36,
++    A37,
++    A38,
++    A39,
++    A40,
++    A41,
++    A42,
++    A43,
++    A44,
++    A45,
++    A46,
++    A47,
++    A48,
++    A49,
++    A50,
++    A51,
++    A52,
++    A53,
++    A54,
++    A55,
++    A56,
++    A57,
++    A58,
++    A59,
++    A60,
++    A61,
++    A62,
++    A63,
++    A64,
++    A65,
++    A66,
++    A67,
++    A68,
++    A69,
++    A70,
++    A71,
++    A72,
++    A73,
++    A74,
++    A75,
++    A76,
++    A77,
++    A78,
++    A79,
++    A80,
++    A81,
++    A82,
++    A83,
++    A84,
++    A85,
++    A86,
++    A87,
++    A88,
++    A89,
++    A90,
++    A91,
++    A92,
++    A93,
++    A94,
++    A95,
++    A96,
++    A97,
++    A98,
++    A99,
++    A100,
++    A101,
++    A102,
++    A103,
++    A104,
++    A105,
++    A106,
++    A107,
++    A108,
++    A109,
++    A110,
++    A111,
++    A112,
++    A113,
++    A114,
++    A115,
++    A116,
++    A117,
++    A118,
++    A119,
++    A120,
++    A121,
++    A122,
++    A123,
++    A124,
++    A125,
++    A126,
++    A127,
++    A128,
++    A129,
++    A130,
++    A131,
++    A132,
++    A133,
++    A134,
++    A135,
++    A136,
++    A137,
++    A138,
++    A139,
++    A140,
++    A141,
++    A142,
++    A143,
++    A144,
++    A145,
++    A146,
++    A147,
++    A148,
++    A149,
++    A150,
++    A151,
++    A152,
++    A153,
++    A154,
++    A155,
++    A156,
++    A157,
++    A158,
++    A159,
++    A160,
++    A161,
++    A162,
++    A163,
++    A164,
++    A165,
++    A166,
++    A167,
++    A168,
++    A169,
++    A170,
++    A171,
++    A172,
++    A173,
++    A174,
++    A175,
++    A176,
++    A177,
++    A178,
++    A179,
++    A180,
++    A181,
++    A182,
++    A183,
++    A184,
++    A185,
++    A186,
++    A187,
++    A188,
++    A189,
++    A190,
++    A191,
++    A192,
++    A193,
++    A194,
++    A195,
++    A196,
++    A197,
++    A198,
++    A199,
++    A200,
++    A201,
++    A202,
++    A203,
++    A204,
++    A205,
++    A206,
++    A207,
++    A208,
++    A209,
++    A210,
++    A211,
++    A212,
++    A213,
++    A214,
++    A215,
++    A216,
++    A217,
++    A218,
++    A219,
++    A220,
++    A221,
++    A222,
++    A223,
++    A224,
++    A225,
++    A226,
++    A227,
++    A228,
++    A229,
++    A230,
++    A231,
++    A232,
++    A233,
++    A234,
++    A235,
++    A236,
++    A237,
++    A238,
++    A239,
++    A240,
++    A241,
++    A242,
++    A243,
++    A244,
++    A245,
++    A246,
++    A247,
++    A248,
++    A249,
++    A250,
++    A251,
++    A252,
++    A253,
++    A254,
++    A255,
++    A256,
++    A257,
++    A258,
++    A259,
++    A260,
++    A261,
++    A262,
++    A263,
++    A264,
++    A265,
++    A266,
++    A267,
++    A268,
++    A269,
++    A270,
++    A271,
++    A272,
++    A273,
++    A274,
++    A275,
++    A276,
++    A277,
++    A278,
++    A279,
++    A280,
++    A281,
++    A282,
++    A283,
++    A284,
++    A285,
++    A286,
++    A287,
++    A288,
++    A289,
++    A290,
++    A291,
++    A292,
++    A293,
++    A294,
++    A295,
++    A296,
++    A297,
++    A298,
++    A299,
++}
++
++pub struct Niched<T>(Big<T>);
++
++pub fn niche(_p: *mut Niched<P>)
++//@ req true;
++//@ ens true;
++{
++    //@ assert std::mem::align_of::<Niched<P> >() == 1; //~should_fail
++}
++
++fn main() {}
+diff --git a/tests/rust/macro_fn_specs.rs b/tests/rust/macro_fn_specs.rs
+new file mode 100644
+index 0000000..dbda5cb
+--- /dev/null
++++ b/tests/rust/macro_fn_specs.rs
+@@ -0,0 +1,17 @@
++// Annotations written in a macro body apply to every expansion of the macro.
++macro_rules! constant_fn {
++    ($name:ident, $value:expr) => {
++        pub fn $name() -> i32
++        //@ req true;
++        //@ ens result == 1; //~should_fail
++        {
++            $value
++        }
++    };
++}
++
++constant_fn!(one, 1);
++// Without a shared contract, the second expansion would be skipped as specless.
++constant_fn!(two, 2);
++
++fn main() {}
+diff --git a/tests/rust/pred_ctor_generic_args.rs b/tests/rust/pred_ctor_generic_args.rs
+new file mode 100644
+index 0000000..9bf4b33
+--- /dev/null
++++ b/tests/rust/pred_ctor_generic_args.rs
+@@ -0,0 +1,34 @@
++// A generic predicate constructor applied in a generic lemma's contract. Its
++// arguments must be checked against its instantiated parameter types.
++struct Wrap<T> {
++    x: T,
++}
++
++/*@
++
++pred_ctor holds<T>(p: *T)(;) = *p |-> ?v;
++
++lem wrap_holds<V>(p: *Wrap<V>)
++    req [?f]holds::<Wrap<V> >(p)();
++    ens [f](*p |-> ?v);
++{
++    open [f]holds::<Wrap<V> >(p)();
++}
++
++lem wrap_holds_inferred<V>(p: *Wrap<V>)
++    req [?f]holds(p)();
++    ens [f](*p |-> ?v);
++{
++    open [f]holds::<Wrap<V> >(p)();
++}
++
++lem wrap_holds_bad<V>(p: *Wrap<V>, q: *V)
++    req [?f]holds::<Wrap<V> >(q)(); //~should_fail
++    ens true;
++{
++    assume(false);
++}
++
++@*/
++
++fn main() {}
+diff --git a/tests/rust/pred_ctor_infer_targs.rs b/tests/rust/pred_ctor_infer_targs.rs
+new file mode 100644
+index 0000000..e43bf9a
+--- /dev/null
++++ b/tests/rust/pred_ctor_infer_targs.rs
+@@ -0,0 +1,79 @@
++// The type arguments of a generic predicate constructor are inferred from its
++// arguments in open and close statements.
++/*@
++
++pred_ctor holds<T>(p: *T)() = *p |-> ?v;
++
++pred_ctor holds_any<T>(n: i32)() = true;
++
++lem roundtrip(p: *u16)
++    req *p |-> ?v;
++    ens *p |-> _;
++{
++    close holds(p)();
++    open holds(p)();
++}
++
++// A lifetime parameter is inferred from a reference argument.
++pred_ctor borrowed<'a>(r: &'a u8)() = true;
++
++lem lifetime_roundtrip<'b>(r: &'b u8)
++    req true;
++    ens true;
++{
++    close borrowed(r)();
++    open borrowed(r)();
++}
++
++// The arguments are all checked before any is evaluated, so the order of the
++// arguments does not affect inference: T is u16, not the type of head(nil).
++pred_ctor selected<T>(x: T, p: *T)() = true;
++
++lem order_independent(p: *u16)
++    req true;
++    ens true;
++{
++    close selected(head(nil), p)();
++    open selected(head(nil), p)();
++}
++
++// An integer literal does not fix T before the pointer argument does.
++lem literal_first(p: *u16)
++    req true;
++    ens true;
++{
++    close selected(1, p)();
++    open selected(1, p)();
++}
++
++// The same for an expression built from literals.
++lem arithmetic_first(p: *u16)
++    req true;
++    ens true;
++{
++    close selected(1 + 0, p)();
++    open selected(1 + 0, p)();
++}
++
++// Both arguments have type T: the literal still does not fix T before x does.
++pred_ctor both<T>(a: T, b: T)() = true;
++
++lem literal_and_value(x: u16)
++    req true;
++    ens true;
++{
++    close both(1 + 0, x)();
++    open both(1 + 0, x)();
++}
++
++lem not_inferable()
++    req true;
++    ens true;
++{
++    close holds_any(0)(); //~should_fail
++    leak holds_any::<u8>(0)();
++}
++
++@*/
++
++fn main() {}
+diff --git a/tests/rust/purely_unsafe/atomic_intrinsics.rs b/tests/rust/purely_unsafe/atomic_intrinsics.rs
+new file mode 100644
+index 0000000..94f7032
+--- /dev/null
++++ b/tests/rust/purely_unsafe/atomic_intrinsics.rs
+@@ -0,0 +1,184 @@
++// Atomic intrinsics with const-generic orderings, for concrete and generic operands.
++#![feature(core_intrinsics)]
++#![allow(internal_features)]
++use std::intrinsics::{self, AtomicOrdering as AO};
++
++// Atomic accesses to read-only memory are UB, so loads need the full byte
++// permission (writable storage)...
++unsafe fn load_u16(p: *mut u16) -> u16
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?inv_);
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, inv_) &*& inv_(result) == true;
++{
++    unsafe { intrinsics::atomic_load::<u16, { AO::Acquire }, false>(p) }
++}
++
++// ...except a non-volatile Relaxed load of at most eight bytes on x86_64 and
++// aarch64, which works on read-only memory. This test runs on those targets.
++unsafe fn load_u16_relaxed_read_only(p: *mut u16) -> u16
++//@ req [?f]std::intrinsics::atomic_points_to(p, ?perm, ?inv_);
++//@ ens [f]std::intrinsics::atomic_points_to(p, perm, inv_) &*& inv_(result) == true;
++{
++    unsafe { intrinsics::atomic_load::<u16, { AO::Relaxed }, false>(p) }
++}
++
++unsafe fn load_u16_acquire_read_only(p: *mut u16) -> u16
++//@ req [?f]std::intrinsics::atomic_points_to(p, ?perm, ?inv_) &*& perm != 1;
++//@ ens true;
++{
++    unsafe { intrinsics::atomic_load::<u16, { AO::Acquire }, false>(p) } //~should_fail
++}
++
++unsafe fn load_u128_relaxed_read_only(p: *mut u128) -> u128
++//@ req [?f]std::intrinsics::atomic_points_to(p, ?perm, ?inv_) &*& perm != 1;
++//@ ens true;
++{
++    unsafe { intrinsics::atomic_load::<u128, { AO::Relaxed }, false>(p) } //~should_fail
++}
++
++// A load whose volatility is a parameter gets the writable-storage contract.
++unsafe fn load_maybe_volatile_read_only<const VOLATILE: bool>(p: *mut u16) -> u16
++//@ req [?f]std::intrinsics::atomic_points_to(p, ?perm, ?inv_) &*& perm != 1;
++//@ ens true;
++{
++    unsafe { intrinsics::atomic_load::<u16, { AO::Relaxed }, VOLATILE>(p) } //~should_fail
++}
++
++unsafe fn store<T: Copy, const VOLATILE: bool>(p: *mut T, v: T)
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?inv_) &*& inv_(v) == true;
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, inv_);
++{
++    unsafe { intrinsics::atomic_store::<T, { AO::Release }, VOLATILE>(p, v) }
++}
++
++unsafe fn swap<T: Copy>(p: *mut T, v: T) -> T
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?inv_) &*& inv_(v) == true;
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, inv_) &*& inv_(result) == true;
++{
++    unsafe { intrinsics::atomic_xchg::<T, { AO::AcqRel }>(p, v) }
++}
++
++// The pointee is generic but Sized, so the pointer operand is thin.
++unsafe fn swap_ptr<T>(p: *mut *mut T, v: *mut T) -> *mut T
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?inv_) &*& inv_(v) == true;
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, inv_) &*& inv_(result) == true;
++{
++    unsafe { intrinsics::atomic_xchg::<*mut T, { AO::AcqRel }>(p, v) }
++}
++
++// Both compare-exchange forms preserve the slot invariant and return a valid value.
++unsafe fn cas_u32(p: *mut u32, old: u32, new: u32) -> u32
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?inv_) &*& inv_(new) == true;
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, inv_) &*& inv_(result) == true;
++{
++    let (strong, _) = unsafe { intrinsics::atomic_cxchg::<u32, { AO::AcqRel }, { AO::Acquire }>(p, old, new) };
++    let (weak, _) = unsafe { intrinsics::atomic_cxchgweak::<u32, { AO::Release }, { AO::Relaxed }>(p, old, new) };
++    if strong == weak { strong } else { weak }
++}
++
++// The expected value need not satisfy the invariant: comparing a 0-or-1 byte
++// with 2 fails and leaves the slot unchanged.
++unsafe fn cas_bool_byte_fails(p: *mut u8) -> u8
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte);
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte) &*& result == 0 || result == 1;
++{
++    let (strong, _) = unsafe { intrinsics::atomic_cxchg::<u8, { AO::SeqCst }, { AO::SeqCst }>(p, 2, 1) };
++    let (weak, _) = unsafe { intrinsics::atomic_cxchgweak::<u8, { AO::SeqCst }, { AO::Relaxed }>(p, 2, 1) };
++    if strong == weak { strong } else { weak }
++}
++
++// Arithmetic on an integer slot, and on a pointer slot with a usize delta.
++unsafe fn add_i64(p: *mut i64, d: i64) -> i64
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, (std::intrinsics::atomic_value_allowed)(true));
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, (std::intrinsics::atomic_value_allowed)(true));
++{
++    unsafe { intrinsics::atomic_xsub::<i64, i64, { AO::SeqCst }>(p, d) };
++    unsafe { intrinsics::atomic_xadd::<i64, i64, { AO::Relaxed }>(p, d) }
++}
++
++unsafe fn add_ptr(p: *mut *mut u8, d: usize) -> *mut u8
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, (std::intrinsics::atomic_value_allowed)(true));
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, (std::intrinsics::atomic_value_allowed)(true));
++{
++    unsafe { intrinsics::atomic_xadd::<*mut u8, usize, { AO::AcqRel }>(p, d) }
++}
++
++// Signed and unsigned extrema keep a slot invariant that admits the operand.
++unsafe fn extrema(p: *mut i16, q: *mut u16, a: i16, b: u16) -> u16
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?inv1) &*& inv1(a) == true &*& [?g]std::intrinsics::atomic_points_to(q, 1, ?inv2) &*& inv2(b) == true;
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, inv1) &*& [g]std::intrinsics::atomic_points_to(q, 1, inv2) &*& inv2(result) == true;
++{
++    unsafe { intrinsics::atomic_max::<i16, { AO::Acquire }>(p, a) };
++    unsafe { intrinsics::atomic_min::<i16, { AO::Release }>(p, a) };
++    unsafe { intrinsics::atomic_umin::<u16, { AO::Relaxed }>(q, b) };
++    unsafe { intrinsics::atomic_umax::<u16, { AO::SeqCst }>(q, b) }
++}
++
++// The u8 bitwise contracts also accept a byte restricted to 0 and 1, given a 0 or 1 operand.
++unsafe fn bool_byte_ops(p: *mut u8, b: u8) -> u8
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte) &*& b == 0 || b == 1;
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte) &*& result == 0 || result == 1;
++{
++    unsafe { intrinsics::atomic_and::<u8, u8, { AO::Relaxed }>(p, b) };
++    unsafe { intrinsics::atomic_or::<u8, u8, { AO::Release }>(p, b) };
++    unsafe { intrinsics::atomic_xor::<u8, u8, { AO::SeqCst }>(p, b) }
++}
++
++// The generic and, or and xor contracts also accept the Boolean byte slot, so a
++// helper that is generic in the operand type can keep that invariant.
++unsafe fn bitwise<T: Copy, U: Copy>(p: *mut T, d: U) -> T
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?valid) &*& std::intrinsics::atomic_bitwise_allowed(valid, d) == true;
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, valid) &*& valid(result) == true;
++{
++    unsafe { intrinsics::atomic_and::<T, U, { AO::Relaxed }>(p, d) };
++    unsafe { intrinsics::atomic_or::<T, U, { AO::AcqRel }>(p, d) };
++    unsafe { intrinsics::atomic_xor::<T, U, { AO::SeqCst }>(p, d) }
++}
++
++unsafe fn bool_byte_via_generic(p: *mut u8, b: u8) -> u8
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte) &*& b == 0 || b == 1;
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte) &*& result == 0 || result == 1;
++{
++    //@ std::intrinsics::atomic_bool_byte_at_u8();
++    unsafe { bitwise(p, b) }
++}
++
++unsafe fn i32_via_generic(p: *mut i32, d: i32) -> i32
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, (std::intrinsics::atomic_value_allowed)(true));
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, (std::intrinsics::atomic_value_allowed)(true));
++{
++    unsafe { bitwise(p, d) }
++}
++
++// The Boolean alternative needs a 0 or 1 operand...
++unsafe fn bool_byte_via_generic_bad_operand(p: *mut u8)
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte);
++//@ ens true;
++{
++    //@ std::intrinsics::atomic_bool_byte_at_u8();
++    unsafe { bitwise(p, 2u8) }; //~should_fail
++}
++
++// ...and byte operands: atomic_bool_byte_at is unspecified at other types.
++unsafe fn bool_invariant_at_u16(p: *mut u16)
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte_at::<u16>());
++//@ ens true;
++{
++    unsafe { bitwise(p, 0u16) }; //~should_fail
++}
++
++// Wider types and NAND use the general contract, which needs an unrestricted slot.
++unsafe fn nand_bool_byte(p: *mut u8)
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte);
++//@ ens true;
++{
++    unsafe { intrinsics::atomic_nand::<u8, u8, { AO::Relaxed }>(p, 1) }; //~should_fail
++}
++
++unsafe fn store_read_only(p: *mut u16)
++//@ req [?f]std::intrinsics::atomic_points_to(p, ?perm, ?inv_) &*& perm != 1 &*& inv_(0) == true;
++//@ ens true;
++{
++    unsafe { intrinsics::atomic_store::<u16, { AO::Relaxed }, false>(p, 0) } //~should_fail
++}
++
++fn main() {}
+diff --git a/tests/rust/purely_unsafe/atomic_intrinsics_bad_ordering.rs b/tests/rust/purely_unsafe/atomic_intrinsics_bad_ordering.rs
+new file mode 100644
+index 0000000..2fd5177
+--- /dev/null
++++ b/tests/rust/purely_unsafe/atomic_intrinsics_bad_ordering.rs
+@@ -0,0 +1,13 @@
++// An illegal ordering at an atomic intrinsic call is a static error.
++#![feature(core_intrinsics)]
++#![allow(internal_features)]
++use std::intrinsics::{self, AtomicOrdering as AO};
++
++unsafe fn release_load(p: *mut u8) -> u8
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?inv_);
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, inv_);
++{
++    unsafe { intrinsics::atomic_load::<u8, { AO::Release }, false>(p) }
++}
++
++fn main() {}
+diff --git a/tests/rust/purely_unsafe/atomic_intrinsics_extrema_signedness.rs b/tests/rust/purely_unsafe/atomic_intrinsics_extrema_signedness.rs
+new file mode 100644
+index 0000000..b5c11a1
+--- /dev/null
++++ b/tests/rust/purely_unsafe/atomic_intrinsics_extrema_signedness.rs
+@@ -0,0 +1,13 @@
++// The signed extrema require a signed operand type.
++#![feature(core_intrinsics)]
++#![allow(internal_features)]
++use std::intrinsics::{self, AtomicOrdering as AO};
++
++unsafe fn signed_max_of_unsigned(p: *mut u8, v: u8) -> u8
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?inv_) &*& inv_(v) == true;
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, inv_);
++{
++    unsafe { intrinsics::atomic_max::<u8, { AO::Relaxed }>(p, v) }
++}
++
++fn main() {}
+diff --git a/tests/rust/purely_unsafe/atomic_intrinsics_mismatched_operands.rs b/tests/rust/purely_unsafe/atomic_intrinsics_mismatched_operands.rs
+new file mode 100644
+index 0000000..b909568
+--- /dev/null
++++ b/tests/rust/purely_unsafe/atomic_intrinsics_mismatched_operands.rs
+@@ -0,0 +1,13 @@
++// Arithmetic operands must have the slot's integer type.
++#![feature(core_intrinsics)]
++#![allow(internal_features)]
++use std::intrinsics::{self, AtomicOrdering as AO};
++
++unsafe fn add_wider(p: *mut u16, d: u32) -> u16
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, (std::intrinsics::atomic_value_allowed)(true));
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, (std::intrinsics::atomic_value_allowed)(true));
++{
++    unsafe { intrinsics::atomic_xadd::<u16, u32, { AO::Relaxed }>(p, d) }
++}
++
++fn main() {}
+diff --git a/tests/rust/purely_unsafe/atomic_intrinsics_wide_ptr.rs b/tests/rust/purely_unsafe/atomic_intrinsics_wide_ptr.rs
+new file mode 100644
+index 0000000..8bebb16
+--- /dev/null
++++ b/tests/rust/purely_unsafe/atomic_intrinsics_wide_ptr.rs
+@@ -0,0 +1,13 @@
++// A wide pointer operand is rejected, also when its pointee is generic.
++#![feature(core_intrinsics)]
++#![allow(internal_features)]
++use std::intrinsics::{self, AtomicOrdering as AO};
++
++unsafe fn swap_wide<T: ?Sized>(p: *mut *mut T, v: *mut T) -> *mut T
++//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?inv_) &*& inv_(v) == true;
++//@ ens [f]std::intrinsics::atomic_points_to(p, 1, inv_);
++{
++    unsafe { intrinsics::atomic_xchg::<*mut T, { AO::AcqRel }>(p, v) }
++}
++
++fn main() {}
+diff --git a/tests/rust/purely_unsafe/atomic_relaxed_target.rs b/tests/rust/purely_unsafe/atomic_relaxed_target.rs
+new file mode 100644
+index 0000000..0b2c3b3
+--- /dev/null
++++ b/tests/rust/purely_unsafe/atomic_relaxed_target.rs
+@@ -0,0 +1,52 @@
++// A non-volatile Relaxed atomic load works on read-only memory only up to a
++// size limit that depends on rustc's target_arch (see "Atomic accesses to
++// read-only memory" in the core::sync::atomic docs): 4 bytes on targets such
++// as x86, 8 bytes on targets such as x86_64, aarch64 and riscv64, and no
++// guarantee on other targets, such as arm64ec. The LLVM triple is not used:
++// Apple's aarch64 triples begin with arm64, like Windows ARM64EC's.
++//
++// Each function loads through a read-only share (any byte fraction). It must
++// verify exactly when its operand fits the target's limit; otherwise VeriFast
++// requires byte permission 1. check_atomic_relaxed_targets.py verifies one
++// function at a time (the header plus the block after one "// case:" line) for
++// several targets. It needs those targets' standard libraries, so this file is
++// not in testsuite.mysh.
++#![feature(core_intrinsics)]
++#![allow(internal_features)]
++use std::intrinsics::{self, AtomicOrdering as AO};
++
++// case: u32
++unsafe fn load_u32(p: *mut u32) -> u32
++//@ req [?f]std::intrinsics::atomic_points_to(p, ?perm, ?inv_);
++//@ ens [f]std::intrinsics::atomic_points_to(p, perm, inv_) &*& inv_(result) == true;
++{
++    unsafe { intrinsics::atomic_load::<u32, { AO::Relaxed }, false>(p) }
++}
++
++// case: u64
++unsafe fn load_u64(p: *mut u64) -> u64
++//@ req [?f]std::intrinsics::atomic_points_to(p, ?perm, ?inv_);
++//@ ens [f]std::intrinsics::atomic_points_to(p, perm, inv_) &*& inv_(result) == true;
++{
++    unsafe { intrinsics::atomic_load::<u64, { AO::Relaxed }, false>(p) }
++}
++
++// case: usize
++unsafe fn load_usize(p: *mut usize) -> usize
++//@ req [?f]std::intrinsics::atomic_points_to(p, ?perm, ?inv_);
++//@ ens [f]std::intrinsics::atomic_points_to(p, perm, inv_) &*& inv_(result) == true;
++{
++    unsafe { intrinsics::atomic_load::<usize, { AO::Relaxed }, false>(p) }
++}
++
++// case: ptr
++unsafe fn load_ptr(p: *mut *mut u8) -> *mut u8
++//@ req [?f]std::intrinsics::atomic_points_to(p, ?perm, ?inv_);
++//@ ens [f]std::intrinsics::atomic_points_to(p, perm, inv_) &*& inv_(result) == true;
++{
++    unsafe { intrinsics::atomic_load::<*mut u8, { AO::Relaxed }, false>(p) }
++}
++
++// end of cases
++
++fn main() {}
+diff --git a/tests/rust/purely_unsafe/check_atomic_relaxed_targets.py b/tests/rust/purely_unsafe/check_atomic_relaxed_targets.py
+new file mode 100755
+index 0000000..7737bba
+--- /dev/null
++++ b/tests/rust/purely_unsafe/check_atomic_relaxed_targets.py
+@@ -0,0 +1,82 @@
++#!/usr/bin/env python3
++"""Checks VeriFast's target-specific limit for read-only Relaxed atomic loads.
++
++Each case verifies one function of atomic_relaxed_target.rs (the file header
++plus the block after its "// case:" line) for a Rust target. An accepted case
++must verify; a rejected case must fail because the load needs byte permission 1.
++Anything else, such as a missing target library or a compiler error, fails.
++
++Usage: check_atomic_relaxed_targets.py [path/to/verifast]
++The targets must be installed: rustup target add i686-unknown-linux-gnu
++riscv64gc-unknown-linux-gnu aarch64-apple-darwin arm64ec-pc-windows-msvc
++"""
++import os
++import shutil
++import subprocess
++import sys
++import tempfile
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++SOURCE = os.path.join(HERE, "atomic_relaxed_target.rs")
++
++# (Rust target, VeriFast data model, case, Rust type of the operand, accepted)
++CASES = [
++    ("i686-unknown-linux-gnu", "ILP32", "u32", "u32", True),
++    ("i686-unknown-linux-gnu", "ILP32", "usize", "usize", True),
++    ("i686-unknown-linux-gnu", "ILP32", "u64", "u64", False),
++    ("riscv64gc-unknown-linux-gnu", "LP64", "u64", "u64", True),
++    ("riscv64gc-unknown-linux-gnu", "LP64", "ptr", "*mut u8", True),
++    ("aarch64-apple-darwin", "LP64", "u64", "u64", True),
++    ("arm64ec-pc-windows-msvc", "LLP64", "u32", "u32", False),
++]
++
++
++def split_cases(text):
++    head, _, rest = text.partition("// case: ")
++    body, _, tail = rest.partition("// end of cases")
++    cases = {}
++    for block in ("// case: " + body).split("// case: ")[1:]:
++        name, _, code = block.partition("\n")
++        cases[name.strip()] = code
++    return head, cases, tail
++
++
++def main():
++    # The argument may be a bare name, looked up on PATH, or a path. The cases run
++    # in a temporary directory, so the result is made absolute.
++    requested = sys.argv[1] if len(sys.argv) > 1 else "verifast"
++    found = shutil.which(requested)
++    if not found:
++        sys.exit("verifast not found: %s" % requested)
++    verifast = os.path.abspath(found)
++    head, cases, tail = split_cases(open(SOURCE).read())
++    failures = 0
++    with tempfile.TemporaryDirectory() as work:
++        for target, model, case, rust_ty, accepted in CASES:
++            path = os.path.join(work, "atomic_relaxed_target_%s.rs" % case)
++            with open(path, "w") as f:
++                f.write(head + cases[case] + tail)
++            cmd = [verifast, "-target", model, "-rustc_args", "--target " + target,
++                   "-allow_dead_code", os.path.basename(path)]
++            run = subprocess.run(cmd, cwd=work, capture_output=True, text=True)
++            out = run.stdout + run.stderr
++            right_model = "(%s))" % model in out
++            if accepted:
++                ok = run.returncode == 0 and "0 errors found" in out and right_model
++                expected = "verifies"
++            else:
++                chunk = "No matching heap chunks: [_]std::intrinsics::atomic_points_to<%s>(p, 1, _)" % rust_ty
++                ok = run.returncode != 0 and chunk in out
++                expected = "needs byte permission 1"
++            print("%s %-28s %-5s %-6s %s" % ("ok  " if ok else "FAIL", target, model, case, expected))
++            if not ok:
++                failures += 1
++                print("  " + " ".join(cmd))
++                print("  " + "\n  ".join(out.strip().splitlines()[-8:]))
++    if failures:
++        sys.exit("%d of %d cases failed" % (failures, len(CASES)))
++    print("All %d cases passed." % len(CASES))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tests/rust/refinement_checker/const_args_orig.rs b/tests/rust/refinement_checker/const_args_orig.rs
+new file mode 100644
+index 0000000..7f99003
+--- /dev/null
++++ b/tests/rust/refinement_checker/const_args_orig.rs
+@@ -0,0 +1,9 @@
++#![feature(core_intrinsics)]
++#![allow(internal_features)]
++use std::intrinsics::{self, AtomicOrdering as AO};
++
++pub unsafe fn load<T: Copy, const VOLATILE: bool>(p: *const T) -> T {
++    unsafe { intrinsics::atomic_load::<T, { AO::Acquire }, VOLATILE>(p) }
++}
++
++fn main() {}
+diff --git a/tests/rust/refinement_checker/const_args_verified.rs b/tests/rust/refinement_checker/const_args_verified.rs
+new file mode 100644
+index 0000000..bcaddc3
+--- /dev/null
++++ b/tests/rust/refinement_checker/const_args_verified.rs
+@@ -0,0 +1,12 @@
++#![feature(core_intrinsics)]
++#![allow(internal_features)]
++use std::intrinsics::{self, AtomicOrdering as AO};
++
++pub unsafe fn load<T: Copy, const VOLATILE: bool>(p: *const T) -> T
++//@ req true;
++//@ ens true;
++{
++    unsafe { intrinsics::atomic_load::<T, { AO::Acquire }, VOLATILE>(p) }
++}
++
++fn main() {}
+diff --git a/tests/rust/refinement_checker/const_args_verified_bad.rs b/tests/rust/refinement_checker/const_args_verified_bad.rs
+new file mode 100644
+index 0000000..b47feb3
+--- /dev/null
++++ b/tests/rust/refinement_checker/const_args_verified_bad.rs
+@@ -0,0 +1,12 @@
++#![feature(core_intrinsics)]
++#![allow(internal_features)]
++use std::intrinsics::{self, AtomicOrdering as AO};
++
++pub unsafe fn load<T: Copy, const VOLATILE: bool>(p: *const T) -> T
++//@ req true;
++//@ ens true;
++{
++    unsafe { intrinsics::atomic_load::<T, { AO::SeqCst }, VOLATILE>(p) }
++}
++
++fn main() {}
+diff --git a/tests/rust/refinement_checker/const_param_type_orig.rs b/tests/rust/refinement_checker/const_param_type_orig.rs
+new file mode 100644
+index 0000000..ab18330
+--- /dev/null
++++ b/tests/rust/refinement_checker/const_param_type_orig.rs
+@@ -0,0 +1,3 @@
++pub fn unused<const FLAG: bool>() {}
++
++fn main() {}
+diff --git a/tests/rust/refinement_checker/const_param_type_verified_bad.rs b/tests/rust/refinement_checker/const_param_type_verified_bad.rs
+new file mode 100644
+index 0000000..fd13820
+--- /dev/null
++++ b/tests/rust/refinement_checker/const_param_type_verified_bad.rs
+@@ -0,0 +1,3 @@
++pub fn unused<const FLAG: u8>() {}
++
++fn main() {}
+diff --git a/tests/rust/refinement_checker/testsuite.mysh b/tests/rust/refinement_checker/testsuite.mysh
+index ec62e86..8e40afe 100644
+--- a/tests/rust/refinement_checker/testsuite.mysh
++++ b/tests/rust/refinement_checker/testsuite.mysh
+@@ -1,6 +1,9 @@
+ begin_parallel
+   !refinement-checker missing_func_orig.rs missing_func_verified.rs
+   refinement-checker basic_orig.rs basic_verified.rs
++  refinement-checker const_args_orig.rs const_args_verified.rs
++  !refinement-checker const_args_orig.rs const_args_verified_bad.rs
++  !refinement-checker const_param_type_orig.rs const_param_type_verified_bad.rs
+   !refinement-checker basic_orig.rs basic_verified_bad1.rs
+   !refinement-checker basic_orig.rs basic_verified_bad2.rs
+   refinement-checker loop_orig.rs loop_verified.rs
+diff --git a/tests/rust/self_in_ghost.rs b/tests/rust/self_in_ghost.rs
+new file mode 100644
+index 0000000..dbbb66b
+--- /dev/null
++++ b/tests/rust/self_in_ghost.rs
+@@ -0,0 +1,117 @@
++// Ghost code in an inherent impl can refer to the impl's self type as Self.
++pub struct Wrap<T> {
++    x: T,
++}
++
++impl Wrap<u16> {
++    pub fn size() -> usize
++    //@ req true;
++    //@ ens result == std::mem::size_of::<Self>();
++    {
++        std::mem::size_of::<Wrap<u16>>()
++    }
++}
++
++impl<T> Wrap<T> {
++    pub fn identity(p: *mut Wrap<T>) -> *mut Wrap<T>
++    //@ req true;
++    //@ ens result == p as *Self;
++    {
++        p
++    }
++}
++
++// In a macro, Self is the only way for ghost code to name each expansion's type.
++macro_rules! sized {
++    ($t:ty) => {
++        impl Wrap<$t> {
++            pub fn size_of_self() -> usize
++            //@ req true;
++            //@ ens result == std::mem::size_of::<Self>();
++            {
++                std::mem::size_of::<Wrap<$t>>()
++            }
++        }
++    };
++}
++
++sized!(u8);
++sized!(u64);
++
++impl Wrap<u32> {
++    pub fn wrong_size() -> usize
++    //@ req true;
++    //@ ens result == std::mem::size_of::<Self>(); //~should_fail
++    {
++        std::mem::size_of::<Wrap<u8>>()
++    }
++}
++
++// Self inside a string literal is not the self type.
++impl Wrap<u16> {
++    pub fn literal()
++    //@ req true;
++    //@ ens length("Self") == 4;
++    {
++    }
++}
++
++// Identifiers that contain Self are not rewritten. The ghost lexer accepts $,
++// apostrophes and non-ASCII characters in identifiers.
++/*@
++fix Self$tag() -> i32 { 3 }
++fix éSelf() -> i32 { 4 }
++fix Self'() -> i32 { 5 }
++@*/
++
++impl Wrap<u16> {
++    pub fn identifiers()
++    //@ req true;
++    //@ ens Self$tag() == 3 &*& éSelf() == 4 &*& Self'() == 5;
++    {
++    }
++}
++
++// An impl whose self type ghost code cannot name still verifies when the
++// annotations do not use Self.
++pub enum Borrowed<'a> {
++    Byte(&'a u8),
++}
++
++impl<'a> Borrowed<'a> {
++    pub fn unused_self()
++    //@ req true;
++    //@ ens true;
++    {
++    }
++}
++
++// A self type that the translator cannot translate, here because of a char
++// const argument, also gets no alias.
++pub struct Tag<const C: char> {
++    x: u8,
++}
++
++impl Tag<'x'> {
++    pub fn untranslatable_self()
++    //@ req true;
++    //@ ens true;
++    {
++    }
++}
++
++// The aliases cannot clash with type names in the source.
++pub struct Self__0 {
++    x: u64,
++}
++
++impl Wrap<i8> {
++    pub fn source_name() -> usize
++    //@ req true;
++    //@ ens result == std::mem::size_of::<Self__0>();
++    {
++        std::mem::size_of::<Self__0>()
++    }
++}
++
++fn main() {}
+diff --git a/tests/rust/self_in_ghost_error_loc.json b/tests/rust/self_in_ghost_error_loc.json
+new file mode 100644
+index 0000000..1e17baf
+--- /dev/null
++++ b/tests/rust/self_in_ghost_error_loc.json
+@@ -0,0 +1 @@
++["StaticError",["Lexed",[["self_in_ghost_error_loc.rs",13,58],["self_in_ghost_error_loc.rs",13,70]]],"No such variable, constructor, regular function, predicate, enum element, global variable, or module: unknown_name",{}]
+\ No newline at end of file
+diff --git a/tests/rust/self_in_ghost_error_loc.rs b/tests/rust/self_in_ghost_error_loc.rs
+new file mode 100644
+index 0000000..421c518
+--- /dev/null
++++ b/tests/rust/self_in_ghost_error_loc.rs
+@@ -0,0 +1,19 @@
++// Ghost code refers to the self type of an inherent impl as Self, which stands
++// for a longer alias applied to the impl's parameters. Errors after Self must
++// still be reported at their source columns; self_in_ghost_error_loc.json holds
++// the expected location of unknown_name.
++pub struct Pair<A, B> {
++    a: A,
++    b: B,
++}
++
++impl<A, B> Pair<A, B> {
++    pub fn identity(p: *mut Pair<A, B>) -> *mut Pair<A, B>
++    //@ req true;
++    //@ ens result == p as *Self &*& p as *Self == p &*& unknown_name == 0;
++    {
++        p
++    }
++}
++
++fn main() {}
+diff --git a/tests/rust/testsuite.mysh b/tests/rust/testsuite.mysh
+index 3c5ed1d..25ca4fb 100644
+--- a/tests/rust/testsuite.mysh
++++ b/tests/rust/testsuite.mysh
+@@ -17,6 +17,15 @@ verifast -allow_should_fail -allow_dead_code assume_stmt.rs
+ verifast hidden_locals.rs
+ verifast -allow_should_fail -allow_dead_code this_pred.rs
+ verifast use_decls_in_modules.rs
++verifast -skip_specless_fns assoc_type_projection.rs
++verifast -allow_should_fail -allow_assume -allow_dead_code pred_ctor_generic_args.rs
++verifast -allow_should_fail macro_fn_specs.rs
++verifast -allow_should_fail -allow_dead_code instance_alignment.rs
++verifast -skip_specless_fns instance_alignment_const_arg.rs
++verifast -allow_should_fail -allow_dead_code instance_alignment_wrappers.rs
++verifast -allow_should_fail self_in_ghost.rs
++verifast -expect_json_result self_in_ghost_error_loc.json self_in_ghost_error_loc.rs
++verifast -allow_should_fail -allow_dead_code pred_ctor_infer_targs.rs
+ begin_sequential
+ cd unverified
+   cd platform
+@@ -33,6 +42,11 @@ popd
+ verifast -ignore_ref_creation -allow_assume nonnull.rs
+ verifast -skip_specless_fns nonnull_into.rs
+ cd purely_unsafe
++  verifast -allow_should_fail -allow_dead_code atomic_intrinsics.rs
++  !verifast atomic_intrinsics_bad_ordering.rs
++  !verifast atomic_intrinsics_wide_ptr.rs
++  !verifast atomic_intrinsics_mismatched_operands.rs
++  !verifast atomic_intrinsics_extrema_signedness.rs
+   verifast enum_discr.rs
+   verifast -ignore_unwind_paths leftpad.rs
+   verifast arrays.rs
