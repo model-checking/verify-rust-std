@@ -1,0 +1,15 @@
+/*@
+lem close_tuple_2_own<T1, T2>(t: thread_id_t, v: (T1, T2));
+    req <T1>.own(t, v.0) &*& <T2>.own(t, v.1);
+    ens <(T1, T2)>.own(t, v);
+
+// Standard RustBelt lifetime-logic borrow combination (`bor_combine` in Jung et al.,
+// POPL 2018 / lambda-rust `theories/lifetime/borrow.v`), the exact inverse of
+// `full_borrow_split` in VeriFast's `rust_belt/lifetime_logic.rsspec`.
+// Used to derive `array_at_lft_fbc_to_slice_fbc` inductively from VeriFast's built-in
+// `full_borrow_at_lft_to_full_borrow<T>` for `IntoIter::as_mut_slice`.
+lem full_borrow_combine(k: lifetime_t, P: pred(), Q: pred());
+    nonghost_callers_only
+    req full_borrow(k, P) &*& full_borrow(k, Q);
+    ens full_borrow(k, sep(P, Q));
+@*/

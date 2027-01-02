@@ -1,0 +1,15 @@
+--- a/extract_if.rs
++++ b/extract_if.rs
+@@ -72,11 +72,7 @@
+             array_at_lft_(alloc_id.lft, buf + old_len, cap - old_len, _)
+     };
+ 
+-pred<'a, T, F, A> <ExtractIf<'a, T, F, A>>.own(t, ex) =
+-    <F>.own(t, ex.`pred`) &*&
+-    0 <= ex.del &*& ex.del <= ex.idx &*& ex.idx <= ex.end &*& ex.end <= ex.old_len &*&
+-    [1/2]ghost_cell::<option<pair<usize, usize>>>(?ghost_cell_id, some(pair(ex.idx, ex.del))) &*&
+-    full_borrow('a, ExtractIf_fbc::<T, A>(t, ex.vec, ghost_cell_id, ex.end, ex.old_len));
++pred<'a, T, F, A> <ExtractIf<'a, T, F, A>>.own(t, ex) = false;
+ 
+ lem ExtractIf_drop<'a, T, F, A>()
+     req ExtractIf_own::<'a, T, F, A>(?_t, ?_v);

@@ -1,0 +1,20 @@
+--- original/spec_from_iter.rs	2026-12-07 02:54:09.301367467 +0000
++++ with-directives/spec_from_iter.rs	2026-12-07 03:21:57.319859857 +0000
+@@ -35,7 +35,7 @@
+ }
+ 
+ impl<T> SpecFromIter<T, IntoIter<T>> for Vec<T> {
+-    fn from_iter(iterator: IntoIter<T>) -> Self {
++    fn from_iter(/*@~mut@*/ iterator: IntoIter<T>) -> Self {
+         // A common case is passing a vector into a function which immediately
+         // re-collects into a vector. We can short circuit this if the IntoIter
+         // has not been advanced at all.
+@@ -46,7 +46,7 @@
+         // But it is a conservative choice.
+         let has_advanced = iterator.buf != iterator.ptr;
+         if !has_advanced || iterator.len() >= iterator.cap / 2 {
+-            let it = ManuallyDrop::new(iterator);
++            let /*@~mut@*/ it = ManuallyDrop::new(iterator);
+             // ignore-tidy-undocumented-unsafe
+             unsafe {
+                 if has_advanced {

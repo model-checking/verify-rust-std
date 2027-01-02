@@ -1,0 +1,13 @@
+--- verified/into_iter.rs
++++ mutant13_drop_use_after_free/into_iter.rs
+@@ -3237,8 +3237,9 @@
+ {
+     //@ open <IntoIter<T, A>>.full_borrow_content(t, this)();
+     unsafe {
+-        drop_elements__VeriFast_wrapper(this);
++        // MUTANT 13: freeing the backing allocation before dropping remaining elements causes use-after-free UB.
+         this.dealloc_only();
++        drop_elements__VeriFast_wrapper(this);
+     }
+ }
+ 

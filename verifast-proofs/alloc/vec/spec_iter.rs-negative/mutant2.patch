@@ -1,0 +1,11 @@
+--- a/spec_from_iter.rs
++++ b/spec_from_iter.rs
+@@ -161,7 +161,7 @@
+                     //@ close exists::<pair<usize, usize>>(pair(adv0, end_idx0));
+                     let copy_len = into_iter_len_md__VeriFast_wrapper(&it);
+                     //@ end_ref_readonly(md_ref1);
+-                    ptr::copy(src_p, dst_p, copy_len);
++                    ptr::copy(src_p, dst_p, 0);
+                     /*@
+                     if adv >= len0 {
+                         array__join((buf_p as *u8) + len0 * sz);

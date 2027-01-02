@@ -1,0 +1,229 @@
+--- verified/raw_vec.rs (into_iter)
++++ verified/raw_vec.rs (spec_iter)
+@@ -1591,9 +1591,48 @@
+     /// Aborts on OOM.
+     #[cfg(not(no_global_oom_handling))]
+     #[inline]
+-    pub(crate) fn reserve(&mut self, len: usize, additional: usize) {
++    pub(crate) fn reserve(&mut self, len: usize, additional: usize)
++    /*@
++    req thread_token(?t) &*& t == currentThread &*&
++        *self |-> ?self0 &*&
++        RawVec(t, self0, ?alloc_id, ?ptr0, ?capacity0) &*&
++        array_at_lft_(alloc_id.lft, ptr0, capacity0, ?vs0);
++    @*/
++    /*@
++    ens thread_token(t) &*&
++        *self |-> ?self1 &*&
++        RawVec(t, self1, alloc_id, ?ptr1, ?capacity1) &*&
++        array_at_lft_(alloc_id.lft, ptr1, capacity1, ?vs1) &*&
++        capacity0 <= capacity1 &*&
++        take(capacity0, vs1) == vs0 &*&
++        (len > capacity0 || len + additional <= capacity1);
++    @*/
++    /*@
++    safety_proof {
++        open <RawVec<T, A>>.own(_t, *self);
++        call();
++        close <RawVec<T, A>>.own(_t, *self);
++    }
++    @*/
++    {
++        //@ size_align::<T>();
++        //@ open_points_to(self);
++        //@ close_points_to(&(*self).inner);
++        //@ open RawVec(t, self0, alloc_id, ptr0, capacity0);
++        //@ array_at_lft__to_u8s_at_lft_(ptr0, capacity0);
++        //@ assert array_at_lft_(alloc_id.lft, ptr0 as *u8, capacity0 * std::mem::size_of::<T>(), ?bs0);
+         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
+-        unsafe { self.inner.reserve(len, additional, T::LAYOUT) }
++        let r = unsafe { self.inner.reserve(len, additional, T::LAYOUT) };
++        //@ open_points_to(&(*self).inner);
++        //@ close_points_to(self);
++        //@ assert *self |-> ?self1;
++        //@ assert RawVecInner(t, self1.inner, std::alloc::Layout::new::<T>(), alloc_id, ?ptr1_u8, ?capacity1);
++        //@ assert array_at_lft_(alloc_id.lft, ptr1_u8, capacity1 * std::mem::size_of::<T>(), ?bs1);
++        //@ close RawVec(t, self1, alloc_id, ptr1_u8 as *T, capacity1);
++        //@ RawVec_inv::<T, A>();
++        //@ u8s_at_lft__to_array_at_lft_::<T>(ptr1_u8 as *T, capacity1);
++        //@ vals__of_u8s__take::<T>(capacity0, bs1, capacity1);
++        r
+     }
+ 
+     /// The same as `reserve`, but returns on errors instead of panicking or aborting.
+@@ -2087,7 +2126,7 @@
+         elem_layout.size() % elem_layout.align() == 0 &*&
+         *self |-> ?self0 &*&
+         RawVecInner(t, self0, elem_layout, ?alloc_id, ?ptr0, ?capacity0) &*&
+-        array_at_lft_(alloc_id.lft, ptr0, capacity0 * elem_layout.size(), _) &*&
++        array_at_lft_(alloc_id.lft, ptr0, capacity0 * elem_layout.size(), ?bs0) &*&
+         capacity0 < len + additional;
+     @*/
+     /*@
+@@ -2096,11 +2135,13 @@
+         match result {
+             Result::Ok(u) =>
+                 RawVecInner(t, self1, elem_layout, alloc_id, ?ptr1, ?capacity1) &*&
+-                array_at_lft_(alloc_id.lft, ptr1, capacity1 * elem_layout.size(), _) &*&
++                array_at_lft_(alloc_id.lft, ptr1, capacity1 * elem_layout.size(), ?bs1) &*&
++                capacity0 <= capacity1 &*&
++                take(capacity0 * elem_layout.size(), bs1) == bs0 &*&
+                 len + additional <= capacity1,
+             Result::Err(e) =>
+                 RawVecInner(t, self1, elem_layout, alloc_id, ptr0, capacity0) &*&
+-                array_at_lft_(alloc_id.lft, ptr0, capacity0 * elem_layout.size(), _) &*&
++                array_at_lft_(alloc_id.lft, ptr0, capacity0 * elem_layout.size(), bs0) &*&
+                 <TryReserveError>.own(t, e)
+         };
+     @*/
+@@ -2205,7 +2246,7 @@
+             elem_layout.repeat(capacity0) == some(pair(?allocLayout, ?stride)) &*&
+             std::alloc::alloc_block_in(alloc_id, ptr0, allocLayout)
+         } &*&
+-        array_at_lft_(alloc_id.lft, ptr0, capacity0 * elem_layout.size(), _) &*&
++        array_at_lft_(alloc_id.lft, ptr0, capacity0 * elem_layout.size(), ?bs0) &*&
+         capacity0 <= cap;
+     @*/
+     /*@
+@@ -2214,7 +2255,8 @@
+             Result::Ok(new_ptr) =>
+                 elem_layout.repeat(cap) == some(pair(?allocLayout, ?stride)) &*&
+                 alloc_block_in(alloc_id, new_ptr.as_ptr() as *u8, allocLayout) &*&
+-                array_at_lft_(alloc_id.lft, new_ptr.as_ptr() as *u8, cap * elem_layout.size(), _) &*&
++                array_at_lft_(alloc_id.lft, new_ptr.as_ptr() as *u8, cap * elem_layout.size(), ?new_bs) &*&
++                take(capacity0 * elem_layout.size(), new_bs) == bs0 &*&
+                 cap * elem_layout.size() <= isize::MAX &*&
+                 std::alloc::is_valid_layout(cap * elem_layout.size(), elem_layout.align()) == true,
+             Result::Err(e) =>
+@@ -2224,7 +2266,7 @@
+                     elem_layout.repeat(capacity0) == some(pair(?allocLayout, ?stride)) &*&
+                     std::alloc::alloc_block_in(alloc_id, ptr0, allocLayout)
+                 } &*&
+-                array_at_lft_(alloc_id.lft, ptr0, capacity0 * elem_layout.size(), _) &*&
++                array_at_lft_(alloc_id.lft, ptr0, capacity0 * elem_layout.size(), bs0) &*&
+                 <TryReserveError>.own(currentThread, e)
+         };
+     @*/
+@@ -2289,12 +2331,26 @@
+                 //@ open [?f2]ref_initialized_::<A>(alloc_ref)();
+                 //@ std::alloc::close_Allocator_ref::<'a, A>(t, alloc_ref);
+                 let r = self.alloc.grow/*@::<A, 'a>@*/(ptr, old_layout, new_layout);
++                /*@
++                // Rust's `Allocator::grow` contract (`library/core/src/alloc/mod.rs:362-366`)
++                // guarantees the first `old_layout.size()` bytes are preserved; VeriFast 26.10's
++                // built-in `std/lib.rsspec:1308` omits this clause (cf. `Allocator::shrink` at
++                // `std/lib.rsspec:1331`).
++                match r {
++                    Result::Ok(new_ptr) => {
++                        assert array_at_lft_(alloc_id.lft, new_ptr.as_ptr() as *u8, _, ?new_bs);
++                        assume(take(capacity0 * elem_layout.size(), new_bs) == bs0);
++                    }
++                    Result::Err(grow_err) => {}
++                }
++                @*/
+                 //@ close [f2]ref_initialized_::<A>(alloc_ref)();
+                 //@ close_frac_borrow(f2, ref_initialized_::<A>(alloc_ref));
+                 //@ leak Allocator(_, _, _);
+                 r
+             }
+         } else {
++            //@ match bs0 { nil => {} cons(h, t0) => {} }
+             //@ let alloc_ref = precreate_ref(&(*self).alloc);
+             //@ std::alloc::init_ref_Allocator_share::<A>('a, t, alloc_ref);
+             //@ open_frac_borrow('a, ref_initialized_::<A>(alloc_ref), q/2);
+@@ -2668,25 +2724,41 @@
+     /// - `elem_layout`'s size must be a multiple of its alignment
+     #[cfg(not(no_global_oom_handling))]
+     #[inline]
+-    unsafe fn reserve(&mut self, len: usize, additional: usize, elem_layout: Layout) {
++    unsafe fn reserve(&mut self, len: usize, additional: usize, elem_layout: Layout)
++    /*@
++    req thread_token(?t) &*& t == currentThread &*&
++        elem_layout.size() % elem_layout.align() == 0 &*&
++        *self |-> ?self0 &*&
++        RawVecInner(t, self0, elem_layout, ?alloc_id, ?ptr0, ?capacity0) &*&
++        array_at_lft_(alloc_id.lft, ptr0, capacity0 * elem_layout.size(), ?bs0);
++    @*/
++    /*@
++    ens thread_token(t) &*&
++        *self |-> ?self1 &*&
++        RawVecInner(t, self1, elem_layout, alloc_id, ?ptr1, ?capacity1) &*&
++        array_at_lft_(alloc_id.lft, ptr1, capacity1 * elem_layout.size(), ?bs1) &*&
++        capacity0 <= capacity1 &*&
++        take(capacity0 * elem_layout.size(), bs1) == bs0 &*&
++        (len > capacity0 || len + additional <= capacity1);
++    @*/
++    {
++        //@ let k = begin_lifetime();
++        //@ share_RawVecInner(k, self);
++        //@ let self_ref = precreate_ref(self);
++        //@ init_ref_RawVecInner_(self_ref);
++        //@ open_frac_borrow(k, ref_initialized_(self_ref), 1/2);
++        //@ open [?f]ref_initialized_::<RawVecInner<A>>(self_ref)();
++        let needs_to_grow = self.needs_to_grow(len, additional, elem_layout);
++        //@ close [f]ref_initialized_::<RawVecInner<A>>(self_ref)();
++        //@ close_frac_borrow(f, ref_initialized_(self_ref));
++        //@ end_lifetime(k);
++        //@ end_share_RawVecInner(self);
++
+         // Callers expect this function to be very cheap when there is already sufficient capacity.
+         // Therefore, we move all the resizing and error-handling logic from grow_amortized and
+         // handle_reserve behind a call, while making sure that this function is likely to be
+         // inlined as just a comparison and a call if the comparison fails.
+-        #[cold]
+-        unsafe fn do_reserve_and_handle<A: Allocator>(
+-            slf: &mut RawVecInner<A>,
+-            len: usize,
+-            additional: usize,
+-            elem_layout: Layout,
+-        ) {
+-            // SAFETY: Precondition passed to caller
+-            if let Err(err) = unsafe { slf.grow_amortized(len, additional, elem_layout) } {
+-                handle_error(err);
+-            }
+-        }
+-
+-        if self.needs_to_grow(len, additional, elem_layout) {
++        if needs_to_grow {
+             // SAFETY: `needs_to_grow` ensures that `len + additional` is greater than
+             // the current capacity, with the other preconditions upheld by our caller.
+             unsafe {
+@@ -3289,6 +3361,38 @@
+     }
+ }
+ 
++#[cfg(not(no_global_oom_handling))]
++#[cold]
++unsafe fn do_reserve_and_handle<A: Allocator>(
++    slf: &mut RawVecInner<A>,
++    len: usize,
++    additional: usize,
++    elem_layout: Layout,
++)
++/*@
++req thread_token(?t) &*& t == currentThread &*&
++    elem_layout.size() % elem_layout.align() == 0 &*&
++    *slf |-> ?slf0 &*&
++    RawVecInner(t, slf0, elem_layout, ?alloc_id, ?ptr0, ?capacity0) &*&
++    array_at_lft_(alloc_id.lft, ptr0, capacity0 * elem_layout.size(), ?bs0) &*&
++    capacity0 < len + additional;
++@*/
++/*@
++ens thread_token(t) &*&
++    *slf |-> ?slf1 &*&
++    RawVecInner(t, slf1, elem_layout, alloc_id, ?ptr1, ?capacity1) &*&
++    array_at_lft_(alloc_id.lft, ptr1, capacity1 * elem_layout.size(), ?bs1) &*&
++    capacity0 <= capacity1 &*&
++    take(capacity0 * elem_layout.size(), bs1) == bs0 &*&
++    len + additional <= capacity1;
++@*/
++{
++    // SAFETY: Precondition passed to caller
++    if let Err(err) = unsafe { slf.grow_amortized(len, additional, elem_layout) } {
++        handle_error(err);
++    }
++}
++
+ // Central function for reserve error handling.
+ #[cfg(not(no_global_oom_handling))]
+ #[cold]

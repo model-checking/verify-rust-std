@@ -1,0 +1,20 @@
+--- original/spec_extend.rs	2026-12-07 02:54:09.304904096 +0000
++++ with-directives/spec_extend.rs	2026-12-07 03:21:57.320058277 +0000
+@@ -29,7 +29,7 @@
+ }
+ 
+ impl<T, A1: Allocator, A2: Allocator> SpecExtend<T, IntoIter<T, A2>> for Vec<T, A1> {
+-    fn spec_extend(&mut self, iterator: IntoIter<T, A2>) {
++    fn spec_extend(&mut self, /*@~mut@*/ iterator: IntoIter<T, A2>) {
+         // ignore-tidy-undocumented-unsafe
+         unsafe {
+             self.append_elements(iterator.as_slice() as _);
+@@ -52,7 +52,7 @@
+ where
+     T: TrivialClone,
+ {
+-    fn spec_extend(&mut self, iterator: slice::Iter<'a, T>) {
++    fn spec_extend(&mut self, /*@~mut@*/ iterator: slice::Iter<'a, T>) {
+         let slice = iterator.as_slice();
+         // ignore-tidy-undocumented-unsafe
+         unsafe { self.append_elements(slice) };
