@@ -379,6 +379,7 @@ impl<'a, T, const N: usize> IntoIterator for &'a mut [T; N] {
 
 #[stable(feature = "index_trait_on_arrays", since = "1.50.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(fn output_pred(me: (), idx: I, out: <[T] as Index<I>>::Output) -> bool { <[T] as Index<I>>::output_pred(N, idx, out) }))]
 const impl<T, I, const N: usize> Index<I> for [T; N]
 where
     [T]: [const] Index<I>,
@@ -386,6 +387,7 @@ where
     type Output = <[T] as Index<I>>::Output;
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&Self, I[@idx]) -> &Self::Output{out: <[T] as Index<I>>::output_pred(N, idx, out)}))]
     fn index(&self, index: I) -> &Self::Output {
         Index::index(self as &[T], index)
     }

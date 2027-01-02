@@ -448,10 +448,12 @@ pub const trait AsMut<T: PointeeSized>: PointeeSized {
 #[stable(feature = "rust1", since = "1.0.0")]
 #[doc(search_unbox)]
 #[rustc_const_unstable(feature = "const_convert", issue = "143773")]
+#[cfg_attr(flux, flux::assoc(fn into_val(s: Self, out: T) -> bool { true }))]
 pub const trait Into<T>: Sized {
     /// Converts this type into the (usually inferred) input type.
     #[must_use]
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::spec(fn(Self[@s]) -> T{v: <Self as Into<T>>::into_val(s, v)}))]
     fn into(self) -> T;
 }
 
@@ -585,12 +587,14 @@ pub const trait Into<T>: Sized {
 ))]
 #[doc(search_unbox)]
 #[rustc_const_unstable(feature = "const_convert", issue = "143773")]
+#[cfg_attr(flux, flux::assoc(fn from_val(s: T, out: Self) -> bool { true }))]
 pub const trait From<T>: Sized {
     /// Converts to this type from the input type.
     #[rustc_diagnostic_item = "from_fn"]
     #[must_use]
     #[stable(feature = "rust1", since = "1.0.0")]
     #[lang = "from"]
+    #[cfg_attr(flux, flux::spec(fn(T[@s]) -> Self{v: <Self as From<T>>::from_val(s, v)}))]
     fn from(value: T) -> Self;
 }
 
@@ -614,6 +618,7 @@ pub const trait From<T>: Sized {
 #[rustc_diagnostic_item = "TryInto"]
 #[stable(feature = "try_from", since = "1.34.0")]
 #[rustc_const_unstable(feature = "const_convert", issue = "143773")]
+#[cfg_attr(flux, flux::assoc(fn into_val(s: Self, out: T) -> bool { true }))]
 pub const trait TryInto<T>: Sized {
     /// The type returned in the event of a conversion error.
     #[stable(feature = "try_from", since = "1.34.0")]
@@ -621,6 +626,7 @@ pub const trait TryInto<T>: Sized {
 
     /// Performs the conversion.
     #[stable(feature = "try_from", since = "1.34.0")]
+    #[cfg_attr(flux, flux::spec(fn(Self[@s]) -> Result<T{v: <Self as TryInto<T>>::into_val(s, v)}, Self::Error>))]
     fn try_into(self) -> Result<T, Self::Error>;
 }
 
@@ -693,6 +699,7 @@ pub const trait TryInto<T>: Sized {
 #[rustc_diagnostic_item = "TryFrom"]
 #[stable(feature = "try_from", since = "1.34.0")]
 #[rustc_const_unstable(feature = "const_convert", issue = "143773")]
+#[cfg_attr(flux, flux::assoc(fn from_val(s: T, out: Self) -> bool { true }))]
 pub const trait TryFrom<T>: Sized {
     /// The type returned in the event of a conversion error.
     #[stable(feature = "try_from", since = "1.34.0")]
@@ -701,6 +708,7 @@ pub const trait TryFrom<T>: Sized {
     /// Performs the conversion.
     #[stable(feature = "try_from", since = "1.34.0")]
     #[rustc_diagnostic_item = "try_from_fn"]
+    #[cfg_attr(flux, flux::spec(fn(T[@s]) -> Result<Self{v: <Self as TryFrom<T>>::from_val(s, v)}, Self::Error>))]
     fn try_from(value: T) -> Result<Self, Self::Error>;
 }
 
@@ -766,6 +774,7 @@ where
 // From implies Into
 #[stable(feature = "rust1", since = "1.0.0")]
 #[rustc_const_unstable(feature = "const_convert", issue = "143773")]
+#[cfg_attr(flux, flux::assoc(fn into_val(s: T, out: U) -> bool { <U as From<T>>::from_val(s, out) }))]
 const impl<T, U> Into<U> for T
 where
     U: [const] From<T>,
@@ -776,6 +785,7 @@ where
     /// <code>[From]&lt;T&gt; for U</code> chooses to do.
     #[inline]
     #[track_caller]
+    #[cfg_attr(flux, flux::spec(fn(T[@s]) -> U{v: <U as From<T>>::from_val(s, v)}))]
     fn into(self) -> U {
         U::from(self)
     }
@@ -795,6 +805,7 @@ const impl<T> From<T> for T {
 // TryFrom implies TryInto
 #[stable(feature = "try_from", since = "1.34.0")]
 #[rustc_const_unstable(feature = "const_convert", issue = "143773")]
+#[cfg_attr(flux, flux::assoc(fn into_val(s: T, out: U) -> bool { <U as TryFrom<T>>::from_val(s, out) }))]
 const impl<T, U> TryInto<U> for T
 where
     U: [const] TryFrom<T>,
@@ -802,6 +813,7 @@ where
     type Error = U::Error;
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(T[@s]) -> Result<U{v: <U as TryFrom<T>>::from_val(s, v)}, U::Error>))]
     fn try_into(self) -> Result<U, U::Error> {
         U::try_from(self)
     }

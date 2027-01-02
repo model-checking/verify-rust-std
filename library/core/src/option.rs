@@ -595,14 +595,17 @@ use crate::{cmp, hint, mem, slice};
 #[lang = "Option"]
 #[stable(feature = "rust1", since = "1.0.0")]
 #[allow(clippy::derived_hash_with_manual_eq)] // PartialEq is manually implemented equivalently
+#[cfg_attr(flux, flux::refined_by(is_some: bool))]
 pub enum Option<T> {
     /// No value.
     #[lang = "None"]
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::variant(Option<T>[false]))]
     None,
     /// Some value of type `T`.
     #[lang = "Some"]
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::variant((T) -> Option<T>[true]))]
     Some(#[stable(feature = "rust1", since = "1.0.0")] T),
 }
 
@@ -2872,6 +2875,7 @@ const impl<T> ops::Try for Option<T> {
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(Option<T>[@b]) -> ControlFlow<Self::Residual, Self::Output>[b]))]
     fn branch(self) -> ControlFlow<Self::Residual, Self::Output> {
         match self {
             Some(v) => ControlFlow::Continue(v),
@@ -2886,6 +2890,7 @@ const impl<T> ops::Try for Option<T> {
 // https://github.com/rust-lang/rust/issues/99940
 const impl<T> ops::FromResidual<Option<!>> for Option<T> {
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(_) -> Option<T>[false]))]
     fn from_residual(residual: Option<!>) -> Self {
         match residual {
             None => None,

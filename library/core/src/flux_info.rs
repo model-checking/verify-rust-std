@@ -58,6 +58,51 @@ use crate::time;
         (is_ascii_uppercase(x) && y == 32) => [|](x, y) == x + 32
     }
 
+    // True iff `i` is a valid UTF-8 character boundary in `s` (0 <= i <= str_len(s)
+    // and either `i == str_len(s)` or byte `s[i]` is not a UTF-8 continuation byte).
+    fn is_char_boundary(s: str, i: int) -> bool;
+
+    // Logical subslice `s[a..b]` of a valid UTF-8 string `s` on char boundaries.
+    fn str_slice(s: str, a: int, b: int) -> str;
+
+    // Exact UTF-8 encoded byte length of a Unicode Scalar Value `c` (1..=4).
+    fn char_len_utf8(c: char) -> int {
+        if char_to_int(c) < 128 {
+            1
+        } else if char_to_int(c) < 2048 {
+            2
+        } else if char_to_int(c) < 65536 {
+            3
+        } else {
+            4
+        }
+    }
+
+    // Challenge 20 Assumption 3 (also proved in Kani & Marrow ZFC):
+    // Every valid `&str` has non-negative byte length with UTF-8 boundaries at `0` and `str_len(s)`.
+    // (Encoded directly in `str::len` postcondition for quantifier-free SMT solving.)
+
+    // UTF-8 self-synchronizing subslice boundary preservation (proved unboundedly in Kani):
+    // A char boundary at offset `k` in `s[a..b]` is a char boundary at `pos == a + k` in `s`.
+    // Using an explicit `pos` parameter avoids arithmetic expressions in Z3's e-matching trigger,
+    // so the same axiom fires uniformly for both `CharSearcher::next` and `CharSearcher::next_back`.
+    local axiom StrSliceBoundary(s: str, a: int, b: int, k: int, pos: int) {
+        (0 <= a && a <= b && b <= str_len(s)
+            && is_char_boundary(s, a) && is_char_boundary(s, b)
+            && 0 <= k && k <= b - a
+            && pos == a + k
+            && is_char_boundary(str_slice(s, a, b), k))
+        => is_char_boundary(s, pos)
+    }
+
+    // Higher-order loop qualifiers for Searcher/ReverseSearcher default methods.
+    local qualifier SearcherValid(x: int, valid: int -> bool) { valid(x) }
+    local qualifier SearcherStrEq(x: int, f: int -> str, x0: int) { f(x) == f(x0) }
+    local qualifier SearcherIntEq(x: int, f: int -> int, x0: int) { f(x) == f(x0) }
+    local qualifier SearcherIntGe(x: int, f: int -> int, x0: int) { f(x0) <= f(x) }
+    local qualifier SearcherIntLe(x: int, f: int -> int, x0: int) { f(x) <= f(x0) }
+    local qualifier SearcherSpan(x: int, f: int -> int, g: int -> int) { f(x) <= g(x) }
+
 }]
 #[flux::specs {
     mod hash {
@@ -75,6 +120,9 @@ use crate::time;
             impl hash::Hasher for Hasher {
                 fn write(self: &mut Self, msg: &[u8]) ensures self: Self; // mut-ref-unfolding
             }
+
+            #[trusted(reason = "pre-existing hash::sip helper outside Ch 20 scope (div_euclid/cmp::min unrefined)")]
+            fn u8to64_le(buf: &[u8], start: usize, len: usize) -> u64;
         }
 
         impl BuildHasherDefault {
