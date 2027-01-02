@@ -1,0 +1,16 @@
+Mutant: K-or-no-keeps
+Breaks: sync::atomic::atomic_or no longer asks for the proof that the operation keeps the invariant, so it could write a value that breaks it (an AtomicBool's byte 2).
+Function: sync::atomic::atomic_or
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -4914,7 +4914,7 @@
+ const unsafe fn atomic_or<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
+ /*@
+ req [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*&
+-    if inv_ == std::intrinsics::atomic_inv_true { true } else { [_]std::intrinsics::is_atomic_op_keeps::<T, U>(_, std::intrinsics::atomic_or_value, inv_, val) };
++    if inv_ == std::intrinsics::atomic_inv_true { true } else { true };
+ @*/
+ //@ ens [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
+ //@ on_unwind_ens false;

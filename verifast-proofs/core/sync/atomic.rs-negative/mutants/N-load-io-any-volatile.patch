@@ -1,0 +1,16 @@
+Mutant: N-load-io-any-volatile
+Breaks: atomic_load accepts I/O memory (io true) without asking that VOLATILE is true: a non-volatile access to I/O memory.
+Function: sync::atomic::atomic_load
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -4704,7 +4704,7 @@
+ #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
+ const unsafe fn atomic_load<T: Copy, const VOLATILE: bool>(dst: *const T, order: Ordering) -> T
+ /*@
+-req thread_token(?t) &*& [?f]std::intrinsics::atomic_access::<T>(dst, ?io, ?inv_) &*& (!io || int_of_const(typeid(VOLATILE)) == 1);
++req thread_token(?t) &*& [?f]std::intrinsics::atomic_access::<T>(dst, ?io, ?inv_);
+ @*/
+ //@ ens thread_token(t) &*& [f]std::intrinsics::atomic_access::<T>(dst, io, inv_) &*& inv_(result) == true &*& !atomic_load_panics(order);
+ //@ on_unwind_ens thread_token(t) &*& [f]std::intrinsics::atomic_access::<T>(dst, io, inv_) &*& atomic_load_panics(order) == true;

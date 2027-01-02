@@ -1,0 +1,16 @@
+Mutant: P-umin
+Breaks: the postcondition of sync::atomic::atomic_umin is made false (1 == 2): the proof must not prove it.
+Function: sync::atomic::atomic_umin
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -5019,7 +5019,7 @@
+ #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
+ const unsafe fn atomic_umin<T: Copy>(dst: *mut T, val: T, order: Ordering) -> T
+ //@ req [?f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
+-//@ ens [f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
++//@ ens 1 == 2 &*& [f]std::intrinsics::atomic_points_to(dst, 1, std::intrinsics::atomic_inv_true);
+ //@ on_unwind_ens false;
+ {
+     // SAFETY: the caller must uphold the safety contract for `atomic_umin`

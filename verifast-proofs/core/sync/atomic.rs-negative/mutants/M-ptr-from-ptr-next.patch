@@ -1,0 +1,16 @@
+Mutant: M-ptr-from-ptr-next
+Breaks: AtomicPtr::from_ptr makes a reference to the pointer after the one it was given.
+Function: sync::atomic::Atomic::<*mut T>::from_ptr
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -1992,7 +1992,7 @@
+         // SAFETY: guaranteed by the caller
+         unsafe {
+             //@ let p = atomic_from_ptr_begin::<*mut T>('a, currentThread, ptr, q);
+-            let r = &*ptr.cast(); //~atomic_place_ref
++            let r = &*ptr.wrapping_add(1).cast(); //~atomic_place_ref
+             //@ atomic_from_ptr_end::<*mut T>('a, currentThread, ptr, p);
+             r
+         }

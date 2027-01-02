@@ -1,0 +1,16 @@
+Mutant: K-xor-asks-and-rule
+Breaks: sync::atomic::atomic_xor asks for the proof that AND keeps the invariant, not XOR: XOR of a bit with 1 flips it, which AND's proof says nothing about.
+Function: sync::atomic::atomic_xor
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -4938,7 +4938,7 @@
+ const unsafe fn atomic_xor<T: Copy, U: Copy>(dst: *mut T, val: U, order: Ordering) -> T
+ /*@
+ req [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*&
+-    if inv_ == std::intrinsics::atomic_inv_true { true } else { [_]std::intrinsics::is_atomic_op_keeps::<T, U>(_, std::intrinsics::atomic_xor_value, inv_, val) };
++    if inv_ == std::intrinsics::atomic_inv_true { true } else { [_]std::intrinsics::is_atomic_op_keeps::<T, U>(_, std::intrinsics::atomic_and_value, inv_, val) };
+ @*/
+ //@ ens [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
+ //@ on_unwind_ens false;

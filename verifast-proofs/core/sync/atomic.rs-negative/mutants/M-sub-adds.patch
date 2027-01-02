@@ -1,0 +1,15 @@
+Mutant: M-sub-adds
+Breaks: atomic_sub adds: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -4708,7 +4708,7 @@
+             Acquire => intrinsics::atomic_xsub::<T, U, { AO::Acquire }>(dst, val),
+             Release => intrinsics::atomic_xsub::<T, U, { AO::Release }>(dst, val),
+             AcqRel => intrinsics::atomic_xsub::<T, U, { AO::AcqRel }>(dst, val),
+-            SeqCst => intrinsics::atomic_xsub::<T, U, { AO::SeqCst }>(dst, val),
++            SeqCst => intrinsics::atomic_xadd::<T, U, { AO::SeqCst }>(dst, val),
+         }
+     }
+ }

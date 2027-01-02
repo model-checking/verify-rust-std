@@ -1,0 +1,16 @@
+Mutant: M-cxchg-weak-release-failure
+Breaks: atomic_compare_exchange_weak returns for a Release failure ordering, where its contract says that it panics.
+Function: sync::atomic::atomic_compare_exchange_weak
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -4856,7 +4856,7 @@
+                 intrinsics::atomic_cxchgweak::<T, { AO::SeqCst }, { AO::SeqCst }>(dst, old, new)
+             }
+             (_, AcqRel) => panic!("there is no such thing as an acquire-release failure ordering"),
+-            (_, Release) => panic!("there is no such thing as a release failure ordering"),
++            (_, Release) => intrinsics::atomic_cxchgweak::<T, { AO::SeqCst }, { AO::Relaxed }>(dst, old, new),
+         }
+     };
+     if ok { Ok(val) } else { Err(val) }

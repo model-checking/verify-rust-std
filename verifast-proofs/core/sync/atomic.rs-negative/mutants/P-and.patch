@@ -1,0 +1,16 @@
+Mutant: P-and
+Breaks: the postcondition of sync::atomic::atomic_and is made false (1 == 2): the proof must not prove it.
+Function: sync::atomic::atomic_and
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -4871,7 +4871,7 @@
+ req [?f]std::intrinsics::atomic_points_to(dst, 1, ?inv_) &*&
+     if inv_ == std::intrinsics::atomic_inv_true { true } else { [_]std::intrinsics::is_atomic_op_keeps::<T, U>(_, std::intrinsics::atomic_and_value, inv_, val) };
+ @*/
+-//@ ens [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
++//@ ens 1 == 2 &*& [f]std::intrinsics::atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
+ //@ on_unwind_ens false;
+ {
+     // SAFETY: the caller must uphold the safety contract for `atomic_and`

@@ -1,0 +1,16 @@
+Mutant: N-store-io-any-volatile
+Breaks: atomic_store accepts I/O memory (io true) without asking that VOLATILE is true: a non-volatile access to I/O memory.
+Function: sync::atomic::atomic_store
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -4681,7 +4681,7 @@
+ #[rustc_const_unstable(feature = "const_atomic", issue = "160078")]
+ const unsafe fn atomic_store<T: Copy, const VOLATILE: bool>(dst: *mut T, val: T, order: Ordering)
+ /*@
+-req thread_token(?t) &*& [?f]std::intrinsics::atomic_access::<T>(dst, ?io, ?inv_) &*& (!io || int_of_const(typeid(VOLATILE)) == 1) &*&
++req thread_token(?t) &*& [?f]std::intrinsics::atomic_access::<T>(dst, ?io, ?inv_) &*&
+     atomic_store_panics(order) || inv_(val);
+ @*/
+ //@ ens thread_token(t) &*& [f]std::intrinsics::atomic_access::<T>(dst, io, inv_) &*& !atomic_store_panics(order);

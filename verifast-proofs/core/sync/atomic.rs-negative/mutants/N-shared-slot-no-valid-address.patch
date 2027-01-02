@@ -1,0 +1,16 @@
+Mutant: N-shared-slot-no-valid-address
+Breaks: the shared_slot form of from_ptr no longer asks for a valid (non-null, aligned) address for the Atomic<T>.
+Function: sync::atomic::atomic_from_ptr_begin
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -605,7 +605,7 @@
+ pred atomic_from_ptr_perm<T>(k: lifetime_t, t: thread_id_t, p: *T, form: atomic_from_ptr_form) =
+     match form {
+         borrowed => atomic_aligned(p) == true &*& full_borrow(k, atomic_prim_fbc::<T>(t, p)),
+-        shared_slot => ref_origin(p) == p &*& is_valid_ref_address(atomic_of_prim(p)) == true &*& atomic_same_size(p) == true &*&
++        shared_slot => ref_origin(p) == p &*& atomic_same_size(p) == true &*&
+             object_pointer_within_limits(atomic_of_prim(p), std::mem::size_of::<Atomic<T> >()) == true &*&
+             [_]frac_borrow(k, Atomic_slot::<T>(atomic_of_prim(p)))
+     };

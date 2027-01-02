@@ -1,0 +1,30 @@
+Mutant: C-or-two
+Breaks: a caller ORs 2 into an AtomicBool's byte, which has to stay 0 or 1: the rule atomic_or_value_bit is only for 0 and 1.
+Function: sync::atomic::neg_or_two
+Refused-by: verifast
+
+--- a/sync/atomic.rs
++++ b/sync/atomic.rs
+@@ -5334,3 +5334,22 @@
+ pub fn spin_loop_hint() {
+     spin_loop()
+ }
++
++/*@
++fix neg_is_bit(v: u8) -> bool { v == 0 || v == 1 }
++@*/
++
++
++unsafe fn neg_or_two(b: *mut u8)
++//@ req [?f]std::intrinsics::atomic_points_to::<u8>(b, 1, neg_is_bit);
++//@ ens [f]std::intrinsics::atomic_points_to::<u8>(b, 1, neg_is_bit);
++//@ on_unwind_ens false;
++{
++    /*@
++    produce_lem_ptr_chunk std::intrinsics::atomic_op_keeps<u8, u8>(std::intrinsics::atomic_or_value, neg_is_bit, 2)(old) {
++        std::intrinsics::atomic_or_value_bit(old, 2);
++    };
++    @*/
++    //@ leak std::intrinsics::is_atomic_op_keeps::<u8, u8>(_, _, _, _);
++    unsafe { atomic_or(b, 2u8, SeqCst) };
++}
