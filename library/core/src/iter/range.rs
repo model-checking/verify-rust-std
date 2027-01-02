@@ -12,6 +12,12 @@ use crate::net::{Ipv4Addr, Ipv6Addr};
 use crate::num::NonZero;
 use crate::ops::{self, Try};
 
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::{default_step_backward, default_step_forward, default_step_size};
+}]
+const _: () = {};
+
 // Safety: All invariants are upheld.
 macro_rules! unsafe_impl_trusted_step {
     ($($type:ty)*) => {$(
@@ -36,6 +42,9 @@ unsafe_impl_trusted_step![NonZero<u8> NonZero<u16> NonZero<u32> NonZero<u64> Non
 )]
 #[unstable(feature = "step_trait", issue = "42168")]
 #[rustc_const_unstable(feature = "step_trait", issue = "42168")]
+#[cfg_attr(flux, flux::assoc(fn step_forward(start: Self, count: int) -> Self { default_step_forward(start, count) }))]
+#[cfg_attr(flux, flux::assoc(fn step_backward(start: Self, count: int) -> Self { default_step_backward(start, count) }))]
+#[cfg_attr(flux, flux::assoc(fn size(lo: Self, hi: Self) -> int { default_step_size(lo, hi) }))]
 pub const trait Step: [const] Clone + [const] PartialOrd + Sized {
     /// Returns the bounds on the number of *successor* steps required to get from `start` to `end`
     /// like [`Iterator::size_hint()`][Iterator::size_hint()].
@@ -322,6 +331,9 @@ macro_rules! step_integer_impls {
             #[allow(unreachable_patterns)]
             #[unstable(feature = "step_trait", issue = "42168")]
             #[rustc_const_unstable(feature = "step_trait", issue = "42168")]
+            #[cfg_attr(flux, flux::assoc(fn step_forward(start: int, count: int) -> int { start + count }))]
+            #[cfg_attr(flux, flux::assoc(fn step_backward(start: int, count: int) -> int { start - count }))]
+            #[cfg_attr(flux, flux::assoc(fn size(lo: int, hi: int) -> int { hi - lo }))]
             const impl Step for $u_narrower {
                 step_identical_methods!();
                 step_unsigned_methods!();
@@ -1219,6 +1231,14 @@ const impl<A: [const] Step + [const] Destruct> Iterator for ops::Range<A> {
     type Item = A;
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut ops::Range<A>[@old]) -> Option<A[old.start]>[old.start < old.end]
+        ensures self: ops::Range<A>{r:
+            (old.start < old.end => r.start == <A as Step>::step_forward(old.start, 1)) &&
+            (!(old.start < old.end) => r.start == old.start) &&
+            r.end == old.end
+        }
+    ))]
     fn next(&mut self) -> Option<A> {
         self.spec_next()
     }
@@ -1353,8 +1373,18 @@ range_incl_exact_iter_impl! {
 
 #[stable(feature = "rust1", since = "1.0.0")]
 #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+#[cfg_attr(flux, flux::assoc(fn back_item(self: ops::Range<A>, item: A) -> bool { self.start <= item && item < self.end && item == <A as Step>::step_backward(self.end, 1) }))]
+#[cfg_attr(flux, flux::assoc(fn back_step(old: ops::Range<A>, new: ops::Range<A>) -> bool {
+    new.start == old.start &&
+    (old.start < old.end => new.end == <A as Step>::step_backward(old.end, 1)) &&
+    (!(old.start < old.end) => new.end == old.end)
+}))]
 const impl<A: [const] Step + [const] Destruct> DoubleEndedIterator for ops::Range<A> {
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut ops::Range<A>[@old]) -> Option<A{item: <Self as DoubleEndedIterator>::back_item(old, item)}>
+        ensures self: ops::Range<A>{r: <Self as DoubleEndedIterator>::back_step(old, r)}
+    ))]
     fn next_back(&mut self) -> Option<A> {
         self.spec_next_back()
     }

@@ -1,6 +1,8 @@
 //! This file contains auxiliary definitions for Flux
 
 
+#[allow(unused_imports)]
+use crate::cmp;
 use crate::hash;
 use crate::num;
 use crate::time;
@@ -58,6 +60,33 @@ use crate::time;
         (is_ascii_uppercase(x) && y == 32) => [|](x, y) == x + 32
     }
 
+    fn min(a: int, b: int) -> int {
+        if a < b { a } else { b }
+    }
+
+    fn max(a: int, b: int) -> int {
+        if a > b { a } else { b }
+    }
+
+    fn wrap_once(v: int, lo: int, hi: int) -> int {
+        if v > hi { v - (hi - lo + 1) } else if v < lo { v + (hi - lo + 1) } else { v }
+    }
+
+    fn is_char_boundary(s: str, i: int) -> bool;
+    fn str_slice_from(s: str, pos: int) -> str;
+    fn str_slice_to(s: str, end: int) -> str;
+    fn char_len_utf8(c: char) -> int;
+
+    fn default_step_forward<T>(start: T, count: int) -> T;
+    fn default_step_backward<T>(start: T, count: int) -> T;
+    fn default_step_size<T>(lo: T, hi: T) -> int;
+
+    fn valid_str_range(h: str, a: int, b: int) -> bool {
+        0 <= a && a <= b && b <= str_len(h)
+            && is_char_boundary(h, a)
+            && is_char_boundary(h, b)
+    }
+
 }]
 #[flux::specs {
     mod hash {
@@ -75,6 +104,9 @@ use crate::time;
             impl hash::Hasher for Hasher {
                 fn write(self: &mut Self, msg: &[u8]) ensures self: Self; // mut-ref-unfolding
             }
+
+            #[trusted(reason = "pre-existing core/src/hash/sip.rs outside Ch 21 (get_unchecked precondition now enforced by slice::get_unchecked spec)")]
+            fn u8to64_le(buf: &[u8], start: usize, len: usize) -> u64;
         }
 
         impl BuildHasherDefault {
@@ -104,6 +136,15 @@ use crate::time;
         impl fmt::Debug for Duration {
             #[trusted(reason="modular arithmetic invariant inside nested fmt_decimal")]
             fn fmt(self: &Self, f: &mut fmt::Formatter) -> fmt::Result;
+        }
+    }
+
+    mod cmp {
+        impl Ord for usize {
+            #[reft]
+            fn min_res(a: int, b: int, res: int) -> bool { res == if a < b { a } else { b } }
+            #[reft]
+            fn max_res(a: int, b: int, res: int) -> bool { res == if a > b { a } else { b } }
         }
     }
 }]

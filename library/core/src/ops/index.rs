@@ -56,6 +56,8 @@
 #[doc(alias = "[")]
 #[doc(alias = "[]")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(fn in_bounds(v: Self, idx: Idx) -> bool { true }))]
+#[cfg_attr(flux, flux::assoc(fn output_pred(v: Self, idx: Idx, out: Self::Output) -> bool { true }))]
 pub const trait Index<Idx: ?Sized> {
     /// The returned type after indexing.
     #[stable(feature = "rust1", since = "1.0.0")]
@@ -70,6 +72,7 @@ pub const trait Index<Idx: ?Sized> {
     #[stable(feature = "rust1", since = "1.0.0")]
     #[rustc_no_implicit_autorefs]
     #[track_caller]
+    #[cfg_attr(flux, flux::spec(fn(self: &Self[@v], index: Idx{<Self as Index<Idx>>::in_bounds(v, index)}) -> &Self::Output{out: <Self as Index<Idx>>::output_pred(v, index, out)}))]
     fn index(&self, index: Idx) -> &Self::Output;
 }
 
@@ -176,5 +179,6 @@ pub const trait IndexMut<Idx: ?Sized>: [const] Index<Idx> {
     #[stable(feature = "rust1", since = "1.0.0")]
     #[rustc_no_implicit_autorefs]
     #[track_caller]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Self[@v], index: Idx{<Self as Index<Idx>>::in_bounds(v, index)}) -> &mut Self::Output{out: <Self as Index<Idx>>::output_pred(v, index, out)}))]
     fn index_mut(&mut self, index: Idx) -> &mut Self::Output;
 }

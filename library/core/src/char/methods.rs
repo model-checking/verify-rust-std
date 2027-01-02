@@ -11,6 +11,12 @@ use crate::str::from_utf8_unchecked_mut;
 use crate::ub_checks::assert_unsafe_precondition;
 use crate::unicode::{self, conversions};
 
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::char_len_utf8;
+}]
+const _: () = {};
+
 impl char {
     /// The lowest valid code point a `char` can have, `'\0'`.
     ///
@@ -664,6 +670,7 @@ impl char {
     #[rustc_const_stable(feature = "const_char_len_utf", since = "1.52.0")]
     #[inline]
     #[must_use]
+    #[cfg_attr(flux, flux::spec(fn(self: char[@c]) -> usize{v: v == char_len_utf8(c) && 1 <= v && v <= 4}))]
     pub const fn len_utf8(self) -> usize {
         len_utf8(self as u32)
     }

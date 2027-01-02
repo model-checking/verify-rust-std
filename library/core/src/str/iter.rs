@@ -20,6 +20,12 @@ use crate::num::NonZero;
 use crate::ops::Try;
 use crate::slice::{self, Split as SliceSplit};
 
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::{char_len_utf8, is_char_boundary};
+}]
+const _: () = {};
+
 /// An iterator over the [`char`]s of a string slice.
 ///
 ///
@@ -31,6 +37,8 @@ use crate::slice::{self, Split as SliceSplit};
 #[derive(Clone)]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::opaque)]
+#[cfg_attr(flux, flux::refined_by(s: str))]
 pub struct Chars<'a> {
     pub(super) iter: slice::Iter<'a, u8>,
 }
@@ -40,6 +48,10 @@ impl<'a> Iterator for Chars<'a> {
     type Item = char;
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Chars[@s]) -> Option<char{c: 1 <= char_len_utf8(c) && char_len_utf8(c) <= str_len(s) && is_char_boundary(s, char_len_utf8(c))}>[str_len(s) > 0]
+        ensures self: Chars
+    ))]
     fn next(&mut self) -> Option<char> {
         // SAFETY: `str` invariant says `self.iter` is a valid UTF-8 string and
         // the resulting `ch` is a valid Unicode Scalar Value.
@@ -124,8 +136,13 @@ impl fmt::Debug for Chars<'_> {
 }
 
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::assoc(fn back_item(self: Chars, c: char) -> bool { 1 <= char_len_utf8(c) && char_len_utf8(c) <= str_len(self.s) && is_char_boundary(self.s, str_len(self.s) - char_len_utf8(c)) }))]
 impl<'a> DoubleEndedIterator for Chars<'a> {
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Chars[@s]) -> Option<char{c: 1 <= char_len_utf8(c) && char_len_utf8(c) <= str_len(s) && is_char_boundary(s, str_len(s) - char_len_utf8(c))}>
+        ensures self: Chars
+    ))]
     fn next_back(&mut self) -> Option<char> {
         // SAFETY: `str` invariant says `self.iter` is a valid UTF-8 string and
         // the resulting `ch` is a valid Unicode Scalar Value.

@@ -740,6 +740,7 @@ mod impls {
                 #[rustc_const_unstable(feature = "const_clone", issue = "142757")]
                 const impl Clone for $t {
                     #[inline(always)]
+                    #[cfg_attr(flux, flux::spec(fn(&Self[@old]) -> Self[old]))]
                     fn clone(&self) -> Self {
                         *self
                     }
@@ -808,6 +809,7 @@ mod impls {
     const impl<T: PointeeSized> Clone for &T {
         #[inline(always)]
         #[rustc_diagnostic_item = "noop_method_clone"]
+        #[cfg_attr(flux, flux::spec(fn(&(&T[@old])) -> &T[old]))]
         fn clone(&self) -> Self {
             self
         }

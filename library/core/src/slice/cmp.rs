@@ -11,11 +11,13 @@ use crate::ops::ControlFlow;
 
 #[stable(feature = "rust1", since = "1.0.0")]
 #[rustc_const_unstable(feature = "const_cmp", issue = "143800")]
+#[cfg_attr(flux, flux::assoc(fn is_eq(x: int, y: int, res: bool) -> bool { ((x == 0 && y == 0) => res) && (res => x == y) }))]
 const impl<T, U> PartialEq<[U]> for [T]
 where
     T: [const] PartialEq<U>,
 {
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@x], &[U][@y]) -> bool{res: ((x == 0 && y == 0) => res) && (res => x == y)}))]
     fn eq(&self, other: &[U]) -> bool {
         let len = self.len();
         if len == other.len() {
