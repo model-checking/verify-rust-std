@@ -1,0 +1,17 @@
+Mutant: M-pop-internal-level-height-kept
+Breaks: the height is not decreased: the new root is a child but keeps the old height, so later code would treat it (and a leaf) as internal.
+Focus: btree/node.rs:3467
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove get_btree::node::NodeRef_height(
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3503,7 +3503,7 @@
+         self.node = unsafe { internal_node.edges[0].assume_init_read() };
+         //@ end_ref_readonly(edge_ref);
+         //@ array_unfocus(edges, 0);
+-        self.height -= 1;
++        self.height -= 0;
+         //@ close_points_to(self);
+         //@ close_points_to(np);
+         //@ end_ref_mut(np);

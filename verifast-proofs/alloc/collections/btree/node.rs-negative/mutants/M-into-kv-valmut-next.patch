@@ -1,0 +1,16 @@
+Mutant: M-into-kv-valmut-next
+Breaks: the pair at index idx + 1 is returned instead of the handle's own pair.
+Focus: btree/node.rs:4456
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove (get_btree::node::Handle_idx(self) + 1) < 11.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -4466,6 +4466,6 @@
+     @*/
+     {
+         // ignore-tidy-undocumented-unsafe
+-        unsafe { self.node.into_key_val_mut_at(self.idx) }
++        unsafe { self.node.into_key_val_mut_at(self.idx + 1) }
+     }
+ }

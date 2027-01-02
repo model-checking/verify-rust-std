@@ -1,0 +1,17 @@
+Mutant: P-new-internal
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:1599
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -1602,7 +1602,7 @@
+         0 <= child.height &*& child.height < usize::MAX &*& subtree(alloc_id, child.node.as_ptr(), child.height, _, _);
+     @*/
+     /*@
+-    ens thread_token(t) &*& [q]lifetime_token(alloc_id.lft) &*& result.height == child.height + 1 &*&
++    ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token(alloc_id.lft) &*& result.height == child.height + 1 &*&
+         subtree(alloc_id, result.node.as_ptr(), result.height, Option::None, _);
+     @*/
+     {

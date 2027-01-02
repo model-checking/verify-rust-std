@@ -1,0 +1,17 @@
+Mutant: P-descend
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:4207
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -4210,7 +4210,7 @@
+         1 <= self.node.height &*& 0 <= self.idx &*& self.idx < 12 &*& nth(self.idx, edges).inner() == some(?child);
+     @*/
+     /*@
+-    ens [f](&(*(self.node.node.as_ptr() as *InternalNode<K, V>)).edges as *MaybeUninit<NonNull<LeafNode<K, V>>>)[..12] |-> edges &*&
++    ens 1 == 2 &*& [f](&(*(self.node.node.as_ptr() as *InternalNode<K, V>)).edges as *MaybeUninit<NonNull<LeafNode<K, V>>>)[..12] |-> edges &*&
+         result.node == child &*& result.height == self.node.height - 1;
+     @*/
+     {

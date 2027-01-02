@@ -1,0 +1,17 @@
+Mutant: P-new-internal-edge-wrapper
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:3243
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3245,7 +3245,7 @@
+     idx: usize,
+ ) -> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, marker::Edge>
+ //@ req *(node.node.as_ptr() as *InternalNode<K, V>) |-> ?n &*& idx <= n.data.len;
+-//@ ens *(node.node.as_ptr() as *InternalNode<K, V>) |-> n &*& result.node == node &*& result.idx == idx;
++//@ ens 1 == 2 &*& *(node.node.as_ptr() as *InternalNode<K, V>) |-> n &*& result.node == node &*& result.idx == idx;
+ {
+     //@ let p = node.node.as_ptr() as *InternalNode<K, V>;
+     //@ std::ptr::NonNull_Sized_as_ptr(node.node);

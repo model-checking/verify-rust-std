@@ -1,0 +1,17 @@
+Mutant: P-into-key-val-mut-at
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:2655
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -2659,7 +2659,7 @@
+         *(&(*self.node.as_ptr()).vals as *MaybeUninit<V> + idx) |-> ?mv &*& mv.inner() == some(?val_);
+     @*/
+     /*@
+-    ens [f/2](*(&(*self.node.as_ptr()).keys as *MaybeUninit<K> + idx) |-> mk) &*& key_lent::<K>(&(*self.node.as_ptr()).keys as *MaybeUninit<K> + idx, ?kr, f/2, mk) &*&
++    ens 1 == 2 &*& [f/2](*(&(*self.node.as_ptr()).keys as *MaybeUninit<K> + idx) |-> mk) &*& key_lent::<K>(&(*self.node.as_ptr()).keys as *MaybeUninit<K> + idx, ?kr, f/2, mk) &*&
+         result.0 == kr as *K &*& ref_initialized::<K>(result.0) &*& ref_mut_end_token::<MaybeUninit<V>>(?ve, &(*self.node.as_ptr()).vals as *MaybeUninit<V> + idx) &*&
+         ref_mut_end_token::<V>(result.1, ?v1) &*& ref_mut_end_token::<V>(v1, ve as *V) &*& *result.1 |-> val_;
+     @*/

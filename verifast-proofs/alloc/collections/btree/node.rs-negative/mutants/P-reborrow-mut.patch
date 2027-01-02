@@ -1,0 +1,17 @@
+Mutant: P-reborrow-mut
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:2028
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -2027,7 +2027,7 @@
+     // preventing this unsafety.
+     unsafe fn reborrow_mut(&mut self) -> NodeRef<marker::Mut<'_>, K, V, Type>
+     //@ req *self |-> ?r;
+-    //@ ens *self |-> r &*& result.height == r.height &*& result.node == r.node;
++    //@ ens 1 == 2 &*& *self |-> r &*& result.height == r.height &*& result.node == r.node;
+     {
+         //@ open_points_to(self);
+         NodeRef { height: self.height, node: self.node, _marker: PhantomData }

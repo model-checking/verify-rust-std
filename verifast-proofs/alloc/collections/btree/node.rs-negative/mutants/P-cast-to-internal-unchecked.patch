@@ -1,0 +1,17 @@
+Mutant: P-cast-to-internal-unchecked
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:3768
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3767,7 +3767,7 @@
+     /// Unsafely asserts to the compiler the static information that this node is an `Internal`.
+     unsafe fn cast_to_internal_unchecked(self) -> NodeRef<marker::Mut<'a>, K, V, marker::Internal>
+     //@ req 0 < self.height;
+-    //@ ens result.height == self.height &*& result.node == self.node;
++    //@ ens 1 == 2 &*& result.height == self.height &*& result.node == self.node;
+     {
+         debug_assert!(self.height > 0);
+         NodeRef { height: self.height, node: self.node, _marker: PhantomData }

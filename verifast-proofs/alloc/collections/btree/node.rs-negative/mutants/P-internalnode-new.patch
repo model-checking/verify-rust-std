@@ -1,0 +1,17 @@
+Mutant: P-internalnode-new
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:151
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -150,7 +150,7 @@
+     /// such an edge.
+     unsafe fn new<A: AllocatorClone>(alloc: A) -> Box<Self, A>
+     //@ req thread_token(?t) &*& Allocator(t, alloc, ?alloc_id) &*& [?q]lifetime_token(alloc_id.lft);
+-    //@ ens thread_token(t) &*& Box_in(t, result, alloc_id, ?node) &*& [q]lifetime_token(alloc_id.lft) &*& node.data.parent == Option::None &*& node.data.len == 0 &*& LeafNode_wf(node.data) == true;
++    //@ ens 1 == 2 &*& thread_token(t) &*& Box_in(t, result, alloc_id, ?node) &*& [q]lifetime_token(alloc_id.lft) &*& node.data.parent == Option::None &*& node.data.len == 0 &*& LeafNode_wf(node.data) == true;
+     {
+         let mut node = Box::<Self, _>::new_uninit_in(alloc);
+         //@ let contents_ptr = std::boxed::Box_separate_contents(&node);

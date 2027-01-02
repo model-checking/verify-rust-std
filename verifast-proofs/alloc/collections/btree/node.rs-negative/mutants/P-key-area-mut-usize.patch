@@ -1,0 +1,17 @@
+Mutant: P-key-area-mut-usize
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:2134
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -2134,7 +2134,7 @@
+     unsafe fn key_area_mut__VeriFast_specialized_usize(&mut self, index: usize) -> &mut MaybeUninit<K>
+     //@ req *self |-> ?r &*& *r.node.as_ptr() |-> ?n &*& 0 <= index &*& index < 11;
+     /*@
+-    ens *self |-> r &*& leaf_no_keys::<K, V>(_, ?ks, r.node.as_ptr(), n) &*&
++    ens 1 == 2 &*& *self |-> r &*& leaf_no_keys::<K, V>(_, ?ks, r.node.as_ptr(), n) &*&
+         (ks as *MaybeUninit<K>)[..index] |-> take(index, Array_elems(n.keys)) &*& (ks as *MaybeUninit<K>)[index + 1..11] |-> drop(index + 1, Array_elems(n.keys)) &*&
+         ref_mut_end_token::<MaybeUninit<K>>(result, ks as *MaybeUninit<K> + index) &*& *result |-> nth(index, Array_elems(n.keys));
+     @*/

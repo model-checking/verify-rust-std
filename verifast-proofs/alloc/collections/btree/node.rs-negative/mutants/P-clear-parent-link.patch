@@ -1,0 +1,17 @@
+Mutant: P-clear-parent-link
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:3422
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3421,7 +3421,7 @@
+     /// Clears the root's link to its parent edge.
+     /*VF*/unsafe fn clear_parent_link(&mut self)
+     //@ req *self |-> ?r &*& *r.node.as_ptr() |-> ?c;
+-    //@ ens *self |-> r &*& *r.node.as_ptr() |-> ?c1 &*& c1.parent == Option::None &*& c1.parent_idx == c.parent_idx &*& c1.len == c.len &*& c1.keys == c.keys &*& c1.vals == c.vals;
++    //@ ens 1 == 2 &*& *self |-> r &*& *r.node.as_ptr() |-> ?c1 &*& c1.parent == Option::None &*& c1.parent_idx == c.parent_idx &*& c1.len == c.len &*& c1.keys == c.keys &*& c1.vals == c.vals;
+     {
+         //@ std::ptr::NonNull_Sized_as_ptr(r.node);
+ 

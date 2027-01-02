@@ -1,0 +1,17 @@
+Mutant: P-first-kv
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:1854
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -1853,7 +1853,7 @@
+     /// Note that `self` must be nonempty.
+     pub(super) /*VF*/unsafe fn first_kv(/*@~mut@*/ self) -> Handle<Self, marker::KV>
+     //@ req [?g](*self.node.as_ptr()).len |-> ?n;
+-    //@ ens [g](*self.node.as_ptr()).len |-> n &*& result.node == self &*& result.idx == 0 &*& 0 < n;
++    //@ ens 1 == 2 &*& [g](*self.node.as_ptr()).len |-> n &*& result.node == self &*& result.idx == 0 &*& 0 < n;
+     {
+         //@ let tracked_ref = precreate_ref(&self);
+         //@ init_ref_readonly(tracked_ref, 1/2);

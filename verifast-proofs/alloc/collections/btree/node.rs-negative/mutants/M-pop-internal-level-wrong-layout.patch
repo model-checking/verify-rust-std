@@ -1,0 +1,17 @@
+Mutant: M-pop-internal-level-wrong-layout
+Breaks: the old root is freed with the layout of a leaf, not of an internal node: deallocate with a layout that the block was not allocated with.
+Focus: btree/node.rs:3467
+Refused-by: verifast
+Expect: No matching heap chunks: std::alloc::alloc_block_in(alloc_id,
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3519,7 +3519,7 @@
+         unsafe {
+             //@ let_lft 'a = k1;
+             //@ std::alloc::init_ref_Allocator_at_lifetime::<'a, A>(alloc_ref);
+-            alloc.deallocate/*@::<A, 'a>@*/(top.cast(), Layout::new::<InternalNode<K, V>>());
++            alloc.deallocate/*@::<A, 'a>@*/(top.cast(), Layout::new::<LeafNode<K, V>>());
+             //@ leak Allocator(_, _, _);
+         }
+         //@ end_lifetime(k1);

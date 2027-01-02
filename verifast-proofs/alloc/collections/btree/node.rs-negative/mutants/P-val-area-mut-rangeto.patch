@@ -1,0 +1,17 @@
+Mutant: P-val-area-mut-rangeto
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:2232
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -2232,7 +2232,7 @@
+     unsafe fn val_area_mut__VeriFast_specialized_RangeTo(&mut self, index: std::ops::RangeTo<usize>) -> &mut [MaybeUninit<V>]
+     //@ req *self |-> ?r &*& *r.node.as_ptr() |-> ?n &*& 0 <= index.end &*& index.end <= 11;
+     /*@
+-    ens *self |-> r &*& leaf_no_vals::<K, V>(_, ?a, r.node.as_ptr(), n) &*&
++    ens 1 == 2 &*& *self |-> r &*& leaf_no_vals::<K, V>(_, ?a, r.node.as_ptr(), n) &*&
+         length(Array_elems(n.vals)) == 11 &*& result.len() == index.end &*&
+         (a as *MaybeUninit<V>)[..0] |-> take(0, Array_elems(n.vals)) &*&
+         (result as *MaybeUninit<V>)[..index.end] |-> take(index.end, drop(0, Array_elems(n.vals))) &*&

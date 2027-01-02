@@ -1,0 +1,17 @@
+Mutant: P-do-merge
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:4847
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -4867,7 +4867,7 @@
+     @*/
+     // The right child is gone; the left child is still at its edge. The closure gets the handles, and no access to the nodes.
+     /*@
+-    ens thread_token(t) &*& <R>.own(t, result) &*& [q]lifetime_token(alloc_id.lft) &*&
++    ens 1 == 2 &*& thread_token(t) &*& <R>.own(t, result) &*& [q]lifetime_token(alloc_id.lft) &*&
+         *(self.parent.node.node.as_ptr() as *InternalNode<K, V>) |-> ?pn1 &*& LeafNode_wf(pn1.data) == true &*&
+         pn1.data.len == pn.data.len - 1 &*& pn1.data.parent == pn.data.parent &*& pn1.data.parent_idx == pn.data.parent_idx &*&
+         nth(self.parent.idx, Array_elems(pn1.edges)).inner() == some(self.left_child.node) &*&

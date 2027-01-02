@@ -1,0 +1,17 @@
+Mutant: P-steal-right-edges-wrapper
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:2817
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -2833,7 +2833,7 @@
+     [?q]lifetime_token(alloc_id.lft);
+ @*/
+ /*@
+-ens *left.node.as_ptr() |-> ln &*& subtree_rest::<K, V>(alloc_id, left.node.as_ptr(), left.height, ql, new_left_len) &*&
++ens 1 == 2 &*& *left.node.as_ptr() |-> ln &*& subtree_rest::<K, V>(alloc_id, left.node.as_ptr(), left.height, ql, new_left_len) &*&
+     *right.node.as_ptr() |-> rn &*& subtree_rest::<K, V>(alloc_id, right.node.as_ptr(), right.height, qr, new_right_len) &*&
+     [q]lifetime_token(alloc_id.lft);
+ @*/

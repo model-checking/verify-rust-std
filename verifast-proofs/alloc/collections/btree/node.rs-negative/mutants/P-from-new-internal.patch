@@ -1,0 +1,17 @@
+Mutant: P-from-new-internal
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:1632
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -1638,7 +1638,7 @@
+         orphans::<K, V>(alloc_id, height.get() - 1, 0, n.data.len + 1, Array_elems(n.edges));
+     @*/
+     /*@
+-    ens thread_token(t) &*& [q]lifetime_token(alloc_id.lft) &*& result.height == height.get() &*&
++    ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token(alloc_id.lft) &*& result.height == height.get() &*&
+         subtree(alloc_id, result.node.as_ptr(), result.height, n.data.parent, n.data.parent_idx);
+     @*/
+     {

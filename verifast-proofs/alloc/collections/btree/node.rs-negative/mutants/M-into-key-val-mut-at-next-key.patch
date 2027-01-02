@@ -1,0 +1,17 @@
+Mutant: M-into-key-val-mut-at-next-key
+Breaks: the key is taken from index idx + 1, so the key and the value do not belong together (and idx + 1 can be past the initialised keys).
+Focus: btree/node.rs:2655
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove (idx + 1) < ptr_len(
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -2682,7 +2682,7 @@
+         let vals: *mut [_] = vals;
+         // ignore-tidy-undocumented-unsafe
+         let key = unsafe {
+-            let key_ptr = keys.get_unchecked(idx); //~contract_get_unchecked__one
++            let key_ptr = keys.get_unchecked(idx + 1); //~contract_get_unchecked__one
+             // VF: the contract chosen above asks only for this one key (rule D)
+             //@ assert key_ptr == kp;
+             //@ init_ref_readonly(kr, 1/2);

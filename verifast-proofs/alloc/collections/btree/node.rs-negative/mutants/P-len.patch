@@ -1,0 +1,17 @@
+Mutant: P-len
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:1707
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -1706,7 +1706,7 @@
+     /// of invalidating mutable references that unsafe code has created.
+     pub(super) /*VF*/unsafe fn len(&self) -> usize
+     //@ req [?fi]ref_initialized(self) &*& [?f](*self |-> ?r) &*& [?g](*r.node.as_ptr()).len |-> ?n;
+-    //@ ens [fi]ref_initialized(self) &*& [f](*self |-> r) &*& [g](*r.node.as_ptr()).len |-> n &*& result == n;
++    //@ ens 1 == 2 &*& [fi]ref_initialized(self) &*& [f](*self |-> r) &*& [g](*r.node.as_ptr()).len |-> n &*& result == n;
+     {
+         // SAFETY: We only access the `len` field here. If BorrowType is marker::ValMut,
+         // there might be outstanding mutable references to values that we must not invalidate.

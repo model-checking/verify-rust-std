@@ -1,0 +1,17 @@
+Mutant: P-as-leaf-ptr
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:1733
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -1732,7 +1732,7 @@
+     /// Returns a raw ptr to avoid invalidating other references to this node.
+     /*VF*/unsafe fn as_leaf_ptr(this: &Self) -> *mut LeafNode<K, V>
+     //@ req [?f](*this |-> ?r);
+-    //@ ens [f](*this |-> r) &*& result == r.node.as_ptr();
++    //@ ens 1 == 2 &*& [f](*this |-> r) &*& result == r.node.as_ptr();
+     {
+         // The node must be valid for at least the LeafNode portion.
+         // This is not a reference in the NodeRef type because we don't know if

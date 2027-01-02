@@ -1,0 +1,17 @@
+Mutant: P-leafnode-init
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:82
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -81,7 +81,7 @@
+     /// The caller must ensure that `this` points to a (possibly uninitialized) `LeafNode`
+     unsafe fn init(this: *mut Self)
+     //@ req (*this).parent |-> _ &*& (*this).len |-> _;
+-    //@ ens (*this).parent |-> Option::None &*& (*this).len |-> 0;
++    //@ ens 1 == 2 &*& (*this).parent |-> Option::None &*& (*this).len |-> 0;
+     {
+         // As a general policy, we leave fields uninitialized if they can be, as this should
+         // be both slightly faster and easier to track in Valgrind.

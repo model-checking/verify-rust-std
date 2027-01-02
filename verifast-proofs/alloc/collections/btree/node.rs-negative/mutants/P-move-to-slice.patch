@@ -1,0 +1,17 @@
+Mutant: P-move-to-slice
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:6125
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -6128,7 +6128,7 @@
+     src.len() == dst.len() &*&
+     part_valid::<MaybeUninit<T>>(src as *MaybeUninit<T>, src.len()) &*& part_valid::<MaybeUninit<T>>(dst as *MaybeUninit<T>, dst.len());
+ @*/
+-//@ ens (src as *MaybeUninit<T>)[..src.len()] |-> vs &*& (dst as *MaybeUninit<T>)[..dst.len()] |-> vs;
++//@ ens 1 == 2 &*& (src as *MaybeUninit<T>)[..src.len()] |-> vs &*& (dst as *MaybeUninit<T>)[..dst.len()] |-> vs;
+ {
+     //@ open part_valid(src as *MaybeUninit<T>, _);
+     //@ open part_valid(dst as *MaybeUninit<T>, _);

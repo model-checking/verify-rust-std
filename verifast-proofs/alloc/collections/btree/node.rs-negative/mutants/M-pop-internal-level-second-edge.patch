@@ -1,0 +1,17 @@
+Mutant: M-pop-internal-level-second-edge
+Breaks: the new root is read from the second edge, not the first: a node the call does not own (and may not be initialized).
+Focus: btree/node.rs:3467
+Refused-by: verifast
+Expect: No matching heap chunks: ref_precreated_token<std::mem::MaybeUninit<std::ptr::NonNull<btree::node::LeafNode<K, V>>>>(
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3500,7 +3500,7 @@
+         //@ init_ref_readonly(edge_ref, 1/2);
+         //@ open_points_to(self);
+         // SAFETY: the first edge is always initialized.
+-        self.node = unsafe { internal_node.edges[0].assume_init_read() };
++        self.node = unsafe { internal_node.edges[1].assume_init_read() };
+         //@ end_ref_readonly(edge_ref);
+         //@ array_unfocus(edges, 0);
+         self.height -= 1;

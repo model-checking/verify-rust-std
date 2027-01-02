@@ -1,0 +1,17 @@
+Mutant: P-pop-internal-level
+Breaks: the postcondition is made false (1 == 2): the proof must not prove it.
+Focus: btree/node.rs:3467
+Refused-by: verifast
+Expect: Cannot prove condition. (Cannot prove 1 = 2.)
+
+--- a/verified/btree/node.rs
++++ b/verified/btree/node.rs
+@@ -3471,7 +3471,7 @@
+     @*/
+     // The caller keeps everything else: what is below the first child, and the other children, if any ("no cleanup is done").
+     /*@
+-    ens thread_token(t) &*& [q]lifetime_token(alloc_id.lft) &*&
++    ens 1 == 2 &*& thread_token(t) &*& [q]lifetime_token(alloc_id.lft) &*&
+         *self |-> ?r1 &*& 0 < r.height &*& r1.height == r.height - 1 &*& r1.node == child &*& *child.as_ptr() |-> ?c1 &*&
+         c1.parent == Option::None &*& c1.parent_idx == c.parent_idx &*& c1.len == c.len &*& c1.keys == c.keys &*& c1.vals == c.vals;
+     @*/
