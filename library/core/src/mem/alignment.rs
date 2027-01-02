@@ -60,8 +60,7 @@ impl Alignment {
     #[rustc_const_stable(feature = "alignment_type", since = "CURRENT_RUSTC_VERSION")]
     #[inline]
     #[must_use]
-    #[requires(mem::align_of::<T>().is_power_of_two())]
-    #[ensures(|result| result.as_usize().is_power_of_two())]
+    #[ensures(|result| result.as_usize() == mem::align_of::<T>())]
     pub const fn of<T>() -> Self {
         <T as mem::SizedTypeProperties>::ALIGNMENT
     }
@@ -219,7 +218,7 @@ impl Alignment {
     #[stable(feature = "alignment_type", since = "CURRENT_RUSTC_VERSION")]
     #[rustc_const_stable(feature = "alignment_type", since = "CURRENT_RUSTC_VERSION")]
     #[inline]
-    #[ensures(|result| result.is_power_of_two())]
+    #[ensures(|result| *result == self._inner_repr_trick as usize)]
     pub const fn as_usize(self) -> usize {
         // Going through `as_nonzero_usize` helps this be more clearly the inverse of
         // `new_unchecked`, letting MIR optimizations fold it away.
@@ -538,10 +537,17 @@ mod verify {
         }
     }
 
-    // FIXME, c.f. https://github.com/model-checking/kani/issues/3905
-    // // pub const fn of<T>() -> Self
-    // #[kani::proof_for_contract(Alignment::of)]
-    // pub fn check_of_i32() {
-    //     let _ = Alignment::of::<i32>();
-    // }
+    // pub const fn of<T>() -> Self
+    #[kani::proof_for_contract(Alignment::of)]
+    pub fn check_of_i32() {
+        let _ = Alignment::of::<i32>();
+    }
+
+    // pub const fn as_usize(self) -> usize
+    #[kani::proof_for_contract(Alignment::as_usize)]
+    pub fn check_as_usize() {
+        let align = kani::any::<Alignment>();
+        let res = align.as_usize();
+        kani::cover(res > 1, "non-vacuity: alignment > 1 reaches as_usize");
+    }
 }

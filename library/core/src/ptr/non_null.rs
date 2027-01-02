@@ -329,7 +329,8 @@ impl<T: PointeeSized> NonNull<T> {
     /// [`std::ptr::from_raw_parts`]: crate::ptr::from_raw_parts
     #[unstable(feature = "ptr_metadata", issue = "81513")]
     #[inline]
-    #[ensures(|result| !result.as_ptr().is_null())]
+    #[ensures(|result| result.as_ptr() as *const () == data_pointer.as_ptr() as *const ())]
+    #[ensures(|result| super::metadata(result.as_ptr()) == metadata)]
     pub const fn from_raw_parts(
         data_pointer: NonNull<impl super::Thin>,
         metadata: <T as super::Pointee>::Metadata,
@@ -405,7 +406,9 @@ impl<T: PointeeSized> NonNull<T> {
     #[must_use]
     #[inline]
     #[stable(feature = "strict_provenance", since = "1.84.0")]
-    #[ensures(|result: &Self| !result.as_ptr().is_null())]
+    // `f` is `FnOnce` and moved into the body, so `#[ensures]` cannot invoke `f` again to assert
+    // `result.addr() == f(self.addr())`; the harnesses check that relation directly.
+    #[ensures(|result: &Self| super::metadata(result.as_ptr()) == super::metadata(self.as_ptr()))]
     pub fn map_addr(self, f: impl FnOnce(NonZero<usize>) -> NonZero<usize>) -> Self {
         self.with_addr(f(self.addr()))
     }
@@ -2216,28 +2219,30 @@ mod verify {
     // }
 
     // pub const fn from_raw_parts(data_pointer: NonNull<()>, metadata: <T as super::Pointee>::Metadata,) -> NonNull<T>
-    // FIXME -- the postcondition fails, c.f. https://github.com/model-checking/kani/issues/3905
-    // (dangling() calls Alignment::of, and the linked issue tracks the Alignment::of proof)
-    // #[kani::proof_for_contract(NonNull::from_raw_parts)]
-    // #[kani::unwind(101)]
-    // pub fn non_null_check_from_raw_parts() {
-    //     const ARR_LEN: usize = 100;
-    //     // Create a non-deterministic array and its slice
-    //     let arr: [i8; ARR_LEN] = kani::any();
-    //     let arr_slice = kani::slice::any_slice_of_array(&arr);
-    //     // Get a raw NonNull pointer to the start of the slice
-    //     let arr_slice_raw_ptr = NonNull::new(arr_slice.as_ptr() as *mut ()).unwrap();
-    //     // Create NonNull pointer from the start pointer and the length of the slice
-    //     let nonnull_slice = NonNull::<[i8]>::from_raw_parts(arr_slice_raw_ptr, arr_slice.len());
-    //     // Ensure slice content is preserved, runtime at this step is proportional to ARR_LEN
-    //     unsafe {
-    //         kani::assert(arr_slice == nonnull_slice.as_ref(), "slice content must be preserve");
-    //     }
+    #[kani::proof_for_contract(NonNull::from_raw_parts)]
+    #[kani::unwind(101)]
+    pub fn non_null_check_from_raw_parts() {
+        const ARR_LEN: usize = 100;
+        // Create a non-deterministic array and its slice
+        let arr: [i8; ARR_LEN] = kani::any();
+        let arr_slice = kani::slice::any_slice_of_array(&arr);
+        // Get a raw NonNull pointer to the start of the slice
+        let arr_slice_raw_ptr = NonNull::new(arr_slice.as_ptr() as *mut ()).unwrap();
+        // Create NonNull pointer from the start pointer and the length of the slice
+        let nonnull_slice = NonNull::<[i8]>::from_raw_parts(arr_slice_raw_ptr, arr_slice.len());
+        // Ensure slice content is preserved, runtime at this step is proportional to ARR_LEN
+        unsafe {
+            kani::assert(arr_slice == nonnull_slice.as_ref(), "slice content must be preserve");
+        }
+        kani::cover(
+            arr_slice.len() > 0,
+            "non-vacuity: non-empty slice reaches NonNull::from_raw_parts",
+        );
 
-    //     // zero-length dangling pointer example
-    //     let dangling_ptr = NonNull::<()>::dangling();
-    //     let zero_length = NonNull::<[()]>::from_raw_parts(dangling_ptr, 0);
-    // }
+        // zero-length dangling pointer example
+        let dangling_ptr = NonNull::<()>::dangling();
+        let zero_length = NonNull::<[()]>::from_raw_parts(dangling_ptr, 0);
+    }
 
     #[kani::proof_for_contract(NonNull::from_raw_parts)]
     pub fn non_null_check_from_raw_part_trait() {
@@ -2595,7 +2600,32 @@ mod verify {
         let f = |addr: NonZeroUsize| -> NonZeroUsize {
             NonZeroUsize::new(addr.get().wrapping_add(new_offset)).unwrap()
         };
+        let expected = f(ptr.addr());
         let result = ptr.map_addr(f);
+        assert_eq!(result.addr(), expected);
+        kani::cover(new_offset > 0, "non-vacuity: map_addr applies f with non-zero offset");
+    }
+
+    #[kani::proof_for_contract(NonNull::map_addr)]
+    pub fn non_null_check_map_addr_slice() {
+        const SIZE: usize = 16;
+        let arr: [i32; SIZE] = kani::any();
+        let slice_len: usize = kani::any_where(|&x| x <= SIZE);
+        let ptr = NonNull::<[i32]>::slice_from_raw_parts(
+            NonNull::new(arr.as_ptr() as *mut i32).unwrap(),
+            slice_len,
+        );
+        let new_offset: usize = kani::any_where(|&x| x <= SIZE);
+        let f = |addr: NonZeroUsize| -> NonZeroUsize {
+            NonZeroUsize::new(addr.get().wrapping_add(new_offset)).unwrap()
+        };
+        let expected = f(ptr.addr());
+        let result = ptr.map_addr(f);
+        assert_eq!(result.addr(), expected);
+        kani::cover(
+            slice_len > 0 && new_offset > 0,
+            "non-vacuity: map_addr on non-empty slice with non-zero offset",
+        );
     }
 
     #[kani::proof_for_contract(NonNull::with_addr)]
