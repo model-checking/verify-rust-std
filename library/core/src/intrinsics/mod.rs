@@ -5084,6 +5084,434 @@ mod verify {
     fn supported_status(status: AllocationStatus) -> bool {
         status != AllocationStatus::Dangling && status != AllocationStatus::DeadObject
     }
+
+    // Challenge 7, Part 3: atomic intrinsic contracts.
+    //
+    // Kani cannot currently attach contracts directly to bodyless
+    // `rustc_intrinsic` declarations (model-checking/kani#3345). These wrappers
+    // are the Kani-facing specifications for the const-generic intrinsics above.
+    // The harness instantiations follow the integer and pointer restrictions in
+    // the intrinsic documentation, while the contracts encode the local memory
+    // obligations and valid `AtomicOrdering` constraints required by the
+    // intrinsic calls.
+    //
+    // `can_dereference` and `can_write` express local memory requirements for `T`.
+    // Checking initialization through `can_dereference` requires `-Z uninit-checks`.
+    // These single-threaded proofs do not establish the absence of data races or
+    // unsynchronized mixed-size overlapping atomic accesses. The load and store
+    // wrappers cover non-volatile accesses only; volatile accesses have separate
+    // safety requirements.
+
+    fn any_atomic_ptr<T>() -> *mut T {
+        crate::ptr::without_provenance_mut(kani::any())
+    }
+
+    #[allow(dead_code)]
+    #[cfg_attr(kani, kani::modifies(dst))]
+    #[requires(
+        ORD == AtomicOrdering::Relaxed
+            || ORD == AtomicOrdering::Release
+            || ORD == AtomicOrdering::SeqCst
+    )]
+    #[requires(ub_checks::can_write(dst))]
+    unsafe fn atomic_store_wrapper<T: Copy, const ORD: AtomicOrdering>(dst: *mut T, val: T) {
+        // SAFETY: guaranteed by the preconditions.
+        unsafe { atomic_store::<T, ORD, false>(dst, val) }
+    }
+
+    #[allow(dead_code)]
+    #[requires(
+        ORD == AtomicOrdering::Relaxed
+            || ORD == AtomicOrdering::Acquire
+            || ORD == AtomicOrdering::SeqCst
+    )]
+    #[requires((ORD == AtomicOrdering::Relaxed && crate::sync::atomic::small_read_only_atomic_load::<T>())
+        || ub_checks::can_write(src.cast_mut()))]
+    #[requires(ub_checks::can_dereference(src))]
+    unsafe fn atomic_load_wrapper<T: Copy, const ORD: AtomicOrdering>(src: *const T) -> T {
+        // SAFETY: guaranteed by the preconditions.
+        unsafe { atomic_load::<T, ORD, false>(src) }
+    }
+
+    macro_rules! define_atomic_unary_rmw_wrapper {
+        ($wrapper:ident, $intrinsic:ident) => {
+            #[allow(dead_code)]
+            #[cfg_attr(kani, kani::modifies(dst))]
+            #[requires(ub_checks::can_dereference(dst.cast_const()))]
+            #[requires(ub_checks::can_write(dst))]
+            unsafe fn $wrapper<T: Copy, const ORD: AtomicOrdering>(dst: *mut T, val: T) -> T {
+                // SAFETY: guaranteed by the preconditions.
+                unsafe { $intrinsic::<T, ORD>(dst, val) }
+            }
+        };
+    }
+
+    define_atomic_unary_rmw_wrapper!(atomic_xchg_wrapper, atomic_xchg);
+    define_atomic_unary_rmw_wrapper!(atomic_max_wrapper, atomic_max);
+    define_atomic_unary_rmw_wrapper!(atomic_min_wrapper, atomic_min);
+    define_atomic_unary_rmw_wrapper!(atomic_umax_wrapper, atomic_umax);
+    define_atomic_unary_rmw_wrapper!(atomic_umin_wrapper, atomic_umin);
+
+    macro_rules! define_atomic_binary_rmw_wrapper {
+        ($wrapper:ident, $intrinsic:ident) => {
+            #[allow(dead_code)]
+            #[cfg_attr(kani, kani::modifies(dst))]
+            #[requires(ub_checks::can_dereference(dst.cast_const()))]
+            #[requires(ub_checks::can_write(dst))]
+            unsafe fn $wrapper<T: Copy, U: Copy, const ORD: AtomicOrdering>(
+                dst: *mut T,
+                val: U,
+            ) -> T {
+                // SAFETY: guaranteed by the preconditions.
+                unsafe { $intrinsic::<T, U, ORD>(dst, val) }
+            }
+        };
+    }
+
+    define_atomic_binary_rmw_wrapper!(atomic_xadd_wrapper, atomic_xadd);
+    define_atomic_binary_rmw_wrapper!(atomic_xsub_wrapper, atomic_xsub);
+    define_atomic_binary_rmw_wrapper!(atomic_and_wrapper, atomic_and);
+    define_atomic_binary_rmw_wrapper!(atomic_nand_wrapper, atomic_nand);
+    define_atomic_binary_rmw_wrapper!(atomic_or_wrapper, atomic_or);
+    define_atomic_binary_rmw_wrapper!(atomic_xor_wrapper, atomic_xor);
+
+    use AtomicOrdering::{Acquire, Relaxed, SeqCst};
+
+    macro_rules! define_atomic_cxchg_wrapper {
+        ($wrapper:ident, $intrinsic:ident) => {
+            #[allow(dead_code)]
+            #[cfg_attr(kani, kani::modifies(dst))]
+            #[requires(ORD_FAIL == Relaxed || ORD_FAIL == Acquire || ORD_FAIL == SeqCst)]
+            #[requires(ub_checks::can_dereference(dst.cast_const()))]
+            #[requires(ub_checks::can_write(dst))]
+            unsafe fn $wrapper<
+                T: Copy,
+                const ORD_SUCC: AtomicOrdering,
+                const ORD_FAIL: AtomicOrdering,
+            >(
+                dst: *mut T,
+                old: T,
+                new: T,
+            ) -> (T, bool) {
+                // SAFETY: guaranteed by the preconditions.
+                unsafe { $intrinsic::<T, ORD_SUCC, ORD_FAIL>(dst, old, new) }
+            }
+        };
+    }
+
+    define_atomic_cxchg_wrapper!(atomic_cxchg_wrapper, atomic_cxchg);
+    define_atomic_cxchg_wrapper!(atomic_cxchgweak_wrapper, atomic_cxchgweak);
+
+    // Every ordering-specific harness below expands to every legal integer
+    // width and to the pointer form. Storage is a local object, so the raw
+    // pointer passed to the intrinsic has concrete provenance without a
+    // separate wrapper type. Pointer *values* remain arbitrary addresses.
+    macro_rules! atomic_integer_load_store_types {
+        ($call:ident, $($args:tt)*) => {
+            #[cfg(target_has_atomic_load_store = "8")] { $call!(i8, $($args)*); $call!(u8, $($args)*); }
+            #[cfg(target_has_atomic_load_store = "16")] { $call!(i16, $($args)*); $call!(u16, $($args)*); }
+            #[cfg(target_has_atomic_load_store = "32")] { $call!(i32, $($args)*); $call!(u32, $($args)*); }
+            #[cfg(target_has_atomic_load_store = "64")] { $call!(i64, $($args)*); $call!(u64, $($args)*); }
+            #[cfg(target_has_atomic_load_store = "128")] { $call!(i128, $($args)*); $call!(u128, $($args)*); }
+            #[cfg(target_has_atomic_load_store = "ptr")] { $call!(isize, $($args)*); $call!(usize, $($args)*); }
+        };
+    }
+
+    macro_rules! atomic_integer_types {
+        ($call:ident, $($args:tt)*) => {
+            #[cfg(target_has_atomic = "8")] { $call!(i8, $($args)*); $call!(u8, $($args)*); }
+            #[cfg(target_has_atomic = "16")] { $call!(i16, $($args)*); $call!(u16, $($args)*); }
+            #[cfg(target_has_atomic = "32")] { $call!(i32, $($args)*); $call!(u32, $($args)*); }
+            #[cfg(target_has_atomic = "64")] { $call!(i64, $($args)*); $call!(u64, $($args)*); }
+            #[cfg(target_has_atomic = "128")] { $call!(i128, $($args)*); $call!(u128, $($args)*); }
+            #[cfg(target_has_atomic = "ptr")] { $call!(isize, $($args)*); $call!(usize, $($args)*); }
+        };
+    }
+
+    macro_rules! atomic_signed_types {
+        ($call:ident, $($args:tt)*) => {
+            #[cfg(target_has_atomic = "8")] { $call!(i8, $($args)*); }
+            #[cfg(target_has_atomic = "16")] { $call!(i16, $($args)*); }
+            #[cfg(target_has_atomic = "32")] { $call!(i32, $($args)*); }
+            #[cfg(target_has_atomic = "64")] { $call!(i64, $($args)*); }
+            #[cfg(target_has_atomic = "128")] { $call!(i128, $($args)*); }
+            #[cfg(target_has_atomic = "ptr")] { $call!(isize, $($args)*); }
+        };
+    }
+
+    macro_rules! atomic_unsigned_types {
+        ($call:ident, $($args:tt)*) => {
+            #[cfg(target_has_atomic = "8")] { $call!(u8, $($args)*); }
+            #[cfg(target_has_atomic = "16")] { $call!(u16, $($args)*); }
+            #[cfg(target_has_atomic = "32")] { $call!(u32, $($args)*); }
+            #[cfg(target_has_atomic = "64")] { $call!(u64, $($args)*); }
+            #[cfg(target_has_atomic = "128")] { $call!(u128, $($args)*); }
+            #[cfg(target_has_atomic = "ptr")] { $call!(usize, $($args)*); }
+        };
+    }
+
+    // Store: integer and pointer T, with the three orderings accepted by the
+    // intrinsic's stabilized atomic counterpart.
+    macro_rules! atomic_store_call {
+        ($ty:ty, $ord:path) => {{
+            let mut dst: $ty = kani::any();
+            let val: $ty = kani::any();
+            // SAFETY: local initialized stack slot; ordering is valid for store.
+            unsafe { atomic_store_wrapper::<$ty, { $ord }>(&raw mut dst, val) };
+        }};
+    }
+    macro_rules! atomic_store_harness {
+        ($name:ident, $ord:path) => {
+            #[kani::proof_for_contract(atomic_store_wrapper)]
+            fn $name() {
+                atomic_integer_load_store_types!(atomic_store_call, $ord);
+                #[cfg(target_has_atomic_load_store = "ptr")]
+                {
+                    let mut dst: *mut u8 = any_atomic_ptr();
+                    let val: *mut u8 = any_atomic_ptr();
+                    // SAFETY: local initialized pointer slot; ordering is valid for store.
+                    unsafe { atomic_store_wrapper::<*mut u8, { $ord }>(&raw mut dst, val) };
+                }
+                kani::cover(true, "atomic intrinsic store: reached after call");
+            }
+        };
+    }
+    mod check_atomic_store {
+        use super::*;
+
+        atomic_store_harness!(relaxed, AtomicOrdering::Relaxed);
+        atomic_store_harness!(release, AtomicOrdering::Release);
+        atomic_store_harness!(seqcst, AtomicOrdering::SeqCst);
+    }
+
+    // Load: the same complete T matrix as store.
+    macro_rules! atomic_load_call {
+        ($ty:ty, $ord:path) => {{
+            let src: $ty = kani::any();
+            // SAFETY: local initialized stack slot; ordering is valid for load.
+            let _ = unsafe { atomic_load_wrapper::<$ty, { $ord }>(&raw const src) };
+        }};
+    }
+    macro_rules! atomic_load_harness {
+        ($name:ident, $ord:path) => {
+            #[kani::proof_for_contract(atomic_load_wrapper)]
+            fn $name() {
+                atomic_integer_load_store_types!(atomic_load_call, $ord);
+                #[cfg(target_has_atomic_load_store = "ptr")]
+                {
+                    let src: *mut u8 = any_atomic_ptr();
+                    // SAFETY: local initialized pointer slot; ordering is valid for load.
+                    let _ = unsafe { atomic_load_wrapper::<*mut u8, { $ord }>(&raw const src) };
+                }
+                kani::cover(true, "atomic intrinsic load: reached after call");
+            }
+        };
+    }
+    mod check_atomic_load {
+        use super::*;
+
+        atomic_load_harness!(relaxed, AtomicOrdering::Relaxed);
+        atomic_load_harness!(acquire, AtomicOrdering::Acquire);
+        atomic_load_harness!(seqcst, AtomicOrdering::SeqCst);
+    }
+
+    // Unary RMW operations (xchg and extrema): shared call helper.
+    macro_rules! atomic_rmw_call {
+        ($ty:ty, $wrapper:ident, $ord:path) => {{
+            let mut dst: $ty = kani::any();
+            let val: $ty = kani::any();
+            // SAFETY: local initialized stack slot; all orderings are valid for RMW.
+            let _ = unsafe { $wrapper::<$ty, { $ord }>(&raw mut dst, val) };
+        }};
+    }
+    macro_rules! atomic_rmw_harness {
+        ($name:ident, $wrapper:ident, $ord:path) => {
+            #[kani::proof_for_contract($wrapper)]
+            fn $name() {
+                atomic_integer_types!(atomic_rmw_call, $wrapper, $ord);
+                #[cfg(target_has_atomic = "ptr")]
+                {
+                    let mut dst: *mut u8 = any_atomic_ptr();
+                    let val: *mut u8 = any_atomic_ptr();
+                    // SAFETY: local initialized pointer slot; all orderings are valid for RMW.
+                    let _ = unsafe { $wrapper::<*mut u8, { $ord }>(&raw mut dst, val) };
+                }
+                kani::cover(true, "atomic intrinsic exchange: reached after call");
+            }
+        };
+    }
+    macro_rules! atomic_rmw_orders {
+        ($mod_name:ident, $wrapper:ident) => {
+            mod $mod_name {
+                use super::*;
+
+                atomic_rmw_harness!(relaxed, $wrapper, AtomicOrdering::Relaxed);
+                atomic_rmw_harness!(acquire, $wrapper, AtomicOrdering::Acquire);
+                atomic_rmw_harness!(release, $wrapper, AtomicOrdering::Release);
+                atomic_rmw_harness!(acqrel, $wrapper, AtomicOrdering::AcqRel);
+                atomic_rmw_harness!(seqcst, $wrapper, AtomicOrdering::SeqCst);
+            }
+        };
+    }
+    atomic_rmw_orders!(check_atomic_xchg, atomic_xchg_wrapper);
+
+    // Binary RMW operations: U == T for integer T, and U == usize for pointer T.
+    macro_rules! atomic_binary_call {
+        ($ty:ty, $wrapper:ident, $ord:path) => {{
+            let mut dst: $ty = kani::any();
+            let val: $ty = kani::any();
+            // SAFETY: local initialized stack slot; all orderings are valid for RMW.
+            let _ = unsafe { $wrapper::<$ty, $ty, { $ord }>(&raw mut dst, val) };
+        }};
+    }
+    macro_rules! atomic_binary_harness {
+        ($name:ident, $wrapper:ident, $ord:path) => {
+            #[kani::proof_for_contract($wrapper)]
+            fn $name() {
+                atomic_integer_types!(atomic_binary_call, $wrapper, $ord);
+                #[cfg(target_has_atomic = "ptr")]
+                {
+                    let mut dst: *mut u8 = any_atomic_ptr();
+                    let val: usize = kani::any();
+                    // SAFETY: local initialized pointer slot; all orderings are valid for RMW.
+                    let _ = unsafe { $wrapper::<*mut u8, usize, { $ord }>(&raw mut dst, val) };
+                }
+                kani::cover(true, "atomic intrinsic binary RMW: reached after call");
+            }
+        };
+    }
+    macro_rules! atomic_binary_orders {
+        ($mod_name:ident, $wrapper:ident) => {
+            mod $mod_name {
+                use super::*;
+
+                atomic_binary_harness!(relaxed, $wrapper, AtomicOrdering::Relaxed);
+                atomic_binary_harness!(acquire, $wrapper, AtomicOrdering::Acquire);
+                atomic_binary_harness!(release, $wrapper, AtomicOrdering::Release);
+                atomic_binary_harness!(acqrel, $wrapper, AtomicOrdering::AcqRel);
+                atomic_binary_harness!(seqcst, $wrapper, AtomicOrdering::SeqCst);
+            }
+        };
+    }
+    atomic_binary_orders!(check_atomic_xadd, atomic_xadd_wrapper);
+    atomic_binary_orders!(check_atomic_xsub, atomic_xsub_wrapper);
+    atomic_binary_orders!(check_atomic_and, atomic_and_wrapper);
+    atomic_binary_orders!(check_atomic_nand, atomic_nand_wrapper);
+    atomic_binary_orders!(check_atomic_or, atomic_or_wrapper);
+    atomic_binary_orders!(check_atomic_xor, atomic_xor_wrapper);
+
+    // Signed and unsigned extrema have the restricted T matrices documented by
+    // atomic_max/min and atomic_umax/umin respectively.
+    macro_rules! atomic_extremum_harness {
+        ($name:ident, $wrapper:ident, $types:ident, $ord:path) => {
+            #[kani::proof_for_contract($wrapper)]
+            fn $name() {
+                $types!(atomic_rmw_call, $wrapper, $ord);
+                kani::cover(true, "atomic intrinsic extremum: reached after call");
+            }
+        };
+    }
+    macro_rules! atomic_extremum_orders {
+        ($mod_name:ident, $wrapper:ident, $types:ident) => {
+            mod $mod_name {
+                use super::*;
+
+                atomic_extremum_harness!(relaxed, $wrapper, $types, AtomicOrdering::Relaxed);
+                atomic_extremum_harness!(acquire, $wrapper, $types, AtomicOrdering::Acquire);
+                atomic_extremum_harness!(release, $wrapper, $types, AtomicOrdering::Release);
+                atomic_extremum_harness!(acqrel, $wrapper, $types, AtomicOrdering::AcqRel);
+                atomic_extremum_harness!(seqcst, $wrapper, $types, AtomicOrdering::SeqCst);
+            }
+        };
+    }
+    atomic_extremum_orders!(check_atomic_max, atomic_max_wrapper, atomic_signed_types);
+    atomic_extremum_orders!(check_atomic_min, atomic_min_wrapper, atomic_signed_types);
+    atomic_extremum_orders!(check_atomic_umax, atomic_umax_wrapper, atomic_unsigned_types);
+    atomic_extremum_orders!(check_atomic_umin, atomic_umin_wrapper, atomic_unsigned_types);
+
+    // Compare exchange uses all integer/pointer T types for every legal
+    // success/failure ordering pair. Failure orderings are exactly the three
+    // values listed in the intrinsic documentation.
+    macro_rules! atomic_cxchg_call {
+        ($ty:ty, $wrapper:ident, $succ:path, $fail:path) => {{
+            let mut dst: $ty = kani::any();
+            let old: $ty = kani::any();
+            let new: $ty = kani::any();
+            // SAFETY: local initialized stack slot; failure ordering is valid for CAS.
+            let _ = unsafe { $wrapper::<$ty, { $succ }, { $fail }>(&raw mut dst, old, new) };
+        }};
+    }
+    macro_rules! atomic_cxchg_harness {
+        ($name:ident, $wrapper:ident, $succ:path, $fail:path) => {
+            #[kani::proof_for_contract($wrapper)]
+            fn $name() {
+                atomic_integer_types!(atomic_cxchg_call, $wrapper, $succ, $fail);
+                #[cfg(target_has_atomic = "ptr")]
+                {
+                    let mut dst: *mut u8 = any_atomic_ptr();
+                    let old: *mut u8 = any_atomic_ptr();
+                    let new: *mut u8 = any_atomic_ptr();
+                    // SAFETY: local initialized pointer slot; failure ordering is valid for CAS.
+                    let _ = unsafe {
+                        $wrapper::<*mut u8, { $succ }, { $fail }>(&raw mut dst, old, new)
+                    };
+                }
+                kani::cover(true, "atomic intrinsic compare-exchange: reached after call");
+            }
+        };
+    }
+    macro_rules! atomic_cxchg_fail_orders {
+        ($wrapper:ident, $succ:path, $r:ident, $a:ident, $s:ident) => {
+            atomic_cxchg_harness!($r, $wrapper, $succ, AtomicOrdering::Relaxed);
+            atomic_cxchg_harness!($a, $wrapper, $succ, AtomicOrdering::Acquire);
+            atomic_cxchg_harness!($s, $wrapper, $succ, AtomicOrdering::SeqCst);
+        };
+    }
+    macro_rules! atomic_cxchg_orders {
+        ($mod_name:ident, $wrapper:ident) => {
+            mod $mod_name {
+                use super::*;
+
+                atomic_cxchg_fail_orders!(
+                    $wrapper,
+                    AtomicOrdering::Relaxed,
+                    relaxed_relaxed,
+                    relaxed_acquire,
+                    relaxed_seqcst
+                );
+                atomic_cxchg_fail_orders!(
+                    $wrapper,
+                    AtomicOrdering::Acquire,
+                    acquire_relaxed,
+                    acquire_acquire,
+                    acquire_seqcst
+                );
+                atomic_cxchg_fail_orders!(
+                    $wrapper,
+                    AtomicOrdering::Release,
+                    release_relaxed,
+                    release_acquire,
+                    release_seqcst
+                );
+                atomic_cxchg_fail_orders!(
+                    $wrapper,
+                    AtomicOrdering::AcqRel,
+                    acqrel_relaxed,
+                    acqrel_acquire,
+                    acqrel_seqcst
+                );
+                atomic_cxchg_fail_orders!(
+                    $wrapper,
+                    AtomicOrdering::SeqCst,
+                    seqcst_relaxed,
+                    seqcst_acquire,
+                    seqcst_seqcst
+                );
+            }
+        };
+    }
+    atomic_cxchg_orders!(check_atomic_cxchg, atomic_cxchg_wrapper);
+    atomic_cxchg_orders!(check_atomic_cxchgweak, atomic_cxchgweak_wrapper);
 }
 
 /// Returns the return address of the caller function (after inlining) in a best-effort manner or a null pointer if it is not supported on the current backend.

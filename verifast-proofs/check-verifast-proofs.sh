@@ -18,3 +18,5 @@ cd alloc
     cd ..
   cd ..
 cd ..
+
+bash core/sync/atomic.rs/verify.sh
