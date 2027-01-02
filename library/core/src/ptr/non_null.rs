@@ -608,7 +608,7 @@ impl<T: PointeeSized> NonNull<T> {
     #[rustc_const_stable(feature = "non_null_convenience", since = "1.80.0")]
     #[requires(
         count.checked_mul(core::mem::size_of::<T>() as isize).is_some() &&
-       (self.as_ptr() as isize).checked_add(count.wrapping_mul(core::mem::size_of::<T>() as isize)).is_some() &&
+        self.as_ptr().addr().checked_add_signed(count.wrapping_mul(core::mem::size_of::<T>() as isize)).is_some() &&
         // The byte offset must not wrap the model checker's pointer encoding, which would make
         // the `same_allocation` check below hold spuriously. See `byte_offset_does_not_wrap`.
         crate::ptr::byte_offset_does_not_wrap(self.as_ptr(), count.wrapping_mul(core::mem::size_of::<T>() as isize)) &&
@@ -645,7 +645,7 @@ impl<T: PointeeSized> NonNull<T> {
     #[stable(feature = "non_null_convenience", since = "1.80.0")]
     #[rustc_const_stable(feature = "non_null_convenience", since = "1.80.0")]
     #[requires(
-        (self.as_ptr().addr() as isize).checked_add(count).is_some() &&
+        self.as_ptr().addr().checked_add_signed(count).is_some() &&
         // The byte offset must not wrap the model checker's pointer encoding, which would make
         // the `same_allocation` check below hold spuriously. See `byte_offset_does_not_wrap`.
         crate::ptr::byte_offset_does_not_wrap(self.as_ptr(), count) &&
@@ -683,7 +683,7 @@ impl<T: PointeeSized> NonNull<T> {
     #[rustc_const_stable(feature = "non_null_convenience", since = "1.80.0")]
     #[requires(count.checked_mul(core::mem::size_of::<T>()).is_some()
         && count * core::mem::size_of::<T>() <= isize::MAX as usize
-        && (self.as_ptr() as isize).checked_add(count as isize * core::mem::size_of::<T>() as isize).is_some() // check wrapping add
+        && self.as_ptr().addr().checked_add(count * core::mem::size_of::<T>()).is_some()
         // The byte offset must not wrap the model checker's pointer encoding, which would make
         // the `same_allocation` check below hold spuriously. See `byte_offset_does_not_wrap`.
         && crate::ptr::byte_offset_does_not_wrap(self.as_ptr(), count as isize * core::mem::size_of::<T>() as isize)
@@ -762,6 +762,7 @@ impl<T: PointeeSized> NonNull<T> {
     #[requires(
         count.checked_mul(core::mem::size_of::<T>()).is_some() &&
         count * core::mem::size_of::<T>() <= isize::MAX as usize &&
+        self.as_ptr().addr().checked_sub(count * core::mem::size_of::<T>()).is_some() &&
         // The byte offset must not wrap the model checker's pointer encoding, which would make
         // the `same_allocation` check below hold spuriously. See `byte_offset_does_not_wrap`.
         crate::ptr::byte_offset_does_not_wrap(self.as_ptr(), -((count * core::mem::size_of::<T>()) as isize)) &&

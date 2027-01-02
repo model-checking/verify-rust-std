@@ -365,7 +365,7 @@ impl<T: PointeeSized> *mut T {
         // Precondition 3: the byte offset does not wrap the model checker's pointer encoding,
         // which would make precondition 4 hold spuriously. See `byte_offset_does_not_wrap`.
         count.checked_mul(core::mem::size_of::<T>() as isize)
-        .is_some_and(|computed_offset| (self as isize).checked_add(computed_offset).is_some()
+        .is_some_and(|computed_offset| self.addr().checked_add_signed(computed_offset).is_some()
             && crate::ptr::byte_offset_does_not_wrap(self, computed_offset)) &&
         // Precondition 4: If `T` is a unit type (`size_of::<T>() == 0`), this check is unnecessary as it has no allocated memory.
         // Otherwise, for non-unit types, `self` and `self.wrapping_offset(count)` should point to the same allocated object,
@@ -1005,7 +1005,7 @@ impl<T: PointeeSized> *mut T {
         // which would make precondition 4 hold spuriously. See `byte_offset_does_not_wrap`.
         count.checked_mul(core::mem::size_of::<T>())
         .is_some_and(|computed_offset| {
-            computed_offset <= isize::MAX as usize && (self as isize).checked_add(computed_offset as isize).is_some()
+            computed_offset <= isize::MAX as usize && self.addr().checked_add(computed_offset).is_some()
                 && crate::ptr::byte_offset_does_not_wrap(self, computed_offset as isize)
         }) &&
         // Precondition 4: If `T` is a unit type (`size_of::<T>() == 0`), this check is unnecessary as it has no allocated memory.
@@ -1124,7 +1124,7 @@ impl<T: PointeeSized> *mut T {
         // which would make precondition 4 hold spuriously. See `byte_offset_does_not_wrap`.
         count.checked_mul(core::mem::size_of::<T>())
         .is_some_and(|computed_offset| {
-            computed_offset <= isize::MAX as usize && (self as isize).checked_sub(computed_offset as isize).is_some()
+            computed_offset <= isize::MAX as usize && self.addr().checked_sub(computed_offset).is_some()
                 && crate::ptr::byte_offset_does_not_wrap(self, -(computed_offset as isize))
         }) &&
         // Precondition 4: If `T` is a unit type (`size_of::<T>() == 0`), this check is unnecessary as it has no allocated memory.
