@@ -82,6 +82,36 @@ pub struct Iter<'a, T: 'a> {
     _marker: PhantomData<&'a T>,
 }
 
+#[cfg(kani)]
+impl<T> Iter<'_, T> {
+    pub(crate) fn kani_ptrs_normal(&self) -> (*const T, *const T) {
+        (self.ptr.as_ptr(), self.end_or_len)
+    }
+
+    // NonNull::as_ptr uses this same representation conversion, but calling
+    // it here would share a DFCC-instrumented function with ordinary code.
+    pub(crate) fn kani_ptrs_loop_inv(&self) -> (*const T, *const T) {
+        // SAFETY: NonNull<T> has the same representation as a raw pointer to T.
+        let ptr = unsafe { crate::intrinsics::transmute::<NonNull<T>, *mut T>(self.ptr) };
+        (ptr, self.end_or_len)
+    }
+}
+
+#[cfg(kani)]
+impl Iter<'_, u8> {
+    pub(crate) fn kani_advance_front(&mut self, width: usize) {
+        assert!(width <= self.as_slice().len());
+        // SAFETY: width is within the remaining byte slice, including its end.
+        self.ptr = unsafe { self.ptr.add(width) };
+    }
+
+    pub(crate) fn kani_retreat_back(&mut self, width: usize) {
+        assert!(width <= self.as_slice().len());
+        // SAFETY: width does not move the end before the start of the byte slice.
+        self.end_or_len = unsafe { self.end_or_len.sub(width) };
+    }
+}
+
 #[stable(feature = "core_impl_debug", since = "1.9.0")]
 impl<T: fmt::Debug> fmt::Debug for Iter<'_, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

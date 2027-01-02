@@ -178,11 +178,77 @@ pub struct CharIndices<'a> {
     pub(super) iter: Chars<'a>,
 }
 
+#[cfg(kani)]
+impl CharIndices<'_> {
+    // One sized write-set item lets the verified stub use write_any_slim.
+    fn kani_write_set(&self) -> *const [usize; 3] {
+        const { assert!(size_of::<Self>() == size_of::<[usize; 3]>()) };
+        &raw const *self as *const [usize; 3]
+    }
+
+    fn kani_state(&self) -> (usize, *const u8, *const u8) {
+        let (ptr, end) = self.iter.iter.kani_ptrs_normal();
+        (self.front_offset, ptr, end)
+    }
+
+    fn kani_remaining(&self) -> Option<&[u8]> {
+        let (front, ptr, end) = self.kani_state();
+        let len = end.addr().checked_sub(ptr.addr())?;
+        if front.checked_add(len)? > isize::MAX as usize
+            || (len != 0 && !crate::ub_checks::same_allocation(ptr, end))
+        {
+            return None;
+        }
+        // SAFETY: The live byte iterator provides a non-null pointer and its initialized range.
+        Some(unsafe { slice::from_raw_parts(ptr, len) })
+    }
+
+    fn kani_next_post(
+        &self,
+        (front, ptr, end): (usize, *const u8, *const u8),
+        result: &Option<(usize, char)>,
+        reverse: bool,
+    ) -> bool {
+        let (new_front, new_ptr, new_end) = self.kani_state();
+        if ptr == end {
+            return result.is_none() && (front, ptr, end) == (new_front, new_ptr, new_end);
+        }
+        let Some((index, ch)) = *result else {
+            return false;
+        };
+        let len = end.addr() - ptr.addr();
+        let width = ch.len_utf8();
+        (1..=4).contains(&width)
+            && width <= len
+            && if reverse {
+                new_front == front
+                    && new_ptr == ptr
+                    && new_end == end.wrapping_sub(width)
+                    && index == front + (len - width)
+                    // SAFETY: The old range is nonempty and width is within it.
+                    && unsafe { (*end.wrapping_sub(width) as i8) >= -0x40 }
+            } else {
+                index == front
+                    && new_front == front + width
+                    && new_ptr == ptr.wrapping_add(width)
+                    && new_end == end
+                    // SAFETY: The range is nonempty. The second read requires width < len.
+                    && unsafe {
+                        (*ptr as i8) >= -0x40
+                            && (width == len || (*ptr.wrapping_add(width) as i8) >= -0x40)
+                    }
+            }
+    }
+}
+
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<'a> Iterator for CharIndices<'a> {
     type Item = (usize, char);
 
     #[inline]
+    #[cfg_attr(kani, kani::requires(self.kani_remaining().is_some_and(kani_utf8_front)))]
+    #[cfg_attr(kani, kani::modifies(self.kani_write_set()))]
+    #[cfg_attr(kani, kani::ensures(|result| self.kani_next_post(old(self.kani_state()), result, false)))]
     fn next(&mut self) -> Option<(usize, char)> {
         let pre_len = self.iter.iter.len();
         match self.iter.next() {
@@ -216,6 +282,9 @@ impl<'a> Iterator for CharIndices<'a> {
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<'a> DoubleEndedIterator for CharIndices<'a> {
     #[inline]
+    #[cfg_attr(kani, kani::requires(self.kani_remaining().is_some_and(kani_utf8_back)))]
+    #[cfg_attr(kani, kani::modifies(self.kani_write_set()))]
+    #[cfg_attr(kani, kani::ensures(|result| self.kani_next_post(old(self.kani_state()), result, true)))]
     fn next_back(&mut self) -> Option<(usize, char)> {
         self.iter.next_back().map(|ch| {
             let index = self.front_offset + self.iter.iter.len();
@@ -1663,3 +1732,314 @@ macro_rules! escape_types_impls {
 }
 
 escape_types_impls!(EscapeDebug, EscapeDefault, EscapeUnicode);
+
+#[cfg(kani)]
+pub(super) fn kani_utf8_width(first: u8) -> usize {
+    match first {
+        0..=0x7f => 1,
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => 0,
+    }
+}
+
+#[cfg(kani)]
+fn kani_utf8_first_width(bytes: &[u8]) -> usize {
+    use super::validations::utf8_is_cont_byte as cont;
+
+    if bytes.is_empty() {
+        return 0;
+    }
+    let first = bytes[0];
+    let width = kani_utf8_width(first);
+    if width == 0 || width > bytes.len() {
+        return 0;
+    }
+    if width >= 2 {
+        let second = bytes[1];
+        if !cont(second)
+            || (first == 0xe0 && second < 0xa0)
+            || (first == 0xed && second >= 0xa0)
+            || (first == 0xf0 && second < 0x90)
+            || (first == 0xf4 && second >= 0x90)
+        {
+            return 0;
+        }
+    }
+    if (width >= 3 && !cont(bytes[2])) || (width == 4 && !cont(bytes[3])) {
+        return 0;
+    }
+    width
+}
+
+#[cfg(kani)]
+pub(super) fn kani_utf8_front(bytes: &[u8]) -> bool {
+    if bytes.is_empty() {
+        return true;
+    }
+    let width = kani_utf8_first_width(bytes);
+    width != 0 && (width == bytes.len() || (bytes[width] as i8) >= -0x40)
+}
+
+#[cfg(kani)]
+pub(super) fn kani_utf8_back(bytes: &[u8]) -> bool {
+    use super::validations::utf8_is_cont_byte as cont;
+
+    let len = bytes.len();
+    if len == 0 || bytes[len - 1] < 0x80 {
+        return true;
+    }
+    if len < 2 || !cont(bytes[len - 1]) {
+        return false;
+    }
+    let width = if !cont(bytes[len - 2]) {
+        2
+    } else if len < 3 {
+        return false;
+    } else if !cont(bytes[len - 3]) {
+        3
+    } else {
+        4
+    };
+    len >= width && kani_utf8_first_width(&bytes[len - width..]) == width
+}
+
+// The forward reject proof retains the original allocation pointer through
+// DFCC havoc of the searcher's haystack field.
+#[cfg(kani)]
+static mut KANI_FORWARD_BACKING: Option<&'static [u8]> = None;
+
+/// # Safety
+/// Call this in a single-threaded proof, with no concurrent readers or writers of the backing.
+#[cfg(kani)]
+pub(super) unsafe fn kani_bind_forward_backing(backing: &'static [u8]) {
+    // SAFETY: The caller ensures exclusive access to the binding.
+    unsafe { KANI_FORWARD_BACKING = Some(backing) };
+}
+
+// Search safety needs a scalar of the right width. ASCII must also preserve
+// its value because the same byte participates in width and boundary checks.
+#[cfg(kani)]
+pub(super) fn kani_accepts_char(bytes: &[u8], ch: char, reverse: bool) -> bool {
+    kani_accepts_char_with_backing(bytes, ch, reverse, None)
+}
+
+#[cfg(kani)]
+fn kani_accepts_char_with_backing(
+    bytes: &[u8],
+    ch: char,
+    reverse: bool,
+    backing: Option<&[u8]>,
+) -> bool {
+    let len = bytes.len();
+    let width = ch.len_utf8();
+    if width > len {
+        return false;
+    }
+    let start = if reverse { len - width } else { 0 };
+    let front = bytes.as_ptr();
+    assert!(!front.is_null());
+    let offset = kani::mem::pointer_offset(front);
+    let (base, offset) = if let Some(backing) = backing {
+        let backing_offset = kani::mem::pointer_offset(backing.as_ptr());
+        let start = offset.checked_sub(backing_offset).unwrap();
+        assert!(start <= backing.len() && len <= backing.len() - start);
+        assert!(front == backing.as_ptr().wrapping_add(start));
+        (backing.as_ptr(), start)
+    } else {
+        (front.wrapping_sub(offset), offset)
+    };
+    // Index the backing object even when the iterator points into the middle of it.
+    let byte = |index: usize| {
+        // SAFETY: Each call uses an index below len and the offset identifies bytes within base.
+        unsafe { *crate::intrinsics::arith_offset(base, offset.wrapping_add(index) as isize) }
+    };
+    let lead = byte(start);
+    kani_utf8_width(lead) == width
+        && (width != 1 || ch as u32 == lead as u32)
+        && (reverse || width == len || (byte(width) as i8) >= -0x40)
+}
+
+#[cfg(kani)]
+fn kani_chars_bytes<'a>(iter: &Chars<'a>) -> &'a [u8] {
+    let len = iter.iter.len();
+    let (_, end) = iter.iter.kani_ptrs_normal();
+    // SAFETY: The iterator's end and remaining length identify its live byte slice.
+    unsafe { slice::from_raw_parts(end.sub(len), len) }
+}
+
+#[cfg(kani)]
+pub(crate) fn kani_chars_next<'a>(iter: &mut Chars<'a>) -> Option<char>
+where
+    'a: 'a, // The early-bound lifetime matches the trait impl for #[kani::stub].
+{
+    let bytes = kani_chars_bytes(iter);
+    if bytes.is_empty() {
+        return None;
+    }
+    let ch = kani::any();
+    kani::assume(kani_accepts_char(bytes, ch, false));
+    iter.iter.kani_advance_front(ch.len_utf8());
+    Some(ch)
+}
+
+#[cfg(kani)]
+pub(crate) fn kani_chars_next_with_backing<'a>(iter: &mut Chars<'a>) -> Option<char>
+where
+    'a: 'a, // The early-bound lifetime matches the trait impl for #[kani::stub].
+{
+    let bytes = kani_chars_bytes(iter);
+    if bytes.is_empty() {
+        return None;
+    }
+    let ch = kani::any();
+    // SAFETY: This stub runs in the single-threaded proof that binds the backing.
+    let backing = unsafe { KANI_FORWARD_BACKING };
+    kani::assume(kani_accepts_char_with_backing(bytes, ch, false, backing));
+    iter.iter.kani_advance_front(ch.len_utf8());
+    Some(ch)
+}
+
+#[cfg(kani)]
+pub(crate) fn kani_chars_next_back<'a>(iter: &mut Chars<'a>) -> Option<char>
+where
+    'a: 'a, // The early-bound lifetime matches the trait impl for #[kani::stub].
+{
+    let bytes = kani_chars_bytes(iter);
+    if bytes.is_empty() {
+        return None;
+    }
+    let ch = kani::any();
+    kani::assume(kani_accepts_char(bytes, ch, true));
+    iter.iter.kani_retreat_back(ch.len_utf8());
+    Some(ch)
+}
+
+// CBMC uses 12 object bits. Its signed offset field leaves 51 bits for size.
+#[cfg(kani)]
+pub(super) const KANI_MAX_BYTES: usize = (1usize << 51) - 1;
+
+#[cfg(kani)]
+pub(super) fn kani_malloc(len: usize) -> *mut u8 {
+    unsafe extern "C" {
+        fn malloc(size: usize) -> *mut u8;
+    }
+
+    // SAFETY: Kani models malloc as a fresh allocation with symbolic bytes.
+    let ptr = unsafe { malloc(len) };
+    kani::assume(!ptr.is_null());
+    ptr
+}
+
+#[cfg(kani)]
+pub(crate) fn kani_any_bytes() -> &'static [u8] {
+    kani_any_bytes_with_empty_witness().0
+}
+
+#[cfg(kani)]
+pub(super) fn kani_any_bytes_with_empty_witness() -> (&'static [u8], bool) {
+    let len: usize = kani::any_where(|&len| len <= KANI_MAX_BYTES);
+    if len == 0 {
+        let dangling = kani::any();
+        let bytes = if dangling {
+            // SAFETY: An empty slice only needs a non-null aligned pointer.
+            unsafe { slice::from_raw_parts(crate::ptr::NonNull::<u8>::dangling().as_ptr(), 0) }
+        } else {
+            "".as_bytes()
+        };
+        (bytes, dangling)
+    } else {
+        // SAFETY: Kani supplies len initialized symbolic bytes in a live allocation.
+        (unsafe { slice::from_raw_parts(kani_malloc(len), len) }, false)
+    }
+}
+
+#[cfg(kani)]
+mod verify {
+    use super::*;
+
+    fn byte_window(backing: &[u8]) -> (usize, &[u8]) {
+        let left = kani::any_where(|&offset| offset <= backing.len());
+        let right = kani::any_where(|&offset| left <= offset && offset <= backing.len());
+        (left, &backing[left..right])
+    }
+
+    fn indices(bytes: &[u8]) -> CharIndices<'_> {
+        // Only the one code point the target decodes needs to satisfy UTF-8.
+        let front_offset = kani::any_where(|&front| front <= isize::MAX as usize - bytes.len());
+        CharIndices { front_offset, iter: Chars { iter: bytes.iter() } }
+    }
+
+    #[kani::proof_for_contract(<CharIndices as crate::iter::Iterator>::next)]
+    fn check_char_indices_next_contract() {
+        let (left, bytes) = byte_window(kani_any_bytes());
+        let mut iter = indices(bytes);
+        let result = iter.next();
+        kani::cover(bytes.is_empty() && result.is_none(), "empty forward iterator");
+        kani::cover(result.is_some_and(|(_, ch)| ch.len_utf8() == 1), "forward ASCII");
+        kani::cover(result.is_some_and(|(_, ch)| ch.len_utf8() == 4), "forward four-byte scalar");
+        kani::cover(
+            left != 0 && bytes.len() > u32::MAX as usize && result.is_some(),
+            "full-width forward iterator at a nonzero allocation offset",
+        );
+    }
+
+    #[kani::proof_for_contract(<CharIndices as crate::iter::DoubleEndedIterator>::next_back)]
+    fn check_char_indices_next_back_contract() {
+        let (left, bytes) = byte_window(kani_any_bytes());
+        let mut iter = indices(bytes);
+        let result = iter.next_back();
+        kani::cover(bytes.is_empty() && result.is_none(), "empty reverse iterator");
+        kani::cover(result.is_some_and(|(_, ch)| ch.len_utf8() == 1), "reverse ASCII");
+        kani::cover(result.is_some_and(|(_, ch)| ch.len_utf8() == 4), "reverse four-byte scalar");
+        kani::cover(
+            left != 0 && bytes.len() > u32::MAX as usize && result.is_some(),
+            "full-width reverse iterator at a nonzero allocation offset",
+        );
+    }
+
+    fn check_chars_refinement(reverse: bool) {
+        let backing = kani_any_bytes();
+        let (left, bytes) = byte_window(backing);
+        kani::assume(if reverse { kani_utf8_back(bytes) } else { kani_utf8_front(bytes) });
+        let probe: usize = kani::any();
+        let byte = backing.get(probe).copied();
+        let mut real = Chars { iter: bytes.iter() };
+        let mut model = real.clone();
+        assert!(crate::ptr::eq(kani_chars_bytes(&model), bytes));
+        let result = if reverse { real.next_back() } else { real.next() };
+
+        assert!(result.is_none() == bytes.is_empty());
+        if let Some(ch) = result {
+            assert!(kani_accepts_char(bytes, ch, reverse));
+            if !reverse {
+                assert!(kani_accepts_char_with_backing(bytes, ch, false, Some(backing)));
+            }
+            if reverse {
+                model.iter.kani_retreat_back(ch.len_utf8());
+            } else {
+                model.iter.kani_advance_front(ch.len_utf8());
+            }
+        }
+        assert!(real.iter.kani_ptrs_normal() == model.iter.kani_ptrs_normal());
+        assert!(backing.get(probe).copied() == byte);
+        kani::cover(result.is_none(), "empty input leaves both pointers unchanged");
+        kani::cover(result.is_some_and(|ch| ch.len_utf8() == 1), "one-byte scalar");
+        kani::cover(result.is_some_and(|ch| ch.len_utf8() == 4), "four-byte scalar");
+        kani::cover(
+            left != 0 && bytes.len() > u32::MAX as usize && result.is_some(),
+            "full-width input at a nonzero offset",
+        );
+    }
+
+    #[kani::proof]
+    fn check_chars_next_refines_model() {
+        check_chars_refinement(false);
+    }
+
+    #[kani::proof]
+    fn check_chars_next_back_refines_model() {
+        check_chars_refinement(true);
+    }
+}
