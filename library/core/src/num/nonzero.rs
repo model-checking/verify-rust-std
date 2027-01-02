@@ -5462,4 +5462,64 @@ mod verify {
         u128::MAX - 0xFFFFu128,
         u128::MAX
     );
+
+    // Challenge 30: NonZero<T>::ilog2 and NonZero<T>::ilog10 (#728)
+    macro_rules! nonzero_check_ilog {
+        ($t:ty, $nonzero_type:ty, $h2:ident, $h10:ident) => {
+            #[kani::proof]
+            pub fn $h2() {
+                let raw: $t = kani::any();
+                kani::assume(raw > 0);
+                let nz = <$nonzero_type>::new(raw).unwrap();
+                let r = nz.ilog2();
+                let val = raw as u128;
+                assert!(r < 128);
+                assert!((1u128 << r) <= val);
+                if r < 127 {
+                    assert!(val < (1u128 << (r + 1)));
+                }
+            }
+
+            #[kani::proof]
+            pub fn $h10() {
+                let raw: $t = kani::any();
+                kani::assume(raw > 0);
+                let nz = <$nonzero_type>::new(raw).unwrap();
+                let r = nz.ilog10();
+                crate::num::imp::int_log10::verify::assert_ilog10_spec(raw as u128, r);
+            }
+        };
+    }
+
+    nonzero_check_ilog!(u8, core::num::NonZeroU8, nonzero_check_ilog2_u8, nonzero_check_ilog10_u8);
+    nonzero_check_ilog!(
+        u16,
+        core::num::NonZeroU16,
+        nonzero_check_ilog2_u16,
+        nonzero_check_ilog10_u16
+    );
+    nonzero_check_ilog!(
+        u32,
+        core::num::NonZeroU32,
+        nonzero_check_ilog2_u32,
+        nonzero_check_ilog10_u32
+    );
+    nonzero_check_ilog!(
+        u64,
+        core::num::NonZeroU64,
+        nonzero_check_ilog2_u64,
+        nonzero_check_ilog10_u64
+    );
+    nonzero_check_ilog!(
+        u128,
+        core::num::NonZeroU128,
+        nonzero_check_ilog2_u128,
+        nonzero_check_ilog10_u128
+    );
+    nonzero_check_ilog!(
+        usize,
+        core::num::NonZeroUsize,
+        nonzero_check_ilog2_usize,
+        nonzero_check_ilog10_usize
+    );
 }
