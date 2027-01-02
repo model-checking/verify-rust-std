@@ -664,6 +664,7 @@ impl char {
     #[rustc_const_stable(feature = "const_char_len_utf", since = "1.52.0")]
     #[inline]
     #[must_use]
+    #[cfg_attr(flux, flux::spec(fn(self: char[@c]) -> usize[char_len_utf8(c)]))]
     pub const fn len_utf8(self) -> usize {
         len_utf8(self as u32)
     }
@@ -2711,3 +2712,10 @@ mod verify {
         as_ascii_clone(&non_ascii);
     }
 }
+
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::char_len_utf8;
+}]
+#[cfg(flux)]
+const _: () = ();

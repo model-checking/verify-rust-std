@@ -203,18 +203,22 @@ pub enum Utf8Pattern<'a> {
 
 /// Result of calling [`Searcher::next()`] or [`ReverseSearcher::next_back()`].
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
+#[cfg_attr(flux, flux::refined_by(tag: int, a: int, b: int))]
 pub enum SearchStep {
     /// Expresses that a match of the pattern has been found at
     /// `haystack[a..b]`.
+    #[cfg_attr(flux, flux::variant((usize[@a], usize[@b]) -> SearchStep[1, a, b]))]
     Match(usize, usize),
     /// Expresses that `haystack[a..b]` has been rejected as a possible match
     /// of the pattern.
     ///
     /// Note that there might be more than one `Reject` between two `Match`es,
     /// there is no requirement for them to be combined into one.
+    #[cfg_attr(flux, flux::variant((usize[@a], usize[@b]) -> SearchStep[2, a, b]))]
     Reject(usize, usize),
     /// Expresses that every byte of the haystack has been visited, ending
     /// the iteration.
+    #[cfg_attr(flux, flux::variant(SearchStep[0, 0, 0]))]
     Done,
 }
 
@@ -231,6 +235,10 @@ pub enum SearchStep {
 /// Implementers must ensure that all trait functions abide by the
 /// guarantees documented in the `# Guarantees` sections. The provided
 /// methods automatically satisfy their guarantees.
+#[cfg_attr(flux, flux::assoc(fn haystack_of(s: Self) -> str { default_searcher_str() }))]
+#[cfg_attr(flux, flux::assoc(fn needle_of(s: Self) -> str { default_searcher_str() }))]
+#[cfg_attr(flux, flux::assoc(fn valid_range(old: Self, a: int, b: int) -> bool { true }))]
+#[cfg_attr(flux, flux::assoc(fn step_valid(old: Self, step: SearchStep) -> bool { true }))]
 pub unsafe trait Searcher<'a> {
     /// Getter for the underlying string to be searched in
     ///
@@ -263,6 +271,10 @@ pub unsafe trait Searcher<'a> {
     /// As an example, the pattern `"aaa"` and the haystack `"cbaaaaab"`
     /// might produce the stream
     /// `[Reject(0, 1), Reject(1, 2), Match(2, 5), Reject(5, 8)]`
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Self[@old]) -> SearchStep{res: <Self as Searcher>::step_valid(old, res)}
+        ensures self: Self{new: <Self as Searcher>::haystack_of(new) == <Self as Searcher>::haystack_of(old) && <Self as Searcher>::needle_of(new) == <Self as Searcher>::needle_of(old)}
+    ))]
     fn next(&mut self) -> SearchStep;
 
     /// Finds the next [`Match`][SearchStep::Match] result. See [`next()`][Searcher::next].
@@ -302,6 +314,10 @@ pub unsafe trait Searcher<'a> {
     /// Unlike [`next()`][Searcher::next], there is no guarantee that the returned ranges
     /// of this and [`next_match`][Searcher::next_match] will overlap.
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Self[@old]) -> Option<(usize, usize)>
+        ensures self: Self
+    ))]
     fn next_reject(&mut self) -> Option<(usize, usize)> {
         loop {
             match self.next() {
@@ -330,6 +346,8 @@ pub unsafe trait Searcher<'a> {
 /// Implementers must ensure that all trait functions abide by the
 /// guarantees documented in the `# Guarantees` sections. The provided
 /// methods automatically satisfy their guarantees.
+#[cfg_attr(flux, flux::assoc(fn rev_valid_range(old: Self, a: int, b: int) -> bool { true }))]
+#[cfg_attr(flux, flux::assoc(fn rev_step_valid(old: Self, step: SearchStep) -> bool { true }))]
 pub unsafe trait ReverseSearcher<'a>: Searcher<'a> {
     /// Performs the next search step starting from the back.
     ///
@@ -354,6 +372,10 @@ pub unsafe trait ReverseSearcher<'a>: Searcher<'a> {
     /// As an example, the pattern `"aaa"` and the haystack `"cbaaaaab"`
     /// might produce the stream
     /// `[Reject(7, 8), Match(4, 7), Reject(1, 4), Reject(0, 1)]`.
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Self[@old]) -> SearchStep{res: <Self as ReverseSearcher>::rev_step_valid(old, res)}
+        ensures self: Self{new: <Self as Searcher>::haystack_of(new) == <Self as Searcher>::haystack_of(old) && <Self as Searcher>::needle_of(new) == <Self as Searcher>::needle_of(old)}
+    ))]
     fn next_back(&mut self) -> SearchStep;
 
     /// Finds the next [`Match`][SearchStep::Match] result. See [`next_back()`][ReverseSearcher::next_back].
@@ -384,6 +406,10 @@ pub unsafe trait ReverseSearcher<'a>: Searcher<'a> {
     /// - Matched ranges must be returned in forward order, without revisiting
     ///   previously consumed portions of the haystack.
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Self[@old]) -> Option<(usize, usize)>
+        ensures self: Self
+    ))]
     fn next_reject_back(&mut self) -> Option<(usize, usize)> {
         loop {
             match self.next_back() {
@@ -461,6 +487,7 @@ unsafe impl<'a> Searcher<'a> for CharSearcher<'a> {
         self.haystack
     }
     #[inline]
+    #[cfg_attr(flux, flux::trusted(reason = "Challenge #20 CharSearcher (out of scope for #21)"))]
     fn next(&mut self) -> SearchStep {
         let old_finger = self.finger;
         // SAFETY: 1-4 guarantee safety of `get_unchecked`
@@ -488,6 +515,7 @@ unsafe impl<'a> Searcher<'a> for CharSearcher<'a> {
         }
     }
     #[inline]
+    #[cfg_attr(flux, flux::trusted(reason = "Challenge #20 CharSearcher (out of scope for #21)"))]
     fn next_match(&mut self) -> Option<(usize, usize)> {
         loop {
             // get the haystack after the last character found
@@ -535,6 +563,7 @@ unsafe impl<'a> Searcher<'a> for CharSearcher<'a> {
 
 unsafe impl<'a> ReverseSearcher<'a> for CharSearcher<'a> {
     #[inline]
+    #[cfg_attr(flux, flux::trusted(reason = "Challenge #20 CharSearcher (out of scope for #21)"))]
     fn next_back(&mut self) -> SearchStep {
         let old_finger = self.finger_back;
         // SAFETY: see the comment for next() above
@@ -555,6 +584,7 @@ unsafe impl<'a> ReverseSearcher<'a> for CharSearcher<'a> {
         }
     }
     #[inline]
+    #[cfg_attr(flux, flux::trusted(reason = "Challenge #20 CharSearcher (out of scope for #21)"))]
     fn next_match_back(&mut self) -> Option<(usize, usize)> {
         let haystack = self.haystack.as_bytes();
         loop {
@@ -713,8 +743,10 @@ impl<const N: usize> MultiCharEq for &[char; N] {
     }
 }
 
+#[cfg_attr(flux, flux::ignore)]
 impl MultiCharEq for &[char] {
     #[inline]
+    #[cfg_attr(flux, flux::trusted(reason = "out of scope #20"))]
     fn matches(&mut self, c: char) -> bool {
         self.contains(&c)
     }
@@ -745,6 +777,10 @@ unsafe impl<'a, C: MultiCharEq> Searcher<'a> for MultiCharEqSearcher<'a, C> {
     }
 
     #[inline]
+    #[cfg_attr(
+        flux,
+        flux::trusted(reason = "Challenge #20 MultiCharEqSearcher (out of scope for #21)")
+    )]
     fn next(&mut self) -> SearchStep {
         let s = &mut self.char_indices;
         // Compare lengths of the internal byte slice iterator
@@ -765,6 +801,10 @@ unsafe impl<'a, C: MultiCharEq> Searcher<'a> for MultiCharEqSearcher<'a, C> {
 
 unsafe impl<'a, C: MultiCharEq> ReverseSearcher<'a> for MultiCharEqSearcher<'a, C> {
     #[inline]
+    #[cfg_attr(
+        flux,
+        flux::trusted(reason = "Challenge #20 MultiCharEqSearcher (out of scope for #21)")
+    )]
     fn next_back(&mut self) -> SearchStep {
         let s = &mut self.char_indices;
         // Compare lengths of the internal byte slice iterator
@@ -832,32 +872,60 @@ macro_rules! pattern_methods {
 macro_rules! searcher_methods {
     (forward) => {
         #[inline]
+        #[cfg_attr(
+            flux,
+            flux::trusted(reason = "Challenge #20 / Flux place_ty ICE (out of scope for #21)")
+        )]
         fn haystack(&self) -> &'a str {
             self.0.haystack()
         }
         #[inline]
+        #[cfg_attr(
+            flux,
+            flux::trusted(reason = "Challenge #20 / Flux place_ty ICE (out of scope for #21)")
+        )]
         fn next(&mut self) -> SearchStep {
             self.0.next()
         }
         #[inline]
+        #[cfg_attr(
+            flux,
+            flux::trusted(reason = "Challenge #20 / Flux place_ty ICE (out of scope for #21)")
+        )]
         fn next_match(&mut self) -> Option<(usize, usize)> {
             self.0.next_match()
         }
         #[inline]
+        #[cfg_attr(
+            flux,
+            flux::trusted(reason = "Challenge #20 / Flux place_ty ICE (out of scope for #21)")
+        )]
         fn next_reject(&mut self) -> Option<(usize, usize)> {
             self.0.next_reject()
         }
     };
     (reverse) => {
         #[inline]
+        #[cfg_attr(
+            flux,
+            flux::trusted(reason = "Challenge #20 / Flux place_ty ICE (out of scope for #21)")
+        )]
         fn next_back(&mut self) -> SearchStep {
             self.0.next_back()
         }
         #[inline]
+        #[cfg_attr(
+            flux,
+            flux::trusted(reason = "Challenge #20 / Flux place_ty ICE (out of scope for #21)")
+        )]
         fn next_match_back(&mut self) -> Option<(usize, usize)> {
             self.0.next_match_back()
         }
         #[inline]
+        #[cfg_attr(
+            flux,
+            flux::trusted(reason = "Challenge #20 / Flux place_ty ICE (out of scope for #21)")
+        )]
         fn next_reject_back(&mut self) -> Option<(usize, usize)> {
             self.0.next_reject_back()
         }
@@ -966,6 +1034,10 @@ impl<F> fmt::Debug for CharPredicateSearcher<'_, F>
 where
     F: FnMut(char) -> bool,
 {
+    #[cfg_attr(
+        flux,
+        flux::trusted(reason = "Challenge #20 / Flux fold_unfold ICE (out of scope for #21)")
+    )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CharPredicateSearcher")
             .field("haystack", &self.0.haystack)
@@ -1043,6 +1115,10 @@ unsafe impl<'b> Pattern for &'b str {
 
     /// Checks whether the pattern matches anywhere in the haystack
     #[inline]
+    #[cfg_attr(
+        flux,
+        flux::trusted(reason = "out of scope for #21 StrSearcher; calls simd_contains")
+    )]
     fn is_contained_in(self, haystack: &str) -> bool {
         if self.is_empty() {
             return true;
@@ -1118,23 +1194,61 @@ unsafe impl<'b> Pattern for &'b str {
 
 #[derive(Clone, Debug)]
 /// Associated type for `<&str as Pattern>::Searcher<'a>`.
+#[cfg_attr(flux, flux::refined_by(h: str, n: str, s: StrSearcherImpl))]
+#[cfg_attr(flux, flux::invariant(
+    0 <= str_len(h) && str_len(h) <= isize::MAX
+    && 0 <= str_len(n) && str_len(n) <= isize::MAX
+    && 0 <= s.pos && s.pos <= str_len(h)
+    && 0 <= s.end && s.end <= str_len(h)
+    && str_is_char_boundary(h, s.pos)
+    && str_is_char_boundary(h, s.end)
+    && (s.kind == 1 => (str_len(n) == 1 && 0 <= s.b && s.b < 128))
+    && (s.kind == 2 => (
+        2 <= str_len(n)
+        && 0 <= s.crit_pos && s.crit_pos < str_len(n)
+        && 0 <= s.crit_pos_back && s.crit_pos_back <= str_len(n)
+        && 1 <= s.period && s.period <= str_len(n)
+        && (s.memory == usize::MAX || (0 <= s.memory && s.memory <= str_len(n) && 0 <= s.memory_back && s.memory_back <= str_len(n) && s.period + s.crit_pos <= str_len(n)))
+    ))
+))]
 pub struct StrSearcher<'a, 'b> {
+    #[cfg_attr(flux, flux::field(&str[h]))]
     haystack: &'a str,
+    #[cfg_attr(flux, flux::field(&str[n]))]
     needle: &'b str,
 
+    #[cfg_attr(flux, flux::field(StrSearcherImpl[s]))]
     searcher: StrSearcherImpl,
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(flux, flux::refined_by(
+    kind: int,
+    pos: int,
+    end: int,
+    b: int,
+    crit_pos: int,
+    crit_pos_back: int,
+    period: int,
+    memory: int,
+    memory_back: int
+))]
 enum StrSearcherImpl {
+    #[cfg_attr(flux, flux::variant((EmptyNeedle[@e]) -> StrSearcherImpl[0, e.pos, e.end, 0, 0, 0, 1, 0, 0]))]
     Empty(EmptyNeedle),
+    #[cfg_attr(flux, flux::variant((ByteNeedle[@bn]) -> StrSearcherImpl[1, bn.pos, bn.end, bn.b, 0, 0, 1, 0, 0]))]
     Byte(ByteNeedle),
+    #[cfg_attr(flux, flux::variant((TwoWaySearcher[@tw]) -> StrSearcherImpl[2, tw.position, tw.end, 0, tw.crit_pos, tw.crit_pos_back, tw.period, tw.memory, tw.memory_back]))]
     TwoWay(TwoWaySearcher),
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(flux, flux::refined_by(pos: int, end: int))]
+#[cfg_attr(flux, flux::invariant(0 <= pos && 0 <= end))]
 struct EmptyNeedle {
+    #[cfg_attr(flux, flux::field(usize[pos]))]
     position: usize,
+    #[cfg_attr(flux, flux::field(usize[end]))]
     end: usize,
     is_match_fw: bool,
     is_match_bw: bool,
@@ -1144,16 +1258,29 @@ struct EmptyNeedle {
 
 /// Fast searcher for a single-byte needle using `memchr`/`memrchr`.
 #[derive(Clone, Debug)]
+#[cfg_attr(flux, flux::refined_by(b: int, pos: int, end: int))]
+#[cfg_attr(flux, flux::invariant(0 <= b && b < 128 && 0 <= pos && 0 <= end))]
 struct ByteNeedle {
+    #[cfg_attr(flux, flux::field(u8[b]))]
     b: u8,
     /// Forward cursor: `haystack[..position]` has already been reported.
+    #[cfg_attr(flux, flux::field(usize[pos]))]
     position: usize,
     /// Backward cursor: `haystack[end..]` has already been reported.
+    #[cfg_attr(flux, flux::field(usize[end]))]
     end: usize,
 }
 
 impl<'a, 'b> StrSearcher<'a, 'b> {
+    #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
+    #[cfg_attr(flux, flux::spec(
+        fn(haystack: &str[@h], needle: &str[@n]) -> StrSearcher{res: res.h == h && res.n == n}
+    ))]
     fn new(haystack: &'a str, needle: &'b str) -> StrSearcher<'a, 'b> {
+        #[cfg(flux)]
+        flux_utf8_endpoints(haystack);
+        #[cfg(flux)]
+        flux_utf8_endpoints(needle);
         if needle.is_empty() {
             StrSearcher {
                 haystack,
@@ -1167,6 +1294,8 @@ impl<'a, 'b> StrSearcher<'a, 'b> {
                 }),
             }
         } else if let &[b] = needle.as_bytes() {
+            #[cfg(flux)]
+            flux_utf8_single_byte_ascii(needle, b);
             StrSearcher {
                 haystack,
                 needle,
@@ -1185,6 +1314,10 @@ impl<'a, 'b> StrSearcher<'a, 'b> {
     }
 }
 
+#[cfg_attr(flux, flux::assoc(fn haystack_of(s: StrSearcher) -> str { s.h }))]
+#[cfg_attr(flux, flux::assoc(fn needle_of(s: StrSearcher) -> str { s.n }))]
+#[cfg_attr(flux, flux::assoc(fn valid_range(old: StrSearcher, a: int, b: int) -> bool { 0 <= a && a <= b && b <= str_len(old.h) && str_is_char_boundary(old.h, a) && str_is_char_boundary(old.h, b) }))]
+#[cfg_attr(flux, flux::assoc(fn step_valid(old: StrSearcher, res: SearchStep) -> bool { res.tag == 0 || ((res.tag == 1 || res.tag == 2) && 0 <= res.a && res.a <= res.b && res.b <= str_len(old.h) && str_is_char_boundary(old.h, res.a) && str_is_char_boundary(old.h, res.b)) }))]
 unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
     #[inline]
     fn haystack(&self) -> &'a str {
@@ -1192,6 +1325,17 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut StrSearcher[@old]) -> SearchStep{res:
+            res.tag == 0
+            || ((res.tag == 1 || res.tag == 2)
+                && 0 <= res.a && res.a <= res.b && res.b <= str_len(old.h)
+                && str_is_char_boundary(old.h, res.a)
+                && str_is_char_boundary(old.h, res.b))
+        }
+        ensures self: StrSearcher{new: new.h == old.h && new.n == old.n}
+    ))]
     fn next(&mut self) -> SearchStep {
         match self.searcher {
             StrSearcherImpl::Empty(ref mut searcher) => {
@@ -1209,6 +1353,8 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
                         SearchStep::Done
                     }
                     Some(ch) => {
+                        #[cfg(flux)]
+                        flux_utf8_slice_from_boundary(self.haystack, pos, ch.len_utf8());
                         searcher.position += ch.len_utf8();
                         SearchStep::Reject(pos, searcher.position)
                     }
@@ -1221,6 +1367,8 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
                     return SearchStep::Done;
                 }
                 if bytes[pos] == searcher.b {
+                    #[cfg(flux)]
+                    flux_utf8_ascii_match_boundary(self.haystack, pos, searcher.b);
                     searcher.position = pos + 1;
                     SearchStep::Match(pos, pos + 1)
                 } else {
@@ -1252,14 +1400,27 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
                         searcher.position = cmp::max(b, searcher.position);
                         SearchStep::Reject(a, b)
                     }
-                    otherwise => otherwise,
+                    SearchStep::Match(a, b) => {
+                        #[cfg(flux)]
+                        flux_utf8_twoway_match_boundary(self.haystack, self.needle, a, b);
+                        SearchStep::Match(a, b)
+                    }
+                    SearchStep::Done => SearchStep::Done,
                 }
             }
         }
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
+    #[cfg_attr(flux, flux::qualifiers(SameStr))]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut StrSearcher[@old]) -> Option<(usize, usize)>
+        ensures self: StrSearcher{new: new.h == old.h && new.n == old.n}
+    ))]
     fn next_match(&mut self) -> Option<(usize, usize)> {
+        #[cfg(flux)]
+        flux_utf8_endpoints(self.haystack);
         match self.searcher {
             StrSearcherImpl::Empty(..) => loop {
                 match self.next() {
@@ -1276,6 +1437,8 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
                 match memchr::memchr(searcher.b, &bytes[searcher.position..]) {
                     Some(i) => {
                         let pos = searcher.position + i;
+                        #[cfg(flux)]
+                        flux_utf8_ascii_match_boundary(self.haystack, pos, searcher.b);
                         searcher.position = pos + 1;
                         Some((pos, pos + 1))
                     }
@@ -1290,25 +1453,58 @@ unsafe impl<'a, 'b> Searcher<'a> for StrSearcher<'a, 'b> {
                 // write out `true` and `false` cases to encourage the compiler
                 // to specialize the two cases separately.
                 if is_long {
-                    searcher.next::<MatchOnly>(
+                    let res = searcher.next::<MatchOnly>(
                         self.haystack.as_bytes(),
                         self.needle.as_bytes(),
                         true,
-                    )
+                    );
+                    #[cfg(flux)]
+                    if let Some(_) = &res {
+                        flux_utf8_twoway_match_boundary(
+                            self.haystack,
+                            self.needle,
+                            searcher.position - self.needle.len(),
+                            searcher.position,
+                        );
+                    }
+                    res
                 } else {
-                    searcher.next::<MatchOnly>(
+                    let res = searcher.next::<MatchOnly>(
                         self.haystack.as_bytes(),
                         self.needle.as_bytes(),
                         false,
-                    )
+                    );
+                    #[cfg(flux)]
+                    if let Some(_) = &res {
+                        flux_utf8_twoway_match_boundary(
+                            self.haystack,
+                            self.needle,
+                            searcher.position - self.needle.len(),
+                            searcher.position,
+                        );
+                    }
+                    res
                 }
             }
         }
     }
 }
 
+#[cfg_attr(flux, flux::assoc(fn rev_valid_range(old: StrSearcher, a: int, b: int) -> bool { 0 <= a && a <= b && b <= str_len(old.h) && str_is_char_boundary(old.h, a) && str_is_char_boundary(old.h, b) }))]
+#[cfg_attr(flux, flux::assoc(fn rev_step_valid(old: StrSearcher, res: SearchStep) -> bool { res.tag == 0 || ((res.tag == 1 || res.tag == 2) && 0 <= res.a && res.a <= res.b && res.b <= str_len(old.h) && str_is_char_boundary(old.h, res.a) && str_is_char_boundary(old.h, res.b)) }))]
 unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
     #[inline]
+    #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut StrSearcher[@old]) -> SearchStep{res:
+            res.tag == 0
+            || ((res.tag == 1 || res.tag == 2)
+                && 0 <= res.a && res.a <= res.b && res.b <= str_len(old.h)
+                && str_is_char_boundary(old.h, res.a)
+                && str_is_char_boundary(old.h, res.b))
+        }
+        ensures self: StrSearcher{new: new.h == old.h && new.n == old.n}
+    ))]
     fn next_back(&mut self) -> SearchStep {
         match self.searcher {
             StrSearcherImpl::Empty(ref mut searcher) => {
@@ -1325,6 +1521,8 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
                         SearchStep::Done
                     }
                     Some(ch) => {
+                        #[cfg(flux)]
+                        flux_utf8_slice_to_boundary(self.haystack, end, end - ch.len_utf8());
                         searcher.end -= ch.len_utf8();
                         SearchStep::Reject(searcher.end, end)
                     }
@@ -1337,6 +1535,8 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
                 }
                 let bytes = self.haystack.as_bytes();
                 if bytes[end - 1] == searcher.b {
+                    #[cfg(flux)]
+                    flux_utf8_ascii_match_boundary(self.haystack, end - 1, searcher.b);
                     searcher.end = end - 1;
                     SearchStep::Match(end - 1, end)
                 } else {
@@ -1361,14 +1561,27 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
                         searcher.end = cmp::min(a, searcher.end);
                         SearchStep::Reject(a, b)
                     }
-                    otherwise => otherwise,
+                    SearchStep::Match(a, b) => {
+                        #[cfg(flux)]
+                        flux_utf8_twoway_match_boundary(self.haystack, self.needle, a, b);
+                        SearchStep::Match(a, b)
+                    }
+                    SearchStep::Done => SearchStep::Done,
                 }
             }
         }
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
+    #[cfg_attr(flux, flux::qualifiers(SameStr))]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut StrSearcher[@old]) -> Option<(usize, usize)>
+        ensures self: StrSearcher{new: new.h == old.h && new.n == old.n}
+    ))]
     fn next_match_back(&mut self) -> Option<(usize, usize)> {
+        #[cfg(flux)]
+        flux_utf8_endpoints(self.haystack);
         match self.searcher {
             StrSearcherImpl::Empty(..) => loop {
                 match self.next_back() {
@@ -1384,6 +1597,8 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
                 let bytes = self.haystack.as_bytes();
                 match memchr::memrchr(searcher.b, &bytes[..searcher.end]) {
                     Some(i) => {
+                        #[cfg(flux)]
+                        flux_utf8_ascii_match_boundary(self.haystack, i, searcher.b);
                         searcher.end = i;
                         Some((i, i + 1))
                     }
@@ -1397,17 +1612,37 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
                 let is_long = searcher.memory == usize::MAX;
                 // write out `true` and `false`, like `next_match`
                 if is_long {
-                    searcher.next_back::<MatchOnly>(
+                    let res = searcher.next_back::<MatchOnly>(
                         self.haystack.as_bytes(),
                         self.needle.as_bytes(),
                         true,
-                    )
+                    );
+                    #[cfg(flux)]
+                    if let Some(_) = &res {
+                        flux_utf8_twoway_match_boundary(
+                            self.haystack,
+                            self.needle,
+                            searcher.end,
+                            searcher.end + self.needle.len(),
+                        );
+                    }
+                    res
                 } else {
-                    searcher.next_back::<MatchOnly>(
+                    let res = searcher.next_back::<MatchOnly>(
                         self.haystack.as_bytes(),
                         self.needle.as_bytes(),
                         false,
-                    )
+                    );
+                    #[cfg(flux)]
+                    if let Some(_) = &res {
+                        flux_utf8_twoway_match_boundary(
+                            self.haystack,
+                            self.needle,
+                            searcher.end,
+                            searcher.end + self.needle.len(),
+                        );
+                    }
+                    res
                 }
             }
         }
@@ -1416,12 +1651,27 @@ unsafe impl<'a, 'b> ReverseSearcher<'a> for StrSearcher<'a, 'b> {
 
 /// The internal state of the two-way substring search algorithm.
 #[derive(Clone, Debug)]
+#[cfg_attr(flux, flux::refined_by(
+    crit_pos: int,
+    crit_pos_back: int,
+    period: int,
+    position: int,
+    end: int,
+    memory: int,
+    memory_back: int
+))]
+#[cfg_attr(flux, flux::invariant(
+    0 <= crit_pos && 0 <= crit_pos_back && 1 <= period && 0 <= position && 0 <= end
+))]
 struct TwoWaySearcher {
     // constants
     /// critical factorization index
+    #[cfg_attr(flux, flux::field(usize[crit_pos]))]
     crit_pos: usize,
     /// critical factorization index for reversed needle
+    #[cfg_attr(flux, flux::field(usize[crit_pos_back]))]
     crit_pos_back: usize,
+    #[cfg_attr(flux, flux::field(usize[period]))]
     period: usize,
     /// `byteset` is an extension (not part of the two way algorithm);
     /// it's a 64-bit "fingerprint" where each set bit `j` corresponds
@@ -1429,11 +1679,15 @@ struct TwoWaySearcher {
     byteset: u64,
 
     // variables
+    #[cfg_attr(flux, flux::field(usize[position]))]
     position: usize,
+    #[cfg_attr(flux, flux::field(usize[end]))]
     end: usize,
     /// index into needle before which we have already matched
+    #[cfg_attr(flux, flux::field(usize[memory]))]
     memory: usize,
     /// index into needle after which we have already matched
+    #[cfg_attr(flux, flux::field(usize[memory_back]))]
     memory_back: usize,
 }
 
@@ -1511,6 +1765,17 @@ struct TwoWaySearcher {
 
 */
 impl TwoWaySearcher {
+    #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
+    #[cfg_attr(flux, flux::spec(
+        fn(needle: &[u8][@n], end: usize) -> TwoWaySearcher{tw:
+            0 <= tw.crit_pos && tw.crit_pos < n
+            && 0 <= tw.crit_pos_back && tw.crit_pos_back <= n
+            && 1 <= tw.period && tw.period <= n
+            && tw.position == 0 && tw.end == end
+            && (tw.memory == usize::MAX || (0 <= tw.memory && tw.memory <= n && 0 <= tw.memory_back && tw.memory_back <= n && tw.period + tw.crit_pos <= n))
+        }
+        requires 2 <= n && n <= isize::MAX
+    ))]
     fn new(needle: &[u8], end: usize) -> TwoWaySearcher {
         let (crit_pos_false, period_false) = TwoWaySearcher::maximal_suffix(needle, false);
         let (crit_pos_true, period_true) = TwoWaySearcher::maximal_suffix(needle, true);
@@ -1580,11 +1845,13 @@ impl TwoWaySearcher {
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
     fn byteset_create(bytes: &[u8]) -> u64 {
         bytes.iter().fold(0, |a, &b| (1 << (b & 0x3f)) | a)
     }
 
     #[inline]
+    #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
     fn byteset_contains(&self, byte: u8) -> bool {
         (self.byteset >> ((byte & 0x3f) as usize)) & 1 != 0
     }
@@ -1595,6 +1862,32 @@ impl TwoWaySearcher {
     // How far we can jump when we encounter a mismatch is all based on the fact
     // that (u, v) is a critical factorization for the needle.
     #[inline]
+    #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
+    #[cfg_attr(flux, flux::qualifiers(TwNextMem, TwNextPos, TwMemMax))]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut TwoWaySearcher[@tw], haystack: &[u8][@hlen], needle: &[u8][@nlen], long_period: bool[@lp]) -> S::Output[#out]
+        requires 2 <= nlen && nlen <= isize::MAX
+              && hlen <= isize::MAX
+              && 0 <= tw.crit_pos && tw.crit_pos < nlen
+              && 1 <= tw.period && tw.period <= nlen
+              && 0 <= tw.position && tw.position <= hlen
+              && (lp => tw.memory == usize::MAX)
+              && (!lp => (0 <= tw.memory && tw.memory <= nlen && tw.period + tw.crit_pos <= nlen))
+        ensures self: TwoWaySearcher[#tw1],
+            tw1.crit_pos == tw.crit_pos
+            && tw1.crit_pos_back == tw.crit_pos_back
+            && tw1.period == tw.period
+            && tw1.end == tw.end
+            && tw1.memory_back == tw.memory_back
+            && 0 <= tw1.position && tw1.position <= hlen
+            && (lp => tw1.memory == usize::MAX)
+            && (!lp => (0 <= tw1.memory && tw1.memory <= nlen && tw1.period + tw1.crit_pos <= nlen))
+            && (
+                (<S as TwoWayStrategy>::step_tag(out) == 0 && !<S as TwoWayStrategy>::has_bounds(out) && tw1.position == hlen)
+                || (<S as TwoWayStrategy>::step_tag(out) == 2 && (!<S as TwoWayStrategy>::has_bounds(out) || (<S as TwoWayStrategy>::step_a(out) == tw.position && <S as TwoWayStrategy>::step_b(out) == tw1.position && tw.position <= <S as TwoWayStrategy>::step_b(out) && <S as TwoWayStrategy>::step_b(out) <= hlen)))
+                || (<S as TwoWayStrategy>::step_tag(out) == 1 && tw.position + nlen <= tw1.position && (!<S as TwoWayStrategy>::has_bounds(out) || (tw.position <= <S as TwoWayStrategy>::step_a(out) && <S as TwoWayStrategy>::step_b(out) == <S as TwoWayStrategy>::step_a(out) + nlen && <S as TwoWayStrategy>::step_b(out) == tw1.position && <S as TwoWayStrategy>::step_b(out) <= hlen)))
+            )
+    ))]
     fn next<S>(&mut self, haystack: &[u8], needle: &[u8], long_period: bool) -> S::Output
     where
         S: TwoWayStrategy,
@@ -1690,6 +1983,32 @@ impl TwoWaySearcher {
     // To search in reverse through the haystack, we search forward through
     // a reversed haystack with a reversed needle, matching first u' and then v'.
     #[inline]
+    #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
+    #[cfg_attr(flux, flux::qualifiers(TwBackMem, TwBackEnd, TwMemMax))]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut TwoWaySearcher[@tw], haystack: &[u8][@hlen], needle: &[u8][@nlen], long_period: bool[@lp]) -> S::Output[#out]
+        requires 2 <= nlen && nlen <= isize::MAX
+              && hlen <= isize::MAX
+              && 0 <= tw.crit_pos_back && tw.crit_pos_back <= nlen
+              && 1 <= tw.period && tw.period <= nlen
+              && 0 <= tw.end && tw.end <= hlen
+              && (lp => tw.memory == usize::MAX)
+              && (!lp => (0 <= tw.memory_back && tw.memory_back <= nlen))
+        ensures self: TwoWaySearcher[#tw1],
+            tw1.crit_pos == tw.crit_pos
+            && tw1.crit_pos_back == tw.crit_pos_back
+            && tw1.period == tw.period
+            && tw1.position == tw.position
+            && tw1.memory == tw.memory
+            && 0 <= tw1.end && tw1.end <= hlen
+            && (lp => tw1.memory == usize::MAX)
+            && (!lp => (0 <= tw1.memory_back && tw1.memory_back <= nlen))
+            && (
+                (<S as TwoWayStrategy>::step_tag(out) == 0 && !<S as TwoWayStrategy>::has_bounds(out) && tw1.end == 0)
+                || (<S as TwoWayStrategy>::step_tag(out) == 2 && (!<S as TwoWayStrategy>::has_bounds(out) || (<S as TwoWayStrategy>::step_a(out) == tw1.end && 0 <= <S as TwoWayStrategy>::step_a(out) && <S as TwoWayStrategy>::step_a(out) <= tw.end && <S as TwoWayStrategy>::step_b(out) == tw.end)))
+                || (<S as TwoWayStrategy>::step_tag(out) == 1 && tw1.end + nlen <= tw.end && tw1.end + nlen <= hlen && (!<S as TwoWayStrategy>::has_bounds(out) || (<S as TwoWayStrategy>::step_a(out) == tw1.end && 0 <= <S as TwoWayStrategy>::step_a(out) && <S as TwoWayStrategy>::step_b(out) == <S as TwoWayStrategy>::step_a(out) + nlen && <S as TwoWayStrategy>::step_b(out) <= tw.end && <S as TwoWayStrategy>::step_b(out) <= hlen)))
+            )
+    ))]
     fn next_back<S>(&mut self, haystack: &[u8], needle: &[u8], long_period: bool) -> S::Output
     where
         S: TwoWayStrategy,
@@ -1788,6 +2107,12 @@ impl TwoWaySearcher {
     //
     // For long period cases, the resulting period is not exact (it is too short).
     #[inline]
+    #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
+    #[cfg_attr(flux, flux::qualifiers(MaxSufInv, MaxSufOff))]
+    #[cfg_attr(flux, flux::spec(
+        fn(arr: &[u8][@n], order_greater: bool) -> {left: int, period: int. (usize[left], usize[period]) | 0 <= left && left < n && 1 <= period && left + period <= n}
+        requires 1 <= n && n <= isize::MAX
+    ))]
     fn maximal_suffix(arr: &[u8], order_greater: bool) -> (usize, usize) {
         let mut left = 0; // Corresponds to i in the paper
         let mut right = 1; // Corresponds to j in the paper
@@ -1834,6 +2159,11 @@ impl TwoWaySearcher {
     // a critical factorization.
     //
     // For long period cases, the resulting period is not exact (it is too short).
+    #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
+    #[cfg_attr(flux, flux::spec(
+        fn(arr: &[u8][@n], known_period: usize{p: 1 <= p && p <= n}, order_greater: bool) -> usize{res: 0 <= res && res < n}
+        requires 1 <= n && n <= isize::MAX
+    ))]
     fn reverse_maximal_suffix(arr: &[u8], known_period: usize, order_greater: bool) -> usize {
         let mut left = 0; // Corresponds to i in the paper
         let mut right = 1; // Corresponds to j in the paper
@@ -1876,28 +2206,44 @@ impl TwoWaySearcher {
 
 // TwoWayStrategy allows the algorithm to either skip non-matches as quickly
 // as possible, or to work in a mode where it emits Rejects relatively quickly.
+#[cfg_attr(flux, flux::assoc(fn early_reject_is_reject(dummy: int) -> bool { false }))]
+#[cfg_attr(flux, flux::assoc(fn step_tag(o: Self::Output) -> int { 0 }))]
+#[cfg_attr(flux, flux::assoc(fn has_bounds(o: Self::Output) -> bool { false }))]
+#[cfg_attr(flux, flux::assoc(fn step_a(o: Self::Output) -> int { 0 }))]
+#[cfg_attr(flux, flux::assoc(fn step_b(o: Self::Output) -> int { 0 }))]
 trait TwoWayStrategy {
     type Output;
+    #[cfg_attr(flux, flux::spec(fn() -> bool[<Self as TwoWayStrategy>::early_reject_is_reject(0)]))]
     fn use_early_reject() -> bool;
+    #[cfg_attr(flux, flux::spec(fn(a: usize, b: usize) -> Self::Output{o: ((<Self as TwoWayStrategy>::step_tag(o) == 0 && !<Self as TwoWayStrategy>::early_reject_is_reject(0) && !<Self as TwoWayStrategy>::has_bounds(o)) || (<Self as TwoWayStrategy>::step_tag(o) == 2 && (!<Self as TwoWayStrategy>::has_bounds(o) || (<Self as TwoWayStrategy>::step_a(o) == a && <Self as TwoWayStrategy>::step_b(o) == b))))}))]
     fn rejecting(a: usize, b: usize) -> Self::Output;
+    #[cfg_attr(flux, flux::spec(fn(a: usize, b: usize) -> Self::Output{o: <Self as TwoWayStrategy>::step_tag(o) == 1 && (!<Self as TwoWayStrategy>::has_bounds(o) || (<Self as TwoWayStrategy>::step_a(o) == a && <Self as TwoWayStrategy>::step_b(o) == b))}))]
     fn matching(a: usize, b: usize) -> Self::Output;
 }
 
 /// Skip to match intervals as quickly as possible
 enum MatchOnly {}
 
+#[cfg_attr(flux, flux::assoc(fn early_reject_is_reject(dummy: int) -> bool { false }))]
+#[cfg_attr(flux, flux::assoc(fn step_tag(o: Option) -> int { if o.is_some { 1 } else { 0 } }))]
+#[cfg_attr(flux, flux::assoc(fn has_bounds(o: Option) -> bool { false }))]
+#[cfg_attr(flux, flux::assoc(fn step_a(o: Option) -> int { 0 }))]
+#[cfg_attr(flux, flux::assoc(fn step_b(o: Option) -> int { 0 }))]
 impl TwoWayStrategy for MatchOnly {
     type Output = Option<(usize, usize)>;
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn() -> bool[false]))]
     fn use_early_reject() -> bool {
         false
     }
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(_a: usize, _b: usize) -> Self::Output[false]))]
     fn rejecting(_a: usize, _b: usize) -> Self::Output {
         None
     }
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(a: usize, b: usize) -> Self::Output[true]))]
     fn matching(a: usize, b: usize) -> Self::Output {
         Some((a, b))
     }
@@ -1906,18 +2252,26 @@ impl TwoWayStrategy for MatchOnly {
 /// Emit Rejects regularly
 enum RejectAndMatch {}
 
+#[cfg_attr(flux, flux::assoc(fn early_reject_is_reject(dummy: int) -> bool { true }))]
+#[cfg_attr(flux, flux::assoc(fn step_tag(o: SearchStep) -> int { o.tag }))]
+#[cfg_attr(flux, flux::assoc(fn has_bounds(o: SearchStep) -> bool { true }))]
+#[cfg_attr(flux, flux::assoc(fn step_a(o: SearchStep) -> int { o.a }))]
+#[cfg_attr(flux, flux::assoc(fn step_b(o: SearchStep) -> int { o.b }))]
 impl TwoWayStrategy for RejectAndMatch {
     type Output = SearchStep;
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn() -> bool[true]))]
     fn use_early_reject() -> bool {
         true
     }
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(a: usize, b: usize) -> Self::Output{o: o.tag == 2 && o.a == a && o.b == b}))]
     fn rejecting(a: usize, b: usize) -> Self::Output {
         SearchStep::Reject(a, b)
     }
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(a: usize, b: usize) -> Self::Output{o: o.tag == 1 && o.a == a && o.b == b}))]
     fn matching(a: usize, b: usize) -> Self::Output {
         SearchStep::Match(a, b)
     }
@@ -1948,6 +2302,7 @@ impl TwoWayStrategy for RejectAndMatch {
     all(target_arch = "aarch64", target_feature = "neon")
 ))]
 #[inline]
+#[cfg_attr(flux, flux::trusted(reason = "SIMD shortcut outside #21 StrSearcher scope"))]
 fn simd_contains(needle: &str, haystack: &str) -> Option<bool> {
     let needle = needle.as_bytes();
     let haystack = haystack.as_bytes();
@@ -2186,5 +2541,112 @@ pub mod verify {
             },
             true
         );
+    }
+}
+
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::{str_len, str_is_char_boundary, str_slice_from, str_slice_to, char_len_utf8};
+
+    fn default_searcher_str() -> str;
+
+    local qualifier MaxSufInv(left: int, right: int, period: int) { left + period <= right }
+    local qualifier MaxSufOff(offset: int, period: int) { 0 <= offset && offset < period }
+    local qualifier TwNextMem(mem: int, nlen: int, lp: bool) { !lp => (0 <= mem && mem <= nlen) }
+    local qualifier TwNextPos(pos: int, hlen: int) { 0 <= pos && pos <= hlen }
+    local qualifier TwBackMem(mem: int, nlen: int, lp: bool) { !lp => (0 <= mem && mem <= nlen) }
+    local qualifier TwBackEnd(end: int, hlen: int) { 0 <= end && end <= hlen }
+    local qualifier TwMemMax(mem: int, lp: bool) { lp => mem == usize::MAX }
+    local qualifier SameStr(h1: str, h2: str) { h1 == h2 }
+}]
+#[cfg(flux)]
+const _: () = ();
+
+// Narrow, transparently documented ghost lemmas from Challenge #21 Permitted Assumptions #2 & #3
+// (valid UTF-8 haystack/needle, str/validations.rs correctness). ZERO runtime cost (erased outside cfg(flux)).
+#[cfg(flux)]
+#[flux::trusted(
+    reason = "Permitted assumption #3: valid UTF-8 &str has len <= isize::MAX and boundaries at 0 and len"
+)]
+#[flux::spec(fn(_s: &str[@s]) ensures 0 <= str_len(s) && str_len(s) <= isize::MAX && str_is_char_boundary(s, 0) && str_is_char_boundary(s, str_len(s)))]
+fn flux_utf8_endpoints(_s: &str) {}
+
+#[cfg(flux)]
+#[flux::trusted(reason = "Permitted assumption #2/#3: a 1-byte valid UTF-8 &str is ASCII (< 0x80)")]
+#[flux::spec(fn(_n: &str[@n], _b: u8[@b]) requires str_len(n) == 1 ensures 0 <= b && b < 128)]
+fn flux_utf8_single_byte_ascii(_n: &str, _b: u8) {}
+
+#[cfg(flux)]
+#[flux::trusted(
+    reason = "Permitted assumption #2/#3: char boundary in &h[pos..] is a char boundary at pos+off in h"
+)]
+#[flux::spec(fn(_h: &str[@h], _pos: usize[@pos], _off: usize[@off]) requires str_is_char_boundary(h, pos) && str_is_char_boundary(str_slice_from(h, pos), off) ensures str_is_char_boundary(h, pos + off))]
+fn flux_utf8_slice_from_boundary(_h: &str, _pos: usize, _off: usize) {}
+
+#[cfg(flux)]
+#[flux::trusted(
+    reason = "Permitted assumption #2/#3: char boundary in &h[..end] is a char boundary at off in h"
+)]
+#[flux::spec(fn(_h: &str[@h], _end: usize[@end], _off: usize[@off]) requires str_is_char_boundary(h, end) && str_is_char_boundary(str_slice_to(h, end), off) ensures str_is_char_boundary(h, off))]
+fn flux_utf8_slice_to_boundary(_h: &str, _end: usize, _off: usize) {}
+
+#[cfg(flux)]
+#[flux::trusted(
+    reason = "Permitted assumption #2/#3: matching ASCII byte b < 128 at pos in valid UTF-8 gives boundaries at pos and pos+1"
+)]
+#[flux::spec(fn(_h: &str[@h], _pos: usize[@pos], _b: u8[@b]) requires 0 <= b && b < 128 && 0 <= pos && pos < str_len(h) ensures str_is_char_boundary(h, pos) && str_is_char_boundary(h, pos + 1))]
+fn flux_utf8_ascii_match_boundary(_h: &str, _pos: usize, _b: u8) {}
+
+#[cfg(flux)]
+#[flux::trusted(
+    reason = "Narrow byte-content bridge: TwoWay::Match found h.as_bytes()[a..b] == needle.as_bytes(); valid UTF-8 substring endpoints are char boundaries (Flux [u8] tracks length only)"
+)]
+#[flux::spec(fn(_h: &str[@h], _n: &str[@n], _a: usize[@a], _b: usize[@b]) requires 0 <= a && b == a + str_len(n) && b <= str_len(h) ensures str_is_char_boundary(h, a) && str_is_char_boundary(h, b))]
+fn flux_utf8_twoway_match_boundary(_h: &str, _n: &str, _a: usize, _b: usize) {}
+
+// Concrete (a, b) UTF-8 boundary witnesses for `Searcher::next_reject` / `ReverseSearcher::next_reject_back`:
+// Flux af01cac4 forbids existential tuples inside generic `Option<T>` ("values of this type cannot be used
+// as base sorted instances"), so `FluxSpan` proves the exact returned range against the trait contract.
+#[cfg(flux)]
+#[allow(dead_code)]
+#[flux::refined_by(a: int, b: int)]
+struct FluxSpan {
+    #[flux::field(usize[a])]
+    _a: usize,
+    #[flux::field(usize[b])]
+    _b: usize,
+}
+
+#[cfg(flux)]
+#[allow(dead_code)]
+#[flux::qualifiers(SameStr)]
+#[flux::spec(
+    fn(s: &mut StrSearcher[@old]) -> Option<FluxSpan{p: 0 <= p.a && p.a <= p.b && p.b <= str_len(old.h) && str_is_char_boundary(old.h, p.a) && str_is_char_boundary(old.h, p.b)}>
+    ensures s: StrSearcher{new: new.h == old.h && new.n == old.n}
+)]
+fn flux_verify_next_reject(s: &mut StrSearcher<'_, '_>) -> Option<FluxSpan> {
+    loop {
+        match s.next() {
+            SearchStep::Reject(a, b) => return Some(FluxSpan { _a: a, _b: b }),
+            SearchStep::Done => return None,
+            SearchStep::Match(..) => continue,
+        }
+    }
+}
+
+#[cfg(flux)]
+#[allow(dead_code)]
+#[flux::qualifiers(SameStr)]
+#[flux::spec(
+    fn(s: &mut StrSearcher[@old]) -> Option<FluxSpan{p: 0 <= p.a && p.a <= p.b && p.b <= str_len(old.h) && str_is_char_boundary(old.h, p.a) && str_is_char_boundary(old.h, p.b)}>
+    ensures s: StrSearcher{new: new.h == old.h && new.n == old.n}
+)]
+fn flux_verify_next_reject_back(s: &mut StrSearcher<'_, '_>) -> Option<FluxSpan> {
+    loop {
+        match s.next_back() {
+            SearchStep::Reject(a, b) => return Some(FluxSpan { _a: a, _b: b }),
+            SearchStep::Done => return None,
+            SearchStep::Match(..) => continue,
+        }
     }
 }

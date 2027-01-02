@@ -319,6 +319,7 @@ const impl<I: [const] Iterator> IntoIterator for I {
     type IntoIter = I;
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: I[@s]) -> I[s]))]
     fn into_iter(self) -> I {
         self
     }

@@ -31,15 +31,19 @@ use crate::slice::{self, Split as SliceSplit};
 #[derive(Clone)]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::opaque)]
+#[cfg_attr(flux, flux::refined_by(s: str))]
 pub struct Chars<'a> {
     pub(super) iter: slice::Iter<'a, u8>,
 }
 
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::assoc(fn valid_item(self: Chars, ch: char) -> bool { 1 <= char_len_utf8(ch) && char_len_utf8(ch) <= str_len(self.s) && str_is_char_boundary(self.s, char_len_utf8(ch)) }))]
 impl<'a> Iterator for Chars<'a> {
     type Item = char;
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Chars[@s]) -> Option<char{ch: 1 <= char_len_utf8(ch) && char_len_utf8(ch) <= str_len(s) && str_is_char_boundary(s, char_len_utf8(ch))}> ensures self: Chars))]
     fn next(&mut self) -> Option<char> {
         // SAFETY: `str` invariant says `self.iter` is a valid UTF-8 string and
         // the resulting `ch` is a valid Unicode Scalar Value.
@@ -124,8 +128,10 @@ impl fmt::Debug for Chars<'_> {
 }
 
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::assoc(fn rev_valid_item(self: Chars, ch: char) -> bool { 1 <= char_len_utf8(ch) && char_len_utf8(ch) <= str_len(self.s) && str_is_char_boundary(self.s, str_len(self.s) - char_len_utf8(ch)) }))]
 impl<'a> DoubleEndedIterator for Chars<'a> {
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Chars[@s]) -> Option<char{ch: 1 <= char_len_utf8(ch) && char_len_utf8(ch) <= str_len(s) && str_is_char_boundary(s, str_len(s) - char_len_utf8(ch))}> ensures self: Chars))]
     fn next_back(&mut self) -> Option<char> {
         // SAFETY: `str` invariant says `self.iter` is a valid UTF-8 string and
         // the resulting `ch` is a valid Unicode Scalar Value.
@@ -1663,3 +1669,10 @@ macro_rules! escape_types_impls {
 }
 
 escape_types_impls!(EscapeDebug, EscapeDefault, EscapeUnicode);
+
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::{str_len, str_is_char_boundary, char_len_utf8};
+}]
+#[cfg(flux)]
+const _: () = ();

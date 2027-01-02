@@ -12,7 +12,9 @@ use crate::ops::Try;
 #[derive(Clone, Debug)]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::refined_by(iter: T))]
 pub struct Rev<T> {
+    #[cfg_attr(flux, flux::field(T[iter]))]
     iter: T,
 }
 
@@ -42,6 +44,9 @@ impl<T> Rev<T> {
 }
 
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::assoc(fn valid_item(self: Rev<I>, item: <I as Iterator>::Item) -> bool { <I as DoubleEndedIterator>::rev_valid_item(self.iter, item) }))]
+#[cfg_attr(flux, flux::assoc(fn done(self: Rev<I>) -> bool { <I as DoubleEndedIterator>::rev_done(self.iter) }))]
+#[cfg_attr(flux, flux::assoc(fn step(self: Rev<I>, other: Rev<I>) -> bool { <I as DoubleEndedIterator>::rev_step(self.iter, other.iter) }))]
 impl<I> Iterator for Rev<I>
 where
     I: DoubleEndedIterator,
@@ -49,6 +54,11 @@ where
     type Item = <I as Iterator>::Item;
 
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Rev<I>[@curr_s]) -> Option<<I as Iterator>::Item{item: <I as DoubleEndedIterator>::rev_valid_item(curr_s.iter, item)}>
+        ensures self: Rev<I>[#next_s],
+                <I as DoubleEndedIterator>::rev_step(curr_s.iter, next_s.iter)
+    ))]
     fn next(&mut self) -> Option<<I as Iterator>::Item> {
         self.iter.next_back()
     }
