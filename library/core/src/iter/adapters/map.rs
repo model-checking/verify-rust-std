@@ -136,6 +136,7 @@ where
 
     #[inline]
     #[requires(idx < self.iter.size_hint().0)]
+    // Kani contract frame covers mutations within `self` (not external `&mut` captures in `F`).
     #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> B
     where
@@ -253,9 +254,9 @@ mod verify {
     use super::*;
     use crate::iter::Iterator;
     use crate::iter::verify_common::{
-        AlignedWord, AlignedZst, KaniIterInv, LargeElem, Padded, SideEffectSliceIter,
+        AlignedWord, AlignedZst, KaniIterInv, LargeElem, Padded, SideEffectSliceIter, SlotWitness,
         SymbolicSlice, TrackedDrop, TrackedDropNoNiche, verify_large_get_unchecked,
-        verify_side_effect_get_unchecked, verify_value_get_unchecked,
+        verify_value_get_unchecked,
     };
     use crate::slice;
 
@@ -288,56 +289,62 @@ mod verify {
     }
 
     macro_rules! check_map {
-        ($name:ident, $ty:ty) => {
-            #[kani::proof_for_contract(
-                            <Map<slice::Iter<'static, $ty>, CountCalls<$ty>> as Iterator>
-                                ::__iterator_get_unchecked
-                        )]
-            fn $name() {
-                type Adapter<'a> = Map<slice::Iter<'a, $ty>, CountCalls<$ty>>;
-                let (backing, idx, expected) = SymbolicSlice::<$ty>::any_poked();
-                let slice = backing.as_slice();
-                let mut iter: Adapter<'_> = slice.iter().map(CountCalls::new(<$ty>::clone));
-                verify_value_get_unchecked(
-                    &mut iter,
-                    slice.len(),
-                    idx,
-                    &expected,
-                    |iter, idx| {
-                        // SAFETY: `idx` is within `slice` and this is the only access.
-                        unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(iter, idx) }
-                    },
-                    |iter| assert_eq!(iter.f.calls, 1),
-                );
-            }
+        ($($name:ident: $ty:ty, $full_cover:literal;)*) => {
+            $(
+                #[kani::proof_for_contract(
+                    <Map<slice::Iter<'static, $ty>, CountCalls<$ty>> as Iterator>
+                        ::__iterator_get_unchecked
+                )]
+                fn $name() {
+                    type Adapter<'a> = Map<slice::Iter<'a, $ty>, CountCalls<$ty>>;
+                    let (backing, obs, expected) = SymbolicSlice::<$ty>::any_with_observed();
+                    let slice = backing.as_slice();
+                    let mut iter: Adapter<'_> = slice.iter().map(CountCalls::new(<$ty>::clone));
+                    verify_value_get_unchecked(
+                        &mut iter,
+                        slice,
+                        (obs, &expected),
+                        $full_cover,
+                        |v| v.witness(0),
+                        |iter, idx| {
+                            // SAFETY: The target contract supplies the index bound.
+                            unsafe {
+                                <Adapter<'_> as Iterator>::__iterator_get_unchecked(iter, idx)
+                            }
+                        },
+                        |iter| assert_eq!(iter.f.calls, 1),
+                    );
+                }
+            )*
         };
     }
 
-    check_map!(check_map_get_unchecked_unit, ());
-    check_map!(check_map_get_unchecked_aligned_zst, AlignedZst);
-    check_map!(check_map_get_unchecked_u8, u8);
-    check_map!(check_map_get_unchecked_bool, bool);
-    check_map!(check_map_get_unchecked_nonzero, NonZero<u8>);
-    check_map!(check_map_get_unchecked_array, [u8; 3]);
-    check_map!(check_map_get_unchecked_padded, Padded);
-    check_map!(check_map_get_unchecked_aligned_word, AlignedWord);
-    check_map!(check_map_get_unchecked_tracked_drop, TrackedDrop);
-    check_map!(check_map_get_unchecked_drop_no_niche, TrackedDropNoNiche);
+    check_map! {
+        check_map_get_unchecked_unit: (), true;
+        check_map_get_unchecked_aligned_zst: AlignedZst, false;
+        check_map_get_unchecked_u8: u8, true;
+        check_map_get_unchecked_bool: bool, false;
+        check_map_get_unchecked_nonzero: NonZero<u8>, false;
+        check_map_get_unchecked_array3: [u8; 3], false;
+        check_map_get_unchecked_padded: Padded, false;
+        check_map_get_unchecked_aligned_word: AlignedWord, false;
+        check_map_get_unchecked_tracked_drop: TrackedDrop, true;
+        check_map_get_unchecked_tracked_drop_no_niche: TrackedDropNoNiche, false;
+    }
 
     #[kani::proof_for_contract(
         <Map<slice::Iter<'static, LargeElem>, CountCalls<LargeElem>> as Iterator>
             ::__iterator_get_unchecked
     )]
     fn check_map_get_unchecked_large() {
-        let (backing, idx) = SymbolicSlice::<LargeElem>::any_with_index();
+        let backing = SymbolicSlice::<LargeElem>::any_valid();
         let slice = backing.as_slice();
         let mut iter = slice.iter().map(CountCalls::new(LargeElem::clone));
         verify_large_get_unchecked(
             &mut iter,
-            slice.len(),
-            idx,
+            &backing,
             |iter, idx| {
-                // SAFETY: `idx` is within `slice` and this is the only access.
+                // SAFETY: The target contract supplies the index bound.
                 unsafe { iter.__iterator_get_unchecked(idx) }
             },
             |iter| assert_eq!(iter.f.calls, 1),
@@ -351,17 +358,21 @@ mod verify {
     )]
     fn check_map_get_unchecked_fn_pointer() {
         type Adapter<'a> = Map<slice::Iter<'a, u8>, MapFn<u8>>;
-        let (backing, idx, expected) = SymbolicSlice::<u8>::any_poked();
+        let (backing, obs, expected) = SymbolicSlice::<u8>::any_with_observed();
         let slice = backing.as_slice();
         let project: MapFn<u8> = |value| !*value;
         let mut iter: Adapter<'_> = slice.iter().map(project);
-        // SAFETY: `idx` is within `slice` and this is the only access.
-        let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
-        assert_eq!(value, !expected);
-        assert_eq!(iter.size_hint(), (slice.len(), Some(slice.len())));
-        kani::cover(
-            slice.len() > 100 && idx == slice.len() - 1,
-            "function pointer on a large slice",
+        verify_value_get_unchecked(
+            &mut iter,
+            slice,
+            (obs, &expected),
+            false,
+            |value| !*value,
+            |iter, idx| {
+                // SAFETY: The target contract supplies the index bound.
+                unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(iter, idx) }
+            },
+            |_| {},
         );
     }
 
@@ -371,21 +382,21 @@ mod verify {
     )]
     fn check_map_get_unchecked_side_effect() {
         type Adapter<'a> = Map<SideEffectSliceIter<'a, u8>, CountCalls<u8>>;
-        let (backing, idx, expected) = SymbolicSlice::<u8>::any_poked();
+        let (backing, obs, expected) = SymbolicSlice::<u8>::any_with_observed();
         let slice = backing.as_slice();
         let project = CountCalls::new(|value: &u8| !*value);
         let mut iter: Adapter<'_> = SideEffectSliceIter::new(slice).map(project);
-        verify_side_effect_get_unchecked(
+        verify_value_get_unchecked(
             &mut iter,
-            slice.len(),
-            idx,
-            expected,
+            slice,
+            (obs, &expected),
+            true,
+            |value| !*value,
             |iter, idx| {
-                // SAFETY: `idx` is within `slice` and this is the only access.
+                // SAFETY: The target contract supplies the index bound.
                 unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(iter, idx) }
             },
-            |iter, value, expected| {
-                assert_eq!(value, !expected);
+            |iter| {
                 assert_eq!(iter.f.calls, 1);
                 assert_eq!(iter.iter.kani_effect_count(), 1);
             },

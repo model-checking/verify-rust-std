@@ -68,8 +68,8 @@ mod adapters {
         type_pred_decl <Self>.zip_hint_post :
             pred(lifetime_t, thread_id_t, *Self, (usize, std::option::Option<usize>));
 
-        // The private SpecFold call in the general fold is at original/zip.rs:256.
-        // A pair implementing TrustedRandomAccessNoCoerce selects fold at original/zip.rs:292.
+        // The private SpecFold call in the general fold is at original/zip.rs:262.
+        // A pair implementing TrustedRandomAccessNoCoerce selects fold at original/zip.rs:298.
         fix non_tra_zip_domain<A, B>() -> bool {
             !(rustc_has_local_trait::<A>("iter::adapters::zip::TrustedRandomAccessNoCoerce") &&
               rustc_has_local_trait::<B>("iter::adapters::zip::TrustedRandomAccessNoCoerce"))

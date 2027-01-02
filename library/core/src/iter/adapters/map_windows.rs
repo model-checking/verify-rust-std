@@ -324,7 +324,7 @@ mod verify {
 
         fn new(id: NonZero<u8>) -> Self {
             let bit = Self::bit(id);
-            kani::assert(ISSUED_TOKENS.fetch_or(bit, Relaxed) & bit == 0, "token is issued once");
+            assert_eq!(ISSUED_TOKENS.fetch_or(bit, Relaxed) & bit, 0, "token is issued once");
             Self(id)
         }
 
@@ -341,8 +341,9 @@ mod verify {
         }
 
         fn assert_all_dropped() {
-            kani::assert(
-                Self::dropped() == ISSUED_TOKENS.load(Relaxed),
+            assert_eq!(
+                Self::dropped(),
+                ISSUED_TOKENS.load(Relaxed),
                 "each issued token was dropped",
             );
         }
@@ -351,8 +352,8 @@ mod verify {
     impl Drop for TokenDrop {
         fn drop(&mut self) {
             let bit = Self::bit(self.0);
-            kani::assert(ISSUED_TOKENS.load(Relaxed) & bit != 0, "only issued tokens are dropped");
-            kani::assert(DROPPED_TOKENS.fetch_or(bit, Relaxed) & bit == 0, "token is dropped once");
+            assert!(ISSUED_TOKENS.load(Relaxed) & bit != 0, "only issued tokens are dropped");
+            assert_eq!(DROPPED_TOKENS.fetch_or(bit, Relaxed) & bit, 0, "token is dropped once");
             TOKEN_DROP_COUNT.fetch_add(1, Relaxed);
         }
     }
@@ -360,10 +361,14 @@ mod verify {
     fn any_start<const N: usize>() -> usize {
         // Each push advances start or resets it to zero. An arbitrary valid
         // start represents the window's position after any number of pushes.
-        let start = kani::any_where(|start: &usize| *start <= N);
-        kani::cover(start == 0, "window starts at the beginning of storage");
+        kani::any_where(|start: &usize| *start <= N)
+    }
+
+    fn cover_buffer_start<const N: usize>(start: usize, full_cover: bool) {
+        if full_cover {
+            kani::cover(start == 0, "window starts at the beginning of storage");
+        }
         kani::cover(start == N, "window occupies the second half");
-        start
     }
 
     fn empty_storage<T, const N: usize>() -> [[MaybeUninit<T>; N]; 2] {
@@ -402,27 +407,25 @@ mod verify {
     }
 
     macro_rules! check_buffer {
-        ($read:ident, $write:ident, $push:ident, $drop:ident, $ty:ty, $n:literal) => {
-            check_buffer!(
-                $read,
-                $write,
-                $push,
-                $drop,
-                $ty,
-                $n,
-                kani::any::<$ty>,
-                <$ty as PartialEq>::eq
+        ($(
+            $read:ident, $write:ident, $push:ident, $drop:ident:
+            $ty:ty, $n:literal, $full_cover:literal $(, $element:expr, $equal:expr)?;
+        )*) => {
+            $(
+                check_buffer!(@one
+                    $read, $write, $push, $drop, $ty, $n, $full_cover $(, $element, $equal)?
+                );
+            )*
+        };
+        (@one $read:ident, $write:ident, $push:ident, $drop:ident, $ty:ty, $n:literal, $full_cover:literal) => {
+            check_buffer!(@one
+                $read, $write, $push, $drop, $ty, $n, $full_cover,
+                kani::any::<$ty>, <$ty as PartialEq>::eq
             );
         };
         (
-            $read:ident,
-            $write:ident,
-            $push:ident,
-            $drop:ident,
-            $ty:ty,
-            $n:literal,
-            $element:expr,
-            $equal:expr
+            @one $read:ident, $write:ident, $push:ident, $drop:ident,
+            $ty:ty, $n:literal, $full_cover:literal, $element:expr, $equal:expr
         ) => {
             #[kani::proof]
             fn $read() {
@@ -430,6 +433,7 @@ mod verify {
                 let expected: [$ty; $n] = crate::array::from_fn(|_| ($element)());
                 let buffer = initialized_buffer(start, expected);
                 assert_window(&buffer, &expected, $equal);
+                cover_buffer_start::<$n>(start, $full_cover);
             }
 
             #[kani::proof]
@@ -442,6 +446,7 @@ mod verify {
                 assert_eq!(buffer.start, start);
                 assert_window(&buffer, &expected, $equal);
                 drop(buffer);
+                cover_buffer_start::<$n>(start, $full_cover);
             }
 
             #[kani::proof]
@@ -458,6 +463,7 @@ mod verify {
                     assert!(($equal)(&window[index - 1], &before[index]));
                 }
                 assert!(($equal)(&window[$n - 1], &next));
+                cover_buffer_start::<$n>(start, $full_cover);
             }
 
             #[kani::proof]
@@ -467,6 +473,7 @@ mod verify {
                 let buffer = initialized_buffer(start, values);
                 assert!(buffer.is_safe());
                 drop(buffer);
+                cover_buffer_start::<$n>(start, $full_cover);
             }
         };
     }
@@ -485,112 +492,89 @@ mod verify {
             && actual.tail == expected.tail
     }
 
-    check_buffer!(
+    check_buffer! {
         check_map_windows_as_array_ref_unit,
         check_map_windows_as_uninit_array_mut_unit,
         check_map_windows_push_unit,
-        check_map_windows_drop_unit,
-        (),
-        4
-    );
-    check_buffer!(
+        check_map_windows_drop_unit: (), 4, true;
+
         check_map_windows_as_array_ref_aligned_zst,
         check_map_windows_as_uninit_array_mut_aligned_zst,
         check_map_windows_push_aligned_zst,
-        check_map_windows_drop_aligned_zst,
-        AlignedZst,
-        4
-    );
-    check_buffer!(
+        check_map_windows_drop_aligned_zst: AlignedZst, 4, false;
+
         check_map_windows_as_array_ref_u8_n1,
         check_map_windows_as_uninit_array_mut_u8_n1,
         check_map_windows_push_u8_n1,
-        check_map_windows_drop_u8_n1,
-        u8,
-        1
-    );
-    check_buffer!(
+        check_map_windows_drop_u8_n1: u8, 1, false;
+
         check_map_windows_as_array_ref_u8_n2,
         check_map_windows_as_uninit_array_mut_u8_n2,
         check_map_windows_push_u8_n2,
-        check_map_windows_drop_u8_n2,
-        u8,
-        2
-    );
-    check_buffer!(
+        check_map_windows_drop_u8_n2: u8, 2, false;
+
         check_map_windows_as_array_ref_u8_n4,
         check_map_windows_as_uninit_array_mut_u8_n4,
         check_map_windows_push_u8_n4,
-        check_map_windows_drop_u8_n4,
-        u8,
-        4
-    );
-    check_buffer!(
+        check_map_windows_drop_u8_n4: u8, 4, true;
+
         check_map_windows_as_array_ref_u8_n8,
         check_map_windows_as_uninit_array_mut_u8_n8,
         check_map_windows_push_u8_n8,
-        check_map_windows_drop_u8_n8,
-        u8,
-        8
-    );
-    check_buffer!(
+        check_map_windows_drop_u8_n8: u8, 8, false;
+
         check_map_windows_as_array_ref_bool,
         check_map_windows_as_uninit_array_mut_bool,
         check_map_windows_push_bool,
-        check_map_windows_drop_bool,
-        bool,
-        4
-    );
-    check_buffer!(
+        check_map_windows_drop_bool: bool, 4, false;
+
         check_map_windows_as_array_ref_nonzero,
         check_map_windows_as_uninit_array_mut_nonzero,
         check_map_windows_push_nonzero,
-        check_map_windows_drop_nonzero,
-        NonZero<u8>,
-        4
-    );
-    check_buffer!(
+        check_map_windows_drop_nonzero: NonZero<u8>, 4, false;
+
         check_map_windows_as_array_ref_array3,
         check_map_windows_as_uninit_array_mut_array3,
         check_map_windows_push_array3,
-        check_map_windows_drop_array3,
-        [u8; 3],
-        3
-    );
-    check_buffer!(
+        check_map_windows_drop_array3: [u8; 3], 3, false;
+
         check_map_windows_as_array_ref_array17,
         check_map_windows_as_uninit_array_mut_array17,
         check_map_windows_push_array17,
-        check_map_windows_drop_array17,
-        [u8; 17],
-        2
-    );
-    check_buffer!(
+        check_map_windows_drop_array17: [u8; 17], 2, false;
+
         check_map_windows_as_array_ref_padded,
         check_map_windows_as_uninit_array_mut_padded,
         check_map_windows_push_padded,
-        check_map_windows_drop_padded,
-        Padded,
-        4
-    );
-    check_buffer!(
+        check_map_windows_drop_padded: Padded, 4, false;
+
         check_map_windows_as_array_ref_aligned_word,
         check_map_windows_as_uninit_array_mut_aligned_word,
         check_map_windows_push_aligned_word,
-        check_map_windows_drop_aligned_word,
-        AlignedWord,
-        2
-    );
-    check_buffer!(
+        check_map_windows_drop_aligned_word: AlignedWord, 2, false;
+
         check_map_windows_as_array_ref_large,
         check_map_windows_as_uninit_array_mut_large,
         check_map_windows_push_large,
-        check_map_windows_drop_large,
-        LargeElem,
-        1,
-        any_large_elem,
-        large_fields_match
-    );
+        check_map_windows_drop_large: LargeElem, 1, false, any_large_elem, large_fields_match;
+    }
+
+    fn verify_buffer_clone<T: Clone + PartialEq>(start: usize, values: [T; 4]) {
+        let buffer = initialized_buffer(start, values);
+        let cloned = buffer.clone();
+        assert_eq!(cloned.start, buffer.start);
+        assert_window(&cloned, buffer.as_array_ref(), T::eq);
+        drop(cloned);
+        drop(buffer);
+    }
+
+    #[kani::proof]
+    fn check_map_windows_buffer_clone_n4() {
+        let start = any_start::<4>();
+        verify_buffer_clone::<u8>(start, kani::any());
+        verify_buffer_clone::<Padded>(start, kani::any());
+        cover_buffer_start::<4>(start, true);
+    }
 
     #[kani::proof]
     fn check_map_windows_drop_tracked_drop_no_niche() {
@@ -599,6 +583,7 @@ mod verify {
         let buffer = initialized_buffer(start, values);
         assert!(buffer.is_safe());
         drop(buffer);
+        cover_buffer_start::<4>(start, false);
     }
 
     fn token(id: u8) -> TokenDrop {
@@ -614,8 +599,8 @@ mod verify {
     }
 
     fn assert_drops(count: usize, mask: usize) {
-        kani::assert(TokenDrop::drop_count() == count, "exact number of token drops");
-        kani::assert(TokenDrop::dropped() == mask, "exact set of dropped tokens");
+        assert_eq!(TokenDrop::drop_count(), count, "exact number of token drops");
+        assert_eq!(TokenDrop::dropped(), mask, "exact set of dropped tokens");
     }
 
     #[kani::proof]
@@ -630,6 +615,7 @@ mod verify {
         drop(buffer);
         assert_drops(5, 0b11111);
         TokenDrop::assert_all_dropped();
+        cover_buffer_start::<4>(start, true);
     }
 
     #[kani::proof]
@@ -644,6 +630,7 @@ mod verify {
         drop(buffer);
         assert_drops(4, 0b1111);
         TokenDrop::assert_all_dropped();
+        cover_buffer_start::<4>(start, true);
     }
 
     fn panicking_drop_buffer() -> Buffer<PanickingDrop, 2> {
@@ -652,6 +639,7 @@ mod verify {
             start,
             [PanickingDrop(NonZero::<u8>::MIN), PanickingDrop(NonZero::<u8>::MAX)],
         );
+        // Keep `kani::assert` (class `assertion`) so setup failures never pass `should_panic`.
         kani::assert(buffer.is_safe(), "panicking-drop test starts with a valid window");
         buffer
     }

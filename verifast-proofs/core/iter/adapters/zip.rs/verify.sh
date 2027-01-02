@@ -23,10 +23,14 @@ zip_setup() {
     zip_check_output "${TMPDIR:-/tmp}"
     zip_tmp=$(mktemp -d "$(realpath -e -- "${TMPDIR:-/tmp}")/zip-verify.XXXXXXXX")
     trap 'rm -rf -- "$zip_tmp"' EXIT
-    zip_logs=${ZIP_VERIFY_LOG_DIR:-$zip_tmp/logs}
-    zip_check_output "$zip_logs"
-    mkdir -p -- "$zip_logs"
-    zip_logs=$(cd -- "$zip_logs" && pwd)
+    if [[ -n ${ZIP_VERIFY_LOG_DIR:-} ]]; then
+        zip_check_output "$ZIP_VERIFY_LOG_DIR"
+        mkdir -p -- "$ZIP_VERIFY_LOG_DIR"
+        zip_logs=$(mktemp -d "$(cd -- "$ZIP_VERIFY_LOG_DIR" && pwd)/run.XXXXXXXX")
+    else
+        zip_logs="$zip_tmp/logs"
+        mkdir -p -- "$zip_logs"
+    fi
     export RUSTUP_TOOLCHAIN=nightly-2026-09-25
     unset CARGO_BUILD_TARGET
     if ! zip_run "$zip_logs/diff-zip.log" diff -u "$zip_dir/original/zip.rs" "$zip_root/library/core/src/iter/adapters/zip.rs"; then

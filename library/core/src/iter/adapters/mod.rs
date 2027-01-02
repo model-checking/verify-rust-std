@@ -237,12 +237,11 @@ where
 #[allow(dead_code)]
 pub(crate) mod verify_common {
     pub(crate) use self::chunk_model::{
-        ChunkModel, ChunkScopeGuard, UnboundedChunkGenIter, UnboundedChunkSliceIter,
-        register_chunk_scope,
+        ChunkModel, UnboundedChunkGenIter, UnboundedChunkSliceIter, chunk_scope,
     };
     pub(crate) use self::helpers::{
         cover_slice_access, verify_chunk_prefix, verify_fold_count, verify_large_get_unchecked,
-        verify_side_effect_get_unchecked, verify_value_get_unchecked,
+        verify_value_get_unchecked,
     };
     pub(crate) use self::iter_model::{
         FoldCount, KaniFoldProgress, KaniIndexedLoop, KaniIterInv, KaniIterToken,
@@ -250,8 +249,8 @@ pub(crate) mod verify_common {
     };
     pub(crate) use self::symbolic_slice::SymbolicSlice;
     pub(crate) use self::types::{
-        AlignedWord, AlignedZst, LargeElem, Padded, PanickingDrop, TrackedDrop, TrackedDropNoNiche,
-        ValidFill,
+        AlignedWord, AlignedZst, CountedDrop, LargeElem, Padded, PanickingDrop, SlotWitness,
+        TrackedDrop, TrackedDropNoNiche, ValidFill,
     };
     pub(crate) use self::write_model::{KaniWriteIter, KaniWriteToken};
 
@@ -274,6 +273,7 @@ pub(crate) mod verify_common {
         pub(crate) struct SymbolicSlice<T> {
             ptr: NonNull<T>,
             len: usize,
+            fill_byte: u8,
         }
 
         impl<T> SymbolicSlice<T> {
@@ -286,10 +286,15 @@ pub(crate) mod verify_common {
             pub(crate) unsafe fn any_filled(byte: u8) -> Self {
                 let len: usize = kani::any();
                 if size_of::<T>() == 0 || len == 0 {
+                    // Pick an arbitrary nonzero aligned address without `.unwrap()` so paired
+                    // ZST slices can carry distinct pointers (catching swapped Zip references)
+                    // while staying setup-panic-free.
                     let address: usize = kani::any();
                     kani::assume(address != 0 && address % align_of::<T>() == 0);
-                    let ptr = NonNull::without_provenance(NonZero::new(address).unwrap());
-                    return Self { ptr, len };
+                    // SAFETY: `address != 0` was just assumed above.
+                    let ptr =
+                        NonNull::without_provenance(unsafe { NonZero::new_unchecked(address) });
+                    return Self { ptr, len, fill_byte: byte };
                 }
 
                 kani::assume(len <= MAX_SYMBOLIC_BYTES / size_of::<T>());
@@ -304,10 +309,16 @@ pub(crate) mod verify_common {
                     )
                 };
                 kani::assume(status == 0);
-                let ptr = NonNull::new(allocation.cast::<T>()).unwrap();
+                kani::assume(!allocation.is_null());
+                // SAFETY: allocation is non-null from successful posix_memalign.
+                let ptr = unsafe { NonNull::new_unchecked(allocation.cast::<T>()) };
                 // SAFETY: The allocation holds `len` elements and the caller supplied a valid fill.
                 unsafe { ptr.as_ptr().write_bytes(byte, len) };
-                Self { ptr, len }
+                Self { ptr, len, fill_byte: byte }
+            }
+
+            pub(crate) fn fill_byte(&self) -> u8 {
+                self.fill_byte
             }
 
             pub(crate) fn as_slice(&self) -> &[T] {
@@ -316,7 +327,7 @@ pub(crate) mod verify_common {
             }
 
             pub(crate) fn poke(&mut self, index: usize, value: T) {
-                assert!(index < self.len);
+                assert!(index < self.len, "poke index in bounds");
                 // SAFETY: The slot is in bounds and the unique borrow excludes readers.
                 unsafe { self.ptr.as_ptr().add(index).write(value) };
             }
@@ -324,25 +335,21 @@ pub(crate) mod verify_common {
 
         impl<T: ValidFill> SymbolicSlice<T> {
             pub(crate) fn any_valid() -> Self {
-                // SAFETY: `ValidFill` guarantees `T::FILL_BYTE` forms a valid `T`.
-                unsafe { Self::any_filled(T::FILL_BYTE) }
+                // SAFETY: `ValidFill` guarantees the byte from `any_fill_byte` forms a valid `T`.
+                unsafe { Self::any_filled(T::any_fill_byte()) }
             }
 
-            pub(crate) fn any_with_index() -> (Self, usize) {
-                let backing = Self::any_valid();
-                let len = backing.as_slice().len();
-                let idx = kani::any_where(|idx| *idx < len);
-                (backing, idx)
-            }
-
-            pub(crate) fn any_poked() -> (Self, usize, T)
+            pub(crate) fn any_with_observed() -> (Self, usize, T)
             where
-                T: kani::Arbitrary + Clone,
+                T: Clone + kani::Arbitrary,
             {
-                let (mut backing, idx) = Self::any_with_index();
+                let mut backing = Self::any_valid();
+                let obs: usize = kani::any();
                 let expected: T = kani::any();
-                backing.poke(idx, expected.clone());
-                (backing, idx, expected)
+                if obs < backing.as_slice().len() {
+                    backing.poke(obs, expected.clone());
+                }
+                (backing, obs, expected)
             }
 
             pub(crate) fn any_pair<U: ValidFill>() -> (Self, SymbolicSlice<U>) {
@@ -367,8 +374,6 @@ pub(crate) mod verify_common {
             pub(crate) fn any_distinct_u8() -> Self {
                 let mut result = Self::any_valid();
                 result.fill_arbitrary();
-                let slice = result.as_slice();
-                kani::cover(slice.len() >= 2 && slice[0] != slice[1], "independent byte slots");
                 result
             }
         }
@@ -380,8 +385,6 @@ pub(crate) mod verify_common {
                     result.poke(0, kani::any());
                     result.poke(1, kani::any());
                 }
-                let slice = result.as_slice();
-                kani::cover(slice.len() >= 2 && slice[0] != slice[1], "independent padded slots");
                 result
             }
         }
@@ -400,19 +403,22 @@ pub(crate) mod verify_common {
             let mut input = SymbolicSlice::<AlignedWord>::any_valid();
             let len = input.as_slice().len();
             assert!(input.as_slice().as_ptr().is_aligned());
+            if len != 0 {
+                let index = kani::any_where(|index| *index < len);
+                assert_eq!(
+                    input.as_slice()[index],
+                    AlignedWord(u64::from_ne_bytes([input.fill_byte(); 8]))
+                );
+                let value = kani::any();
+                input.poke(index, value);
+                assert_eq!(input.as_slice()[index], value);
+            }
             kani::cover(len == 0, "empty non-ZST slice");
             kani::cover(len > 100, "length exceeds 100");
             kani::cover(
                 len == MAX_SYMBOLIC_BYTES / size_of::<AlignedWord>(),
                 "maximum byte extent",
             );
-            if len != 0 {
-                let index = kani::any_where(|index| *index < len);
-                assert_eq!(input.as_slice()[index], AlignedWord(0));
-                let value = kani::any();
-                input.poke(index, value);
-                assert_eq!(input.as_slice()[index], value);
-            }
         }
 
         #[kani::proof]
@@ -420,23 +426,31 @@ pub(crate) mod verify_common {
             let input = SymbolicSlice::<AlignedZst>::any_valid();
             let slice = input.as_slice();
             assert!(slice.as_ptr().is_aligned());
-            kani::cover(slice.is_empty(), "empty aligned ZST slice");
-            kani::cover(slice.len() == usize::MAX, "maximum ZST length");
             if !slice.is_empty() {
                 assert_eq!(slice[slice.len() - 1], AlignedZst);
             }
+            kani::cover(slice.is_empty(), "empty aligned ZST slice");
+            kani::cover(slice.len() == usize::MAX, "maximum ZST length");
         }
 
         #[kani::proof]
         fn check_symbolic_slice_distinct_u8() {
             let input = SymbolicSlice::any_distinct_u8();
-            kani::cover(input.as_slice().len() > 100, "distinct slice has an unbounded length");
+            let slice = input.as_slice();
+            kani::cover(
+                slice.len() > 100 && slice[0] != slice[1],
+                "distinct byte slice has independent slots and unbounded length",
+            );
         }
 
         #[kani::proof]
         fn check_symbolic_slice_distinct_padded() {
             let input = SymbolicSlice::any_distinct_padded();
-            kani::cover(input.as_slice().len() > 100, "padded slice has an unbounded length");
+            let slice = input.as_slice();
+            kani::cover(
+                slice.len() > 100 && slice[0] != slice[1],
+                "distinct padded slice has independent slots and unbounded length",
+            );
         }
     }
 
@@ -444,6 +458,8 @@ pub(crate) mod verify_common {
         use crate::kani;
         use crate::mem::{align_of, size_of};
         use crate::num::NonZero;
+        use crate::sync::atomic::AtomicUsize;
+        use crate::sync::atomic::Ordering::Relaxed;
 
         #[derive(Clone, Copy, Debug, PartialEq, Eq, kani::Arbitrary)]
         #[repr(align(16))]
@@ -500,7 +516,7 @@ pub(crate) mod verify_common {
 
         impl Drop for TrackedDrop {
             fn drop(&mut self) {
-                kani::assert(self.0.get() != 0, "dropped value retains its niche");
+                assert!(self.0.get() != 0, "dropped value retains its niche");
             }
         }
 
@@ -516,20 +532,34 @@ pub(crate) mod verify_common {
 
         impl Drop for PanickingDrop {
             fn drop(&mut self) {
+                // Keep `kani::assert` (class `assertion`, not `panic`) so niche corruption fails
+                // `#[kani::should_panic]` harnesses instead of masquerading as the expected panic.
                 kani::assert(self.0.get() != 0, "dropped value retains its niche");
                 panic!("PanickingDrop destructor");
             }
         }
 
-        /// Types with a valid repeated-byte initialization pattern and loop-invariant witness.
-        ///
-        /// # Safety
-        ///
-        /// Filling `size_of::<Self>()` bytes with `Self::FILL_BYTE` must produce a valid `Self`,
-        /// and if `size_of::<Self>() == 0`, `Self` must be inhabited.
-        pub(crate) unsafe trait ValidFill: Sized {
+        static COUNTED_DROPS: AtomicUsize = AtomicUsize::new(0);
+
+        #[derive(Clone, Debug, kani::Arbitrary)]
+        pub(crate) struct CountedDrop(pub(crate) NonZero<u8>);
+
+        impl CountedDrop {
+            pub(crate) fn count() -> usize {
+                COUNTED_DROPS.load(Relaxed)
+            }
+        }
+
+        impl Drop for CountedDrop {
+            fn drop(&mut self) {
+                assert!(self.0.get() != 0, "dropped value retains its niche");
+                COUNTED_DROPS.fetch_add(1, Relaxed);
+            }
+        }
+
+        /// Loop-invariant value witness and raw-slot matcher for Kani chunk/value harnesses.
+        pub(crate) trait SlotWitness: Sized {
             type Witness: Copy + PartialEq;
-            const FILL_BYTE: u8 = 0;
             const OBSERVED_BYTES: usize = 1;
 
             fn witness(&self, byte: usize) -> Self::Witness;
@@ -547,12 +577,20 @@ pub(crate) mod verify_common {
             ) -> bool;
         }
 
+        /// Types with a valid repeated-byte initialization pattern for [`SymbolicSlice::any_valid`].
+        ///
+        /// # Safety
+        ///
+        /// Filling `size_of::<Self>()` bytes with any byte returned by `Self::any_fill_byte()`
+        /// must produce a valid `Self`. If `size_of::<Self>() == 0`, `Self` must be inhabited.
+        pub(crate) unsafe trait ValidFill: SlotWitness {
+            fn any_fill_byte() -> u8;
+        }
+
         macro_rules! chunk_byte_fill {
-            ($ty:ty, $fill:literal, $witness:expr, $valid:expr) => {
-                // SAFETY: Repeating `$fill` produces a valid single-byte representation of `$ty`.
-                unsafe impl ValidFill for $ty {
+            ($ty:ty, $fill:expr, $witness:expr, $valid:expr) => {
+                impl SlotWitness for $ty {
                     type Witness = u8;
-                    const FILL_BYTE: u8 = $fill;
 
                     fn witness(&self, _: usize) -> u8 {
                         ($witness)(self)
@@ -563,26 +601,64 @@ pub(crate) mod verify_common {
                         expected: *const u8,
                         _: usize,
                     ) -> bool {
+                        const { assert!(size_of::<$ty>() == 1) };
                         // SAFETY: Caller guarantees `slot` and `expected` point to live storage.
                         // Raw cast avoids method calls inside the loop invariant for DFCC.
                         let tag = unsafe { *(slot as *const u8) };
                         ($valid)(tag) && tag == unsafe { *expected }
                     }
                 }
+
+                // SAFETY: The fill expression produces a valid single-byte representation of `$ty`.
+                unsafe impl ValidFill for $ty {
+                    fn any_fill_byte() -> u8 {
+                        $fill
+                    }
+                }
             };
         }
 
-        chunk_byte_fill!(u8, 0, |value: &u8| *value, |_: u8| true);
-        chunk_byte_fill!(bool, 0, |value: &bool| *value as u8, |tag| tag <= 1);
-        chunk_byte_fill!(NonZero<u8>, 1, |value: &NonZero<u8>| value.get(), |tag| tag != 0);
-        chunk_byte_fill!(TrackedDrop, 1, |value: &TrackedDrop| value.0.get(), |tag| tag != 0);
-        chunk_byte_fill!(TrackedDropNoNiche, 0, |value: &TrackedDropNoNiche| value.0, |_: u8| true);
-        chunk_byte_fill!(PanickingDrop, 1, |value: &PanickingDrop| value.0.get(), |tag| tag != 0);
+        chunk_byte_fill!(u8, kani::any(), |value: &u8| *value, |_: u8| true);
+        chunk_byte_fill!(
+            bool,
+            u8::from(kani::any::<bool>()),
+            |value: &bool| *value as u8,
+            |tag| tag <= 1
+        );
+        chunk_byte_fill!(
+            NonZero<u8>,
+            kani::any::<NonZero<u8>>().get(),
+            |value: &NonZero<u8>| value.get(),
+            |tag| tag != 0
+        );
+        chunk_byte_fill!(
+            TrackedDrop,
+            kani::any::<NonZero<u8>>().get(),
+            |value: &TrackedDrop| value.0.get(),
+            |tag| tag != 0
+        );
+        chunk_byte_fill!(
+            TrackedDropNoNiche,
+            kani::any(),
+            |value: &TrackedDropNoNiche| value.0,
+            |_: u8| true
+        );
+        chunk_byte_fill!(
+            PanickingDrop,
+            kani::any::<NonZero<u8>>().get(),
+            |value: &PanickingDrop| value.0.get(),
+            |tag| tag != 0
+        );
+        chunk_byte_fill!(
+            CountedDrop,
+            kani::any::<NonZero<u8>>().get(),
+            |value: &CountedDrop| value.0.get(),
+            |tag| tag != 0
+        );
 
         macro_rules! chunk_zst_fill {
             ($ty:ty) => {
-                // SAFETY: `$ty` is an inhabited ZST.
-                unsafe impl ValidFill for $ty {
+                impl SlotWitness for $ty {
                     type Witness = ();
 
                     fn witness(&self, _: usize) {}
@@ -591,14 +667,20 @@ pub(crate) mod verify_common {
                         true
                     }
                 }
+
+                // SAFETY: `$ty` is an inhabited ZST.
+                unsafe impl ValidFill for $ty {
+                    fn any_fill_byte() -> u8 {
+                        0
+                    }
+                }
             };
         }
 
         chunk_zst_fill!(());
         chunk_zst_fill!(AlignedZst);
 
-        // SAFETY: All-zero bytes form a valid `[u8; 3]`.
-        unsafe impl ValidFill for [u8; 3] {
+        impl SlotWitness for [u8; 3] {
             type Witness = Self;
 
             fn witness(&self, _: usize) -> Self {
@@ -615,8 +697,14 @@ pub(crate) mod verify_common {
             }
         }
 
-        // SAFETY: All-zero bytes form `Padded { tag: false, val: 0 }`.
-        unsafe impl ValidFill for Padded {
+        // SAFETY: Every byte pattern forms a valid `[u8; 3]`.
+        unsafe impl ValidFill for [u8; 3] {
+            fn any_fill_byte() -> u8 {
+                kani::any()
+            }
+        }
+
+        impl SlotWitness for Padded {
             type Witness = (u8, u32);
 
             fn witness(&self, _: usize) -> Self::Witness {
@@ -635,8 +723,14 @@ pub(crate) mod verify_common {
             }
         }
 
-        // SAFETY: All-zero bytes form `AlignedWord(0)`.
-        unsafe impl ValidFill for AlignedWord {
+        // SAFETY: The fill is 0 or 1 for the bool tag and any bytes are valid for `val`.
+        unsafe impl ValidFill for Padded {
+            fn any_fill_byte() -> u8 {
+                u8::from(kani::any::<bool>())
+            }
+        }
+
+        impl SlotWitness for AlignedWord {
             type Witness = u64;
 
             fn witness(&self, _: usize) -> u64 {
@@ -649,8 +743,14 @@ pub(crate) mod verify_common {
             }
         }
 
-        // SAFETY: All-zero bytes form a valid `LargeElem`.
-        unsafe impl ValidFill for LargeElem {
+        // SAFETY: Every byte pattern is valid for the `u64` field.
+        unsafe impl ValidFill for AlignedWord {
+            fn any_fill_byte() -> u8 {
+                kani::any()
+            }
+        }
+
+        impl SlotWitness for LargeElem {
             type Witness = (u32, u32, u64, u128, u128);
             const OBSERVED_BYTES: usize = 126;
 
@@ -672,6 +772,13 @@ pub(crate) mod verify_common {
                         && (*slot).middle[word] == (*expected).3
                         && (*slot).tail == (*expected).4
                 }
+            }
+        }
+
+        // SAFETY: All fields are integers or arrays of integers and accept every byte pattern.
+        unsafe impl ValidFill for LargeElem {
+            fn any_fill_byte() -> u8 {
+                kani::any()
             }
         }
     }
@@ -884,6 +991,7 @@ pub(crate) mod verify_common {
             }
 
             fn kani_iter_valid(&self, token: KaniIterToken) -> bool {
+                // `ptr_metadata` keeps the invariant call graph disjoint from `<[T]>::len` for DFCC.
                 self.front <= self.back
                     && self.back <= crate::intrinsics::ptr_metadata(self.slice as *const [T])
                     && self.back - self.front == token.remaining
@@ -1043,7 +1151,7 @@ pub(crate) mod verify_common {
     }
 
     mod write_model {
-        use crate::iter::{Rev, Take};
+        use crate::iter::{Copied, Rev, Take};
         use crate::mem::{MaybeUninit, size_of};
         use crate::ops::Range;
         use crate::{ptr, slice};
@@ -1256,50 +1364,107 @@ pub(crate) mod verify_common {
                 self.kani_write_quota_ptr()
             }
         }
+
+        #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+        const impl<'a> KaniWriteIter for Take<Rev<&mut Copied<slice::Iter<'a, ()>>>> {
+            fn kani_write_token(&self) -> KaniWriteToken {
+                let (rev, quota) = self.kani_write_parts();
+                KaniWriteToken::slice(rev.kani_write_inner().kani_write_inner(), quota)
+            }
+
+            fn kani_write_inv<const N: usize>(
+                &self,
+                entry: KaniWriteToken,
+                _to: &[MaybeUninit<()>],
+                written: usize,
+                len: usize,
+            ) -> bool {
+                let KaniWriteToken::Slice { front, back, available, quota: limit } = entry else {
+                    return false;
+                };
+                let (rev, quota) = self.kani_write_inv_parts();
+                len <= limit
+                    && quota == limit - written
+                    && rev
+                        .kani_write_inv_inner()
+                        .kani_write_inv_inner()
+                        .kani_write_progress(front, back, available, written, len, true)
+            }
+
+            fn kani_write_cursor(&self) -> *mut [u8] {
+                self.kani_write_cursor_inner()
+                    .kani_write_cursor_inner()
+                    .kani_write_cursor_inner()
+                    .kani_write_cursor_address(true)
+            }
+
+            fn kani_write_quota(&self) -> *mut usize {
+                self.kani_write_quota_ptr()
+            }
+        }
     }
 
     mod chunk_model {
-        use super::types::ValidFill;
+        use super::types::SlotWitness;
         use crate::cell::UnsafeCell;
+        use crate::kani;
         use crate::mem::MaybeUninit;
         use crate::ops::Try;
-        use crate::{kani, ptr};
 
-        // Distinct nonzero sentinels keep the Kani backend from merging the slots.
-        // Plain `static mut` value loads avoid atomic intrinsics inside `#[safety::loop_invariant]`
-        // for DFCC; verification harnesses execute single-threaded.
-        static mut CHUNK_INIT: *mut usize = ptr::without_provenance_mut(1);
-        static mut CHUNK_ARRAY: *mut () = ptr::without_provenance_mut(2);
-        static mut CHUNK_ACTIVE: bool = false;
+        pub(crate) mod chunk_scope {
+            use crate::mem::MaybeUninit;
+            use crate::ptr;
 
-        pub(crate) struct ChunkScopeGuard {
-            init: *mut usize,
-            array: *mut (),
-            active: bool,
-        }
+            // Distinct nonzero sentinels keep the Kani backend from merging the slots.
+            // Plain `static mut` loads avoid atomic intrinsics in the DFCC invariant.
+            // Verification harnesses execute single-threaded.
+            static mut CHUNK_INIT: *mut usize = ptr::without_provenance_mut(1);
+            static mut CHUNK_ARRAY: *mut () = ptr::without_provenance_mut(2);
+            static mut CHUNK_ACTIVE: bool = false;
 
-        pub(crate) fn register_chunk_scope<Out, const N: usize>(
-            init: *mut usize,
-            arr: *mut MaybeUninit<Out>,
-        ) -> ChunkScopeGuard {
-            // SAFETY: Verification uses one thread. Save previous registration for nested scopes.
-            unsafe {
-                let previous =
-                    ChunkScopeGuard { init: CHUNK_INIT, array: CHUNK_ARRAY, active: CHUNK_ACTIVE };
-                CHUNK_INIT = init;
-                CHUNK_ARRAY = arr.cast();
-                CHUNK_ACTIVE = true;
-                previous
+            pub(crate) struct Guard {
+                init: *mut usize,
+                array: *mut (),
+                active: bool,
             }
-        }
 
-        impl Drop for ChunkScopeGuard {
-            fn drop(&mut self) {
-                // SAFETY: The guard restores the slots in reverse registration order.
+            pub(crate) fn enter<Out, const N: usize>(
+                init: *mut usize,
+                array: *mut MaybeUninit<Out>,
+            ) -> Guard {
+                // SAFETY: Verification uses one thread. Save the registration for nested scopes.
                 unsafe {
-                    CHUNK_INIT = self.init;
-                    CHUNK_ARRAY = self.array;
-                    CHUNK_ACTIVE = self.active;
+                    let previous =
+                        Guard { init: CHUNK_INIT, array: CHUNK_ARRAY, active: CHUNK_ACTIVE };
+                    CHUNK_INIT = init;
+                    CHUNK_ARRAY = array.cast();
+                    CHUNK_ACTIVE = true;
+                    previous
+                }
+            }
+
+            pub(super) fn is_active() -> bool {
+                // SAFETY: Only the harness thread accesses this flag.
+                unsafe { CHUNK_ACTIVE }
+            }
+
+            /// # Safety
+            ///
+            /// The active scope must have registered live storage for `Out` and `N`.
+            pub(super) unsafe fn raw_ptrs<Out, const N: usize>()
+            -> (*mut usize, *mut [MaybeUninit<Out>; N]) {
+                // SAFETY: Only the harness thread accesses these slots.
+                unsafe { (CHUNK_INIT, CHUNK_ARRAY.cast()) }
+            }
+
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    // SAFETY: The guard restores the slots in reverse registration order.
+                    unsafe {
+                        CHUNK_INIT = self.init;
+                        CHUNK_ARRAY = self.array;
+                        CHUNK_ACTIVE = self.active;
+                    }
                 }
             }
         }
@@ -1311,14 +1476,14 @@ pub(crate) mod verify_common {
         }
 
         // The predicate or mapper records a specification trace independently of the adapter.
-        pub(crate) struct ChunkModel<Out: ValidFill, const N: usize> {
+        pub(crate) struct ChunkModel<Out: SlotWitness, const N: usize> {
             state: UnsafeCell<ChunkState<Out::Witness, N>>,
             byte: usize,
         }
 
-        impl<Out: ValidFill, const N: usize> ChunkModel<Out, N> {
+        impl<Out: SlotWitness, const N: usize> ChunkModel<Out, N> {
             pub(crate) fn new() -> Self {
-                assert!(N > 0);
+                assert!(N > 0, "chunk model requires a nonzero capacity");
                 let byte = if Out::OBSERVED_BYTES == 1 {
                     0
                 } else {
@@ -1337,7 +1502,7 @@ pub(crate) mod verify_common {
             pub(crate) fn record(&self, item: Option<&Out>) {
                 // SAFETY: Witness is accessed on one thread with no borrow held across callbacks.
                 let state = unsafe { &mut *self.state.get() };
-                kani::assert(state.accepted < N, "iteration stops as soon as the chunk is full");
+                assert!(state.accepted < N, "iteration stops as soon as the chunk is full");
                 state.seen += 1;
                 if let Some(item) = item {
                     state.expected[state.accepted].write(item.witness(self.byte));
@@ -1353,49 +1518,43 @@ pub(crate) mod verify_common {
             ) {
                 // SAFETY: The adapter call and all writes to the model have ended.
                 let state = unsafe { &*self.state.get() };
-                kani::assert(state.seen <= len && remaining == len - state.seen, "source length");
-                kani::cover(len == 0, "empty source");
-                kani::cover(len > 100, "source length exceeds 100");
+                assert!(state.seen <= len && remaining == len - state.seen, "source length");
                 match result {
                     Ok(chunk) => {
-                        kani::cover(true, "full chunk");
-                        kani::assert(state.accepted == N, "full chunk contains N accepted items");
+                        assert_eq!(state.accepted, N, "full chunk contains N accepted items");
                         for i in 0..N {
                             // SAFETY: Each accepted item initialized one consecutive witness slot.
                             let expected = unsafe { *state.expected[i].assume_init_ref() };
-                            kani::assert(
-                                chunk[i].witness(self.byte) == expected,
-                                "full chunk item",
-                            );
+                            assert!(chunk[i].witness(self.byte) == expected, "full chunk item");
                         }
+                        kani::cover(state.accepted == N, "full chunk");
                     }
                     Err(mut rem) => {
-                        kani::assert(remaining == 0, "partial chunk exhausts the source");
-                        kani::assert(
+                        assert_eq!(remaining, 0, "partial chunk exhausts the source");
+                        assert!(
                             state.accepted < N && rem.len() == state.accepted,
-                            "partial length",
-                        );
-                        kani::cover(len > 0 && rem.len() == 0, "all inputs rejected");
-                        kani::cover(
-                            rem.len() > 0 || (N == 1 && len > 100),
-                            "nonempty partial chunk or long rejection at N = 1",
+                            "partial length"
                         );
                         for i in 0..N - 1 {
                             if i < state.accepted {
                                 let item = rem.next().unwrap();
                                 // SAFETY: The model recorded a witness for every accepted item.
                                 let expected = unsafe { *state.expected[i].assume_init_ref() };
-                                kani::assert(
-                                    item.witness(self.byte) == expected,
-                                    "partial chunk item",
-                                );
+                                assert!(item.witness(self.byte) == expected, "partial chunk item");
                             }
                         }
-                        kani::assert(rem.len() == 0, "remainder is exhausted");
+                        assert_eq!(rem.len(), 0, "remainder is exhausted");
+                        kani::cover(len > 0 && state.accepted == 0, "all inputs rejected");
+                        kani::cover(
+                            state.accepted > 0 || (N == 1 && len > 100),
+                            "nonempty partial chunk or long rejection at N = 1",
+                        );
                         // Every item has been consumed. Avoid symbolic slice drop glue.
                         crate::mem::forget(rem);
                     }
                 }
+                kani::cover(len == 0, "empty source");
+                kani::cover(len > 100, "source length exceeds 100");
             }
 
             pub(crate) fn accepted(&self) -> usize {
@@ -1408,18 +1567,17 @@ pub(crate) mod verify_common {
         ///
         /// # Safety
         ///
-        /// When `CHUNK_ACTIVE` is true, `init`, `array`, and `model` must point to live storage
+        /// When the scope is active, `init`, `array`, and `model` must point to live storage
         /// registered for `Out` and `N`, with the first `*init` slots of `array` and
         /// `model.expected` initialized.
-        unsafe fn chunk_scope_valid<Out: ValidFill, const N: usize>(
+        unsafe fn chunk_scope_valid<Out: SlotWitness, const N: usize>(
             init: *const usize,
             array: *const [MaybeUninit<Out>; N],
             model: *const ChunkState<Out::Witness, N>,
             pos: usize,
             byte: usize,
         ) -> bool {
-            // SAFETY: Only the harness thread accesses this flag.
-            if !unsafe { CHUNK_ACTIVE } {
+            if !chunk_scope::is_active() {
                 return false;
             }
             // SAFETY: Caller guarantees `init` and `model` point to live registered storage.
@@ -1446,13 +1604,13 @@ pub(crate) mod verify_common {
             true
         }
 
-        struct ChunkDriver<'a, Out: ValidFill, const N: usize> {
+        struct ChunkDriver<'a, Out: SlotWitness, const N: usize> {
             pos: usize,
             len: usize,
             model: &'a ChunkModel<Out, N>,
         }
 
-        impl<Out: ValidFill, const N: usize> ChunkDriver<'_, Out, N> {
+        impl<Out: SlotWitness, const N: usize> ChunkDriver<'_, Out, N> {
             fn next_index(&mut self) -> Option<usize> {
                 if self.pos == self.len {
                     return None;
@@ -1464,8 +1622,7 @@ pub(crate) mod verify_common {
 
             fn try_for_each<R: Try<Output = ()>>(&mut self, mut f: impl FnMut(usize) -> R) -> R {
                 // SAFETY: Adapter registered the live index and buffer for this `Out` and `N`.
-                let (init, array) =
-                    unsafe { (CHUNK_INIT, CHUNK_ARRAY.cast::<[MaybeUninit<Out>; N]>()) };
+                let (init, array) = unsafe { chunk_scope::raw_ptrs::<Out, N>() };
                 let model = self.model.state.get();
                 let byte = self.model.byte;
                 let len = self.len;
@@ -1483,19 +1640,27 @@ pub(crate) mod verify_common {
             }
         }
 
-        pub(crate) struct UnboundedChunkSliceIter<'a, T, Out: ValidFill, const N: usize, Source = T> {
+        pub(crate) struct UnboundedChunkSliceIter<
+            'a,
+            T,
+            Out: SlotWitness,
+            const N: usize,
+            Source = T,
+        > {
             slice: &'a [Source],
             project: fn(&'a Source) -> T,
             driver: ChunkDriver<'a, Out, N>,
         }
 
-        impl<'a, T: Copy, Out: ValidFill, const N: usize> UnboundedChunkSliceIter<'a, T, Out, N> {
+        impl<'a, T: Copy, Out: SlotWitness, const N: usize> UnboundedChunkSliceIter<'a, T, Out, N> {
             pub(crate) fn new(slice: &'a [T], model: &'a ChunkModel<Out, N>) -> Self {
                 Self::with_projection(slice, model, |item| *item)
             }
         }
 
-        impl<'a, T, Out: ValidFill, const N: usize, Source> UnboundedChunkSliceIter<'a, T, Out, N, Source> {
+        impl<'a, T, Out: SlotWitness, const N: usize, Source>
+            UnboundedChunkSliceIter<'a, T, Out, N, Source>
+        {
             pub(crate) fn with_projection(
                 slice: &'a [Source],
                 model: &'a ChunkModel<Out, N>,
@@ -1509,7 +1674,7 @@ pub(crate) mod verify_common {
             }
         }
 
-        impl<'a, T, Out: ValidFill, const N: usize, Source: 'a> Iterator
+        impl<'a, T, Out: SlotWitness, const N: usize, Source: 'a> Iterator
             for UnboundedChunkSliceIter<'a, T, Out, N, Source>
         {
             type Item = T;
@@ -1528,11 +1693,11 @@ pub(crate) mod verify_common {
             }
         }
 
-        pub(crate) struct UnboundedChunkGenIter<'a, Out: ValidFill, const N: usize>(
+        pub(crate) struct UnboundedChunkGenIter<'a, Out: SlotWitness, const N: usize>(
             ChunkDriver<'a, Out, N>,
         );
 
-        impl<'a, Out: ValidFill, const N: usize> UnboundedChunkGenIter<'a, Out, N> {
+        impl<'a, Out: SlotWitness, const N: usize> UnboundedChunkGenIter<'a, Out, N> {
             pub(crate) fn new(len: usize, model: &'a ChunkModel<Out, N>) -> Self {
                 Self(ChunkDriver { pos: 0, len, model })
             }
@@ -1542,7 +1707,7 @@ pub(crate) mod verify_common {
             }
         }
 
-        impl<Out: ValidFill, const N: usize> Iterator for UnboundedChunkGenIter<'_, Out, N> {
+        impl<Out: SlotWitness, const N: usize> Iterator for UnboundedChunkGenIter<'_, Out, N> {
             type Item = usize;
 
             fn next(&mut self) -> Option<usize> {
@@ -1561,7 +1726,8 @@ pub(crate) mod verify_common {
 
     mod helpers {
         use super::iter_model::FoldCount;
-        use super::types::{LargeElem, ValidFill};
+        use super::symbolic_slice::SymbolicSlice;
+        use super::types::{LargeElem, SlotWitness};
         use crate::{array, kani};
 
         pub(crate) fn cover_slice_access(len: usize, idx: usize) {
@@ -1572,56 +1738,56 @@ pub(crate) mod verify_common {
 
         pub(crate) fn verify_value_get_unchecked<T, A>(
             iter: &mut A,
-            len: usize,
-            idx: usize,
-            expected: &T,
+            slice: &[T],
+            (obs, expected): (usize, &T),
+            full_cover: bool,
+            expected_witness: impl Fn(&T) -> T::Witness,
             get: impl FnOnce(&mut A, usize) -> T,
             check_after: impl FnOnce(&A),
         ) where
-            T: ValidFill,
+            T: SlotWitness,
             A: Iterator<Item = T>,
         {
             const { assert!(T::OBSERVED_BYTES == 1) };
-            let witness = expected.witness(0);
             let size = iter.size_hint();
+            let idx: usize = kani::any();
             let value = get(iter, idx);
-            assert!(value.witness(0) == witness);
+            let witness = value.witness(0);
+            assert!(witness == expected_witness(&slice[idx]));
+            if idx == obs {
+                assert!(witness == expected_witness(expected));
+            }
             check_after(iter);
             assert_eq!(iter.size_hint(), size);
-            cover_slice_access(len, idx);
+            let len = slice.len();
+            if full_cover {
+                kani::cover(idx == 0, "first element");
+                kani::cover(idx == len - 1, "last element");
+                kani::cover(len > 100 && idx == obs, "observed element on a large slice");
+            } else {
+                kani::cover(len > 100, "large slice");
+            }
         }
 
         pub(crate) fn verify_large_get_unchecked<A>(
             iter: &mut A,
-            len: usize,
-            idx: usize,
+            backing: &SymbolicSlice<LargeElem>,
             get: impl FnOnce(&mut A, usize) -> LargeElem,
             check_after: impl FnOnce(&A),
         ) where
             A: Iterator<Item = LargeElem>,
         {
-            let out = get(iter, idx);
-            assert!(out.head == 0 && out.tail == 0);
-            check_after(iter);
-            assert_eq!(iter.size_hint(), (len, Some(len)));
-            cover_slice_access(len, idx);
-        }
-
-        pub(crate) fn verify_side_effect_get_unchecked<A>(
-            iter: &mut A,
-            len: usize,
-            idx: usize,
-            expected: u8,
-            get: impl FnOnce(&mut A, usize) -> u8,
-            check_after: impl FnOnce(&A, u8, u8),
-        ) where
-            A: Iterator<Item = u8>,
-        {
             let size = iter.size_hint();
-            let value = get(iter, idx);
-            check_after(iter, value, expected);
+            let idx: usize = kani::any();
+            let out = get(iter, idx);
+            let fill = backing.fill_byte();
+            assert!(
+                out.head == u32::from_ne_bytes([fill; 4])
+                    && out.tail == u128::from_ne_bytes([fill; 16])
+            );
+            check_after(iter);
             assert_eq!(iter.size_hint(), size);
-            kani::cover(len > 100 && idx > 0, "side effect on a large slice");
+            kani::cover(backing.as_slice().len() > 100, "large slice");
         }
 
         pub(crate) fn verify_fold_count<I: Iterator>(

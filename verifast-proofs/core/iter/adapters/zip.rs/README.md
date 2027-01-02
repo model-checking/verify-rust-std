@@ -2,8 +2,8 @@
 
 This directory contains an unbounded [VeriFast](../../../../../doc/src/tools/verifast.md) proof of two methods in [`library/core/src/iter/adapters/zip.rs`](../../../../../library/core/src/iter/adapters/zip.rs):
 
-- The general `<Zip<A, B> as ZipImpl<A, B>>::size_hint` (`original/zip.rs:228–242`).
-- The `TrustedLen` specialization `<Zip<A, B> as SpecFold>::spec_fold` (`original/zip.rs:728–757`), discharging both `Option::unwrap_unchecked` calls across unbounded batches for generic iterators, accumulators, and callbacks.
+- The general `<Zip<A, B> as ZipImpl<A, B>>::size_hint` (`original/zip.rs:234–248`).
+- The `TrustedLen` specialization `<Zip<A, B> as SpecFold>::spec_fold` (`original/zip.rs:734–763`), discharging both `Option::unwrap_unchecked` calls across unbounded batches for generic iterators, accumulators, and callbacks.
 
 ## Proof layout
 
