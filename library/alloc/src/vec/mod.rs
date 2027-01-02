@@ -3173,6 +3173,12 @@ impl<T, A: Allocator> Vec<T, A> {
         len
     }
 
+    #[cfg(all(kani, ch10_proofs))]
+    #[inline(always)]
+    pub(crate) const fn kani_len_raw(&self) -> usize {
+        self.len
+    }
+
     /// Returns `true` if the vector contains no elements.
     ///
     /// # Examples
@@ -4368,10 +4374,36 @@ impl<T, A: Allocator> Vec<T, A> {
                 (low, high)
             );
             self.reserve(additional);
+            #[cfg(all(kani, ch10_proofs))]
+            let kani_init_len = self.len;
+            #[cfg(all(kani, ch10_proofs))]
+            let kani_cap = self.capacity();
+            #[cfg(all(kani, ch10_proofs))]
+            let kani_iter_ty = {
+                fn phantom<X>(_: &X) -> core::marker::PhantomData<X> {
+                    core::marker::PhantomData
+                }
+                phantom(&iterator)
+            };
+            #[cfg(all(kani, ch10_proofs))]
+            fn kani_rem_with<X>(_: core::marker::PhantomData<X>, cur: &X) -> usize {
+                core::kani::mem::iter_remaining(cur)
+            }
             let ptr = self.as_mut_ptr();
             let mut local_len = SetLenOnDrop::new(&mut self.len);
             // ignore-tidy-undocumented-unsafe
             unsafe {
+                #[cfg_attr(all(kani, ch10_proofs), core::kani::loop_modifies(
+                    local_len.kani_local_len(),
+                    core::kani::mem::object_whole(ptr, kani_cap > 0),
+                    core::kani::mem::iter_target(&iterator)
+                ))]
+                #[cfg_attr(all(kani, ch10_proofs), core::kani::loop_invariant(|iter: &_| {
+                    let cur = local_len.current_len();
+                    cur >= kani_init_len
+                        && cur <= kani_init_len + additional
+                        && cur + kani_rem_with(kani_iter_ty, iter) == kani_init_len + additional
+                }))]
                 iterator.for_each(move |element| {
                     ptr::write(ptr.add(local_len.current_len()), element);
                     // Since the loop executes user code which can panic we have to update

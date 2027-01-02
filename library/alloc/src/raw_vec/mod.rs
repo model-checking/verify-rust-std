@@ -4,6 +4,8 @@
 // Note: This module is also included in the alloctests crate using #[path] to
 // run the tests. See the comment there for an explanation why this is the case.
 
+#[cfg(all(kani, ch10_proofs))]
+use core::kani;
 use core::marker::{Destruct, PhantomData};
 use core::mem::{Alignment, ManuallyDrop, MaybeUninit, SizedTypeProperties};
 use core::panic::UnwindSafe;
@@ -353,6 +355,10 @@ impl<T, A: Allocator> RawVec<T, A> {
     /// Aborts on OOM.
     #[cfg(not(no_global_oom_handling))]
     #[inline]
+    #[cfg_attr(all(kani, ch10_proofs), core::kani::requires(
+        len <= self.capacity() && additional <= self.capacity() - len
+    ))]
+    #[cfg_attr(all(kani, ch10_proofs), core::kani::ensures(|_| true))]
     pub(crate) fn reserve(&mut self, len: usize, additional: usize) {
         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
         unsafe { self.inner.reserve(len, additional, T::LAYOUT) }

@@ -2614,6 +2614,16 @@ pub const fn encode_utf8_raw(code: u32, dst: &mut [u8]) -> &mut [u8] {
 #[unstable(feature = "char_internals", reason = "exposed only for libstd", issue = "none")]
 #[doc(hidden)]
 #[inline]
+#[cfg_attr(all(kani, ch10_proofs), crate::kani::requires(
+    code <= 0x10_FFFF
+        && crate::kani::mem::can_write(crate::ptr::slice_from_raw_parts_mut(dst, len_utf8(code)))
+))]
+#[cfg_attr(all(kani, ch10_proofs), crate::kani::modifies(
+    dst,
+    if len_utf8(code) >= 2 { unsafe { dst.add(1) } } else { dst },
+    if len_utf8(code) >= 3 { unsafe { dst.add(2) } } else { dst },
+    if len_utf8(code) >= 4 { unsafe { dst.add(3) } } else { dst },
+))]
 pub const unsafe fn encode_utf8_raw_unchecked(code: u32, dst: *mut u8) {
     let len = len_utf8(code);
     // SAFETY: The caller must guarantee that the buffer pointed to by `dst`

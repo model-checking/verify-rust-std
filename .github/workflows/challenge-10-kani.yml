@@ -1,0 +1,40 @@
+name: Challenge 10 Kani
+
+on:
+  workflow_dispatch:
+  merge_group:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'library/**'
+      - 'scripts/challenge-10/**'
+      - '.github/workflows/challenge-10-kani.yml'
+  push:
+    paths:
+      - 'library/**'
+      - 'scripts/challenge-10/**'
+      - '.github/workflows/challenge-10-kani.yml'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify-string:
+    name: Verify Challenge 10 String proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Cache patched toolchain
+        uses: actions/cache@v4
+        with:
+          path: library/target/ch10_tools
+          key: ch10-tools-${{ hashFiles('scripts/challenge-10/kani.patch', 'scripts/challenge-10/cbmc.patch', 'scripts/challenge-10/build-tools.sh') }}
+
+      - name: Verify Challenge 10 harnesses
+        run: scripts/challenge-10/verify.sh

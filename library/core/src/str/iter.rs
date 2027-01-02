@@ -35,11 +35,83 @@ pub struct Chars<'a> {
     pub(super) iter: slice::Iter<'a, u8>,
 }
 
+#[cfg(all(kani, ch10_proofs))]
+#[unstable(feature = "kani", issue = "none")]
+pub const fn kani_utf8_lead_len(x: u8) -> usize {
+    if x < 0x80 {
+        1
+    } else if x <= 0xDF {
+        2
+    } else if x <= 0xEF {
+        3
+    } else {
+        4
+    }
+}
+
+#[cfg(all(kani, ch10_proofs))]
+#[unstable(feature = "kani", issue = "none")]
+pub const fn kani_utf8_byte_ok(b: &[u8], k: usize, len: usize) -> bool {
+    let x = b[k];
+    if x == 0xC0 || x == 0xC1 || x > 0xF4 {
+        return false;
+    }
+    let b1 = if k + 1 < len { b[k + 1] } else { 0u8 };
+    let b2 = if k + 2 < len { b[k + 2] } else { 0u8 };
+    let b3 = if k + 3 < len { b[k + 3] } else { 0u8 };
+    let b4 = if k + 4 < len { b[k + 4] } else { 0u8 };
+    let c1 = (b1 & 0xC0) == 0x80;
+    let c2 = (b2 & 0xC0) == 0x80;
+    let c3 = (b3 & 0xC0) == 0x80;
+    let c4 = (b4 & 0xC0) == 0x80;
+    if x < 0x80 {
+        k + 1 == len || !c1
+    } else if (x & 0xC0) == 0x80 {
+        true
+    } else if x <= 0xDF {
+        k + 1 < len && c1 && (k + 2 == len || !c2)
+    } else if x <= 0xEF {
+        k + 2 < len
+            && c1
+            && c2
+            && !(x == 0xE0 && b1 < 0xA0)
+            && !(x == 0xED && b1 >= 0xA0)
+            && (k + 3 == len || !c3)
+    } else {
+        k + 3 < len
+            && c1
+            && c2
+            && c3
+            && !(x == 0xF0 && b1 < 0x90)
+            && !(x == 0xF4 && b1 >= 0x90)
+            && (k + 4 == len || !c4)
+    }
+}
+
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<'a> Iterator for Chars<'a> {
     type Item = char;
 
     #[inline]
+    #[cfg_attr(all(kani, ch10_proofs), crate::kani::requires({
+        let s = self.iter.as_slice();
+        s.is_empty() || ((s[0] & 0xC0) != 0x80 && kani_utf8_byte_ok(s, 0, s.len()))
+    }))]
+    #[cfg_attr(all(kani, ch10_proofs), crate::kani::modifies(&self.iter))]
+    #[cfg_attr(all(kani, ch10_proofs), crate::kani::ensures(|res: &Option<char>| {
+        let (was_empty, first, rem) = old({
+            let s = self.iter.as_slice();
+            if s.is_empty() { (true, 0u8, 0usize) } else { (false, s[0], s.len()) }
+        });
+        if was_empty {
+            res.is_none()
+        } else {
+            match *res {
+                Some(c) => c.len_utf8() == kani_utf8_lead_len(first) && c.len_utf8() <= rem,
+                None => false,
+            }
+        }
+    }))]
     fn next(&mut self) -> Option<char> {
         // SAFETY: `str` invariant says `self.iter` is a valid UTF-8 string and
         // the resulting `ch` is a valid Unicode Scalar Value.
@@ -286,6 +358,14 @@ impl<'a> CharIndices<'a> {
 #[stable(feature = "rust1", since = "1.0.0")]
 #[derive(Clone, Debug)]
 pub struct Bytes<'a>(pub(super) Copied<slice::Iter<'a, u8>>);
+
+#[cfg(all(kani, ch10_proofs))]
+#[unstable(feature = "kani", issue = "none")]
+impl<'a> crate::kani::Arbitrary for Bytes<'a> {
+    fn any() -> Self {
+        Bytes(crate::kani::any::<slice::Iter<'a, u8>>().copied())
+    }
+}
 
 #[stable(feature = "rust1", since = "1.0.0")]
 impl Iterator for Bytes<'_> {
