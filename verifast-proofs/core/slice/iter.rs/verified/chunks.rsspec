@@ -1,0 +1,4 @@
+struct ChunksMut<'a,T> { v: *mut [T], chunk_size: usize }
+struct RChunksMut<'a,T> { v: *mut [T], chunk_size: usize }
+struct ChunksExactMut<'a,T> { v: *mut [T], rem: &'a mut [T], chunk_size: usize }
+struct RChunksExactMut<'a,T> { v: *mut [T], rem: &'a mut [T], chunk_size: usize }

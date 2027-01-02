@@ -1,0 +1,362 @@
+/*@
+fix data<T>(s: *[T]) -> *T { strip_pointer_metadata(s as pointer) as *T }
+
+// Rust's pointer conditions are an independent conjunct, even for the
+// empty slice. Neither share nor the empty array implies these facts.
+fix region<T>(p: *T, n: usize) -> bool {
+    0 <= n && n <= usize::MAX && 0 < p as usize &&
+    (p as pointer).metadata == pointer_metadata_none &&
+    0 <= std::mem::size_of::<T>() && 0 < std::mem::align_of::<T>() &&
+    p as usize % std::mem::align_of::<T>() == 0 &&
+    n * std::mem::size_of::<T>() <= isize::MAX &&
+    pointer_within_limits(p) && pointer_within_limits(p+n) &&
+    (p as pointer).provenance == ((p+n) as pointer).provenance &&
+    (n * std::mem::size_of::<T>() == 0 || (p as pointer).provenance != null_pointer_provenance)
+}
+pred_ctor cells<T>(t: thread_id_t, p: *T, n: usize)() =
+    p[..n] |-> ?xs &*& foreach(xs, own::<T>(t));
+
+// While k is live, one allocation backs the span if it contains any bytes.
+// This persistent fact grants no permission to access cells.
+pred live_alloc<T>(k: lifetime_t, p: *T, n: usize);
+lem borrow_live_alloc<T>(k: lifetime_t, t: thread_id_t, p: *T, n: usize);
+    req full_borrow(k, cells(t, p, n)) &*& region(p, n) == true;
+    ens full_borrow(k, cells(t, p, n)) &*& [_]live_alloc(k, p, n);
+lem share_live_alloc<T>(k: lifetime_t, t: thread_id_t, p: *T, n: usize);
+    req [_]array_share(k, t, p, n) &*& region(p, n) == true;
+    ens [_]live_alloc(k, p, n);
+lem live_alloc_subregion<T>(k: lifetime_t, p: *T, n: usize, i: usize, w: usize);
+    req [_]live_alloc(k, p, n) &*& 0 <= i &*& 0 <= w &*& i+w <= n;
+    ens [_]live_alloc(k, p+i, w);
+@*/
+
+enum Option<T> { None, Some(T) }
+
+fn Raw::is_empty<P, T>(self: *mut [T]) -> bool;
+//@ req 0 <= self.len() &*& self.len() <= usize::MAX;
+//@ ens result == (self.len() == 0);
+
+fn Raw::len<P, T>(self: *mut [T]) -> usize;
+//@ req 0 <= self.len() &*& self.len() <= usize::MAX;
+//@ ens result == self.len();
+
+impl usize {
+    fn div_ceil(self: usize, s: usize) -> usize;
+    //@ req 0 < s;
+    //@ ens result == (if self%s == 0 { self/s } else { self/s+1 });
+}
+
+fn Slice::len<P: ?Sized, T, 'a>(s: &'a [T]) -> usize;
+//@ req 0 <= s.len() &*& s.len() <= usize::MAX;
+//@ ens result == s.len();
+
+// A branch-local ens replaces the default postcondition. Return the same
+// token fraction on nonzero spans. The zero-byte branch uses the default.
+unsafe fn Address::add<P, T>(p: *mut T, n: usize) -> *mut T;
+/*@
+req region(p, n) == true &*&
+    if n * std::mem::size_of::<T>() != 0 {
+        [_]live_alloc(?k, p, n) &*& [?q]lifetime_token(k) &*&
+        ens [q]lifetime_token(k) &*& result == p+n
+    } else { true };
+@*/
+//@ ens result == p+n;
+
+fn Address::addr<P, T>(p: *mut T) -> usize;
+//@ req true;
+//@ ens result == p as usize;
+
+mod ptr {
+    struct NonNull<T> { pointer: *T }
+    fn without_provenance<T>(addr: usize) -> *const T;
+    //@ req true;
+    //@ ens result == addr as *T;
+    fn without_provenance_mut<T>(addr: usize) -> *mut T;
+    //@ req true;
+    //@ ens result == addr as *T;
+    impl<T: ?Sized> NonNull<T> {
+        fn as_ptr(self: NonNull<T>) -> *mut T;
+        //@ req true;
+        //@ ens result == self.pointer;
+    }
+    impl<T> NonNull<T> {
+        fn from_ref<'a>(x: *[T]) -> NonNull<[T]>;
+        /*@
+        req vf_core_deps::region(vf_core_deps::data(x), x.len()) == true &*& [_](<[T]>.share(?k, currentThread, x)) &*&
+            [?q]lifetime_token(k);
+        @*/
+        //@ ens result.pointer == x &*& [q]lifetime_token(k);
+        fn from_mut<'a>(x: *[T]) -> NonNull<[T]>;
+        /*@
+        req vf_core_deps::region(vf_core_deps::data(x), x.len()) == true &*&
+            full_borrow(?k, <[T]>.full_borrow_content(currentThread, x)) &*& [?q]lifetime_token(k);
+        @*/
+        /*@
+        ens result.pointer == x &*& full_borrow(k, <[T]>.full_borrow_content(currentThread, x)) &*&
+            [q]lifetime_token(k);
+        @*/
+    }
+    impl<T: ?Sized> NonNull<T> {
+        fn cast<U>(self: NonNull<T>) -> NonNull<U>;
+        //@ req self.pointer as usize != 0;
+        //@ ens result.pointer == strip_pointer_metadata(self.pointer as pointer) as *U;
+    }
+}
+
+mod intrinsics {
+    /*@
+    pred cast_ok<A, B>(x: A; y: B);
+    lem pointer_to_nonnull<T>(p: *T);
+        req vf_core_deps::region(p, 0) == true;
+        ens cast_ok(p, vf_core_deps::ptr::NonNull::<T> { pointer: p });
+    @*/
+    unsafe fn transmute<A, B>(x: A) -> B;
+    //@ req cast_ok::<A, B>(x, ?y);
+    //@ ens result == y;
+    unsafe fn unchecked_sub(x: usize, y: usize) -> usize;
+    //@ req y <= x;
+    //@ ens result == x-y;
+}
+
+mod ptr {
+    /*@
+    fix distance<T>(start: *T, end: *T) -> usize {
+        (end as usize - start as usize) / std::mem::size_of::<T>()
+    }
+    @*/
+    impl<T> NonNull<T> {
+        unsafe fn offset_from_unsigned(self: NonNull<T>, start: NonNull<T>) -> usize;
+        /*@
+        req std::mem::size_of::<T>() > 0 &*&
+            vf_core_deps::region(self.pointer, 0) == true &*&
+            vf_core_deps::region(start.pointer, distance(start.pointer, self.pointer)) == true &*&
+            self.pointer == start.pointer + distance(start.pointer, self.pointer) &*&
+            if self.pointer as usize != start.pointer as usize {
+                [_]vf_core_deps::live_alloc(?k, start.pointer, distance(start.pointer, self.pointer)) &*&
+                [?q]lifetime_token(k) &*&
+                ens [q]lifetime_token(k) &*& result == distance(start.pointer, self.pointer)
+            } else { true };
+        @*/
+        //@ ens result == distance(start.pointer, self.pointer);
+        unsafe fn add(self: NonNull<T>, n: usize) -> NonNull<T>;
+        /*@
+        req vf_core_deps::region(self.pointer, n) == true &*&
+            if n * std::mem::size_of::<T>() != 0 {
+                [_]vf_core_deps::live_alloc(?k, self.pointer, n) &*& [?q]lifetime_token(k) &*&
+                ens [q]lifetime_token(k) &*& result.pointer == self.pointer + n
+            } else { true };
+        @*/
+        //@ ens result.pointer == self.pointer + n;
+        unsafe fn sub(self: NonNull<T>, n: usize) -> NonNull<T>;
+        /*@
+        req vf_core_deps::region(self.pointer, 0) == true &*& vf_core_deps::region(self.pointer-n, n) == true &*&
+            self.pointer == self.pointer-n+n &*&
+            if n * std::mem::size_of::<T>() != 0 {
+                [_]vf_core_deps::live_alloc(?k, self.pointer-n, n) &*& [?q]lifetime_token(k) &*&
+                ens [q]lifetime_token(k) &*& result.pointer == self.pointer-n
+            } else { true };
+        @*/
+        //@ ens result.pointer == self.pointer-n;
+    }
+}
+
+mod slice {
+    unsafe fn from_raw_parts<'a, T>(p: *T, n: usize) -> &'a [T];
+    /*@
+    req vf_core_deps::region(p, n) == true &*& [_]array_share(?k, currentThread, p, n) &*&
+        [?q]lifetime_token(k);
+    @*/
+    //@ ens vf_core_deps::data(result) == p &*& result.len() == n &*& [q]lifetime_token(k);
+    unsafe fn from_raw_parts_mut<'a, T>(p: *T, n: usize) -> &'a mut [T];
+    /*@
+    req vf_core_deps::region(p, n) == true &*& full_borrow(?k, vf_core_deps::cells(currentThread, p, n)) &*&
+        [?q]lifetime_token(k);
+    @*/
+    /*@
+    ens vf_core_deps::data(result) == p &*& result.len() == n &*&
+        full_borrow(k, vf_core_deps::cells(currentThread, p, n)) &*& [q]lifetime_token(k);
+    @*/
+}
+
+/*@
+pred comparable<A, B>(a: A, b: B, value: bool);
+lem compare_ptr<T>(a: vf_core_deps::ptr::NonNull<T>, b: vf_core_deps::ptr::NonNull<T>);
+    req region(a.pointer, 0) == true &*& region(b.pointer, 0) == true;
+    ens comparable(a, b, a.pointer as usize == b.pointer as usize);
+@*/
+
+fn PartialEq::eq<A, B, 'a, 'b>(l: &'a A, r: &'b B) -> bool;
+//@ req [?f](*l |-> ?x) &*& [?g](*r |-> ?y) &*& comparable(x, y, ?v);
+//@ ens [f](*l |-> x) &*& [g](*r |-> y) &*& result == v;
+
+fn Recast::cast<P, T, U>(p: *mut T) -> *mut U;
+//@ req (p as pointer).metadata == pointer_metadata_none;
+//@ ens result as pointer == p as pointer;
+
+/*@
+// The two storage views are valid only for this particular pointer word.
+// In particular a ZST length carries no provenance that a write might lose.
+pred length_slot<T>(slot: **T);
+pred end_slot<T>(slot: **T);
+lem open_length<T>(slot: **T, n: usize);
+    req pointer_within_limits(slot) == true &*& *slot |-> (n as *T) &*& 0 <= n &*& n <= usize::MAX &*&
+        std::mem::size_of::<T>() == 0 &*& slot as usize % std::mem::align_of::<usize>() == 0;
+    ens length_slot(slot) &*& *(slot as *usize) |-> n;
+lem close_length<T>(slot: **T);
+    req length_slot(slot) &*& pointer_within_limits(slot) == true &*& *(slot as *usize) |-> ?n &*& std::mem::size_of::<T>() == 0 &*&
+        slot as usize % std::mem::align_of::<usize>() == 0;
+    ens *slot |-> (n as *T);
+lem open_end<T>(slot: **T, p: *T);
+    req std::mem::size_of::<T>() > 0 &*& pointer_within_limits(slot) == true &*& *slot |-> p &*& region(p, 0) == true &*&
+        slot as usize % std::mem::align_of::<usize>() == 0;
+    ens end_slot(slot) &*& *(slot as *vf_core_deps::ptr::NonNull<T>) |-> vf_core_deps::ptr::NonNull::<T> { pointer: p };
+lem close_end<T>(slot: **T);
+    req end_slot(slot) &*& pointer_within_limits(slot) == true &*& *(slot as *vf_core_deps::ptr::NonNull<T>) |-> ?v &*&
+        region(v.pointer, 0) == true &*& slot as usize % std::mem::align_of::<usize>() == 0;
+    ens *slot |-> v.pointer;
+@*/
+
+mod ptr {
+    impl<T> NonNull<T> {
+        unsafe fn as_ref<'a, 'b>(self: &'b NonNull<T>) -> &'a T;
+        /*@
+        req [?f](*self |-> ?p) &*& vf_core_deps::region(p.pointer, 1) == true &*&
+            [_](<T>.share(?k, currentThread, p.pointer)) &*& [?q]lifetime_token(k) &*&
+            ref_precreated_token(p.pointer, ?r) &*& [?g]ref_initialized(r) &*&
+            [_](<T>.share(k, currentThread, r));
+        @*/
+        //@ ens [f](*self |-> p) &*& result == r &*& [q]lifetime_token(k) &*& [g]ref_initialized(result);
+        unsafe fn as_mut<'a, 'b>(self: &'b mut NonNull<T>) -> &'a mut T;
+        /*@
+        req *self |-> ?p &*& vf_core_deps::region(p.pointer, 1) == true &*&
+            full_borrow(?k, <T>.full_borrow_content(currentThread, p.pointer)) &*& [?q]lifetime_token(k);
+        @*/
+        /*@
+        ens *self |-> p &*& result == p.pointer &*&
+            full_borrow(k, <T>.full_borrow_content(currentThread, p.pointer)) &*& [q]lifetime_token(k);
+        @*/
+    }
+}
+
+impl usize {
+    unsafe fn unchecked_sub(self: usize, n: usize) -> usize;
+    //@ req n <= self;
+    //@ ens result == self-n;
+}
+
+mod cmp {
+    fn min(a: usize, b: usize) -> usize;
+    //@ req true;
+    //@ ens result == (if a < b { a } else { b });
+}
+
+enum Result<T, E> { Ok(T), Err(E) }
+
+mod num {
+    struct NonZero<T> { value: T }
+    impl NonZero<usize> {
+        fn new(x: usize) -> vf_core_deps::Option<NonZero<usize>>;
+        //@ req true;
+        /*@
+        ens result == (if x == 0 { vf_core_deps::Option::None } else { vf_core_deps::Option::Some(NonZero::<usize> { value: x }) });
+        @*/
+    }
+}
+
+struct ErrorConstructor { _tag: bool }
+impl<T> Option<T> {
+    fn map_or(self: Option<T>, d: Result<(), T>, f: ErrorConstructor) -> Result<(), T>;
+    //@ req true;
+    //@ ens result == match self { Option::None => d, Option::Some(x) => Result::Err(x) };
+}
+
+impl usize {
+    fn checked_add(self: usize, s: usize) -> Option<usize>;
+    //@ req true;
+    //@ ens result == (if self+s <= usize::MAX { Option::Some(self+s) } else { Option::None });
+    fn checked_mul(self: usize, s: usize) -> Option<usize>;
+    //@ req true;
+    //@ ens result == (if self*s <= usize::MAX { Option::Some(self*s) } else { Option::None });
+    fn min(self: usize, s: usize) -> usize;
+    //@ req true;
+    //@ ens result == (if self < s { self } else { s });
+    fn saturating_sub(self: usize, s: usize) -> usize;
+    //@ req true;
+    //@ ens result == (if self < s { 0 } else { self-s });
+}
+
+fn Raw::as_mut_ptr<P, T>(s: *mut [T]) -> *mut T;
+//@ req true;
+//@ ens result == data(s);
+
+/*@
+fix raw_split<T>(s: *[T], mid: usize, head: *[T], tail: *[T]) -> bool {
+    data(head) == data(s) && head.len() == mid && data(tail) == data(s)+mid && tail.len() == s.len()-mid
+}
+@*/
+
+unsafe fn Raw::split_at_mut<P, T>(s: *mut [T], mid: usize) -> (*mut [T], *mut [T]);
+/*@
+req region(data(s), s.len()) == true &*& mid <= s.len() &*&
+    if mid * std::mem::size_of::<T>() != 0 {
+        [_]live_alloc(?k, data(s), mid) &*& [?q]lifetime_token(k) &*&
+        ens [q]lifetime_token(k) &*& raw_split(s, mid, result.0, result.1) == true
+    } else { true };
+@*/
+//@ ens raw_split(s, mid, result.0, result.1) == true;
+
+unsafe fn Raw::split_at_mut_unchecked<P, T>(s: *mut [T], mid: usize) -> (*mut [T], *mut [T]);
+/*@
+req region(data(s), s.len()) == true &*& mid <= s.len() &*&
+    if mid * std::mem::size_of::<T>() != 0 {
+        [_]live_alloc(?k, data(s), mid) &*& [?q]lifetime_token(k) &*&
+        ens [q]lifetime_token(k) &*& raw_split(s, mid, result.0, result.1) == true
+    } else { true };
+@*/
+//@ ens raw_split(s, mid, result.0, result.1) == true;
+
+mod mem {
+    fn replace<T, 'a>(p: &'a mut T, value: T) -> T;
+    //@ req *p |-> ?x;
+    //@ ens *p |-> value &*& result == x;
+}
+
+fn empty<'a, T>() -> &'a mut [T];
+//@ req true;
+//@ ens result.len() == 0 &*& region(data(result), 0) == true;
+
+unsafe fn Slice::split_at_mut_unchecked<P: ?Sized, T, 'a>(s: &'a mut [T], mid: usize) -> (&'a mut [T], &'a mut [T]);
+/*@
+req region(data(s), s.len()) == true &*& mid <= s.len() &*&
+    full_borrow(?k, cells(currentThread, data(s), s.len())) &*& [?q]lifetime_token(k);
+@*/
+/*@
+ens data(result.0) == data(s) &*& result.0.len() == mid &*& data(result.1) == data(s)+mid &*&
+    result.1.len() == s.len()-mid &*& full_borrow(k, cells(currentThread, data(s), s.len())) &*&
+    [q]lifetime_token(k);
+@*/
+
+fn Slice::split_at_mut_checked<P: ?Sized, T, 'a>(s: &'a mut [T], mid: usize) -> Option<(&'a mut [T], &'a mut [T])>;
+/*@
+req region(data(s), s.len()) == true &*& full_borrow(?k, cells(currentThread, data(s), s.len())) &*&
+    [?q]lifetime_token(k);
+@*/
+/*@
+ens full_borrow(k, cells(currentThread, data(s), s.len())) &*& [q]lifetime_token(k) &*&
+    if mid > s.len() { result == Option::None } else { result == Option::Some(?pair) &*&
+    data(pair.0) == data(s) &*& pair.0.len() == mid &*& data(pair.1) == data(s)+mid &*&
+    pair.1.len() == s.len()-mid };
+@*/
+
+struct Range<I> { start: I, end: I }
+
+// The raw getter requires a dereferenceable input slice, even for 0..end.
+unsafe fn Raw::get_unchecked_mut<P, T>(s: *mut [T], i: Range<usize>) -> *mut [T];
+/*@
+req region(data(s), s.len()) == true &*& i.start <= i.end &*& i.end <= s.len() &*&
+    if s.len() * std::mem::size_of::<T>() != 0 {
+        [_]live_alloc(?k, data(s), s.len()) &*& [?q]lifetime_token(k) &*&
+        ens [q]lifetime_token(k) &*& data(result) == data(s)+i.start &*& result.len() == i.end-i.start
+    } else { true };
+@*/
+//@ ens data(result) == data(s)+i.start &*& result.len() == i.end-i.start;
