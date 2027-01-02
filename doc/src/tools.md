@@ -7,6 +7,8 @@ what is their CI current status, as well as more details on how to use them.
 If you would like to add a new tool to the list of tool applications,
 please see the [Tool Application](general-rules.md#tool-applications) section.
 
+Approved tools must keep up with the Rust releases that `library/` tracks. See [Toolchain Updates](toolchain-updates.md) for the requirements and deadlines.
+
 ## Approved tools:
 
 | Tool                | CI Status |
