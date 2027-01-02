@@ -11,4 +11,9 @@ cd alloc
       bash verify.sh
     cd ..
   cd ..
+  cd vec
+    cd mod.rs-negative
+      bash verify.sh
+    cd ..
+  cd ..
 cd ..
