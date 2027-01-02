@@ -17,4 +17,10 @@ cd alloc
       bash verify.sh
     cd ..
   cd ..
+  cd rcs
+    cd arc.rs
+      bash atomic_model/verify.sh
+      bash verify.sh
+    cd ..
+  cd ..
 cd ..
