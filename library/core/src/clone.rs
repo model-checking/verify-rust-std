@@ -808,6 +808,7 @@ mod impls {
     const impl<T: PointeeSized> Clone for &T {
         #[inline(always)]
         #[rustc_diagnostic_item = "noop_method_clone"]
+        #[cfg_attr(flux, flux::spec(fn(&Self[@x]) -> Self[x]))]
         fn clone(&self) -> Self {
             self
         }

@@ -61,4 +61,13 @@ include = [ "src/flux_info.rs",
             "src/byte_str/*.rs",
             "src/hash/*.rs",
             "src/time.rs",
+            "src/str/pattern.rs",
+            # Functions of other files whose specs the proofs of `str/pattern.rs` use
+            "def:CharIndices",
+            "def:char_indices",
+            "def:<str::iter::Chars<'a> as clone::Clone>::clone",
+            "def:str::<impl str>::len",
+            "def:option::Option::<T>::map",
+            "def:<impl clone::Clone for usize>::clone",
+            "def:<impl clone::Clone for &T>::clone",
           ]

@@ -121,6 +121,9 @@ const unsafe fn get_offset_len_mut_noubcheck<T>(
     label = "slice indices are of type `usize` or ranges of `usize`"
 )]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+// Defaults claim nothing: an impl without its own refinements cannot be used with a refined `get_unchecked`.
+#[cfg_attr(flux, flux::assoc(fn in_bounds(idx: Self, v: T) -> bool { false }))]
+#[cfg_attr(flux, flux::assoc(fn output_pred(idx: Self, v: T, out: Self::Output) -> bool { true }))]
 pub impl(crate) const unsafe trait SliceIndex<T: ?Sized> {
     /// The output type returned by methods.
     #[stable(feature = "slice_get_slice", since = "1.28.0")]
