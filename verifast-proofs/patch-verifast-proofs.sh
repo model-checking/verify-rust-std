@@ -22,3 +22,9 @@ popd
 pushd alloc/raw_vec/mod.rs
   patch_proof
 popd
+pushd alloc/collections/vec_deque/mod.rs
+  patch_proof
+popd
+pushd alloc/collections/vec_deque/mod.rs-negative
+  patch_proof
+popd
