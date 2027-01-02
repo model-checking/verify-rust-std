@@ -1,0 +1,18 @@
+Mutant: P-decode-unwind
+Breaks: decode's on_unwind block is dropped: after a panic in integer_decode the ownership of v is leaked, which must be refused.
+Function: num::imp::flt2dec::decoder::decode
+Focus: num/imp/flt2dec/decoder.rs:84
+Run: panic
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/decoder.rs
++++ b/num/imp/flt2dec/decoder.rs
+@@ -89,7 +89,7 @@
+     // `v` is used twice. T is Copy (`DecodableFloat: FloatExt + Copy`), so its ownership can be duplicated.
+     //@ own_Copy_dup::<T>(t, v);
+     // After a panic in integer_decode, the ownership of `v` for classify is left.
+-    //@ on_unwind { leak <T>.own(t, v); }
++    //@ assert true;
+     let (mant, exp, sign) = v.integer_decode();
+     //@ leak <(u64, i16, i8)>.own(t, _);
+     let even = (mant & 1) == 0;

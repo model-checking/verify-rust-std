@@ -1,0 +1,17 @@
+Mutant: W-bignum-is-zero-own
+Breaks: is_zero passes to all an iterator that it does not own (digits_iter_own left out): the elements need not be there, so the call must be refused.
+Function: num::imp::bignum::Big64x20::is_zero
+Focus: num/imp/bignum.rs:426
+Refused-by: verifast
+
+--- a/num/imp/bignum.rs
++++ b/num/imp/bignum.rs
+@@ -467,7 +467,7 @@
+                 @*/
+                 //@ num::imp::bignum::digits_slice_alive('a, t, d, q/4);
+                 let mut it = d.iter/*@::<_, 'a>@*/();
+-                //@ num::imp::bignum::digits_iter_own(t, it);
++                //@ assert true;
+                 //@ close_closure_own::<{closure 0}>(t);
+                 //@ std::iter::closure_is_verified::<{closure 0}>();
+                 //@ on_unwind { close [fs]ref_initialized_::<Self>(ps)(); close_frac_borrow(fs, ref_initialized_(ps)); }

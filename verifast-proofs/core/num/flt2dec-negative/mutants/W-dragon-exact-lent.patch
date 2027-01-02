@@ -1,0 +1,18 @@
+Mutant: W-dragon-exact-lent
+Breaks: after a panic in the first `>=` of Dragon format_exact's digit loop, scale8 is still lent (its loan is not ended): the path after that panic must be refused.
+Function: num::imp::flt2dec::strategy::dragon::format_exact
+Focus: num/imp/flt2dec/strategy/dragon.rs:1358
+Run: panic
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/dragon.rs
++++ b/num/imp/flt2dec/strategy/dragon.rs
+@@ -1676,7 +1676,7 @@
+                         //@ lend_Big(kg8, t, &scale8);
+                         {
+                             //@ let_lft 'b = kg8;
+-                            //@ on_unwind { end_lifetime(kg8); unlend_Big(kg8, &mant); unlend_Big(kg8, &scale8); big_local_end(&mant); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
++                            //@ on_unwind { end_lifetime(kg8); unlend_Big(kg8, &mant); big_local_end(&mant); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); dragon_prefix_unwound('a, t, buf); }
+                             ge8 = ge__VeriFast_wrapper/*@::<'b>@*/(&mant, &scale8);
+                         }
+                         //@ end_lifetime(kg8);

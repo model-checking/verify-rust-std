@@ -1,0 +1,17 @@
+Mutant: P-dragon-mul-pow10-wrapper
+Breaks: the postcondition of mul_pow10__VeriFast_wrapper is made false (1 == 2): the proof must not prove it.
+Function: num::imp::flt2dec::strategy::dragon::mul_pow10__VeriFast_wrapper
+Focus: num/imp/flt2dec/strategy/dragon.rs:560
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/dragon.rs
++++ b/num/imp/flt2dec/strategy/dragon.rs
+@@ -559,7 +559,7 @@
+ }
+ fn mul_pow10__VeriFast_wrapper(x: &mut Big, n: usize)
+ //@ req thread_token(?t) &*& t == currentThread &*& *x |-> ?v0 &*& Big64x20_own(t, v0);
+-//@ ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1);
++//@ ens thread_token(t) &*& 1 == 2 &*& *x |-> ?v1 &*& Big64x20_own(t, v1);
+ // After a panic (mul_pow10 gives up its borrow of *x): the loan ends, and *x is back, as in sub__VeriFast_wrapper.
+ //@ on_unwind_ens thread_token(t) &*& *x |-> ?v1 &*& Big64x20_own(t, v1);
+ //@ safety_proof { call(); }

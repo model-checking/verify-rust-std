@@ -1,0 +1,18 @@
+Mutant: U-mul-digits
+Breaks: mul_digits is claimed not to panic (digits and mul_inner can): the second run must not prove it.
+Function: num::imp::bignum::Big64x20::mul_digits
+Focus: num/imp/bignum.rs:1108
+Run: panic
+Refused-by: verifast
+
+--- a/num/imp/bignum.rs
++++ b/num/imp/bignum.rs
+@@ -1117,7 +1117,7 @@
+             @*/
+             // After a panic (in `digits`, when the size is more than the number of digits, or an index in mul_inner): the borrow of
+             // *self is closed again and given up (on_unwind blocks), and other's elements are back.
+-            //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token(k0) &*& [fo]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(other), other.len(), vo);
++            //@ on_unwind_ens false;
+             /*@
+             safety_proof {
+                 // `other` is shared for 'b: its elements are read through one fractured borrow (as in mul_inner's safety proof).

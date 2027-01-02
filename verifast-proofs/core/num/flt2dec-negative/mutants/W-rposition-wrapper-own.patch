@@ -1,0 +1,17 @@
+Mutant: W-rposition-wrapper-own
+Breaks: rposition__VeriFast_wrapper passes to rposition an iterator that it does not own (digits_iter_own left out): the elements need not be there, so the call must be refused.
+Function: num::imp::flt2dec::rposition__VeriFast_wrapper
+Focus: num/imp/flt2dec/mod.rs:240
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -250,7 +250,7 @@
+     //@ leak num::imp::bignum::slice_shared::<u8>('k, t, d);
+     //@ num::imp::bignum::digits_slice_alive('k, t, d, q/2);
+     let mut it = d.iter/*@::<u8, 'k>@*/();
+-    //@ num::imp::bignum::digits_iter_own(t, it);
++    //@ assert true;
+     let r = it.rposition/*@::<'k, u8, P, 'static>@*/(predicate);
+     // An Option<usize> owns nothing.
+     //@ match r { Option::None => {} Option::Some(i) => { close usize_own(t, i); } }

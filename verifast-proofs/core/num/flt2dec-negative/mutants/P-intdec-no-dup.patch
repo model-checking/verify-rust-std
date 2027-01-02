@@ -1,0 +1,17 @@
+Mutant: P-intdec-no-dup
+Breaks: integer_decode's proof does not duplicate the ownership of bits before its first use: a later use must be refused.
+Function: num::imp::traits::FloatExt::integer_decode
+Focus: num/imp/traits.rs:189
+Refused-by: verifast
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -193,7 +193,7 @@
+     {
+         let bits = self.to_bits();
+         // `bits` is used three times. It is of a Copy type (`Self::Int: Int`, and `Int: Copy`), so its ownership can be duplicated.
+-        //@ own_Copy_dup::< <Self as Float>::Int>(t, bits);
++        //@ assert true;
+         let sign: i8 = if int_eq__VeriFast_wrapper(shr__VeriFast_wrapper(bits, Self::BITS - 1), Self::Int::ZERO) { 1 } else { -1 };
+         //@ own_Copy_dup::< <Self as Float>::Int>(t, bits);
+         let mut exponent: i16 = shr__VeriFast_wrapper(and__VeriFast_wrapper(bits, Self::EXP_MASK), Self::SIG_BITS).cast();

@@ -1,0 +1,15 @@
+Mutant: M-or-shl-plus1
+Breaks: or_shl shifts one bit further: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -249,7 +249,7 @@
+ //@ on_unwind_ens thread_token(t);
+ {
+     //@ close u32_own(t, n);
+-    x | (one << n)
++    x | (one << (n + 1))
+ }
+ 
+ // `mut`: VeriFast keeps x and y in memory, so that their borrows can be tracked (an immutable local of a Copy type is not in memory

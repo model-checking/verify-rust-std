@@ -1,0 +1,15 @@
+Mutant: M-f16-classify-normal
+Breaks: f16's classify always says Normal: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -355,7 +355,7 @@
+     //@ ens thread_token(t) &*& <std::num::FpCategory>.own(t, result);
+     //@ on_unwind_ens thread_token(t);
+     {
+-        self.classify()
++        FpCategory::Normal
+     }
+ }
+ 

@@ -1,0 +1,17 @@
+Mutant: P-f64-min-pos
+Breaks: f64's min_pos_norm_value claims false.
+Function: num::imp::flt2dec::decoder::<f64 as num::imp::flt2dec::decoder::DecodableFloat>::min_pos_norm_value
+Focus: num/imp/flt2dec/decoder.rs:73
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/decoder.rs
++++ b/num/imp/flt2dec/decoder.rs
+@@ -72,7 +72,7 @@
+ impl DecodableFloat for f64 {
+     fn min_pos_norm_value() -> Self
+     //@ req thread_token(?t) &*& t == currentThread;
+-    //@ ens thread_token(t) &*& <f64>.own(t, result);
++    //@ ens thread_token(t) &*& <f64>.own(t, result) &*& 1 == 2;
+     //@ on_unwind_ens thread_token(t);
+     {
+         f64::MIN_POSITIVE

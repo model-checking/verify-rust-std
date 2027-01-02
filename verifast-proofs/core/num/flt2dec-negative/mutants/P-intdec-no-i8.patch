@@ -1,0 +1,17 @@
+Mutant: P-intdec-no-i8
+Breaks: integer_decode's proof does not close the own of the sign: the postcondition (own of the result tuple) must be refused.
+Function: num::imp::traits::FloatExt::integer_decode
+Focus: num/imp/traits.rs:189
+Refused-by: verifast
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -207,7 +207,7 @@
+         exponent -= (Self::EXP_BIAS + Self::SIG_BITS) as i16;
+         let result = (mantissa.into(), exponent, sign);
+         //@ close i16_own(t, result.1);
+-        //@ close i8_own(t, result.2);
++        //@ assert true;
+         //@ close_tuple_3_own::<u64, i16, i8>(t, result);
+         result
+     }

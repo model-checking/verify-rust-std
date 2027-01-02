@@ -1,0 +1,17 @@
+Mutant: M-dec-str-uninit
+Breaks: digits_to_dec_str hands out 4 parts where it wrote 3: the 4th is uninitialized.
+Function: num::imp::flt2dec::digits_to_dec_str
+Focus: num/imp/flt2dec/mod.rs:378
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -489,7 +489,7 @@
+             //@ begin_ref_prefix::<Part<'a>>(p, 3);
+             //@ dts_go(4);
+             // SAFETY: we just initialized the elements `..3`.
+-            unsafe { parts[..3].assume_init_ref() }
++            unsafe { parts[..4].assume_init_ref() }
+             //@ finish_parts::<'a>(t, parts, 3);
+             //@ leak dts_at(_);
+         }

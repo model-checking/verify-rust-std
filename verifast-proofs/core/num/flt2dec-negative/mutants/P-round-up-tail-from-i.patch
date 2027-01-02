@@ -1,0 +1,17 @@
+Mutant: P-round-up-tail-from-i
+Breaks: round_up fills d[i..] instead of d[i + 1..] (a planted bug: the digit just increased is overwritten); the proof's split at i + 1 no longer matches the slice that fill gets, so the call must be refused.
+Function: num::imp::flt2dec::round_up
+Focus: num/imp/flt2dec/mod.rs:152
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -197,7 +197,7 @@
+             // The tail `d[i + 1..]` gets its bytes (array_split), as `fill` asks; fill on bytes cannot panic.
+             // After a panic (the range check of the index), d's bytes are owned again.
+             //@ on_unwind { round_up_own_all(t, d as *u8, d.len()); }
+-            let tail = &mut d[i + 1..];
++            let tail = &mut d[i..];
+             //@ round_up_tail(t, d as *u8, d.len(), i + 1);
+             // After fill: d's bytes again, owned (round_up_end).
+             tail.fill(b'0');

@@ -1,0 +1,17 @@
+Mutant: P-dragon-mul-pow10
+Breaks: the postcondition of mul_pow10 is made false (1 == 2): the proof must not prove it.
+Function: num::imp::flt2dec::strategy::dragon::mul_pow10
+Focus: num/imp/flt2dec/strategy/dragon.rs:69
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/dragon.rs
++++ b/num/imp/flt2dec/strategy/dragon.rs
+@@ -68,7 +68,7 @@
+ #[doc(hidden)]
+ pub fn mul_pow10(x: &mut Big, n: usize) -> &mut Big
+ //@ req thread_token(?t) &*& t == currentThread &*& full_borrow(?k, Big64x20_full_borrow_content(t, x)) &*& [?q]lifetime_token(k);
+-//@ ens thread_token(t) &*& full_borrow(k, Big64x20_full_borrow_content(t, result)) &*& [q]lifetime_token(k);
++//@ ens thread_token(t) &*& 1 == 2 &*& full_borrow(k, Big64x20_full_borrow_content(t, result)) &*& [q]lifetime_token(k);
+ // After a panic in a big-number operation (an index, or mul_pow2's assert!): the on_unwind blocks close the borrow of *x again and
+ // give it up (mul_digits does so itself), as div_2pow10 does.
+ //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);

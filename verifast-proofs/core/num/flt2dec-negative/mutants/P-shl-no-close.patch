@@ -1,0 +1,17 @@
+Mutant: P-shl-no-close
+Breaks: shl's proof does not close the own of the shift amount: the call of Shl::shl must be refused.
+Function: num::imp::traits::shl__VeriFast_wrapper
+Focus: num/imp/traits.rs:228
+Refused-by: verifast
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -230,7 +230,7 @@
+ //@ ens thread_token(t) &*& <I>.own(t, result);
+ //@ on_unwind_ens thread_token(t);
+ {
+-    //@ close u32_own(t, n);
++    //@ assert true;
+     x << n
+ }
+ 

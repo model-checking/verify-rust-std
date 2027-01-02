@@ -1,0 +1,15 @@
+Mutant: M-cast-xor
+Breaks: cast flips the low bit of its result: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -45,7 +45,7 @@
+                 //@ on_unwind_ens thread_token(t);
+                 {
+                     //@ close i16_own(t, self as i16);
+-                    self as i16
++                    self as i16 ^ 1
+                 }
+             }
+ 

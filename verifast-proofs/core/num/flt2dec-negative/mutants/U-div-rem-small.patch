@@ -1,0 +1,18 @@
+Mutant: U-div-rem-small
+Breaks: the on_unwind_ens of div_rem_small is made false (1 == 2): the second run must not prove it.
+Function: num::imp::bignum::Big64x20::div_rem_small
+Focus: num/imp/bignum.rs:1486
+Run: panic
+Refused-by: verifast
+
+--- a/num/imp/bignum.rs
++++ b/num/imp/bignum.rs
+@@ -1488,7 +1488,7 @@
+             //@ ens thread_token(t) &*& full_borrow(k, <Self>.full_borrow_content(t, result.0)) &*& [qk]lifetime_token(k) &*& result.0 == self;
+             // After a panic (`assert!(other > 0)` or `&mut self.base[..sz]`), an on_unwind block closes the borrow of *self again
+             // and gives it up: the lifetime token is back. `full_div_rem` panics only when `other == 0`, which the assert! rules out.
+-            //@ on_unwind_ens thread_token(t) &*& [qk]lifetime_token(k);
++            //@ on_unwind_ens 1 == 2 &*& thread_token(t) &*& [qk]lifetime_token(k);
+             /*@
+             safety_proof {
+                 let o = call();

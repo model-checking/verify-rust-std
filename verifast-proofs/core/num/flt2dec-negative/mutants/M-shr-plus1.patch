@@ -1,0 +1,15 @@
+Mutant: M-shr-plus1
+Breaks: shr shifts one bit further: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -222,7 +222,7 @@
+ //@ on_unwind_ens thread_token(t);
+ {
+     //@ close u32_own(t, n);
+-    x >> n
++    x >> (n + 1)
+ }
+ 
+ fn shl__VeriFast_wrapper<I: ops::Shl<u32, Output = I>>(x: I, n: u32) -> I

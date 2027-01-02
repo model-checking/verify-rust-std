@@ -1,0 +1,15 @@
+Mutant: M-intdec-sign-shift
+Breaks: integer_decode reads the sign from the wrong bit: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -194,7 +194,7 @@
+         let bits = self.to_bits();
+         // `bits` is used three times. It is of a Copy type (`Self::Int: Int`, and `Int: Copy`), so its ownership can be duplicated.
+         //@ own_Copy_dup::< <Self as Float>::Int>(t, bits);
+-        let sign: i8 = if int_eq__VeriFast_wrapper(shr__VeriFast_wrapper(bits, Self::BITS - 1), Self::Int::ZERO) { 1 } else { -1 };
++        let sign: i8 = if int_eq__VeriFast_wrapper(shr__VeriFast_wrapper(bits, Self::BITS - 2), Self::Int::ZERO) { 1 } else { -1 };
+         //@ own_Copy_dup::< <Self as Float>::Int>(t, bits);
+         let mut exponent: i16 = shr__VeriFast_wrapper(and__VeriFast_wrapper(bits, Self::EXP_MASK), Self::SIG_BITS).cast();
+         // `|` with `<<` is one wrapper, which drops its first operand if the `<<` panics.

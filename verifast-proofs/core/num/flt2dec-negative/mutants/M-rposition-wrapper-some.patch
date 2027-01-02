@@ -1,0 +1,17 @@
+Mutant: M-rposition-wrapper-some
+Breaks: the postcondition of num::imp::flt2dec::rposition__VeriFast_wrapper is made false (rposition's contract says nothing about the result): the proof must not prove it.
+Function: num::imp::flt2dec::rposition__VeriFast_wrapper
+Focus: num/imp/flt2dec/mod.rs:240
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/mod.rs
++++ b/num/imp/flt2dec/mod.rs
+@@ -239,7 +239,7 @@
+ // rposition asks.
+ unsafe fn rposition__VeriFast_wrapper<'k, P: FnMut(&'k u8) -> bool>(d: &'k [u8], predicate: P) -> Option<usize>
+ //@ req thread_token(?t) &*& [?q]lifetime_token('k) &*& [_]array_share::<u8>('k, t, d as *u8, d.len()) &*& slice_ptr_valid::<u8>(d as *u8, d.len()) == true &*& <P>.own(t, predicate) &*& std::iter::is_verified_closure(typeid(P)) == true;
+-//@ ens thread_token(t) &*& [q]lifetime_token('k) &*& <std::option::Option<usize>>.own(t, result);
++//@ ens thread_token(t) &*& [q]lifetime_token('k) &*& <std::option::Option<usize>>.own(t, result) &*& result != std::option::Option::None;
+ //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('k);
+ // Unsafe: P must be a closure whose body VeriFast verifies (is_verified_closure), as rposition asks; its type does not say so.
+ // (A type of the program can implement FnMut, and its call_mut is not checked against a safe function's contract.)

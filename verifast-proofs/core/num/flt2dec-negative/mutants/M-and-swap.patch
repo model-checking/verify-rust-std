@@ -1,0 +1,15 @@
+Mutant: M-and-swap
+Breaks: and swaps its operands: the same for integers, but not the same calls as the original.
+Refused-by: refinement-checker
+
+--- a/num/imp/traits.rs
++++ b/num/imp/traits.rs
+@@ -239,7 +239,7 @@
+ //@ ens thread_token(t) &*& <I>.own(t, result);
+ //@ on_unwind_ens thread_token(t);
+ {
+-    x & y
++    y & x
+ }
+ 
+ // `x | (one << n)`. If the `<<` panics, x is dropped (I need not be Copy), which takes its ownership.

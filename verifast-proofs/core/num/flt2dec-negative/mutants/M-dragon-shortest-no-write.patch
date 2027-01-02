@@ -1,0 +1,17 @@
+Mutant: M-dragon-shortest-no-write
+Breaks: Dragon format_shortest does not write the digit it counts as written (it writes the old, uninitialized byte back).
+Function: num::imp::flt2dec::strategy::dragon::format_shortest
+Focus: num/imp/flt2dec/strategy/dragon.rs:839
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/dragon.rs
++++ b/num/imp/flt2dec/strategy/dragon.rs
+@@ -1135,7 +1135,7 @@
+         // (Split: `MaybeUninit::new`, which cannot panic, would share the line with the index check.)
+         //@ on_unwind { big_local_end(&mant); big_local_end(&minus); big_local_end(&plus); big_local_end(&scale); big_local_end(&scale2); big_local_end(&scale4); big_local_end(&scale8); dragon_prefix_unwound('a, t, buf); }
+         buf[i] =
+-            MaybeUninit::new(b'0' + d);
++            buf[i];
+         //@ init_prefix_wrote_byte(p, i);
+         i += 1;
+

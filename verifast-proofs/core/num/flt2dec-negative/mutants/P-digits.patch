@@ -1,0 +1,17 @@
+Mutant: P-digits
+Breaks: digits is claimed to give all 20 digits (it gives the first size of them): the proof must not prove it.
+Function: num::imp::bignum::Big64x20::digits
+Focus: num/imp/bignum.rs:328
+Refused-by: verifast
+
+--- a/num/imp/bignum.rs
++++ b/num/imp/bignum.rs
+@@ -330,7 +330,7 @@
+             // As the contract of a safe function with this signature (the safety proof shows it), and, for `mul_digits`, the digits of
+             // the result still open for reading (the read token closes them again).
+             /*@
+-            ens thread_token(t) &*& [q/2]lifetime_token(ka) &*& 0 <= result.len() &*& result.len() <= isize::MAX &*&
++            ens thread_token(t) &*& result.len() == 20 &*& [q/2]lifetime_token(ka) &*& 0 <= result.len() &*& result.len() <= isize::MAX &*&
+                 [?f]std::slice::elems_or_empty(num::imp::bignum::slice_ptr(result), result.len(), ?vs) &*&
+                 if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                     [_](<[u64]>.share(ka, t, result as *[u64])) &*&

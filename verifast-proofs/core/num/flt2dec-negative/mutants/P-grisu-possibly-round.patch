@@ -1,0 +1,17 @@
+Mutant: P-grisu-possibly-round
+Breaks: the postcondition of num::imp::flt2dec::strategy::grisu::format_exact_opt::possibly_round is made false (1 == 2): the proof must not prove it.
+Function: num::imp::flt2dec::strategy::grisu::format_exact_opt::possibly_round
+Focus: num/imp/flt2dec/strategy/grisu.rs:1049
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/grisu.rs
++++ b/num/imp/flt2dec/strategy/grisu.rs
+@@ -1057,7 +1057,7 @@
+     ) -> Option<(&[u8], i16)>
+     //@ req thread_token(?t) &*& t == currentThread &*& init_prefix::<u8>(t, buf as *u8, buf.len(), len) &*& slice_ptr_valid::<MaybeUninit<u8>>(buf as *MaybeUninit<u8>, buf.len()) == true;
+     /*@
+-    ens thread_token(t) &*& digits_out(t, buf as *u8, buf.len(), ?some, ?r1, ?n) &*&
++    ens 1 == 2 &*& thread_token(t) &*& digits_out(t, buf as *u8, buf.len(), ?some, ?r1, ?n) &*&
+         match result {
+             Option::None => some == false,
+             Option::Some(r) => some == true &*& r.0 as *u8 == r1 &*& r.0.len() == n

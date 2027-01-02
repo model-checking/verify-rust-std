@@ -1,0 +1,17 @@
+Mutant: P-decode-no-dup
+Breaks: decode's proof does not duplicate the ownership of v: the second use (classify) must be refused.
+Function: num::imp::flt2dec::decoder::decode
+Focus: num/imp/flt2dec/decoder.rs:84
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/decoder.rs
++++ b/num/imp/flt2dec/decoder.rs
+@@ -87,7 +87,7 @@
+ //@ on_unwind_ens thread_token(t);
+ {
+     // `v` is used twice. T is Copy (`DecodableFloat: FloatExt + Copy`), so its ownership can be duplicated.
+-    //@ own_Copy_dup::<T>(t, v);
++    //@ assert true;
+     // After a panic in integer_decode, the ownership of `v` for classify is left.
+     //@ on_unwind { leak <T>.own(t, v); }
+     let (mant, exp, sign) = v.integer_decode();

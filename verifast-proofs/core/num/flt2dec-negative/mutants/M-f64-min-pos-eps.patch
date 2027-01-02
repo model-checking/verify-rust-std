@@ -1,0 +1,15 @@
+Mutant: M-f64-min-pos-eps
+Breaks: f64's min_pos_norm_value returns EPSILON: safe, but not the original.
+Refused-by: refinement-checker
+
+--- a/num/imp/flt2dec/decoder.rs
++++ b/num/imp/flt2dec/decoder.rs
+@@ -75,7 +75,7 @@
+     //@ ens thread_token(t) &*& <f64>.own(t, result);
+     //@ on_unwind_ens thread_token(t);
+     {
+-        f64::MIN_POSITIVE
++        f64::EPSILON
+     }
+ }
+ 

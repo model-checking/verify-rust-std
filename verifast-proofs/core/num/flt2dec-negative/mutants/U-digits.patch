@@ -1,0 +1,18 @@
+Mutant: U-digits
+Breaks: digits is claimed not to panic (the index panics when the size is more than the number of digits): the second run must not prove it.
+Function: num::imp::bignum::Big64x20::digits
+Focus: num/imp/bignum.rs:328
+Run: panic
+Refused-by: verifast
+
+--- a/num/imp/bignum.rs
++++ b/num/imp/bignum.rs
+@@ -342,7 +342,7 @@
+             @*/
+             // It panics only when the size is more than the number of digits (the index); the on_unwind block ends the loans.
+             /*@
+-            on_unwind_ens thread_token(t) &*& [q/2]lifetime_token(ka) &*&
++            on_unwind_ens false &*& [q/2]lifetime_token(ka) &*&
+                 if num::imp::bignum::digits_count(&(*self).base) == 20 {
+                     num::imp::bignum::u64_digits_out(ka, t, num::imp::bignum::digits_ptr(&(*self).base) as *u64, 0, 1, q/2, false)
+                 } else {

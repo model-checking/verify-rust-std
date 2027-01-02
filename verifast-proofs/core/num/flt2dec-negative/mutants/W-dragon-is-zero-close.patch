@@ -1,0 +1,17 @@
+Mutant: W-dragon-is-zero-close
+Breaks: the wrapper does not close the borrow of its reference's initialization after the call: a part of the lifetime token is not given back, so it must be refused.
+Function: num::imp::flt2dec::strategy::dragon::is_zero__VeriFast_wrapper
+Focus: num/imp/flt2dec/strategy/dragon.rs:688
+Refused-by: verifast
+
+--- a/num/imp/flt2dec/strategy/dragon.rs
++++ b/num/imp/flt2dec/strategy/dragon.rs
+@@ -707,7 +707,7 @@
+     @*/
+     let r = x.is_zero/*@::<'b>@*/();
+     //@ close [fx]ref_initialized_::<Big64x20>(px)();
+-    //@ close_frac_borrow(fx, ref_initialized_(px));
++    //@ assert true;
+     r
+ }
+ fn sub__VeriFast_wrapper<'b>(x: &mut Big, y: &'b Big)
