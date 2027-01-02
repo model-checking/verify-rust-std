@@ -651,3 +651,59 @@ mod step_by_spec {
     spec_int_ranges_r!(Range; u8 u16 usize);
     spec_int_ranges_r!(RangeIter; u8 u16 usize);
 }
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::verify_common::{LargeElem, Padded, SymbolicSlice};
+
+    macro_rules! check_original_step {
+        ($($name:ident: $ty:ty, $full_cover:literal;)*) => {
+            $(
+                #[kani::proof]
+                fn $name() {
+                    let backing = SymbolicSlice::<$ty>::any_valid();
+                    let step = kani::any_where(|step: &usize| *step >= 1);
+                    let iter = StepBy::new(backing.as_slice().iter(), step);
+                    assert!(iter.is_safe());
+                    assert_eq!(iter.original_step().get(), step);
+                    if $full_cover {
+                        kani::cover(step == 1, "minimum nonzero step");
+                        kani::cover(step == usize::MAX, "maximum step");
+                    }
+                    kani::cover(backing.as_slice().len() > 100, "large input slice");
+                }
+            )*
+        };
+    }
+
+    check_original_step! {
+        check_step_by_original_step_unit: (), true;
+        check_step_by_original_step_u8: u8, true;
+        check_step_by_original_step_padded: Padded, false;
+        check_step_by_original_step_large: LargeElem, false;
+    }
+
+    #[kani::proof]
+    fn check_step_by_original_step_from_invariant() {
+        let iter = StepBy {
+            iter: crate::iter::empty::<()>(),
+            step_minus_one: kani::any(),
+            first_take: kani::any(),
+        };
+        kani::assume(iter.is_safe());
+        let step = iter.original_step();
+        assert_eq!(step.get(), iter.step_minus_one + 1);
+        kani::cover(iter.step_minus_one == 0, "minimum nonzero step");
+        kani::cover(iter.step_minus_one == usize::MAX - 1, "maximum step");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn check_step_by_new_zero_panics() {
+        let _ = StepBy::new(crate::iter::empty::<()>(), 0);
+        // `kani::assert` has class `assertion` (not `panic`), so any non-panicking return fails.
+        kani::assert(false, "StepBy::new must reject a zero step");
+    }
+}

@@ -1,5 +1,9 @@
 use safety::requires;
 
+#[cfg(kani)]
+use self::verify::KaniSkipIter;
+#[cfg(kani)]
+use super::verify_common::{KaniIndexedLoop, KaniIterToken};
 use crate::intrinsics::unlikely;
 use crate::iter::adapters::SourceIter;
 use crate::iter::adapters::zip::try_get_unchecked;
@@ -170,7 +174,8 @@ where
     }
 
     #[doc(hidden)]
-    #[requires(idx + self.n < self.iter.size_hint().0)]
+    // Express the translated index bound without overflowing in the contract.
+    #[requires(idx < self.iter.size_hint().0.saturating_sub(self.n))]
     #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> Self::Item
     where
@@ -188,6 +193,14 @@ where
         //   before something is written into the storage used by the prefix
         unsafe {
             if Self::MAY_HAVE_SIDE_EFFECT && idx == 0 {
+                #[safety::loop_invariant(
+                    kani::index <= self.n
+                        && on_entry(self.iter.kani_skip_token()).is_some_and(|entry| {
+                            self.n < entry.remaining
+                                && self.iter.kani_skip_valid(entry, kani::index)
+                        })
+                )]
+                #[cfg_attr(kani, kani::loop_modifies(self.iter.kani_skip_effect_counter()))]
                 for skipped_idx in 0..self.n {
                     drop(try_get_unchecked(&mut self.iter, skipped_idx));
                 }
@@ -301,3 +314,176 @@ where
 // I: TrustedLen would not.
 #[unstable(feature = "trusted_len", issue = "37572")]
 unsafe impl<I> TrustedLen for Skip<I> where I: Iterator + TrustedRandomAccess {}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::verify_common::{
+        AlignedWord, AlignedZst, KaniIterInv, LargeElem, NoCoerceSliceIter, Padded,
+        SideEffectSliceIter, SymbolicSlice, TrackedDrop, TrackedDropNoNiche,
+    };
+    use crate::iter::{Cloned, Iterator, Map};
+    use crate::{ptr, slice};
+
+    // Skip's Iterator impl sees only I: Iterator, so dispatch to the indexed input model.
+    pub(super) trait KaniSkipIter {
+        fn kani_skip_token(&self) -> Option<KaniIterToken>;
+        fn kani_skip_valid(&self, entry: KaniIterToken, skipped: usize) -> bool;
+        fn kani_skip_effect_counter(&self) -> *mut usize;
+    }
+
+    impl<I: Iterator> KaniSkipIter for I {
+        default fn kani_skip_token(&self) -> Option<KaniIterToken> {
+            None
+        }
+
+        default fn kani_skip_valid(&self, _: KaniIterToken, _: usize) -> bool {
+            false
+        }
+
+        default fn kani_skip_effect_counter(&self) -> *mut usize {
+            ptr::null_mut()
+        }
+    }
+
+    impl<I: Iterator + TrustedRandomAccessNoCoerce> KaniSkipIter for I {
+        fn kani_skip_token(&self) -> Option<KaniIterToken> {
+            Some(self.kani_indexed_token())
+        }
+
+        fn kani_skip_valid(&self, entry: KaniIterToken, skipped: usize) -> bool {
+            self.kani_indexed_valid(entry, skipped)
+        }
+
+        fn kani_skip_effect_counter(&self) -> *mut usize {
+            self.kani_indexed_effects()
+        }
+    }
+
+    fn cover_access(len: usize, n: usize, idx: usize) {
+        kani::cover(n == 0 && idx == 0, "first element with no skipped prefix");
+        kani::cover(n > 16 && idx == 0 && len > 100, "first element after a long skipped prefix");
+        kani::cover(n > 0 && idx > 0, "nonzero index with a pending prefix");
+        kani::cover(idx == len - n - 1, "last element");
+    }
+
+    macro_rules! check_skip {
+        ($($name:ident: $ty:ty, $full_cover:literal;)*) => {
+            $(
+                #[kani::proof_for_contract(
+                    <Skip<slice::Iter<'static, $ty>> as Iterator>::__iterator_get_unchecked
+                )]
+                fn $name() {
+                    type Adapter<'a> = Skip<slice::Iter<'a, $ty>>;
+                    let backing = SymbolicSlice::<$ty>::any_valid();
+                    let slice = backing.as_slice();
+                    let len = slice.len();
+                    let n: usize = kani::any();
+
+                    let mut iter: Adapter<'_> = slice.iter().skip(n);
+                    let size = iter.size_hint();
+                    let idx: usize = kani::any();
+                    // SAFETY: The target contract bounds the index after the pending skip.
+                    let value = unsafe {
+                        <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx)
+                    };
+                    assert!(ptr::eq(value, &slice[n + idx]));
+                    assert_eq!(iter.n, n);
+                    assert_eq!(iter.size_hint(), size);
+                    if $full_cover {
+                        cover_access(len, n, idx);
+                    } else {
+                        kani::cover(len > 100, "large slice");
+                    }
+                }
+            )*
+        };
+    }
+
+    check_skip! {
+        check_skip_get_unchecked_unit: (), true;
+        check_skip_get_unchecked_aligned_zst: AlignedZst, false;
+        check_skip_get_unchecked_u8: u8, true;
+        check_skip_get_unchecked_bool: bool, false;
+        check_skip_get_unchecked_nonzero: NonZero<u8>, false;
+        check_skip_get_unchecked_array3: [u8; 3], false;
+        check_skip_get_unchecked_padded: Padded, false;
+        check_skip_get_unchecked_aligned_word: AlignedWord, false;
+        check_skip_get_unchecked_large: LargeElem, false;
+        check_skip_get_unchecked_tracked_drop: TrackedDrop, false;
+        check_skip_get_unchecked_tracked_drop_no_niche: TrackedDropNoNiche, false;
+    }
+
+    #[kani::proof_for_contract(
+        <Skip<SideEffectSliceIter<'static, u8>> as Iterator>::__iterator_get_unchecked
+    )]
+    fn check_skip_get_unchecked_side_effect() {
+        type Adapter<'a> = Skip<SideEffectSliceIter<'a, u8>>;
+        let backing = SymbolicSlice::<u8>::any_valid();
+        let slice = backing.as_slice();
+        let len = slice.len();
+        let n: usize = kani::any();
+
+        let mut iter: Adapter<'_> = SideEffectSliceIter::new(slice).skip(n);
+        let size = iter.size_hint();
+        let idx: usize = kani::any();
+        // SAFETY: The target contract bounds the index after the pending skip.
+        let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
+        assert!(ptr::eq(value, &slice[n + idx]));
+        assert_eq!(iter.iter.kani_effect_count(), if idx == 0 { n + 1 } else { 1 });
+        assert_eq!(iter.n, n);
+        assert_eq!(iter.size_hint(), size);
+        cover_access(len, n, idx);
+    }
+
+    #[kani::proof_for_contract(
+        <Skip<Cloned<slice::Iter<'static, TrackedDrop>>> as Iterator>::__iterator_get_unchecked
+    )]
+    fn check_skip_get_unchecked_cloned_drop() {
+        type Adapter<'a> = Skip<Cloned<slice::Iter<'a, TrackedDrop>>>;
+        let (backing, obs, expected) = SymbolicSlice::<TrackedDrop>::any_with_observed();
+        let slice = backing.as_slice();
+        let len = slice.len();
+        let n: usize = kani::any();
+
+        let mut iter: Adapter<'_> = slice.iter().cloned().skip(n);
+        let size = iter.size_hint();
+        let idx: usize = kani::any();
+        // SAFETY: The target contract bounds the index after the pending skip.
+        let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
+        assert!(value == slice[n + idx]);
+        if n + idx == obs {
+            assert_eq!(value, expected);
+        }
+        assert_eq!(iter.n, n);
+        assert_eq!(iter.size_hint(), size);
+        cover_access(len, n, idx);
+    }
+
+    #[kani::proof_for_contract(
+        <Skip<Map<NoCoerceSliceIter<'static, u8>, for<'b> fn(&'b u8) -> u8>> as Iterator>
+            ::__iterator_get_unchecked
+    )]
+    fn check_skip_get_unchecked_no_coerce_map() {
+        type Adapter<'a> = Skip<Map<NoCoerceSliceIter<'a, u8>, for<'b> fn(&'b u8) -> u8>>;
+        let (backing, obs, expected) = SymbolicSlice::<u8>::any_with_observed();
+        let slice = backing.as_slice();
+        let len = slice.len();
+        let n: usize = kani::any();
+
+        let source = NoCoerceSliceIter::new(slice);
+        let mut iter: Adapter<'_> = source.map(u8::clone as for<'b> fn(&'b u8) -> u8).skip(n);
+        let size = iter.size_hint();
+        let idx: usize = kani::any();
+        // SAFETY: The target contract bounds the index after the pending skip.
+        let value = unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(&mut iter, idx) };
+        assert_eq!(value, slice[n + idx]);
+        if n + idx == obs {
+            assert_eq!(value, expected);
+        }
+        assert_eq!(iter.n, n);
+        assert_eq!(iter.size_hint(), size);
+        cover_access(len, n, idx);
+    }
+}

@@ -136,6 +136,8 @@ where
 
     #[inline]
     #[requires(idx < self.iter.size_hint().0)]
+    // Kani contract frame covers mutations within `self` (not external `&mut` captures in `F`).
+    #[cfg_attr(kani, kani::modifies(self))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> B
     where
         Self: TrustedRandomAccessNoCoerce,
@@ -234,4 +236,170 @@ where
 unsafe impl<I: InPlaceIterable, F> InPlaceIterable for Map<I, F> {
     const EXPAND_BY: Option<NonZero<usize>> = I::EXPAND_BY;
     const MERGE_BY: Option<NonZero<usize>> = I::MERGE_BY;
+}
+
+#[cfg(kani)]
+impl<I, F> Map<I, F> {
+    // MIR-level force-inlining keeps `kani_indexed_token` and `kani_indexed_valid`
+    // call-graph disjoint under CBMC DFCC (`kani#4796`); `#[inline(always)]` is not enough.
+    #[rustc_force_inline]
+    pub(super) fn kani_inner(&self) -> &I {
+        &self.iter
+    }
+}
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::Iterator;
+    use crate::iter::verify_common::{
+        AlignedWord, AlignedZst, KaniIterInv, LargeElem, Padded, SideEffectSliceIter, SlotWitness,
+        SymbolicSlice, TrackedDrop, TrackedDropNoNiche, verify_large_get_unchecked,
+        verify_value_get_unchecked,
+    };
+    use crate::slice;
+
+    type MapFn<T> = for<'a> fn(&'a T) -> T;
+
+    struct CountCalls<T> {
+        calls: usize,
+        project: MapFn<T>,
+    }
+
+    impl<T> CountCalls<T> {
+        fn new(project: MapFn<T>) -> Self {
+            Self { calls: 0, project }
+        }
+    }
+
+    impl<'a, T> FnOnce<(&'a T,)> for CountCalls<T> {
+        type Output = T;
+
+        extern "rust-call" fn call_once(mut self, args: (&'a T,)) -> T {
+            self.call_mut(args)
+        }
+    }
+
+    impl<'a, T> FnMut<(&'a T,)> for CountCalls<T> {
+        extern "rust-call" fn call_mut(&mut self, (value,): (&'a T,)) -> T {
+            self.calls += 1;
+            (self.project)(value)
+        }
+    }
+
+    macro_rules! check_map {
+        ($($name:ident: $ty:ty, $full_cover:literal;)*) => {
+            $(
+                #[kani::proof_for_contract(
+                    <Map<slice::Iter<'static, $ty>, CountCalls<$ty>> as Iterator>
+                        ::__iterator_get_unchecked
+                )]
+                fn $name() {
+                    type Adapter<'a> = Map<slice::Iter<'a, $ty>, CountCalls<$ty>>;
+                    let (backing, obs, expected) = SymbolicSlice::<$ty>::any_with_observed();
+                    let slice = backing.as_slice();
+                    let mut iter: Adapter<'_> = slice.iter().map(CountCalls::new(<$ty>::clone));
+                    verify_value_get_unchecked(
+                        &mut iter,
+                        slice,
+                        (obs, &expected),
+                        $full_cover,
+                        |v| v.witness(0),
+                        |iter, idx| {
+                            // SAFETY: The target contract supplies the index bound.
+                            unsafe {
+                                <Adapter<'_> as Iterator>::__iterator_get_unchecked(iter, idx)
+                            }
+                        },
+                        |iter| assert_eq!(iter.f.calls, 1),
+                    );
+                }
+            )*
+        };
+    }
+
+    check_map! {
+        check_map_get_unchecked_unit: (), true;
+        check_map_get_unchecked_aligned_zst: AlignedZst, false;
+        check_map_get_unchecked_u8: u8, true;
+        check_map_get_unchecked_bool: bool, false;
+        check_map_get_unchecked_nonzero: NonZero<u8>, false;
+        check_map_get_unchecked_array3: [u8; 3], false;
+        check_map_get_unchecked_padded: Padded, false;
+        check_map_get_unchecked_aligned_word: AlignedWord, false;
+        check_map_get_unchecked_tracked_drop: TrackedDrop, true;
+        check_map_get_unchecked_tracked_drop_no_niche: TrackedDropNoNiche, false;
+    }
+
+    #[kani::proof_for_contract(
+        <Map<slice::Iter<'static, LargeElem>, CountCalls<LargeElem>> as Iterator>
+            ::__iterator_get_unchecked
+    )]
+    fn check_map_get_unchecked_large() {
+        let backing = SymbolicSlice::<LargeElem>::any_valid();
+        let slice = backing.as_slice();
+        let mut iter = slice.iter().map(CountCalls::new(LargeElem::clone));
+        verify_large_get_unchecked(
+            &mut iter,
+            &backing,
+            |iter, idx| {
+                // SAFETY: The target contract supplies the index bound.
+                unsafe { iter.__iterator_get_unchecked(idx) }
+            },
+            |iter| assert_eq!(iter.f.calls, 1),
+        );
+    }
+
+    // Spell out MapFn<u8> in this path because Kani resolves the attribute itself.
+    #[kani::proof_for_contract(
+        <Map<slice::Iter<'static, u8>, for<'a> fn(&'a u8) -> u8> as Iterator>
+            ::__iterator_get_unchecked
+    )]
+    fn check_map_get_unchecked_fn_pointer() {
+        type Adapter<'a> = Map<slice::Iter<'a, u8>, MapFn<u8>>;
+        let (backing, obs, expected) = SymbolicSlice::<u8>::any_with_observed();
+        let slice = backing.as_slice();
+        let project: MapFn<u8> = |value| !*value;
+        let mut iter: Adapter<'_> = slice.iter().map(project);
+        verify_value_get_unchecked(
+            &mut iter,
+            slice,
+            (obs, &expected),
+            false,
+            |value| !*value,
+            |iter, idx| {
+                // SAFETY: The target contract supplies the index bound.
+                unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(iter, idx) }
+            },
+            |_| {},
+        );
+    }
+
+    #[kani::proof_for_contract(
+        <Map<SideEffectSliceIter<'static, u8>, CountCalls<u8>> as Iterator>
+            ::__iterator_get_unchecked
+    )]
+    fn check_map_get_unchecked_side_effect() {
+        type Adapter<'a> = Map<SideEffectSliceIter<'a, u8>, CountCalls<u8>>;
+        let (backing, obs, expected) = SymbolicSlice::<u8>::any_with_observed();
+        let slice = backing.as_slice();
+        let project = CountCalls::new(|value: &u8| !*value);
+        let mut iter: Adapter<'_> = SideEffectSliceIter::new(slice).map(project);
+        verify_value_get_unchecked(
+            &mut iter,
+            slice,
+            (obs, &expected),
+            true,
+            |value| !*value,
+            |iter, idx| {
+                // SAFETY: The target contract supplies the index bound.
+                unsafe { <Adapter<'_> as Iterator>::__iterator_get_unchecked(iter, idx) }
+            },
+            |iter| {
+                assert_eq!(iter.f.calls, 1);
+                assert_eq!(iter.iter.kani_effect_count(), 1);
+            },
+        );
+    }
 }

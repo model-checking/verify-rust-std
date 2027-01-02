@@ -1,5 +1,7 @@
 use crate::iter::adapters::SourceIter;
 use crate::iter::{FusedIterator, InPlaceIterable, TrustedFused};
+#[cfg(kani)]
+use crate::kani;
 use crate::mem::{ManuallyDrop, MaybeUninit};
 use crate::num::NonZero;
 use crate::ops::{ControlFlow, Try};
@@ -88,6 +90,12 @@ where
         }
 
         let mut guard = Guard { array: &mut array, initialized: 0 };
+        // Kani-only loop-contract scope for kani#4893/#5147 (zero non-Kani impact).
+        #[cfg(kani)]
+        let _kani_chunk_scope = super::verify_common::chunk_scope::enter::<B, N>(
+            &raw mut guard.initialized,
+            (&raw mut *guard.array).cast(),
+        );
 
         let result = self.iter.try_for_each(|element| {
             let idx = guard.initialized;
@@ -210,4 +218,99 @@ where
 unsafe impl<I: InPlaceIterable, F> InPlaceIterable for FilterMap<I, F> {
     const EXPAND_BY: Option<NonZero<usize>> = I::EXPAND_BY;
     const MERGE_BY: Option<NonZero<usize>> = I::MERGE_BY;
+}
+
+// These proofs cover `N >= 1`. The `N == 0` case is tracked in rust-lang/rust#153803.
+// Verification assumes `I::try_for_each` short-circuits on `ControlFlow::Break`.
+// `FilterMap::next_chunk` runs `Guard::drop` only during panic unwinding, which `-C panic=abort`
+// makes unreachable in Kani. The `CountedDrop` harnesses check normal-path ownership and one
+// drop per accepted item.
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use super::*;
+    use crate::iter::verify_common::{
+        AlignedWord, AlignedZst, ChunkModel, CountedDrop, LargeElem, Padded, SlotWitness,
+        SymbolicSlice, TrackedDrop, TrackedDropNoNiche, UnboundedChunkGenIter,
+        UnboundedChunkSliceIter,
+    };
+
+    fn run_filter_map_chunk<I: Iterator, T: SlotWitness, const N: usize>(
+        iter: I,
+        model: &ChunkModel<T, N>,
+        mut make_item: impl FnMut(I::Item) -> Option<T>,
+    ) -> (Result<[T; N], crate::array::IntoIter<T, N>>, I) {
+        let mut filter_map = FilterMap::new(iter, |input| {
+            let item = make_item(input);
+            model.record(item.as_ref());
+            item
+        });
+        let result = filter_map.next_chunk::<N>();
+        (result, filter_map.iter)
+    }
+
+    fn check_generated_chunk<T: SlotWitness + kani::Arbitrary, const N: usize>(
+        model: &ChunkModel<T, N>,
+    ) {
+        let len = kani::any();
+        let iter = UnboundedChunkGenIter::new(len, model);
+        let (result, iter) =
+            run_filter_map_chunk(iter, model, |_| kani::any::<bool>().then(kani::any));
+        model.check(result, len, iter.remaining());
+    }
+
+    macro_rules! check_generated {
+        ($($name:ident: $ty:ty, $n:literal;)*) => {
+            $(
+                #[kani::proof]
+                fn $name() {
+                    check_generated_chunk(&ChunkModel::<$ty, $n>::new());
+                }
+            )*
+        };
+    }
+
+    check_generated! {
+        check_filter_map_next_chunk_u8_n1: u8, 1;
+        check_filter_map_next_chunk_u8_n2: u8, 2;
+        check_filter_map_next_chunk_u8_n4: u8, 4;
+        check_filter_map_next_chunk_u8_n8: u8, 8;
+        check_filter_map_next_chunk_unit: (), 4;
+        check_filter_map_next_chunk_aligned_zst: AlignedZst, 4;
+        check_filter_map_next_chunk_bool: bool, 4;
+        check_filter_map_next_chunk_nonzero: NonZero<u8>, 4;
+        check_filter_map_next_chunk_array3: [u8; 3], 4;
+        check_filter_map_next_chunk_padded: Padded, 4;
+        check_filter_map_next_chunk_aligned_word: AlignedWord, 4;
+        check_filter_map_next_chunk_large: LargeElem, 1;
+        check_filter_map_next_chunk_tracked_drop: TrackedDrop, 4;
+        check_filter_map_next_chunk_tracked_drop_no_niche: TrackedDropNoNiche, 4;
+    }
+
+    #[kani::proof]
+    fn check_filter_map_next_chunk_distinct_u8() {
+        let input = SymbolicSlice::any_distinct_u8();
+        let slice = input.as_slice();
+        let model = ChunkModel::<u8, 4>::new();
+        let iter = UnboundedChunkSliceIter::new(slice, &model);
+        let (result, iter) =
+            run_filter_map_chunk(iter, &model, |byte| kani::any::<bool>().then_some(byte));
+        model.check(result, slice.len(), iter.remaining());
+        kani::cover(
+            slice.len() > 100 && slice[0] != slice[1],
+            "distinct bytes on an unbounded slice",
+        );
+    }
+
+    #[kani::proof]
+    fn check_filter_map_next_chunk_counted_drop() {
+        let model = ChunkModel::<CountedDrop, 4>::new();
+        let before = CountedDrop::count();
+        check_generated_chunk(&model);
+        // The atomic counter wraps. The result contains at most four values.
+        let dropped = CountedDrop::count().wrapping_sub(before);
+        assert_eq!(dropped, model.accepted(), "one drop per accepted value");
+        kani::cover(dropped == 4, "full chunk of counted drops verified");
+        kani::cover(dropped > 0 && dropped < 4, "nonempty partial chunk of counted drops verified");
+    }
 }

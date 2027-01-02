@@ -12,3 +12,5 @@ cd alloc
     cd ..
   cd ..
 cd ..
+
+bash core/iter/adapters/zip.rs-negative/verify.sh

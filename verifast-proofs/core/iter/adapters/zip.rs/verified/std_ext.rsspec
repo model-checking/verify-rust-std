@@ -1,0 +1,8 @@
+mod cmp {
+    impl<T> for T = usize {
+        fn min<T>(a: usize, b: usize) -> usize;
+        //@ req true;
+        //@ ens result == if a <= b { a } else { b };
+        //@ on_unwind_ens false;
+    }
+}

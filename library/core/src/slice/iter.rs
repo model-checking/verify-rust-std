@@ -3261,6 +3261,136 @@ impl<'a, T: 'a + fmt::Debug, P> fmt::Debug for ChunkByMut<'a, T, P> {
     }
 }
 
+// Loop-contract helpers kept separate from production `impl` blocks.
+// Raw pointer casts and `transmute` keep the invariant call graph disjoint from
+// `NonNull::as_ptr` / `pointer::addr` called in the loop body for Kani DFCC.
+#[cfg(kani)]
+impl<'a, T> Iter<'a, T> {
+    pub(crate) const fn kani_write_parts(&self) -> (*const u8, *const u8, usize) {
+        let front = self.ptr.as_ptr();
+        let back = self.end_or_len;
+        let len = if T::IS_ZST {
+            // SAFETY: The ZST end pointer encodes a length without provenance.
+            unsafe { mem::transmute::<*const T, usize>(back) }
+        } else {
+            // SAFETY: The cursors bound the remaining elements of a slice.
+            unsafe { crate::intrinsics::ptr_offset_from_unsigned(back, front) }
+        };
+        (front as *const u8, back as *const u8, len)
+    }
+
+    #[rustc_allow_const_fn_unstable(const_eval_select)]
+    const fn kani_same_pointer(left: *const T, right: *const T) -> bool {
+        crate::intrinsics::const_eval_select!(
+            @capture[T] { left: *const T, right: *const T } -> bool:
+            if const #[rustc_allow_const_fn_unstable(core_intrinsics)] {
+                crate::intrinsics::ptr_guaranteed_cmp(left, right) == 1
+            }
+            else { left == right }
+        )
+    }
+
+    pub(crate) const fn kani_write_progress(
+        &self,
+        start: *const u8,
+        end: *const u8,
+        available: usize,
+        written: usize,
+        len: usize,
+        backwards: bool,
+    ) -> bool {
+        use crate::intrinsics::arith_offset;
+
+        if len > available {
+            return false;
+        }
+
+        let start = start as *const T;
+        let end = end as *const T;
+        // SAFETY: `NonNull<T>` has the same representation as `*const T`.
+        let front = unsafe { mem::transmute::<NonNull<T>, *const T>(self.ptr) };
+        let back = self.end_or_len;
+        if T::IS_ZST {
+            // SAFETY: The ZST end pointer encodes a length without provenance.
+            let remaining = unsafe { mem::transmute::<*const T, usize>(back) };
+            Self::kani_same_pointer(front, start) && remaining == available - written
+        } else {
+            let offset = written as isize;
+            if backwards {
+                // SAFETY: `written <= len <= available`, so `end - offset` stays within the slice.
+                let expected_back = unsafe { arith_offset(end, -offset) };
+                Self::kani_same_pointer(front, start)
+                    && Self::kani_same_pointer(back, expected_back)
+            } else {
+                // SAFETY: `written <= len <= available`, so `start + offset` stays within the slice.
+                let expected_front = unsafe { arith_offset(start, offset) };
+                Self::kani_same_pointer(front, expected_front) && Self::kani_same_pointer(back, end)
+            }
+        }
+    }
+
+    pub(crate) const fn kani_write_prefix<const N: usize>(
+        start: *const u8,
+        end: *const u8,
+        to: &[mem::MaybeUninit<&'a T>],
+        written: usize,
+        backwards: bool,
+    ) -> bool {
+        use crate::intrinsics::arith_offset;
+
+        let start = start as *const T;
+        let end = end as *const T;
+        let mut k = 0;
+        while k < N {
+            if k < written {
+                let expected = if T::IS_ZST {
+                    start
+                } else if backwards {
+                    // SAFETY: `k < written <= available`, so `end - k - 1` lies within the slice.
+                    unsafe { arith_offset(end, -(k as isize) - 1) }
+                } else {
+                    // SAFETY: `k < written <= available`, so `start + k` lies within the slice.
+                    unsafe { arith_offset(start, k as isize) }
+                };
+                // SAFETY: `k < written`, so slot `k` holds an initialized `&'a T` (pointer layout).
+                let actual = unsafe { *(&raw const to[k] as *const *const T) };
+                if !Self::kani_same_pointer(actual, expected) {
+                    return false;
+                }
+            }
+            k += 1;
+        }
+        true
+    }
+
+    pub(crate) const fn kani_write_cursor_address(&self, back: bool) -> *mut [u8] {
+        let cursor = if T::IS_ZST || back {
+            &raw const self.end_or_len as *mut u8
+        } else {
+            &raw const self.ptr as *mut u8
+        };
+        crate::ptr::slice_from_raw_parts_mut(cursor, size_of::<*const T>())
+    }
+
+    pub(crate) fn kani_back_valid(&self, start: *const u8, remaining: usize) -> bool {
+        let start = start as *const T;
+        // SAFETY: `NonNull<T>` has the same representation as `*const T`.
+        let front = unsafe { mem::transmute::<NonNull<T>, *const T>(self.ptr) };
+        front == start
+            && if T::IS_ZST {
+                self.end_or_len as usize == remaining
+            } else {
+                // SAFETY: `remaining` is bounded by the original slice length starting at `start`.
+                self.end_or_len
+                    == unsafe { crate::intrinsics::arith_offset(start, remaining as isize) }
+            }
+    }
+
+    pub(crate) fn kani_back_cursor(&self) -> *mut usize {
+        &raw const self.end_or_len as *mut usize
+    }
+}
+
 /// Verify the safety of the code implemented in this module (including generated code from macros).
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]

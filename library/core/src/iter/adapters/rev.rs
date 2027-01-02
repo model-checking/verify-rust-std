@@ -169,3 +169,19 @@ impl<I: Default> Default for Rev<I> {
         Rev::new(Default::default())
     }
 }
+
+// Separate accessors keep `on_entry`, invariant, and `loop_modifies` call graphs disjoint for DFCC.
+#[cfg(kani)]
+impl<T> Rev<T> {
+    pub(in crate::iter) const fn kani_write_inner(&self) -> &T {
+        &self.iter
+    }
+
+    pub(in crate::iter) const fn kani_write_inv_inner(&self) -> &T {
+        &self.iter
+    }
+
+    pub(in crate::iter) const fn kani_write_cursor_inner(&self) -> &T {
+        &self.iter
+    }
+}
