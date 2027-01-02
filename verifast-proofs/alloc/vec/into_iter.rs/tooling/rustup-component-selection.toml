@@ -1,0 +1,36 @@
+config_version = "1"
+
+[[components]]
+pkg = "rust-std"
+target = "aarch64-unknown-linux-gnu"
+is_extension = false
+
+[[components]]
+pkg = "rustc-dev"
+target = "x86_64-unknown-linux-gnu"
+is_extension = true
+
+[[components]]
+pkg = "llvm-tools-preview"
+target = "x86_64-unknown-linux-gnu"
+is_extension = true
+
+[[components]]
+pkg = "rust-src"
+target = "*"
+is_extension = true
+
+[[components]]
+pkg = "cargo"
+target = "x86_64-unknown-linux-gnu"
+is_extension = false
+
+[[components]]
+pkg = "rust-std"
+target = "x86_64-unknown-linux-gnu"
+is_extension = false
+
+[[components]]
+pkg = "rustc"
+target = "x86_64-unknown-linux-gnu"
+is_extension = false

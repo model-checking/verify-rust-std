@@ -1,0 +1,36 @@
+{
+  "scope": "Local offline source rebuild and replay on Ubuntu 24.04 x86-64 using the pinned public inputs; not a hosted CI result.",
+  "status": "PASS_STRICT_22_SELECTED_BODIES",
+  "target_count": 22,
+  "fresh_mir_exports": 22,
+  "source_tree_sha256": "e01e85ef2a0bac3c6f68eb94c7e5a6b6c8066bb7668fd10820188a4e76a7e8d9",
+  "compiler_selection_sha256": "6c31909273edf85ff941902480a9fd1444384fdd87f74f1cd6ca5c5d9846c2fa",
+  "model_sha256": "8f47ed324e11f42334ce75b398571c25e0de7a4a189568b1bb64a744f25fe465",
+  "external_spec_sha256": "ad73d83b8a0eebeede278ff754cfcd9d340ff32d17309e6c92b5b23cf836e17d",
+  "exporter_mode": "fresh-export-then-byte-preserving-spool",
+  "mode": "unwind",
+  "assumptions": "none",
+  "rebuilt_artifacts_sha256": {
+    "verifier_sha256": {
+      "built": "3c587ffc1e761ab05dd72045734f10d2054a8bec77ee4868e0df9d99c50becb4",
+      "archived": "6234ea7f7329a49937b0414e1385d4109f372c4b8bbf2d417f08a309afc0b3a4",
+      "matches_archive": false
+    },
+    "native_exporter_sha256": {
+      "built": "6c695ebabdac3732d74b7ab46b0a27fa915b02122542494266ee625d5af7663b",
+      "archived": "735481e5986c22f9e731a9e6ac19348dfd49ea487c9d5e629ca97cf7f6a2cbbe",
+      "matches_archive": false
+    },
+    "exporter_sha256": {
+      "built": "57a4d98a6eed1f32935e4fb26f5cedc27f79919bbb2349fde888fce98290cc7e",
+      "archived": "6ead232159df155e6c7e590d3064684b884cfdbcb4c4670a3e725bba6743b81f",
+      "matches_archive": false
+    },
+    "safety_macro_sha256": {
+      "built": "1c7a31ccaca708b4da7180c266f7ae10327d7385bb0f56623b94eea044d3a6bf",
+      "archived": "a47b84c6eeeb664ff060ef9b76c2713db859209e04d4398c0b9c2a68b2458a0e",
+      "matches_archive": false
+    }
+  },
+  "census_sha256": "bdb78f5c9a006adc33df5267ec2bc6eb81d1c41b3bcd1f7ca4b4ce4274586d6a"
+}

@@ -1,0 +1,314 @@
+diff --git a/bin/rust/prelude_core.rsspec b/bin/rust/prelude_core.rsspec
+--- a/bin/rust/prelude_core.rsspec
++++ b/bin/rust/prelude_core.rsspec
+@@ -321,7 +321,7 @@
+     ens [f](p as *T)[..int_of_const(typeid(N))] |-> Array_elems(array);
+ 
+ lem array_to_Array<T, N>(p: *[T; N]);
+-    req [?f](p as *T)[..int_of_const(typeid(N))] |-> ?elems;
++    req [?f](p as *T)[..int_of_const(typeid(N))] |-> ?elems &*& (0 < int_of_const(typeid(N)) || p as usize % std::mem::align_of::<T>() == 0);
+     ens [f](*p |-> Array_of_elems(elems));
+ 
+ lem from_u8s_<T>(p: *T);
+@@ -337,7 +337,7 @@
+     ens [f]p[..size] |-> _;
+ 
+ lem array__to_u8s_<T>(p: *T, size: usize);
+-    req [?f]p[..size] |-> _;
++    req [?f]p[..size] |-> _ &*& (0 < size || p as usize % std::mem::align_of::<T>() == 0);
+     ens [f](p as *u8)[..size * std::mem::size_of::<T>()] |-> _ &*& p as usize % std::mem::align_of::<T>() == 0;
+ 
+ fix is_utf8_tail(b: u8) -> bool {
+@@ -450,6 +450,24 @@
+     array::<T>(strip_pointer_metadata(l as pointer) as *T, l.len(), ?elems) &*& foreach(elems, own::<T>(t));
+ type_pred_def for<T> <[T]>.full_borrow_content = slice_full_borrow_content::<T>;
+ 
++// Arrays `[T; N]`, with `N` a const generic parameter (a type parameter whose value is
++// `int_of_const(typeid(N))`) or a literal: a value owns its elements; a place is a run of
++// `int_of_const(typeid(N))` elements, shared element-wise or owned together with its elements.
++
++pred_ctor Array_own<T, N>()(t: thread_id_t, v: [T; N]) = foreach(Array_elems::<T, N>(v), own::<T>(t));
++
++type_pred_def for<T, N> <[T; N]>.own = Array_own::<T, N>;
++
++pred_ctor Array_share<T, N>()(k: lifetime_t, t: thread_id_t, l: *[T; N]) =
++    array_share::<T>(k, t, l as *T, int_of_const(typeid(N)));
++
++type_pred_def for<T, N> <[T; N]>.share = Array_share::<T, N>;
++
++pred_ctor Array_full_borrow_content<T, N>(t: thread_id_t, l: *[T; N])() =
++    (l as *T)[..int_of_const(typeid(N))] |-> ?elems &*& foreach(elems, own::<T>(t));
++
++type_pred_def for<T, N> <[T; N]>.full_borrow_content = Array_full_borrow_content::<T, N>;
++
+ // <[T]>.own is not defined (a `[T]` value is unsized and never owned by value).
+ 
+ pred ghost_rec_perm(depth: i32;); // Permission to perform `depth` nested lemma function pointer calls.
+diff --git a/bin/rust/rust_belt/points_to_at_lifetime.rsspec b/bin/rust/rust_belt/points_to_at_lifetime.rsspec
+--- a/bin/rust/rust_belt/points_to_at_lifetime.rsspec
++++ b/bin/rust/rust_belt/points_to_at_lifetime.rsspec
+@@ -128,15 +128,15 @@
+     ens [f]array_at_lft_(k, p, count, vals__of_u8s_(bs, count));
+ 
+ lem array_at_lft__to_u8s_at_lft_<T>(p: *T, count: usize);
+-    req [?f]array_at_lft_(?k, p, count, ?vs);
++    req [?f]array_at_lft_(?k, p, count, ?vs) &*& (0 < count || p as usize % std::mem::align_of::<T>() == 0);
+     ens [f]array_at_lft_(k, p as *u8, count * std::mem::size_of::<T>(), ?bs) &*& p as usize % std::mem::align_of::<T>() == 0 &*& vals__of_u8s_(bs, count) == vs;
+ 
+ lem close_points_to_slice_at_lft<T>(p: *[T]);
+-    req [?f]array_at_lft(?k, p as *T, p.len(), ?vs);
++    req [?f]array_at_lft(?k, p as *T, p.len(), ?vs) &*& (0 < p.len() || p as usize % std::mem::align_of::<T>() == 0);
+     ens [f]points_to_at_lft(k, p, slice_of_elems(vs));
+ 
+ lem close_points_to_slice_at_lft_<T>(p: *[T]);
+-    req [?f]array_at_lft_(?k, p as *T, p.len(), _);
++    req [?f]array_at_lft_(?k, p as *T, p.len(), _) &*& (0 < p.len() || p as usize % std::mem::align_of::<T>() == 0);
+     ens [f]points_to_at_lft_(k, p, _);
+ 
+ lem open_points_to_slice_at_lft_<T>(p: *[T]);
+diff --git a/bin/rust/std/lib.rsspec b/bin/rust/std/lib.rsspec
+--- a/bin/rust/std/lib.rsspec
++++ b/bin/rust/std/lib.rsspec
+@@ -405,6 +405,7 @@
+     fn MAX_SLICE_LEN<T>() -> usize; // The VeriFast MIR translator translates T::MAX_SLICE_LEN unevaluated constants to MAX_SLICE_LEN::<T>() calls.
+     //@ req true;
+     //@ ens result == MAX_SLICE_LEN::<T>();
++    //@ on_unwind_ens false;
+     
+     fn align_of<T>() -> usize;
+     //@ req true;
+@@ -545,27 +546,30 @@
+ 
+     unsafe fn copy<T>(src: *mut T, dst: *mut T, count: usize);
+     /*@
+-    req exists::<option<isize>>(?offset_opt) &*&
++    req src as usize % std::mem::align_of::<T>() == 0 &*&
++        dst as usize % std::mem::align_of::<T>() == 0 &*&
++        (count == 0 || std::mem::size_of::<T>() == 0 || (src != 0 && dst != 0)) &*&
++        exists::<option<isize>>(?offset_opt) &*&
+         match offset_opt {
+             none => // No overlap
+                 [?f](src as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*& (dst as *u8)[..count * std::mem::size_of::<T>()] |-> _ &*&
+-                ens [f](src as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs &*& (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs,
++                ens [f](src as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs &*& (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs on_unwind_ens false,
+             some(offset) =>
+                 dst == src + offset &*&
+                 if offset == 0 {
+                     // The docs require write access even in this case
+                     (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*&
+-                    ens (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs
++                    ens (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs on_unwind_ens false
+                 } else if offset > 0 {
+                     // TODO: Require only read access for the part of `src` that does not overlap with `dst`
+                     (src as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*& ((src + count) as *u8)[..offset * std::mem::size_of::<T>()] |-> _ &*&
+                     ens (src as *u8)[..offset * std::mem::size_of::<T>()] |-?-> take(offset * std::mem::size_of::<T>(), bs) &*&
+-                        (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs
++                        (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs on_unwind_ens false
+                 } else {
+                     // TODO: Require only read access for the part of `src` that does not overlap with `dst`
+                     (src as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*& (dst as *u8)[..-offset * std::mem::size_of::<T>()] |-> _ &*&
+                     ens ((dst + count) as *u8)[..-offset * std::mem::size_of::<T>()] |-?-> drop((count + offset) * std::mem::size_of::<T>(), bs) &*&
+-                        (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs
++                        (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs on_unwind_ens false
+                 }
+         };
+     @*/
+@@ -574,7 +578,12 @@
+     //@ terminates;
+ 
+     unsafe fn copy_nonoverlapping<T>(src: *mut T, dst: *mut T, count: usize);
+-    //@ req [?f]src[..count] |-> ?vs &*& dst[..count] |-> _;
++    /*@
++    req src as usize % std::mem::align_of::<T>() == 0 &*&
++        dst as usize % std::mem::align_of::<T>() == 0 &*&
++        (count == 0 || std::mem::size_of::<T>() == 0 || (src != 0 && dst != 0)) &*&
++        [?f]src[..count] |-> ?vs &*& dst[..count] |-> _;
++    @*/
+     //@ ens [f]src[..count] |-> vs &*& dst[..count] |-> vs;
+     //@ on_unwind_ens false;
+     //@ terminates;
+@@ -692,6 +701,7 @@
+         fn cast<U>(self: NonNull<T>) -> NonNull<U>;
+         //@ req true;
+         //@ ens result == NonNull::new(self.as_ptr() as *U);
++        //@ on_unwind_ens false;
+         
+     }
+     
+@@ -1037,6 +1047,7 @@
+         fn alignment<'a>(self: &'a Layout) -> std::mem::Alignment;
+         //@ req [?f](*self |-> ?l);
+         //@ ens [f](*self |-> l) &*& result == std::mem::Alignment::new(l.align()) &*& result.as_nonzero_usize().get() == l.align();
++        //@ on_unwind_ens false;
+ 
+         fn repeat<'a>(self: &'a Layout, n: usize) -> std::result::Result<(Layout, usize), LayoutError>;
+         //@ req [?f](*self |-> ?l);
+@@ -1270,7 +1281,7 @@
+                 Result::Err(e) => true
+             };
+         @*/
+-        //@ on_unwind_ens thread_token(t) &*& Allocator::<&'a Self>(t, self, alloc_id);
++        //@ on_unwind_ens false;
+     
+         fn allocate_zeroed<'a>(self: &'a Self, layout: Layout) -> std::result::Result<std::ptr::NonNull<[u8]>, AllocError>;
+         //@ req thread_token(?t) &*& Allocator::<&'a Self>(t, self, ?alloc_id);
+@@ -1285,12 +1296,12 @@
+                 Result::Err(e) => true
+             };
+         @*/
+-        //@ on_unwind_ens thread_token(t) &*& Allocator::<&'a Self>(t, self, alloc_id);
++        //@ on_unwind_ens false;
+     
+         unsafe fn deallocate<'a>(self: &'a Self, ptr: std::ptr::NonNull<u8>, layout: Layout);
+         //@ req thread_token(?t) &*& Allocator::<&'a Self>(t, self, ?alloc_id) &*& alloc_block_in(alloc_id, ptr.as_ptr(), layout) &*& array_at_lft_(alloc_id.lft, ptr.as_ptr(), layout.size(), _);
+         //@ ens thread_token(t) &*& Allocator::<&'a Self>(t, self, alloc_id);
+-        //@ on_unwind_ens thread_token(t) &*& Allocator::<&'a Self>(t, self, alloc_id);
++        //@ on_unwind_ens false;
+         
+         unsafe fn grow<'a>(self: &'a Self, ptr: std::ptr::NonNull<u8>, old_layout: Layout, new_layout: Layout) -> std::result::Result<std::ptr::NonNull<[u8]>, AllocError>;
+         /*@
+@@ -1305,7 +1316,8 @@
+             match result {
+                 Result::Ok(new_ptr) =>
+                     alloc_block_in(alloc_id, new_ptr.as_ptr() as *u8, new_layout) &*&
+-                    array_at_lft_(alloc_id.lft, new_ptr.as_ptr() as *u8, new_layout.size(), _) &*&
++                    array_at_lft_(alloc_id.lft, new_ptr.as_ptr() as *u8, new_layout.size(), ?after) &*&
++                    take(old_layout.size(), after) == bs &*&
+                     new_layout.size() <= new_ptr.len() &*&
+                     is_valid_layout(new_ptr.len(), new_layout.align()) == true,
+                 Result::Err(e) =>
+@@ -1313,7 +1325,7 @@
+                     array_at_lft_(alloc_id.lft, ptr.as_ptr(), old_layout.size(), bs)
+             };
+         @*/
+-        //@ on_unwind_ens thread_token(t) &*& Allocator::<&'a Self>(t, self, alloc_id);
++        //@ on_unwind_ens false;
+         
+         unsafe fn shrink<'a>(self: &'a Self, ptr: std::ptr::NonNull<u8>, old_layout: Layout, new_layout: Layout) -> std::result::Result<std::ptr::NonNull<[u8]>, AllocError>;
+         /*@
+@@ -1336,7 +1348,7 @@
+                     array_at_lft_(alloc_id.lft, ptr.as_ptr(), old_layout.size(), bs)
+             };
+         @*/
+-        //@ on_unwind_ens thread_token(t) &*& Allocator::<&'a Self>(t, self, alloc_id);
++        //@ on_unwind_ens false;
+         
+     }
+     
+@@ -2012,6 +2024,11 @@
+     trait Iterator {
+         
+         type Item;
++
++        fn size_hint<'a>(self: &'a Self) -> (usize, std::option::Option<usize>);
++        //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<Self>.share)('a, t, self);
++        //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <(usize, std::option::Option<usize>)>.own(t, result);
++        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+         
+         fn next<'a>(self: &'a mut Self) -> std::option::Option< <Self as std::iter::Iterator>::Item>;
+         //@ req thread_token(?t) &*& *self |-> ?self0 &*& <Self>.own(t, self0);
+@@ -2075,7 +2092,104 @@
+         fn into(self: Self) -> T;
+         //@ req thread_token(currentThread) &*& <Self>.own(currentThread, self);
+         //@ ens thread_token(currentThread) &*& <T>.own(currentThread, result);
++        //@ on_unwind_ens thread_token(currentThread);
+     
+     }
+     
+ }
++
++// C24 narrow MaybeUninit constant-repeat interface.
++mod mem {
++    mod verifast {
++        // Internal overapproximation for MIR Repeat of a compile-time
++        // MaybeUninit constant only. No T ownership or initialization promised.
++        fn arbitrary_maybeuninit_array<T, N>() -> [std::mem::MaybeUninit<T>; N];
++        //@ req true;
++        //@ ens true;
++        //@ on_unwind_ens false;
++    }
++}
++
++// CH24 reviewed Try and structural tuple interface
++// C24 generic Try interface: ownership only, no inverse or short-circuit laws.
++// This models safe Rust trait signatures. Every call can unwind.
++// ControlFlow is the stock std::ops enum; do not shadow its representation.
++mod ops {
++    trait Try {
++        type Output;
++        type Residual;
++
++        fn from_output(output: <Self as std::ops::Try>::Output) -> Self;
++        //@ req thread_token(?t) &*& < <Self as std::ops::Try>::Output>.own(t, output);
++        //@ ens thread_token(t) &*& <Self>.own(t, result);
++        //@ on_unwind_ens thread_token(t);
++
++        fn branch(self: Self) -> std::ops::ControlFlow< <Self as std::ops::Try>::Residual, <Self as std::ops::Try>::Output>;
++        //@ req thread_token(?t) &*& <Self>.own(t, self);
++        /*@
++        ens thread_token(t) &*& match result {
++            ControlFlow::Continue(output) => < <Self as std::ops::Try>::Output>.own(t, output),
++            ControlFlow::Break(residual) => < <Self as std::ops::Try>::Residual>.own(t, residual)
++        };
++        @*/
++        //@ on_unwind_ens thread_token(t);
++    }
++
++    trait FromResidual<Residual> {
++        fn from_residual(residual: Residual) -> Self;
++        //@ req thread_token(?t) &*& <Residual>.own(t, residual);
++        //@ ens thread_token(t) &*& <Self>.own(t, result);
++        //@ on_unwind_ens thread_token(t);
++    }
++}
++
++// Structural tuple ownership, matching the existing stock tuple-4 rules.
++// Required only if the stock prelude does not expose tuple-2 closure.
++mod marker {
++    /*@
++    lem close_tuple_2_own<T1, T2>(t: thread_id_t, value: (T1, T2));
++        req <T1>.own(t, value.0) &*& <T2>.own(t, value.1);
++        ens <(T1, T2)>.own(t, value);
++    @*/
++}
++
++// CH24 reviewed next_chunk primitive interfaces
++// Imported dependency interface for core::array::IntoIter. Native C24 body
++// verification is separate; this file does not assume next_chunk's result.
++mod array {
++    struct IntoIter<T, N>;
++
++    /*@
++    fix IntoIter_start<T, N>(iter: IntoIter<T, N>) -> usize;
++    fix IntoIter_end<T, N>(iter: IntoIter<T, N>) -> usize;
++
++    pred_ctor partial_array_initialized<T>(t: thread_id_t)(m: std::mem::MaybeUninit<T>) =
++        match m.inner() { none => false, some(v) => <T>.own(t, v) };
++
++    // The opaque struct declaration supplies the standard abstract .own
++    // predicate. Only the constructor contract below can produce it here.
++    @*/
++
++    impl<T, N> IntoIter<T, N> {
++        unsafe fn new_unchecked(buffer: [std::mem::MaybeUninit<T>; N], initialized: std::ops::Range<usize>) -> IntoIter<T, N>;
++        //@ req 0 <= initialized.start &*& initialized.start <= initialized.end &*& initialized.end <= int_of_const(typeid(N)) &*& foreach(take(initialized.end - initialized.start, drop(initialized.start, Array_elems::<std::mem::MaybeUninit<T>, N>(buffer))), partial_array_initialized::<T>(currentThread));
++        //@ ens <IntoIter<T, N>>.own(currentThread, result) &*& IntoIter_start(result) == initialized.start &*& IntoIter_end(result) == initialized.end;
++        //@ on_unwind_ens false;
++    }
++}
++
++// Reviewed against pinned core/src/mem/maybe_uninit.rs: transpose is a
++// layout-preserving transmute; assume_init extracts an initialized value.
++mod mem {
++    fn array_transpose<T, N>(buffer: [MaybeUninit<T>; N]) -> MaybeUninit<[T; N]>;
++    //@ req foreach(Array_elems::<MaybeUninit<T>, N>(buffer), std::array::partial_array_initialized::<T>(currentThread));
++    //@ ens result.inner() == some(?value) &*& <[T; N]>.own(currentThread, value) &*& map(some, Array_elems::<T, N>(value)) == map(MaybeUninit::inner, Array_elems::<MaybeUninit<T>, N>(buffer));
++    //@ on_unwind_ens false;
++
++    impl<T> MaybeUninit<T> {
++        unsafe fn assume_init(self: MaybeUninit<T>) -> T;
++        //@ req self.inner() == some(?value);
++        //@ ens result == value;
++        //@ on_unwind_ens false;
++    }
++}

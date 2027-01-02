@@ -1,0 +1,74 @@
+# Experimental, source-built checker. This is separate from the stock VeriFast gate.
+name: CH24 VeriFast strict targets
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'verifast-proofs/alloc/vec/into_iter.rs/**'
+      - '.github/workflows/verifast-ch24-strict-targets.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  strict-targets:
+    name: Rebuild checker and replay 22 selected bodies (experimental)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      SUITE: verifast-proofs/alloc/vec/into_iter.rs
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Fetch and verify pinned public inputs
+        run: |
+          set -euo pipefail
+          python3 -B "$SUITE/tooling/provision.py" --out "$RUNNER_TEMP/ch24-inputs"
+
+      - name: Build patched checker and replay in an offline namespace
+        run: |
+          set -euo pipefail
+          sudo -n unshare --net runuser -u "$(id -un)" -- \
+            bash "$GITHUB_WORKSPACE/$SUITE/tooling/build-and-replay.sh" \
+            "$RUNNER_TEMP/ch24-inputs" "$RUNNER_TEMP/ch24-replay"
+
+      - name: Summarize the fresh run
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/ch24-replay/CI_RECEIPT.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, os, sys
+          with open(sys.argv[1]) as f:
+              result = json.load(f)
+          assert result["status"] == "PASS_STRICT_22_SELECTED_BODIES"
+          assert result["target_count"] == result["fresh_mir_exports"] == 22
+          print("### CH24: 22/22 selected target bodies")
+          print(f"Checkout: {os.environ['GITHUB_SHA']}")
+          print(f"Proof tree: {result['source_tree_sha256']}")
+          print("Unwind mode; no -allow_assume on focused targets.")
+          print("This experimental check does not imply tool acceptance or whole-crate source refinement.")
+          print("Rebuilt verifier: " + result["rebuilt_artifacts_sha256"]["verifier_sha256"]["built"])
+          PY
+
+      - name: Upload logs and receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ch24-strict-target-receipts
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/ch24-inputs/PROVISION_RECEIPT.json
+            ${{ runner.temp }}/ch24-replay/CI_RECEIPT.json
+            ${{ runner.temp }}/ch24-replay/*.log
+            ${{ runner.temp }}/ch24-replay/targets/BACKED_TARGET_CENSUS.json
+            ${{ runner.temp }}/ch24-replay/targets/shard_*/driver.log
+            ${{ runner.temp }}/ch24-replay/targets/shard_*/observed/*.log
+            ${{ runner.temp }}/ch24-replay/targets/shard_*/observed/receipt.json
+            ${{ runner.temp }}/ch24-replay/targets/shard_*/exports/*.json

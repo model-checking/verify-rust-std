@@ -1,0 +1,23 @@
+{
+  "verifier_sha256": "6234ea7f7329a49937b0414e1385d4109f372c4b8bbf2d417f08a309afc0b3a4",
+  "native_exporter_sha256": "735481e5986c22f9e731a9e6ac19348dfd49ea487c9d5e629ca97cf7f6a2cbbe",
+  "exporter_sha256": "6ead232159df155e6c7e590d3064684b884cfdbcb4c4670a3e725bba6743b81f",
+  "model_sha256": "8f47ed324e11f42334ce75b398571c25e0de7a4a189568b1bb64a744f25fe465",
+  "compiler_selection_sha256": "6c31909273edf85ff941902480a9fd1444384fdd87f74f1cd6ca5c5d9846c2fa",
+  "source_tree_sha256": "e01e85ef2a0bac3c6f68eb94c7e5a6b6c8066bb7668fd10820188a4e76a7e8d9",
+  "external_spec_sha256": "ad73d83b8a0eebeede278ff754cfcd9d340ff32d17309e6c92b5b23cf836e17d",
+  "safety_macro_sha256": "a47b84c6eeeb664ff060ef9b76c2713db859209e04d4398c0b9c2a68b2458a0e",
+  "exporter_mode": "fresh-export-then-byte-preserving-spool",
+  "mode": "unwind",
+  "assumptions": "none",
+  "verifier_base": "VeriFast 26.10, modified binary and bundled specs",
+  "proof_footprint": "72 verified Rust files and proof-local external spec",
+  "strict_source_archive_sha256": "44a1baf3dc07daf7ad10a64cd1714123567c24110252a12ea9525d9648c18a54",
+  "fresh_target_shard_receipt_sha256": [
+    "01b365fe7c241fa8f79a12a9d83189ad227ab7d542889ab798365b3686c9a4a3",
+    "5c7e7b722d04b19699459f0f09e4d07c27029897613bd5dea69af41f9e5a55c5",
+    "b63f0a8eadb04f16604854df841cb523c2ad4e5478e6ded82c267ee80409dc77"
+  ],
+  "fresh_target_census_sha256": "4c1f98a1d49f86368d2ec22a7a2a8d6fbce973840d6cd8b910f89853239dc79b",
+  "target_count": 22
+}
