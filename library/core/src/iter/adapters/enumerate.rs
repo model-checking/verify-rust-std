@@ -28,6 +28,22 @@ impl<I> Enumerate<I> {
         Enumerate { iter, count: 0 }
     }
 
+    #[cfg(kani)]
+    #[doc(hidden)]
+    #[unstable(feature = "std_internals", issue = "none")]
+    #[inline(always)]
+    pub const fn kani_inv_parts(&self) -> (&I, usize) {
+        (&self.iter, self.count)
+    }
+
+    #[cfg(kani)]
+    #[doc(hidden)]
+    #[unstable(feature = "std_internals", issue = "none")]
+    #[inline(always)]
+    pub fn kani_parts_mut(&mut self) -> (&mut I, *mut usize) {
+        (&mut self.iter, &raw mut self.count)
+    }
+
     /// Retrieve the current position of the iterator.
     ///
     /// If the iterator has not advanced, the position returned will be 0.
