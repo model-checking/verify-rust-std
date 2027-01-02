@@ -31,11 +31,15 @@
 //   since leaf edges are empty and need no data representation. In an internal node,
 //   an edge both identifies a position and contains a pointer to a child node.
 
+#[cfg(kani)]
+use core::kani;
 use core::marker::PhantomData;
 use core::mem::{self, MaybeUninit};
 use core::num::NonZero;
 use core::ptr::{self, NonNull};
 use core::slice::SliceIndex;
+
+use safety::{ensures, requires};
 
 use crate::alloc::{Allocator, AllocatorClone, Layout};
 use crate::boxed::Box;
@@ -72,6 +76,10 @@ impl<K, V> LeafNode<K, V> {
     /// # Safety
     ///
     /// The caller must ensure that `this` points to a (possibly uninitialized) `LeafNode`
+    #[requires(core::ub_checks::can_write(this))]
+    #[ensures(|_| unsafe { (*this).parent.is_none() })]
+    #[ensures(|_| unsafe { (*this).len == 0 })]
+    #[cfg_attr(kani, kani::modifies(this))]
     unsafe fn init(this: *mut Self) {
         // As a general policy, we leave fields uninitialized if they can be, as this should
         // be both slightly faster and easier to track in Valgrind.
@@ -326,6 +334,20 @@ impl<BorrowType: marker::BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type>
     ///
     /// `edge.descend().ascend().unwrap()` and `node.ascend().unwrap().descend()` should
     /// both, upon success, do nothing.
+    #[requires(verify::can_ascend(&self))]
+    #[ensures(|result| {
+        let original_node = old(self.node);
+        let original_height = old(self.height);
+        match (old(verify::ascend_link(&self)), result) {
+            (Some((parent, idx)), Ok(edge)) => {
+                edge.node.node == parent.cast()
+                    && edge.node.height == original_height + 1
+                    && edge.idx == idx
+            }
+            (None, Err(root)) => root.node == original_node && root.height == original_height,
+            _ => false,
+        }
+    })]
     pub(super) fn ascend(
         self,
     ) -> Result<Handle<NodeRef<BorrowType, K, V, marker::Internal>, marker::Edge>, Self> {
@@ -1055,6 +1077,14 @@ impl<'a, K: 'a, V: 'a> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, mark
 impl<'a, K, V> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, marker::Edge> {
     /// Fixes the parent pointer and index in the child node that this edge
     /// links to. This is useful when the ordering of edges has been changed,
+    #[requires(verify::can_relink(&self.node, self.idx))]
+    #[ensures(|_| verify::has_parent_link(
+        old(verify::relink_child(&self.node, self.idx)), old(self.node.node.cast()), old(self.idx),
+    ))]
+    #[cfg_attr(kani, kani::modifies(
+        unsafe { &raw mut (*verify::relink_child(&self.node, self.idx)).parent },
+        unsafe { &raw mut (*verify::relink_child(&self.node, self.idx)).parent_idx },
+    ))]
     fn correct_parent_link(self) {
         // Create backpointer without invalidating other references to the node.
         // ignore-tidy-undocumented-unsafe
@@ -1304,6 +1334,17 @@ impl<K, V, NodeType> Handle<NodeRef<marker::Dying, K, V, NodeType>, marker::KV> 
 impl<'a, K: 'a, V: 'a, NodeType> Handle<NodeRef<marker::Mut<'a>, K, V, NodeType>, marker::KV> {
     /// Helps implementations of `split` for a particular `NodeType`,
     /// by taking care of leaf data.
+    #[requires(verify::can_split_leaf_data(&self.node, self.idx, new_node))]
+    #[ensures(|_| {
+        self.node.len() == old(self.idx)
+            && usize::from(new_node.len) == old(self.node.len() - self.idx - 1)
+    })]
+    #[cfg_attr(kani, kani::modifies(
+        unsafe { &raw mut (*NodeRef::as_leaf_ptr(&self.node)).len },
+        &raw mut new_node.len,
+        &raw mut new_node.keys,
+        &raw mut new_node.vals,
+    ))]
     fn split_leaf_data(&mut self, new_node: &mut LeafNode<K, V>) -> (K, V) {
         debug_assert!(self.idx < self.node.len());
         let old_len = self.node.len();
@@ -1924,6 +1965,11 @@ pub(super) mod marker {
 ///
 /// # Safety
 /// The slice has more than `idx` elements.
+#[requires(idx < slice.len())]
+#[cfg_attr(kani, kani::modifies(ptr::slice_from_raw_parts_mut(
+    unsafe { slice.as_mut_ptr().add(idx) },
+    slice.len() - idx,
+)))]
 unsafe fn slice_insert<T>(slice: &mut [MaybeUninit<T>], idx: usize, val: T) {
     let len = slice.len();
     debug_assert!(len > idx);
@@ -1981,6 +2027,8 @@ unsafe fn slice_shr<T>(slice: &mut [MaybeUninit<T>], distance: usize) {
 /// Moves all values from a slice of initialized elements to a slice
 /// of uninitialized elements, leaving behind `src` as all uninitialized.
 /// Works like `dst.copy_from_slice(src)` but does not require `T` to be `Copy`.
+#[requires(src.len() == dst.len())]
+#[cfg_attr(kani, kani::modifies(dst))]
 fn move_to_slice<T>(src: &mut [MaybeUninit<T>], dst: &mut [MaybeUninit<T>]) {
     assert!(src.len() == dst.len());
     // ignore-tidy-undocumented-unsafe
@@ -1991,3 +2039,1916 @@ fn move_to_slice<T>(src: &mut [MaybeUninit<T>], dst: &mut [MaybeUninit<T>]) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify {
+    use core::cell::{Cell, UnsafeCell};
+
+    use super::super::borrow::DormantMutRef;
+    use super::*;
+    use crate::alloc::{AllocError, Global};
+
+    // ---- Fixtures and allocators ----
+
+    type OwnedLeaf = NodeRef<marker::Owned, u8, u8, marker::Leaf>;
+
+    const fn empty_leaf<K, V>() -> LeafNode<K, V> {
+        LeafNode {
+            parent: None,
+            parent_idx: MaybeUninit::uninit(),
+            len: 0,
+            keys: [const { MaybeUninit::uninit() }; CAPACITY],
+            vals: [const { MaybeUninit::uninit() }; CAPACITY],
+        }
+    }
+
+    const fn empty_internal<K, V>() -> InternalNode<K, V> {
+        InternalNode { data: empty_leaf(), edges: [const { MaybeUninit::uninit() }; CAPACITY + 1] }
+    }
+
+    fn borrow_leaf<K, V>(
+        leaf: &mut LeafNode<K, V>,
+    ) -> NodeRef<marker::Mut<'_>, K, V, marker::Leaf> {
+        NodeRef { height: 0, node: NonNull::from_mut(leaf), _marker: PhantomData }
+    }
+
+    /// Constructs a `Dying` handle to a caller-owned leaf without lifetime tracking.
+    ///
+    /// # Safety
+    ///
+    /// `leaf` must remain live and exclusively owned while the returned handle is used, and the
+    /// handle must not be passed to a deallocating method.
+    unsafe fn dying_leaf<K, V>(
+        leaf: &mut LeafNode<K, V>,
+    ) -> NodeRef<marker::Dying, K, V, marker::Leaf> {
+        NodeRef { height: 0, node: NonNull::from_mut(leaf), _marker: PhantomData }
+    }
+
+    fn expect_internal<BorrowType, K, V>(
+        node: NodeRef<BorrowType, K, V, marker::LeafOrInternal>,
+    ) -> NodeRef<BorrowType, K, V, marker::Internal> {
+        let ForceResult::Internal(internal) = node.force() else {
+            panic!("expected internal node at positive height");
+        };
+        internal
+    }
+
+    fn read_kv_pair(
+        node: NodeRef<marker::Immut<'_>, u8, u8, marker::LeafOrInternal>,
+        idx: usize,
+    ) -> (u8, u8) {
+        assert!(idx < node.len());
+        // SAFETY: Checked above that `idx` lies in the initialized prefix `0..node.len()`.
+        let (k, v) = unsafe { Handle::new_kv(node, idx) }.into_kv();
+        (*k, *v)
+    }
+
+    // Declares distinct stack `LeafNode` locals and collects their pointers into an edge array
+    // so each grandchild retains independent Stacked/Tree Borrows provenance; duplicate names fail
+    // to compile with E0499 instead of silently shadowing.
+    macro_rules! let_distinct_leaves {
+        ($edges:ident => $($name:ident),+ $(,)?) => {
+            $(let mut $name = empty_leaf::<u8, u8>();)+
+            let $edges = [$(&mut $name),+].map(NonNull::from_mut);
+        };
+    }
+
+    #[derive(Default)]
+    struct TrackingAllocator {
+        freed: Cell<Option<(NonNull<u8>, Layout)>>,
+    }
+
+    // SAFETY: Delegates to `Global`; recording freed `(ptr, layout)` does not alter live allocations.
+    unsafe impl Allocator for TrackingAllocator {
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            Global.allocate(layout)
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            // SAFETY: Caller supplies a live allocation from `Global` with its matching layout.
+            unsafe { Global.deallocate(ptr, layout) };
+            self.freed.set(Some((ptr, layout)));
+        }
+    }
+
+    // Single-slot arena enforcing exact `Layout::new::<T>()`, live-slot ownership, and double-free checks.
+    struct SingleSlotAllocator<'a, T> {
+        slot: &'a UnsafeCell<MaybeUninit<T>>,
+        allocated: Cell<bool>,
+        freed: Cell<Option<(NonNull<u8>, Layout)>>,
+    }
+
+    impl<'a, T> SingleSlotAllocator<'a, T> {
+        // Takes `&'a mut` so the borrow checker enforces slot exclusivity across instances.
+        fn new(slot: &'a mut UnsafeCell<MaybeUninit<T>>) -> Self {
+            Self { slot, allocated: Cell::new(false), freed: Cell::new(None) }
+        }
+    }
+
+    // SAFETY: Hands out exclusive access to `self.slot` once at a time with `Layout::new::<T>()`.
+    unsafe impl<T> Allocator for SingleSlotAllocator<'_, T> {
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            if self.allocated.get() || layout != Layout::new::<T>() {
+                return Err(AllocError);
+            }
+            self.allocated.set(true);
+            // SAFETY: `UnsafeCell::get` returns a non-null, aligned pointer to `self.slot`.
+            let ptr = unsafe { NonNull::new_unchecked(self.slot.get().cast::<u8>()) };
+            Ok(NonNull::slice_from_raw_parts(ptr, layout.size()))
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            assert!(self.allocated.get(), "double free or dealloc of unallocated slot");
+            assert_eq!(ptr.as_ptr(), self.slot.get().cast::<u8>());
+            assert_eq!(layout, Layout::new::<T>());
+            self.allocated.set(false);
+            self.freed.set(Some((ptr, layout)));
+        }
+    }
+
+    struct DropCounter<'a>(&'a Cell<usize>);
+
+    impl Drop for DropCounter<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    #[repr(align(16))]
+    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+    struct Align16(u64);
+
+    fn leaf_with_len(len: usize) -> OwnedLeaf {
+        OwnedLeaf::from_new_leaf(Box::new(leaf_for_insertion(len)))
+    }
+
+    // Bulk-initializes the symbolic prefix `0..len`, leaving tail slots uninitialized.
+    fn leaf_for_insertion(len: usize) -> LeafNode<u8, u8> {
+        assert!(len <= CAPACITY);
+        let mut leaf = empty_leaf();
+        let keys = kani::any::<[u8; CAPACITY]>();
+        let vals = kani::any::<[u8; CAPACITY]>();
+        // SAFETY: Both arrays have capacity `CAPACITY` and live in disjoint storage.
+        unsafe {
+            ptr::copy_nonoverlapping(keys.as_ptr(), leaf.keys.as_mut_ptr().cast(), len);
+            ptr::copy_nonoverlapping(vals.as_ptr(), leaf.vals.as_mut_ptr().cast(), len);
+        }
+        leaf.len = len as u16;
+        leaf
+    }
+
+    // Owned detached leaf with symbolic length in `0..=CAPACITY`.
+    fn verifier_leaf() -> (OwnedLeaf, usize) {
+        let len = kani::any_where(|len: &usize| *len <= CAPACITY);
+        (leaf_with_len(len), len)
+    }
+
+    // Owned detached leaf with symbolic length in `1..=CAPACITY`.
+    fn verifier_nonempty_leaf() -> (OwnedLeaf, usize) {
+        let len = kani::any_where(|len: &usize| *len > 0 && *len <= CAPACITY);
+        (leaf_with_len(len), len)
+    }
+
+    fn internal_root_with_child<K, V, A: AllocatorClone>(
+        child: Root<K, V>,
+        alloc: A,
+    ) -> NodeRef<marker::Owned, K, V, marker::Internal> {
+        let height = child.height + 1;
+        // SAFETY: Edge 0 is initialized below before exposing the internal node.
+        let mut parent = unsafe { InternalNode::new(alloc) };
+        parent.edges[0].write(child.node);
+        let (parent, _alloc) = Box::into_non_null_with_allocator(parent);
+        let mut parent = NodeRef::from_internal(parent, height);
+        parent.borrow_mut().first_edge().correct_parent_link();
+        parent
+    }
+
+    // Builds a height-1 internal node backed by caller-owned stack leaf storage.
+    // Stack-backed children must not be passed to deallocating paths; use an allocator-backed
+    // fixture instead.
+    fn internal_with_borrowed_children<'a, K: kani::Arbitrary + Copy, V: kani::Arbitrary + Copy>(
+        parent: &'a mut InternalNode<K, V>,
+        children: &'a mut [LeafNode<K, V>; CAPACITY + 1],
+        len: usize,
+    ) -> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
+        assert!(len <= CAPACITY);
+        const { assert!(CAPACITY == 11) };
+        let keys = kani::any::<[K; CAPACITY]>();
+        let vals = kani::any::<[V; CAPACITY]>();
+        let parent = NonNull::from_mut(parent);
+        let parent_ptr = parent.as_ptr();
+        let child_ptr = children.as_mut_ptr();
+        let link_child = move |i: usize| {
+            // SAFETY: Each index `i <= CAPACITY` addresses a distinct child and parent edge slot.
+            unsafe {
+                let child = &mut *child_ptr.add(i);
+                child.parent = Some(parent);
+                child.parent_idx.write(i as u16);
+                (*parent_ptr).edges[i].write(NonNull::from_mut(child));
+            }
+        };
+        link_child(0);
+        macro_rules! initialize_entries {
+            ($($i:literal),*) => {
+                $(if $i < len {
+                    // SAFETY: `parent_ptr` is exclusively borrowed by this fixture.
+                    let data = unsafe { &mut (*parent_ptr).data };
+                    data.keys[$i].write(keys[$i]);
+                    data.vals[$i].write(vals[$i]);
+                    link_child($i + 1);
+                })*
+            };
+        }
+        initialize_entries!(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+        // SAFETY: All `len` key/value slots and `len + 1` edges are now initialized.
+        unsafe { (*parent_ptr).data.len = len as u16 };
+        NodeRef::from_internal(parent, 1)
+    }
+
+    // Runs `f` on a stack-backed height-1 internal node (must not enter deallocating paths).
+    fn with_borrowed_internal<R>(
+        len: usize,
+        f: impl FnOnce(NodeRef<marker::Mut<'_>, u8, u8, marker::Internal>) -> R,
+    ) -> R {
+        let mut parent = empty_internal::<u8, u8>();
+        let mut children = [const { empty_leaf() }; CAPACITY + 1];
+        f(internal_with_borrowed_children(&mut parent, &mut children, len))
+    }
+
+    fn assert_edge_child(
+        parent: NodeRef<marker::Immut<'_>, u8, u8, marker::Internal>,
+        idx: usize,
+        expected: BoxedNode<u8, u8>,
+    ) {
+        assert!(idx <= parent.len());
+        // SAFETY: Checked above that `idx` is within the initialized edge prefix `0..=parent.len()`.
+        let child = unsafe { Handle::new_edge(parent, idx) }.descend();
+        assert_eq!(child.node, expected);
+        assert_eq!(child.height(), parent.height() - 1);
+        let backlink = child.ascend().ok().unwrap();
+        assert_eq!(backlink.idx(), idx);
+        assert_eq!(backlink.into_node().node, parent.node);
+    }
+
+    /// Populates a height-1 internal node with `LEN` symbolic KVs and `LEN + 1` leaf children.
+    ///
+    /// # Safety
+    ///
+    /// `node_nn` and `gc_ptrs[..=LEN]` must point to distinct live allocations exclusively owned
+    /// by the caller.
+    unsafe fn populate_internal_level1<const LEN: usize>(
+        node_nn: NonNull<InternalNode<u8, u8>>,
+        gc_ptrs: &[BoxedNode<u8, u8>],
+    ) {
+        const { assert!(LEN <= CAPACITY) };
+        assert!(gc_ptrs.len() > LEN);
+        let node_ptr = node_nn.as_ptr();
+        for i in 0..=LEN {
+            // SAFETY: Caller supplies distinct live leaf pointers and an exclusively owned internal node.
+            unsafe {
+                let child_nn = gc_ptrs[i];
+                let child_ptr = child_nn.as_ptr();
+                (*child_ptr).parent = Some(node_nn);
+                (*child_ptr).parent_idx.write(i as u16);
+                (*node_ptr).edges[i].write(child_nn);
+                if i < LEN {
+                    (*node_ptr).data.keys[i].write(kani::any());
+                    (*node_ptr).data.vals[i].write(kani::any());
+                }
+            }
+        }
+        // SAFETY: `node_ptr` is exclusively owned by the caller.
+        unsafe { (*node_ptr).data.len = LEN as u16 };
+    }
+
+    /// Links two height-1 internal siblings under a height-2 root with separator `(sep_k, sep_v)`.
+    ///
+    /// # Safety
+    ///
+    /// `root_nn`, `left_nn`, and `right_nn` must point to distinct live allocations exclusively
+    /// owned by the caller.
+    unsafe fn link_height2_pair(
+        root_nn: NonNull<InternalNode<u8, u8>>,
+        left_nn: NonNull<InternalNode<u8, u8>>,
+        right_nn: NonNull<InternalNode<u8, u8>>,
+        sep_k: u8,
+        sep_v: u8,
+    ) {
+        // SAFETY: Caller owns all three nodes exclusively through the passed `NonNull`s.
+        unsafe {
+            let root_ptr = root_nn.as_ptr();
+            (*root_ptr).data.keys[0].write(sep_k);
+            (*root_ptr).data.vals[0].write(sep_v);
+            (*root_ptr).data.len = 1;
+            (*root_ptr).edges[0].write(left_nn.cast());
+            (*root_ptr).edges[1].write(right_nn.cast());
+            (*left_nn.as_ptr()).data.parent = Some(root_nn);
+            (*left_nn.as_ptr()).data.parent_idx.write(0);
+            (*right_nn.as_ptr()).data.parent = Some(root_nn);
+            (*right_nn.as_ptr()).data.parent_idx.write(1);
+        }
+    }
+
+    /// Constructs a height-2 `BalancingContext` over two height-1 internal siblings.
+    ///
+    /// # Safety
+    ///
+    /// `root_nn`, `left_nn`, `right_nn`, and all leaf pointers in `left_edges[..=LEFT_LEN]` and
+    /// `right_edges[..=RIGHT_LEN]` must be distinct live allocations exclusively owned for `'a`.
+    unsafe fn build_height2_context<'a, const LEFT_LEN: usize, const RIGHT_LEN: usize>(
+        root_nn: NonNull<InternalNode<u8, u8>>,
+        left_nn: NonNull<InternalNode<u8, u8>>,
+        right_nn: NonNull<InternalNode<u8, u8>>,
+        left_edges: &[BoxedNode<u8, u8>],
+        right_edges: &[BoxedNode<u8, u8>],
+        sep_k: u8,
+        sep_v: u8,
+    ) -> BalancingContext<'a, u8, u8> {
+        // SAFETY: Preconditions are forwarded directly from the caller.
+        unsafe {
+            populate_internal_level1::<LEFT_LEN>(left_nn, left_edges);
+            populate_internal_level1::<RIGHT_LEN>(right_nn, right_edges);
+            link_height2_pair(root_nn, left_nn, right_nn, sep_k, sep_v);
+        }
+        let parent = NodeRef::from_internal(root_nn, 2);
+        // SAFETY: Separator 0 and edges `0..=1` were just initialized in `root_nn`.
+        unsafe { Handle::new_kv(parent, 0) }.consider_for_balancing()
+    }
+
+    // ---- Contract predicates ----
+
+    pub(super) fn ascend_link<BorrowType, K, V, Type>(
+        node: &NodeRef<BorrowType, K, V, Type>,
+    ) -> Option<(NonNull<InternalNode<K, V>>, usize)> {
+        let child = NodeRef::as_leaf_ptr(node);
+        // SAFETY: `can_ascend` ensures `parent` (and `parent_idx` if attached) are readable.
+        unsafe { (*child).parent.map(|parent| (parent, (*child).parent_idx.assume_init().into())) }
+    }
+
+    pub(super) fn can_ascend<BorrowType, K, V, Type>(
+        node: &NodeRef<BorrowType, K, V, Type>,
+    ) -> bool {
+        let child = NodeRef::as_leaf_ptr(node);
+        // SAFETY: Checks raw field addresses without forming a whole-node reference under `ValMut`.
+        unsafe {
+            child.is_aligned()
+                && core::ub_checks::can_dereference(&raw const (*child).parent)
+                && ((*child).parent.is_none()
+                    || (node.height < usize::MAX
+                        && core::ub_checks::can_dereference(
+                            (&raw const (*child).parent_idx).cast::<u16>(),
+                        )))
+        }
+    }
+
+    pub(super) fn can_split_leaf_data<K, V, Type>(
+        node: &NodeRef<marker::Mut<'_>, K, V, Type>,
+        pivot: usize,
+        destination: &LeafNode<K, V>,
+    ) -> bool {
+        let source = NodeRef::as_leaf_ptr(node);
+        // SAFETY: Checks source accessibility and non-aliasing before reading pivot slot pointers.
+        unsafe {
+            core::ub_checks::can_write(source)
+                && core::ub_checks::can_dereference(source)
+                && !core::ub_checks::same_allocation(source, ptr::from_ref(destination))
+                && pivot < node.len()
+                && node.len() <= CAPACITY
+                && core::ub_checks::can_dereference((*source).keys[pivot].as_ptr())
+                && core::ub_checks::can_dereference((*source).vals[pivot].as_ptr())
+        }
+    }
+
+    pub(super) fn can_relink<K, V>(
+        node: &NodeRef<marker::Mut<'_>, K, V, marker::Internal>,
+        idx: usize,
+    ) -> bool {
+        let ptr = NodeRef::as_internal_ptr(node);
+        node.height() > 0
+            && core::ub_checks::can_dereference(ptr)
+            && idx <= node.len()
+            && node.len() <= CAPACITY
+            // SAFETY: `ptr` is dereferenceable and `idx <= node.len() <= CAPACITY`.
+            && core::ub_checks::can_dereference(unsafe { (*ptr).edges[idx].as_ptr() })
+            && core::ub_checks::can_write(relink_child(node, idx))
+    }
+
+    pub(super) fn relink_child<K, V>(
+        node: &NodeRef<marker::Mut<'_>, K, V, marker::Internal>,
+        idx: usize,
+    ) -> *mut LeafNode<K, V> {
+        let ptr = NodeRef::as_internal_ptr(node);
+        // SAFETY: `can_relink` checks that `ptr` and edge `idx` are valid and initialized.
+        unsafe { (*ptr).edges[idx].assume_init_read().as_ptr() }
+    }
+
+    pub(super) fn has_parent_link<K, V>(
+        child: *const LeafNode<K, V>,
+        parent: NonNull<InternalNode<K, V>>,
+        idx: usize,
+    ) -> bool {
+        // SAFETY: Checks only the `parent` and `parent_idx` fields updated by `set_parent_link`
+        // without requiring unrelated fields like `len` to be initialized.
+        unsafe {
+            child.is_aligned()
+                && core::ub_checks::can_dereference(&raw const (*child).parent)
+                && core::ub_checks::can_dereference((&raw const (*child).parent_idx).cast::<u16>())
+                && (*child).parent == Some(parent)
+                && usize::from((*child).parent_idx.assume_init()) == idx
+        }
+    }
+
+    // ---- Contract proofs ----
+
+    #[kani::proof_for_contract(LeafNode::init)]
+    fn harness_leaf_node_init() {
+        let mut leaf = Box::<LeafNode<u8, u8>, _>::new_uninit_in(Global);
+        // SAFETY: `leaf` is a live, aligned allocation for a `LeafNode<u8, u8>`.
+        unsafe { LeafNode::init(leaf.as_mut_ptr()) };
+        kani::cover(true, "LeafNode::init was called");
+    }
+
+    #[kani::proof_for_contract(NodeRef::<marker::Mut<'_>, u8, u8, marker::LeafOrInternal>::ascend)]
+    fn harness_node_ref_ascend_contract() {
+        let attached = kani::any::<bool>();
+        let height = kani::any_where(|h: &usize| !attached || *h < usize::MAX);
+        let len = kani::any_where(|n: &u16| usize::from(*n) <= CAPACITY);
+        let idx = kani::any_where(|i: &u16| *i <= len);
+        let mut leaf = empty_leaf();
+        let mut internal = empty_internal();
+        let data = if height == 0 { &mut leaf } else { &mut internal.data };
+        let mut parent = empty_internal();
+        let parent_ptr = NonNull::from_mut(&mut parent);
+        if attached {
+            parent.data.len = len;
+            parent.edges[usize::from(idx)].write(NonNull::from_mut(data));
+            data.parent = Some(parent_ptr);
+            data.parent_idx.write(idx);
+        }
+        let mut child = borrow_leaf::<u8, u8>(data).forget_type();
+        child.height = height;
+        let result = child.ascend();
+        kani::cover(!attached && result.is_err(), "ascend from a detached root");
+        kani::cover(
+            attached && height > 0 && usize::from(idx) == CAPACITY && result.is_ok(),
+            "ascend from the last internal child of a full node",
+        );
+    }
+
+    // Verifies `ValMut::ascend` and `can_ascend` while an `&mut V` from `into_kv_valmut` is live.
+    #[kani::proof_for_contract(NodeRef::<marker::ValMut<'_>, u8, u8, marker::Leaf>::ascend)]
+    fn harness_valmut_ascend_with_live_val_ref() {
+        let attached = kani::any::<bool>();
+        let mut child = leaf_for_insertion(2);
+        let child_nn = NonNull::from_mut(&mut child);
+        let mut parent = empty_internal::<u8, u8>();
+        let parent_nn = NonNull::from_mut(&mut parent);
+        // SAFETY: Accesses use derived raw pointers without reborrowing the locals.
+        unsafe {
+            if attached {
+                (*parent_nn.as_ptr()).data.len = 0;
+                (*parent_nn.as_ptr()).edges[0].write(child_nn);
+                (*child_nn.as_ptr()).parent = Some(parent_nn);
+                (*child_nn.as_ptr()).parent_idx.write(0);
+            }
+        }
+        let view: NodeRef<marker::ValMut<'_>, u8, u8, marker::Leaf> =
+            NodeRef { height: 0, node: child_nn, _marker: PhantomData };
+        // SAFETY: Mirrors `IterMut`: duplicates `view` only to hold slot 0's `&mut V` while ascending.
+        let (k0, v0) = unsafe { Handle::new_kv(ptr::read(&view), 0) }.into_kv_valmut();
+        let orig_k0 = *k0;
+        assert!(can_ascend(&view));
+        let asc = view.ascend();
+        *v0 = 42;
+        assert_eq!(*k0, orig_k0);
+        assert_eq!(*v0, 42);
+        if attached {
+            let edge = asc.ok().unwrap();
+            assert_eq!(edge.node.node, parent_nn.cast());
+            assert_eq!(edge.idx(), 0);
+            kani::cover(true, "ValMut ascend succeeds on attached child with live &mut V");
+        } else {
+            let root = asc.err().unwrap();
+            assert_eq!(root.node, child_nn);
+            kani::cover(true, "ValMut ascend returns Err on detached root with live &mut V");
+        }
+    }
+
+    #[kani::proof_for_contract(
+        Handle::<NodeRef<marker::Mut<'_>, u8, u8, marker::Internal>, marker::Edge>::correct_parent_link
+    )]
+    fn harness_correct_parent_link() {
+        check_parent_link_contract::<u8, u8>();
+    }
+
+    #[kani::proof_for_contract(
+        Handle::<NodeRef<marker::Mut<'_>, (), (), marker::Internal>, marker::Edge>::correct_parent_link
+    )]
+    fn harness_correct_parent_link_unit() {
+        check_parent_link_contract::<(), ()>();
+    }
+
+    fn check_parent_link_contract<K, V>() {
+        let len = kani::any_where(|len: &usize| *len <= CAPACITY);
+        let idx = kani::any_where(|idx: &usize| *idx <= len);
+        let height = kani::any_where(|h: &usize| *h > 0);
+        let child = NodeRef::<marker::Owned, K, V, marker::Leaf>::new_leaf(Global);
+        // SAFETY: Only the selected edge `idx` is required by `correct_parent_link`.
+        let mut parent = unsafe { InternalNode::new(Global) };
+        parent.data.len = len as u16;
+        parent.edges[idx].write(child.node);
+        let parent_ptr = NonNull::from_mut(&mut *parent);
+        let parent = NodeRef::from_internal(parent_ptr, height);
+        // SAFETY: `idx` lies in `0..=len` and its edge was initialized above.
+        unsafe { Handle::new_edge(parent, idx) }.correct_parent_link();
+        assert!(has_parent_link(child.node.as_ptr(), parent_ptr, idx));
+        kani::cover(idx == CAPACITY && height > 1, "relink the last edge above the leaf level");
+    }
+
+    #[kani::proof_for_contract(slice_insert::<u8>)]
+    fn harness_slice_insert_frame() {
+        let len = usize::from(kani::any_where(|n: &u8| *n > 0 && usize::from(*n) <= CAPACITY + 1));
+        let idx = usize::from(kani::any_where(|i: &u8| usize::from(*i) < len));
+        let observed = usize::from(kani::any_where(|i: &u8| usize::from(*i) < len));
+        let mut slots = MaybeUninit::new(kani::any::<[u8; CAPACITY + 1]>()).transpose();
+        let value = kani::any();
+        let expected = if observed == idx {
+            value
+        } else {
+            // SAFETY: Elements in `0..len - 1` are initialized; slots at or after `idx` shift right by 1.
+            unsafe { slots[observed - usize::from(observed > idx)].assume_init() }
+        };
+        slots[len - 1] = MaybeUninit::uninit();
+        // SAFETY: `idx < len` and `slots[..len - 1]` are initialized.
+        unsafe { slice_insert(&mut slots[..len], idx, value) };
+        // SAFETY: `slice_insert` leaves `slots[..len]` initialized.
+        assert_eq!(unsafe { slots[observed].assume_init() }, expected);
+        kani::cover(idx == 0 && len == CAPACITY + 1, "shift a full edge array's live prefix");
+    }
+
+    #[kani::proof_for_contract(slice_insert::<NonNull<LeafNode<u8, u8>>>)]
+    fn harness_slice_insert_edge_frame() {
+        let len = usize::from(kani::any_where(|n: &u8| *n > 0 && usize::from(*n) <= CAPACITY + 1));
+        let idx = usize::from(kani::any_where(|i: &u8| usize::from(*i) < len));
+        let mut child = empty_leaf::<u8, u8>();
+        let mut incoming = empty_leaf();
+        let mut slots = [MaybeUninit::new(NonNull::from_mut(&mut child)); CAPACITY + 1];
+        slots[len - 1] = MaybeUninit::uninit();
+        // SAFETY: `idx < len` and `slots[..len - 1]` are initialized.
+        unsafe { slice_insert(&mut slots[..len], idx, NonNull::from_mut(&mut incoming)) };
+        kani::cover(idx == 0 && len == CAPACITY + 1, "shift the largest pointer suffix");
+    }
+
+    #[kani::proof_for_contract(move_to_slice::<NonNull<LeafNode<u8, u8>>>)]
+    fn harness_move_edge_slice_frame() {
+        let len = usize::from(kani::any_where(|n: &u8| usize::from(*n) <= CAPACITY + 1));
+        let from = usize::from(kani::any_where(|i: &u8| usize::from(*i) <= CAPACITY + 1 - len));
+        let to = usize::from(kani::any_where(|i: &u8| usize::from(*i) <= CAPACITY + 1 - len));
+        let mut child = empty_leaf::<u8, u8>();
+        let mut src = [MaybeUninit::new(NonNull::from_mut(&mut child)); CAPACITY + 1];
+        let mut dst = [MaybeUninit::uninit(); CAPACITY + 1];
+        move_to_slice(&mut src[from..from + len], &mut dst[to..to + len]);
+        kani::cover(from == 1 && to == 0 && len == CAPACITY, "copy an internal edge suffix");
+    }
+
+    #[kani::proof_for_contract(
+        Handle::<NodeRef<marker::Mut<'_>, u8, u8, marker::Internal>, marker::KV>::split_leaf_data
+    )]
+    #[kani::solver(minisat)]
+    fn harness_split_leaf_data_frame() {
+        let len = usize::from(kani::any_where(|n: &u8| *n > 0 && usize::from(*n) <= CAPACITY));
+        let pivot = usize::from(kani::any_where(|i: &u8| usize::from(*i) < len));
+        let observed = usize::from(kani::any_where(|i: &u8| usize::from(*i) < len));
+        let height = kani::any_where(|h: &usize| *h > 0);
+        let mut source = InternalNode { data: leaf_for_insertion(len), ..empty_internal() };
+        let mut right = empty_internal();
+        // SAFETY: `observed < len` lies in the initialized prefix of `source.data`.
+        let expected = unsafe {
+            (source.data.keys[observed].assume_init(), source.data.vals[observed].assume_init())
+        };
+        let node = NodeRef::from_internal(NonNull::from_mut(&mut source), height);
+        // SAFETY: `pivot < len` identifies an initialized KV slot.
+        let mut pivot_handle = unsafe { Handle::new_kv(node, pivot) };
+        let promoted = pivot_handle.split_leaf_data(&mut right.data);
+
+        let stored = if observed == pivot {
+            promoted
+        } else {
+            let (data, slot) = if observed < pivot {
+                (&source.data, observed)
+            } else {
+                (&right.data, observed - pivot - 1)
+            };
+            assert!(slot < usize::from(data.len));
+            // SAFETY: `slot < data.len` lies in the initialized prefix of its half.
+            unsafe { (data.keys[slot].assume_init(), data.vals[slot].assume_init()) }
+        };
+        assert_eq!(stored, expected);
+        kani::cover(
+            len == CAPACITY && pivot == 0 && observed == CAPACITY - 1,
+            "move the last pair of the maximum length KV suffix",
+        );
+    }
+
+    // ---- Core LeafNode, NodeRef, and Handle harnesses ----
+
+    #[kani::proof]
+    fn harness_leaf_node_new() {
+        let leaf = LeafNode::<u8, u8>::new(Global);
+        assert!(leaf.parent.is_none());
+        assert_eq!(leaf.len, 0);
+        kani::cover(true, "LeafNode::new returned an initialized empty leaf");
+    }
+
+    #[kani::proof]
+    fn harness_internal_node_new() {
+        // SAFETY: Only the initialized `data` header is read; `edges` remain uninitialized.
+        let node = unsafe { InternalNode::<u8, u8>::new(Global) };
+        assert!(node.data.parent.is_none());
+        assert_eq!(node.data.len, 0);
+        kani::cover(true, "InternalNode::new returned initialized metadata");
+    }
+
+    #[kani::proof]
+    fn harness_new_internal_height_conversion() {
+        let height: usize = kani::any();
+        match NonZero::new(height) {
+            None => {
+                assert_eq!(height, 0);
+                kani::cover(true, "zero has no NonZero representation");
+            }
+            Some(nonzero) => {
+                assert_ne!(height, 0);
+                let converted: usize = nonzero.into();
+                assert_eq!(converted, height);
+                // SAFETY: `height` is guaranteed non-zero in this `Some` branch.
+                let unchecked = unsafe { NonZero::new_unchecked(height) };
+                assert_eq!(usize::from(unchecked), height);
+                kani::cover(height == usize::MAX, "round-trip the largest representable height");
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn harness_relink_inclusive_range_next() {
+        let start = kani::any::<usize>();
+        let end = kani::any_where(|end: &usize| *end < usize::MAX);
+        let range = start..=end;
+        let mut iter = IntoIterator::into_iter(range.clone());
+        assert_eq!(iter, range);
+        if start <= end {
+            assert_eq!(iter.next(), Some(start));
+            assert_eq!(iter, start + 1..=end);
+        } else {
+            assert_eq!(iter.next(), None);
+            assert_eq!(iter, range);
+        }
+        kani::cover(start == end && end == CAPACITY, "yield the last valid child edge");
+        kani::cover(start > end, "an empty range leaves the iterator unchanged");
+    }
+
+    #[kani::proof]
+    fn harness_node_ref_as_internal_mut() {
+        let len = kani::any_where(|n: &usize| *n <= CAPACITY);
+        with_borrowed_internal(len, |mut internal| {
+            let node = internal.as_internal_mut();
+            assert_eq!(usize::from(node.data.len), len);
+        });
+        kani::cover(len == 0, "as_internal_mut checked an empty internal node");
+        kani::cover(len == CAPACITY, "as_internal_mut checked a full internal node");
+    }
+
+    #[kani::proof]
+    fn harness_node_ref_len() {
+        let (root, len) = verifier_leaf();
+        assert_eq!(root.len(), len);
+        kani::cover(len == 0, "len checked an empty leaf");
+        kani::cover(len == CAPACITY, "len checked a full leaf");
+
+        with_borrowed_internal(len, |internal| assert_eq!(internal.len(), len));
+        kani::cover(len == 0, "len checked the prefix of an empty internal node");
+        kani::cover(len == CAPACITY, "len checked the prefix of a full internal node");
+    }
+
+    #[kani::proof]
+    fn harness_node_ref_first_edge() {
+        let (root, len) = verifier_leaf();
+        assert_eq!(root.first_edge().idx(), 0);
+        kani::cover(len == 0, "first_edge checked an empty leaf");
+        kani::cover(len == CAPACITY, "first_edge checked a full leaf");
+    }
+
+    #[kani::proof]
+    fn harness_node_ref_last_edge() {
+        let (root, len) = verifier_leaf();
+        assert_eq!(root.last_edge().idx(), len);
+        kani::cover(len == 0, "last_edge checked an empty leaf");
+        kani::cover(len == CAPACITY, "last_edge checked a full leaf");
+    }
+
+    #[kani::proof]
+    fn harness_node_ref_first_kv() {
+        let (root, len) = verifier_nonempty_leaf();
+        assert_eq!(root.first_kv().idx(), 0);
+        kani::cover(len == 1, "first_kv checked a one-element leaf");
+        kani::cover(len == CAPACITY, "first_kv checked a full leaf");
+    }
+
+    #[kani::proof]
+    fn harness_node_ref_last_kv() {
+        let (root, len) = verifier_nonempty_leaf();
+        assert_eq!(root.last_kv().idx(), len - 1);
+        kani::cover(len == 1, "last_kv checked a one-element leaf");
+        kani::cover(len == CAPACITY, "last_kv checked a full leaf");
+    }
+
+    #[kani::proof]
+    fn harness_node_ref_into_leaf() {
+        let (root, len) = verifier_leaf();
+        let leaf = root.reborrow().into_leaf();
+        assert_eq!(usize::from(leaf.len), len);
+        kani::cover(len == 0, "into_leaf checked an empty leaf");
+        kani::cover(len == CAPACITY, "into_leaf checked a full leaf");
+    }
+
+    #[kani::proof]
+    fn harness_node_ref_keys() {
+        let (root, len) = verifier_leaf();
+        let view = root.reborrow();
+        let keys = view.keys();
+        assert_eq!(keys.len(), len);
+        if len > 0 {
+            let idx = kani::any_where(|i: &usize| *i < len);
+            assert!(ptr::eq(&keys[idx], view.into_leaf().keys[idx].as_ptr()));
+        }
+        kani::cover(len == 0, "keys checked an empty leaf");
+        kani::cover(len == CAPACITY, "keys checked a full leaf");
+    }
+
+    #[kani::proof]
+    fn harness_node_ref_as_leaf_mut() {
+        let (mut root, len) = verifier_leaf();
+        let mut view = root.borrow_mut();
+        assert_eq!(usize::from(view.as_leaf_mut().len), len);
+        kani::cover(len == 0, "as_leaf_mut checked an empty leaf");
+        kani::cover(len == CAPACITY, "as_leaf_mut checked a full leaf");
+    }
+
+    #[kani::proof]
+    fn harness_node_ref_into_leaf_mut() {
+        let (mut root, len) = verifier_leaf();
+        assert_eq!(usize::from(root.borrow_mut().into_leaf_mut().len), len);
+        kani::cover(len == 0, "into_leaf_mut checked an empty leaf");
+        kani::cover(len == CAPACITY, "into_leaf_mut checked a full leaf");
+    }
+
+    #[kani::proof]
+    fn harness_node_ref_as_leaf_dying() {
+        let (root, len) = verifier_leaf();
+        let mut dying = root.into_dying();
+        assert_eq!(usize::from(dying.as_leaf_dying().len), len);
+        kani::cover(len == 0, "as_leaf_dying checked an empty leaf");
+        kani::cover(len == CAPACITY, "as_leaf_dying checked a full leaf");
+    }
+
+    #[kani::proof]
+    fn harness_node_ref_pop_internal_level() {
+        let height = kani::any_where(|height: &usize| *height > 0);
+        let (leaf, _) = verifier_leaf();
+        let leaf = leaf.forget_type();
+        let mut child =
+            if height == 1 { leaf } else { internal_root_with_child(leaf, Global).forget_type() };
+        child.height = height - 1;
+        let child_ptr = child.node;
+        let child_len = child.len();
+        let mut root = internal_root_with_child(child, Global).forget_type();
+        root.pop_internal_level(Global);
+        assert_eq!(root.node, child_ptr);
+        assert_eq!(root.height(), height - 1);
+        assert_eq!(root.len(), child_len);
+        assert!(root.reborrow().ascend().is_err());
+        kani::cover(height == 1, "pop an internal root above a leaf");
+        kani::cover(height == usize::MAX, "pop an internal root above an internal child");
+    }
+
+    #[kani::proof]
+    fn harness_node_ref_push() {
+        let (mut root, _) = verifier_leaf();
+        let before = root.len();
+        if before < CAPACITY {
+            let (key, val) = kani::any::<(u8, u8)>();
+            let inserted = root.borrow_mut().push(key, val);
+            assert_eq!(root.len(), before + 1);
+            let (stored_key, stored_val) = root.reborrow().last_kv().into_kv();
+            assert!(ptr::eq(inserted, stored_val));
+            assert_eq!((*stored_key, *stored_val), (key, val));
+            kani::cover(before == 0, "push checked insertion into an empty leaf");
+            kani::cover(before == CAPACITY - 1, "push checked insertion into a nearly full leaf");
+        }
+    }
+
+    #[kani::proof]
+    fn harness_node_ref_push_internal() {
+        let len = kani::any_where(|n: &usize| *n < CAPACITY);
+        let height = kani::any_where(|h: &usize| *h > 0);
+        let leaf = OwnedLeaf::new_leaf(Global).forget_type();
+        let mut incoming =
+            if height == 1 { leaf } else { internal_root_with_child(leaf, Global).forget_type() };
+        incoming.height = height - 1;
+        let child = incoming.node;
+        with_borrowed_internal(len, |mut parent| {
+            parent.height = height;
+            let (key, val) = kani::any();
+            parent.push(key, val, incoming);
+
+            let parent = parent.reborrow();
+            assert_eq!(parent.len(), len + 1);
+            assert_eq!(parent.last_kv().into_kv(), (&key, &val));
+            assert_edge_child(parent, len + 1, child);
+        });
+        kani::cover(len + 1 == CAPACITY, "push into the last available internal slot");
+        kani::cover(height > 1, "push a subtree into an internal node");
+    }
+
+    #[kani::proof]
+    fn harness_handle_left_edge() {
+        let (root, len) = verifier_nonempty_leaf();
+        let idx = kani::any_where(|i: &usize| *i < len);
+        // SAFETY: `idx < len` selects an initialized KV slot.
+        let edge = unsafe { Handle::new_kv(root.reborrow(), idx) }.left_edge();
+        assert_eq!(edge.idx(), idx);
+        assert_eq!(edge.into_node().node, root.node);
+        kani::cover(idx + 1 == CAPACITY, "left_edge from the last KV of a full node");
+    }
+
+    #[kani::proof]
+    fn harness_handle_right_edge() {
+        let (root, len) = verifier_nonempty_leaf();
+        let idx = kani::any_where(|i: &usize| *i < len);
+        // SAFETY: `idx < len` selects an initialized KV slot.
+        let edge = unsafe { Handle::new_kv(root.reborrow(), idx) }.right_edge();
+        assert_eq!(edge.idx(), idx + 1);
+        assert_eq!(edge.into_node().node, root.node);
+        kani::cover(idx + 1 == CAPACITY, "right_edge from the last KV of a full node");
+    }
+
+    #[kani::proof]
+    fn harness_handle_left_kv() {
+        let (root, len) = verifier_leaf();
+        let idx = kani::any_where(|i: &usize| *i <= len);
+        // SAFETY: `idx <= len` selects a valid edge in the leaf.
+        match unsafe { Handle::new_edge(root.reborrow(), idx) }.left_kv() {
+            Ok(kv) => {
+                assert!(idx > 0);
+                assert_eq!(kv.idx(), idx - 1);
+                assert_eq!(kv.into_node().node, root.node);
+                kani::cover(idx == len, "left_kv succeeds at the last edge");
+            }
+            Err(edge) => {
+                assert_eq!(idx, 0);
+                assert_eq!(edge.idx(), idx);
+                assert_eq!(edge.into_node().node, root.node);
+                kani::cover(len == 0, "left_kv returns the edge of an empty node");
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn harness_handle_right_kv() {
+        let (root, len) = verifier_leaf();
+        let idx = kani::any_where(|i: &usize| *i <= len);
+        // SAFETY: `idx <= len` selects a valid edge in the leaf.
+        match unsafe { Handle::new_edge(root.reborrow(), idx) }.right_kv() {
+            Ok(kv) => {
+                assert!(idx < len);
+                assert_eq!(kv.idx(), idx);
+                assert_eq!(kv.into_node().node, root.node);
+                kani::cover(idx == 0, "right_kv succeeds at the first edge");
+            }
+            Err(edge) => {
+                assert_eq!(idx, len);
+                assert_eq!(edge.idx(), idx);
+                assert_eq!(edge.into_node().node, root.node);
+                kani::cover(len == CAPACITY, "right_kv returns the last edge of a full node");
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn harness_handle_descend() {
+        let len = kani::any_where(|n: &usize| *n <= CAPACITY);
+        let idx = kani::any_where(|i: &usize| *i <= len);
+        with_borrowed_internal(len, |internal| {
+            let child_ptr = relink_child(&internal, idx);
+            // SAFETY: `idx <= len` selects an initialized child edge.
+            let edge = unsafe { Handle::new_edge(internal.reborrow(), idx) }.forget_node_type();
+            let ForceResult::Internal(edge) = edge.force() else {
+                panic!("the edge belongs to an internal node");
+            };
+            assert_eq!(edge.idx(), idx);
+            let descended = edge.descend();
+            assert_eq!(descended.height(), 0);
+            assert_eq!(descended.node.as_ptr(), child_ptr);
+        });
+        kani::cover(idx == CAPACITY, "descend through the last edge of a full node");
+    }
+
+    #[kani::proof]
+    fn harness_consider_for_balancing() {
+        let len = kani::any_where(|n: &usize| 0 < *n && *n <= CAPACITY);
+        let idx = kani::any_where(|i: &usize| *i < len);
+        with_borrowed_internal(len, |parent| {
+            let parent_ptr = parent.node;
+            let left = relink_child(&parent, idx);
+            let right = relink_child(&parent, idx + 1);
+
+            // SAFETY: Separator `idx` and edges `idx..=idx + 1` are initialized.
+            let context = unsafe { Handle::new_kv(parent, idx) }.consider_for_balancing();
+            assert_eq!((context.parent.node.node, context.parent.idx()), (parent_ptr, idx));
+            assert_eq!(context.left_child.node.as_ptr(), left);
+            assert_eq!(context.right_child.node.as_ptr(), right);
+        });
+        kani::cover(idx == 0, "balance around the first separator");
+        kani::cover(idx + 1 == CAPACITY, "balance around the last separator of a full node");
+    }
+
+    #[kani::proof]
+    fn harness_choose_parent_kv() {
+        let len = kani::any_where(|n: &usize| 0 < *n && *n <= CAPACITY);
+        let idx = kani::any_where(|i: &usize| *i <= len);
+        let attached = kani::any::<bool>();
+        let mut detached = empty_leaf::<u8, u8>();
+        with_borrowed_internal(len, |parent| {
+            let parent_ptr = parent.node;
+            let separator = idx.saturating_sub(1);
+            // SAFETY: `separator < len` and both adjacent edges are initialized.
+            let (left, right) = unsafe {
+                let kv = Handle::new_kv(parent.reborrow(), separator);
+                (kv.left_edge().descend().node, kv.right_edge().descend().node)
+            };
+            let child = if attached {
+                // SAFETY: `idx <= len` selects an initialized edge with no other live borrow.
+                unsafe { Handle::new_edge(parent, idx) }.descend()
+            } else {
+                borrow_leaf(&mut detached).forget_type()
+            };
+            let original = child.node;
+
+            let context = match child.choose_parent_kv() {
+                Ok(LeftOrRight::Left(context)) => {
+                    assert!(attached && idx > 0);
+                    context
+                }
+                Ok(LeftOrRight::Right(context)) => {
+                    assert!(attached && idx == 0);
+                    context
+                }
+                Err(root) => {
+                    assert!(!attached && root.node == original);
+                    kani::cover(!attached, "a detached root has no parent separator");
+                    return;
+                }
+            };
+            assert_eq!((context.parent.node.node, context.parent.idx()), (parent_ptr, separator));
+            assert_eq!((context.left_child.node, context.right_child.node), (left, right));
+            kani::cover(idx == 0, "choose the separator to the right of the first child");
+            kani::cover(idx == CAPACITY, "choose the separator to the left of the last child");
+        });
+    }
+
+    #[kani::proof]
+    fn harness_handle_into_kv() {
+        let (root, len) = verifier_nonempty_leaf();
+        let idx = kani::any_where(|i: &usize| *i < len);
+        let leaf = root.reborrow().into_leaf();
+        // SAFETY: `idx < len` selects an initialized key/value pair.
+        let (key, value) = unsafe { Handle::new_kv(root.reborrow(), idx) }.into_kv();
+        assert!(ptr::eq(key, leaf.keys[idx].as_ptr()));
+        assert!(ptr::eq(value, leaf.vals[idx].as_ptr()));
+        kani::cover(idx + 1 == CAPACITY, "into_kv reads the last pair of a full node");
+    }
+
+    #[kani::proof]
+    fn harness_handle_key_mut() {
+        let (mut root, len) = verifier_nonempty_leaf();
+        let idx = kani::any_where(|i: &usize| *i < len);
+        let key = kani::any();
+        // SAFETY: `idx < len` selects an initialized key slot.
+        *unsafe { Handle::new_kv(root.borrow_mut(), idx) }.key_mut() = key;
+        assert_eq!(root.reborrow().keys()[idx], key);
+        kani::cover(idx + 1 == CAPACITY, "key_mut writes the last key of a full node");
+    }
+
+    #[kani::proof]
+    fn harness_handle_into_val_mut() {
+        let (mut root, len) = verifier_nonempty_leaf();
+        let idx = kani::any_where(|i: &usize| *i < len);
+        let val = kani::any();
+        // SAFETY: `idx < len` selects an initialized value slot.
+        *unsafe { Handle::new_kv(root.borrow_mut(), idx) }.into_val_mut() = val;
+        // SAFETY: Slot `idx` remains initialized after the write.
+        assert_eq!(unsafe { root.reborrow().into_leaf().vals[idx].assume_init() }, val);
+        kani::cover(idx + 1 == CAPACITY, "into_val_mut writes the last value of a full node");
+    }
+
+    #[kani::proof]
+    fn harness_handle_into_kv_mut() {
+        let (mut root, len) = verifier_nonempty_leaf();
+        let idx = kani::any_where(|i: &usize| *i < len);
+        // SAFETY: `idx < len` selects an initialized pair under an exclusive borrow.
+        let (key, value) = unsafe { Handle::new_kv(root.borrow_mut(), idx) }.into_kv_mut();
+        *key = 1;
+        *value = 2;
+        assert_eq!((*key, *value), (1, 2));
+        kani::cover(idx + 1 == CAPACITY, "into_kv_mut writes both fields of the last pair");
+    }
+
+    #[kani::proof]
+    fn harness_handle_into_kv_valmut() {
+        let len = kani::any_where(|n: &usize| (2..=CAPACITY).contains(n));
+        let mut root = leaf_with_len(len);
+        let first = kani::any_where(|i: &usize| *i < len);
+        let second = kani::any_where(|i: &usize| *i < len && *i != first);
+        let first_key = root.reborrow().keys()[first];
+        let second_key = root.reborrow().keys()[second];
+        let view = root.borrow_valmut();
+        // SAFETY: Mirrors `IterMut`: duplicates `view` only to borrow two distinct initialized slots.
+        let (key1, val1) = unsafe { Handle::new_kv(ptr::read(&view), first) }.into_kv_valmut();
+        // SAFETY: `second < len` is initialized and disjoint from `first`.
+        let (key2, val2) = unsafe { Handle::new_kv(view, second) }.into_kv_valmut();
+        *val1 = 1;
+        *val2 = 2;
+        assert_eq!((*key1, *key2), (first_key, second_key));
+        assert_eq!((*val1, *val2), (1, 2));
+        kani::cover(first + 1 == CAPACITY && second == 0, "two value references coexist");
+    }
+
+    #[kani::proof]
+    fn harness_handle_kv_mut() {
+        let (mut root, len) = verifier_nonempty_leaf();
+        let idx = kani::any_where(|i: &usize| *i < len);
+        // SAFETY: `idx < len` selects an initialized pair.
+        let mut handle = unsafe { Handle::new_kv(root.borrow_mut(), idx) };
+        let (key, value) = handle.kv_mut();
+        *key = 1;
+        *value = 2;
+        assert_eq!((*key, *value), (1, 2));
+        let (key, value) = handle.reborrow().into_kv();
+        assert_eq!((*key, *value), (1, 2));
+        kani::cover(idx + 1 == CAPACITY, "kv_mut writes both fields of the last pair");
+    }
+
+    #[kani::proof]
+    fn harness_handle_replace_kv() {
+        let (mut leaf, len) = verifier_nonempty_leaf();
+        let idx = kani::any_where(|i: &usize| *i < len);
+        let new_k = kani::any::<u8>();
+        let new_v = kani::any::<u8>();
+        // SAFETY: `idx < len` selects an initialized pair.
+        let orig = unsafe {
+            let (k, v) = Handle::new_kv(leaf.reborrow(), idx).into_kv();
+            (*k, *v)
+        };
+        // SAFETY: `idx < len` selects an initialized pair under an exclusive borrow.
+        let mut handle = unsafe { Handle::new_kv(leaf.borrow_mut(), idx) };
+        let old = handle.replace_kv(new_k, new_v);
+        assert_eq!(old, orig);
+        let (stored_k, stored_v) = handle.reborrow().into_kv();
+        assert_eq!((*stored_k, *stored_v), (new_k, new_v));
+        kani::cover(idx == 0, "replace_kv at first slot");
+        kani::cover(idx + 1 == CAPACITY, "replace_kv at last slot of a full node");
+    }
+
+    #[kani::proof]
+    fn harness_handle_into_key_val() {
+        let (leaf, len) = verifier_nonempty_leaf();
+        let idx = kani::any_where(|i: &usize| *i < len);
+        // SAFETY: `idx < len` selects an initialized pair.
+        let (key, value) = unsafe { Handle::new_kv(leaf.reborrow(), idx) }.into_kv();
+        let expected = (*key, *value);
+        let dying = leaf.into_dying();
+        // SAFETY: `idx < len` is initialized, no other borrow is live, and `dying` is consumed.
+        let actual = unsafe { Handle::new_kv(dying, idx).into_key_val() };
+        assert_eq!(actual, expected);
+        kani::cover(len == CAPACITY && idx == len - 1, "extract the final pair of a full node");
+    }
+
+    #[kani::proof]
+    fn harness_handle_remove_leaf() {
+        let (mut leaf, len) = verifier_nonempty_leaf();
+        let idx = kani::any_where(|i: &usize| *i < len);
+        // SAFETY: Both `idx` and `idx + 1` (when `< len`) select initialized pairs.
+        let (expected, next) = unsafe {
+            let view = leaf.reborrow();
+            let (key, val) = Handle::new_kv(view, idx).forget_node_type().into_kv();
+            let next = (idx + 1 < len).then(|| {
+                let (key, val) = Handle::new_kv(view, idx + 1).into_kv();
+                (*key, *val)
+            });
+            ((*key, *val), next)
+        };
+
+        let leaf_ptr = leaf.node;
+        // SAFETY: `idx < len` selects an initialized pair to remove.
+        let (removed, edge) = unsafe { Handle::new_kv(leaf.borrow_mut(), idx) }.remove();
+        let edge = edge.forget_node_type();
+        // SAFETY: Removing from a leaf returns a leaf edge handle.
+        let edge = unsafe { edge.cast_to_leaf_unchecked() };
+        assert_eq!(removed, expected);
+        assert_eq!(edge.idx(), idx);
+        assert_eq!(edge.node.node, leaf_ptr);
+        assert_eq!(edge.reborrow().into_node().len(), len - 1);
+        if let Some(next) = next {
+            let (key, val) = edge.reborrow().right_kv().ok().unwrap().into_kv();
+            assert_eq!((*key, *val), next);
+        }
+        kani::cover(idx == 0 && len == CAPACITY, "remove shifts the longest leaf suffix");
+        kani::cover(idx + 1 == len, "remove returns the last edge");
+    }
+
+    #[kani::proof]
+    fn harness_deallocate_leaf_root() {
+        let alloc = TrackingAllocator::default();
+        let root = OwnedLeaf::new_leaf(&alloc).forget_type().into_dying();
+        let ptr = root.node;
+        // SAFETY: `root` was allocated by `&alloc` and has no live handles.
+        let parent = unsafe { root.deallocate_and_ascend(&alloc) };
+        assert!(parent.is_none());
+        assert_eq!(alloc.freed.get(), Some((ptr.cast(), Layout::new::<LeafNode<u8, u8>>())));
+        kani::cover(parent.is_none(), "deallocate a leaf root without a parent");
+    }
+
+    #[kani::proof]
+    fn harness_deallocate_attached_child() {
+        let internal = kani::any::<bool>();
+        let alloc = TrackingAllocator::default();
+        let leaf = OwnedLeaf::new_leaf(&alloc).forget_type();
+        let child =
+            if internal { internal_root_with_child(leaf, &alloc).forget_type() } else { leaf };
+        let child_ptr = child.node;
+        let parent = internal_root_with_child(child, &alloc).into_dying();
+        let parent_ptr = parent.node;
+        let child = parent.first_edge().descend();
+        // SAFETY: `child` came from `&alloc` and is not accessed after deallocation.
+        let edge = unsafe { child.deallocate_and_ascend(&alloc) }.unwrap();
+        assert_eq!((edge.node.node, edge.idx()), (parent_ptr, 0));
+        let layout = if internal {
+            Layout::new::<InternalNode<u8, u8>>()
+        } else {
+            Layout::new::<LeafNode<u8, u8>>()
+        };
+        assert_eq!(alloc.freed.get(), Some((child_ptr.cast(), layout)));
+        kani::cover(internal, "deallocate an internal node and recover the parent edge");
+        kani::cover(!internal, "deallocate a leaf and recover the parent edge");
+    }
+
+    #[kani::proof]
+    fn harness_move_suffix_projections() {
+        let len = kani::any_where(|n: &usize| *n <= CAPACITY);
+        let cut = kani::any_where(|i: &usize| *i <= len);
+        let height = kani::any_where(|h: &usize| *h > 0);
+        with_borrowed_internal(len, |mut source| {
+            source.height = height;
+            let base = NodeRef::as_internal_ptr(&source);
+            // SAFETY: `base` points to the live internal node owned by `with_borrowed_internal`.
+            let (key_base, val_base, edge_base, length) = unsafe {
+                (
+                    (&raw const (*base).data.keys).cast::<MaybeUninit<u8>>(),
+                    (&raw const (*base).data.vals).cast::<MaybeUninit<u8>>(),
+                    (&raw const (*base).edges).cast::<MaybeUninit<BoxedNode<u8, u8>>>(),
+                    &raw const (*base).data.len,
+                )
+            };
+            let moved = len - cut;
+
+            // SAFETY: `cut <= len` selects a valid edge on the exclusively borrowed node.
+            let mut edge = unsafe { Handle::new_edge(source.forget_type(), cut) };
+            // SAFETY: No other borrow of `edge` is live.
+            let mut node = unsafe { edge.reborrow_mut() }.into_node();
+            assert_eq!(node.height(), height);
+            assert_eq!(node.len(), len);
+            assert!(ptr::addr_eq(node.len_mut(), length));
+
+            // SAFETY: `cut..len` lies within `0..=CAPACITY`.
+            let keys = unsafe { node.key_area_mut(cut..len) };
+            assert_eq!(keys.len(), moved);
+            assert!(ptr::addr_eq(keys.as_ptr(), key_base.wrapping_add(cut)));
+            // SAFETY: `..moved` lies within `0..=CAPACITY`.
+            let vals = unsafe { node.val_area_mut(..moved) };
+            assert_eq!(vals.len(), moved);
+            assert!(ptr::addr_eq(vals.as_ptr(), val_base));
+            let mut node = expect_internal(node);
+            // SAFETY: `cut + 1..len + 1` lies within `0..=CAPACITY + 1`.
+            let edges = unsafe { node.edge_area_mut(cut + 1..len + 1) };
+            assert_eq!(edges.len(), moved);
+            assert!(ptr::addr_eq(edges.as_ptr(), edge_base.wrapping_add(cut + 1)));
+        });
+        kani::cover(
+            cut == 0 && len == CAPACITY && height > 1,
+            "project the full suffix at an internal level",
+        );
+        kani::cover(cut == CAPACITY && len == CAPACITY, "project the empty suffix at the end");
+    }
+
+    #[kani::proof]
+    fn harness_insert_leaf_step_fit() {
+        let len = kani::any_where(|n: &usize| *n < CAPACITY);
+        let idx = kani::any_where(|i: &usize| *i <= len);
+        let mut leaf = leaf_for_insertion(len);
+        let (key, val) = kani::any::<(u8, u8)>();
+        // SAFETY: `idx <= len` is a valid insertion edge in `leaf`.
+        let edge = unsafe { Handle::new_edge(borrow_leaf(&mut leaf), idx) };
+        let (split, dormant) = edge.insert(key, val, Global);
+        assert!(split.is_none());
+        // SAFETY: Insertion finished and `leaf` is uniquely owned by `dormant`.
+        let handle = unsafe { dormant.awaken() };
+        assert_eq!(handle.idx(), idx);
+        let (stored_key, stored_val) = handle.reborrow().into_kv();
+        assert_eq!((*stored_key, *stored_val), (key, val));
+        assert_eq!(usize::from(leaf.len), len + 1);
+        kani::cover(len == 0, "insert into an empty leaf");
+        kani::cover(len + 1 == CAPACITY && idx < len, "insert by shifting an occupied leaf suffix");
+    }
+
+    #[kani::proof]
+    fn harness_splitpoint_bounds() {
+        let edge = kani::any_where(|i: &usize| *i <= CAPACITY);
+        let (middle, insertion) = splitpoint(edge);
+        assert!((KV_IDX_CENTER - 1..=KV_IDX_CENTER + 1).contains(&middle));
+        assert!(middle < CAPACITY);
+        let left_len = middle;
+        let right_len = CAPACITY - middle - 1;
+        assert!(left_len < CAPACITY && right_len < CAPACITY);
+        assert!(right_len + 1 <= B + 1);
+        match insertion {
+            LeftOrRight::Left(idx) => {
+                assert!(idx <= left_len);
+                assert_eq!(idx, edge);
+                assert!(left_len + 1 - idx <= B + 1);
+            }
+            LeftOrRight::Right(idx) => {
+                assert!(idx <= right_len);
+                assert_eq!(middle + 1 + idx, edge);
+                assert!(right_len + 1 - idx <= B + 1);
+            }
+        }
+        kani::cover(edge == 0, "a full node can split at the first insertion edge");
+        kani::cover(edge == CAPACITY, "a full node can split at the last insertion edge");
+    }
+
+    #[kani::proof]
+    fn harness_insert_leaf_step_split() {
+        let idx = usize::from(kani::any_where(|i: &u8| usize::from(*i) <= CAPACITY));
+        let ancestor_idx = kani::any_where(|i: &u16| usize::from(*i) <= CAPACITY);
+        let attached = kani::any::<bool>();
+        let mut leaf = leaf_for_insertion(CAPACITY);
+        let mut ancestor = empty_internal();
+        let ancestor_ptr = NonNull::from_mut(&mut ancestor);
+        if attached {
+            leaf.parent = Some(ancestor_ptr);
+            leaf.parent_idx.write(ancestor_idx);
+            ancestor.data.len = ancestor_idx;
+            ancestor.edges[usize::from(ancestor_idx)].write(NonNull::from_mut(&mut leaf));
+        }
+        let (pivot, insertion) = splitpoint(idx);
+        // SAFETY: All `CAPACITY` pairs in `leaf` are initialized, including `pivot`.
+        let promoted = unsafe { (leaf.keys[pivot].assume_init(), leaf.vals[pivot].assume_init()) };
+        let leaf = borrow_leaf(&mut leaf);
+        let original = leaf.node;
+        let (key, val) = kani::any::<(u8, u8)>();
+        // SAFETY: `idx <= CAPACITY` is a valid edge of the full leaf.
+        let edge = unsafe { Handle::new_edge(leaf, idx) };
+        let (split, dormant) = edge.insert(key, val, Global);
+        let split = split.expect("a full leaf splits");
+        assert_eq!(split.left.node, original);
+        assert_ne!(split.right.node, original);
+        assert_eq!(split.left.height(), 0);
+        assert_eq!(split.right.height(), 0);
+        assert_eq!(split.left.len() + split.right.len(), CAPACITY);
+        assert_eq!(split.kv, promoted);
+        match split.left.reborrow().ascend() {
+            Ok(edge) => {
+                assert!(attached);
+                assert_eq!(edge.node.node, ancestor_ptr.cast());
+                assert_eq!(edge.idx(), usize::from(ancestor_idx));
+                assert_eq!(edge.descend().node, original);
+            }
+            Err(root) => {
+                assert!(!attached);
+                assert_eq!(root.node, original);
+            }
+        }
+        assert!(split.right.reborrow().ascend().is_err());
+        let (destination, slot) = match insertion {
+            LeftOrRight::Left(slot) => (split.left.node, slot),
+            LeftOrRight::Right(slot) => (split.right.node, slot),
+        };
+        assert_eq!((dormant.node.node, dormant.idx()), (destination, slot));
+        drop(split);
+        // SAFETY: `split` was dropped; no other handle aliases either resulting leaf.
+        let inserted = unsafe { dormant.awaken() };
+        let (stored_key, stored_val) = inserted.reborrow().into_kv();
+        assert_eq!((*stored_key, *stored_val), (key, val));
+        kani::cover(
+            attached && idx == EDGE_IDX_LEFT_OF_CENTER,
+            "split an attached leaf to the left",
+        );
+        kani::cover(
+            !attached && idx == EDGE_IDX_RIGHT_OF_CENTER,
+            "split the leaf root to the right",
+        );
+    }
+
+    #[kani::proof]
+    fn harness_merge_parent_shift_ranges() {
+        let len = kani::any_where(|n: &usize| *n > 0 && *n <= CAPACITY);
+        let idx = kani::any_where(|i: &usize| *i < len);
+        let original_keys = kani::any::<[u8; CAPACITY]>();
+        let mut keys = MaybeUninit::new(original_keys).transpose();
+        let original_edges = kani::any::<[usize; CAPACITY + 1]>();
+        let mut edges = MaybeUninit::new(original_edges).transpose();
+
+        // SAFETY: Both active slices are initialized and `idx < len`.
+        let (key, removed) = unsafe {
+            (slice_remove(&mut keys[..len], idx), slice_remove(&mut edges[..=len], idx + 1))
+        };
+        assert_eq!(key, original_keys[idx], "remove the parent separator");
+        assert_eq!(removed, original_edges[idx + 1], "remove the edge right of the separator");
+        kani::cover(len == CAPACITY && idx == 0, "shift the longest parent suffix");
+        kani::cover(idx + 1 == len, "remove the final separator with no trailing shift");
+    }
+
+    // ---- Exotic types, destruction, and layout harnesses ----
+
+    #[kani::proof]
+    fn harness_niche_types_leaf_ops() {
+        let alloc = TrackingAllocator::default();
+        let len = kani::any_where(|n: &usize| (1..=3).contains(n));
+        let mut leaf =
+            NodeRef::<marker::Owned, NonZero<u8>, NonZero<u16>, marker::Leaf>::new_leaf(&alloc);
+        for i in 0..3 {
+            if i < len {
+                let k = NonZero::new(kani::any_where(|x: &u8| *x != 0)).unwrap();
+                let v = NonZero::new(kani::any_where(|x: &u16| *x != 0)).unwrap();
+                leaf.borrow_mut().push(k, v);
+            }
+        }
+        let idx = kani::any_where(|p: &usize| *p < len);
+        let new_k = NonZero::new(kani::any_where(|x: &u8| *x != 0)).unwrap();
+        let new_v = NonZero::new(kani::any_where(|x: &u16| *x != 0)).unwrap();
+        // SAFETY: `idx < len` lies within the initialized prefix.
+        let (orig_k, orig_v) = unsafe {
+            let (k, v) = Handle::new_kv(leaf.reborrow(), idx).into_kv();
+            (*k, *v)
+        };
+        // SAFETY: `idx < len` and `leaf` is exclusively borrowed.
+        let mut h = unsafe { Handle::new_kv(leaf.borrow_mut(), idx) };
+        assert_eq!(h.replace_kv(new_k, new_v), (orig_k, orig_v));
+        let ptr = leaf.node;
+        let dying = leaf.into_dying();
+        // SAFETY: `idx` is initialized and `dying` is not read after extraction.
+        let extracted = unsafe { Handle::new_kv(ptr::read(&dying), idx).into_key_val() };
+        assert_eq!(extracted, (new_k, new_v));
+        // SAFETY: The node was allocated with `&alloc` and has no live references.
+        let parent = unsafe { dying.forget_type().deallocate_and_ascend(&alloc) };
+        assert!(parent.is_none());
+        assert_eq!(
+            alloc.freed.get(),
+            Some((ptr.cast(), Layout::new::<LeafNode<NonZero<u8>, NonZero<u16>>>())),
+        );
+        kani::cover(len == 1, "niche leaf ops with 1 element");
+        kani::cover(len == 3 && idx == 2, "niche leaf ops at last slot of 3");
+    }
+
+    fn check_zst_leaf_and_valmut<const LEN: usize>() {
+        let mut leaf_v = NodeRef::<marker::Owned, u8, (), marker::Leaf>::new_leaf(Global);
+        let mut leaf_k = NodeRef::<marker::Owned, (), u8, marker::Leaf>::new_leaf(Global);
+        for _ in 0..LEN {
+            leaf_v.borrow_mut().push(kani::any::<u8>(), ());
+            leaf_k.borrow_mut().push((), kani::any::<u8>());
+        }
+        let first = kani::any_where(|p: &usize| *p < LEN);
+        let second = kani::any_where(|p: &usize| *p < LEN && *p != first);
+        let expected_first = leaf_v.reborrow().keys()[first];
+        let view_v = leaf_v.borrow_valmut();
+        // SAFETY: `first` and `second` are distinct initialized slots.
+        let (k1, v1) = unsafe { Handle::new_kv(ptr::read(&view_v), first) }.into_kv_valmut();
+        // SAFETY: `second` is initialized and disjoint from `first`.
+        let (_k2, v2) = unsafe { Handle::new_kv(view_v, second) }.into_kv_valmut();
+        *v1 = ();
+        *v2 = ();
+        assert_eq!(*k1, expected_first);
+
+        let view_k = leaf_k.borrow_valmut();
+        // SAFETY: `first` and `second` are distinct initialized slots.
+        let (_zk1, zv1) = unsafe { Handle::new_kv(ptr::read(&view_k), first) }.into_kv_valmut();
+        // SAFETY: `second` is initialized and disjoint from `first`.
+        let (_zk2, zv2) = unsafe { Handle::new_kv(view_k, second) }.into_kv_valmut();
+        *zv1 = 11;
+        *zv2 = 22;
+        assert_eq!((*zv1, *zv2), (11, 22));
+
+        // SAFETY: `first < LEN` is initialized in `leaf_v`.
+        let ((removed_k, ()), edge) =
+            unsafe { Handle::new_kv(leaf_v.borrow_mut(), first) }.remove();
+        assert_eq!(removed_k, expected_first);
+        assert_eq!(edge.into_node().len(), LEN - 1);
+
+        let mut leaf_dying = empty_leaf::<(), u8>();
+        for j in 0..LEN {
+            leaf_dying.keys[j].write(());
+            leaf_dying.vals[j].write(kani::any::<u8>());
+        }
+        leaf_dying.len = LEN as u16;
+        // SAFETY: `leaf_dying` stays live and exclusively owned for `drop_kvs`, which does not deallocate it.
+        let mut dying_k = unsafe { dying_leaf(&mut leaf_dying) }.forget_type();
+        // SAFETY: All `LEN` slots in `dying_k` are initialized and exclusively owned.
+        unsafe { dying_k.drop_kvs() };
+        kani::cover(first == 0 && second + 1 == LEN, "ZST ValMut handles span first and last slot");
+    }
+
+    #[kani::proof]
+    fn harness_zst_leaf_and_valmut() {
+        if kani::any::<bool>() {
+            check_zst_leaf_and_valmut::<2>();
+            kani::cover(true, "ZST ops at fixture size 2");
+        } else {
+            check_zst_leaf_and_valmut::<4>();
+            kani::cover(true, "ZST ops at fixture size 4");
+        }
+    }
+
+    #[kani::proof]
+    fn harness_non_freeze_cell_ops() {
+        let len = kani::any_where(|n: &usize| (2..=4).contains(n));
+        let mut leaf = NodeRef::<marker::Owned, Cell<u16>, u8, marker::Leaf>::new_leaf(Global);
+        for i in 0..4 {
+            if i < len {
+                leaf.borrow_mut().push(Cell::new(kani::any::<u16>()), kani::any::<u8>());
+            }
+        }
+        let first = kani::any_where(|p: &usize| *p < len);
+        let second = kani::any_where(|p: &usize| *p < len && *p != first);
+        let new_cell_val = kani::any::<u16>();
+        {
+            let view = leaf.borrow_valmut();
+            // SAFETY: `first` and `second` are distinct initialized slots.
+            let (k1, v1) = unsafe { Handle::new_kv(ptr::read(&view), first) }.into_kv_valmut();
+            // SAFETY: `second` is initialized and disjoint from `first`.
+            let (k2, v2) = unsafe { Handle::new_kv(view, second) }.into_kv_valmut();
+            k1.set(new_cell_val);
+            *v1 = 7;
+            *v2 = 9;
+            assert_eq!(k1.get(), new_cell_val);
+            let _ = k2.get();
+            assert_eq!((*v1, *v2), (7, 9));
+        }
+        assert_eq!(leaf.reborrow().keys()[first].get(), new_cell_val);
+        // SAFETY: `first < len` is initialized.
+        let (removed_k, removed_v) = unsafe { Handle::new_kv(leaf.borrow_mut(), first) }.remove().0;
+        assert_eq!((removed_k.get(), removed_v), (new_cell_val, 7));
+        kani::cover(first == 0 && second == 1, "non-Freeze Cell<u16> mutation under ValMut");
+        kani::cover(len == 4 && first == 3, "non-Freeze Cell<u16> removal from last slot");
+    }
+
+    #[kani::proof]
+    fn harness_overaligned_leaf_ops() {
+        let alloc = TrackingAllocator::default();
+        let internal = kani::any::<bool>();
+        let mut leaf = NodeRef::<marker::Owned, Align16, u8, marker::Leaf>::new_leaf(&alloc);
+        let a = Align16(kani::any());
+        let b = Align16(kani::any());
+        leaf.borrow_mut().push(a, 1);
+        leaf.borrow_mut().push(b, 2);
+        // SAFETY: Slot 0 is initialized.
+        let ((rk, rv), _) = unsafe { Handle::new_kv(leaf.borrow_mut(), 0) }.remove();
+        assert_eq!((rk, rv), (a, 1));
+        assert_eq!(leaf.reborrow().keys()[0], b);
+
+        let root = if internal {
+            internal_root_with_child(leaf.forget_type(), &alloc).forget_type()
+        } else {
+            leaf.forget_type()
+        };
+        let root_ptr = root.node;
+        let expected_layout = if internal {
+            Layout::new::<InternalNode<Align16, u8>>()
+        } else {
+            Layout::new::<LeafNode<Align16, u8>>()
+        };
+        assert_eq!(root_ptr.as_ptr().addr() % align_of::<Align16>(), 0);
+        // SAFETY: `root` was allocated from `&alloc` and is exclusively owned.
+        let parent = unsafe { root.into_dying().deallocate_and_ascend(&alloc) };
+        assert!(parent.is_none());
+        assert_eq!(alloc.freed.get(), Some((root_ptr.cast(), expected_layout)));
+        kani::cover(!internal, "over-aligned Align16 leaf allocation and deallocation");
+        kani::cover(internal, "over-aligned Align16 internal node allocation and deallocation");
+    }
+
+    #[kani::proof]
+    fn harness_handle_drop_key_val() {
+        let k_drops = [const { Cell::new(0usize) }; 4];
+        let v_drops = [const { Cell::new(0usize) }; 4];
+        let len = kani::any_where(|n: &usize| (1..=4).contains(n));
+        let idx = kani::any_where(|i: &usize| *i < len);
+        let mut leaf = empty_leaf::<DropCounter<'_>, DropCounter<'_>>();
+        for i in 0..4 {
+            if i < len {
+                leaf.keys[i].write(DropCounter(&k_drops[i]));
+                leaf.vals[i].write(DropCounter(&v_drops[i]));
+            }
+        }
+        leaf.len = len as u16;
+        // SAFETY: `leaf` stays live and exclusively owned for `drop_key_val`, which does not deallocate it.
+        let dying = unsafe { dying_leaf(&mut leaf) };
+        // SAFETY: `idx < len` is initialized and the dying handle is consumed once.
+        unsafe { Handle::new_kv(dying, idx).drop_key_val() };
+        for i in 0..4 {
+            let expected = usize::from(i == idx);
+            assert_eq!(k_drops[i].get(), expected);
+            assert_eq!(v_drops[i].get(), expected);
+        }
+        kani::cover(idx == 0, "drop_key_val drops slot 0 exactly once");
+        kani::cover(len == 4 && idx == 3, "drop_key_val drops last slot of 4 exactly once");
+    }
+
+    fn check_dying_drop_kvs<const LEN: usize>() {
+        let k_drops = [const { Cell::new(0usize) }; CAPACITY];
+        let v_drops = [const { Cell::new(0usize) }; CAPACITY];
+        let mut leaf = empty_leaf::<DropCounter<'_>, DropCounter<'_>>();
+        for i in 0..LEN {
+            leaf.keys[i].write(DropCounter(&k_drops[i]));
+            leaf.vals[i].write(DropCounter(&v_drops[i]));
+        }
+        leaf.len = LEN as u16;
+        // SAFETY: `leaf` stays live and exclusively owned for `drop_kvs`, which does not deallocate it.
+        let mut dying = unsafe { dying_leaf(&mut leaf) }.forget_type();
+        // SAFETY: Exactly `0..LEN` slots are initialized and not accessed afterward.
+        unsafe { dying.drop_kvs() };
+        for j in 0..CAPACITY {
+            let expected = usize::from(j < LEN);
+            assert_eq!(k_drops[j].get(), expected);
+            assert_eq!(v_drops[j].get(), expected);
+        }
+    }
+
+    #[kani::proof]
+    fn harness_dying_drop_kvs() {
+        match kani::any_where(|c: &u8| *c < 3) {
+            0 => {
+                check_dying_drop_kvs::<0>();
+                kani::cover(true, "drop_kvs on an empty node runs zero drops");
+            }
+            1 => {
+                check_dying_drop_kvs::<1>();
+                kani::cover(true, "drop_kvs on a 1-element node runs 1 pair of drops");
+            }
+            _ => {
+                check_dying_drop_kvs::<CAPACITY>();
+                kani::cover(true, "drop_kvs on a full node drops all CAPACITY pairs");
+            }
+        }
+    }
+
+    // ---- Two-level balancing and insert_recursing harnesses ----
+
+    fn check_merge_tracking_parent_internal<const LEFT_LEN: usize, const RIGHT_LEN: usize>() {
+        let mut right_slot = UnsafeCell::new(MaybeUninit::<InternalNode<u8, u8>>::uninit());
+        let alloc = SingleSlotAllocator::new(&mut right_slot);
+        let_distinct_leaves!(left_edges => lg0, lg1, lg2);
+        let_distinct_leaves!(right_edges => rg0, rg1, rg2);
+        let mut left_int = empty_internal::<u8, u8>();
+        let left_nn = NonNull::from_mut(&mut left_int);
+        let right_box = Box::new_in(empty_internal::<u8, u8>(), &alloc);
+        let (right_nn, _alloc) = Box::into_non_null_with_allocator(right_box);
+        let mut root_int = empty_internal::<u8, u8>();
+        let root_nn = NonNull::from_mut(&mut root_int);
+        let (sep_k, sep_v) = kani::any::<(u8, u8)>();
+
+        // SAFETY: All nodes and grandchildren are distinct live objects owned by this harness.
+        let ctx = unsafe {
+            build_height2_context::<LEFT_LEN, RIGHT_LEN>(
+                root_nn,
+                left_nn,
+                right_nn,
+                &left_edges,
+                &right_edges,
+                sep_k,
+                sep_v,
+            )
+        };
+        assert!(ctx.can_merge());
+        let shrunk_parent = ctx.merge_tracking_parent(&alloc);
+        assert_eq!(shrunk_parent.len(), 0);
+        assert!(!alloc.allocated.get());
+        assert_eq!(
+            alloc.freed.get(),
+            Some((right_nn.cast(), Layout::new::<InternalNode<u8, u8>>())),
+        );
+
+        let merged = shrunk_parent.reborrow().first_edge().descend();
+        let expected_len = LEFT_LEN + 1 + RIGHT_LEN;
+        assert_eq!(merged.len(), expected_len);
+        let merged_int = expect_internal(merged);
+        // SAFETY: `LEFT_LEN` is the promoted separator slot in `merged_int`.
+        let (sk, sv) = unsafe { Handle::new_kv(merged_int, LEFT_LEN) }.into_kv();
+        assert_eq!((*sk, *sv), (sep_k, sep_v));
+        for check_idx in 0..=expected_len {
+            let expected_child = if check_idx <= LEFT_LEN {
+                left_edges[check_idx]
+            } else {
+                right_edges[check_idx - (LEFT_LEN + 1)]
+            };
+            assert_edge_child(merged_int, check_idx, expected_child);
+        }
+    }
+
+    #[kani::proof]
+    fn harness_merge_tracking_parent_internal() {
+        match kani::any_where(|c: &u8| *c < 3) {
+            0 => {
+                check_merge_tracking_parent_internal::<0, 2>();
+                kani::cover(true, "merge empty left with 2-key right internal");
+            }
+            1 => {
+                check_merge_tracking_parent_internal::<1, 1>();
+                kani::cover(true, "merge 1-key left with 1-key right internal");
+            }
+            _ => {
+                check_merge_tracking_parent_internal::<2, 0>();
+                kani::cover(true, "merge 2-key left with empty right internal");
+            }
+        }
+    }
+
+    fn check_bulk_steal_left_internal<
+        const LEFT_LEN: usize,
+        const RIGHT_LEN: usize,
+        const COUNT: usize,
+    >() {
+        let_distinct_leaves!(left_edges => lg0, lg1, lg2, lg3);
+        let_distinct_leaves!(right_edges => rg0, rg1, rg2);
+        let mut left_int = empty_internal::<u8, u8>();
+        let mut right_int = empty_internal::<u8, u8>();
+        let mut root_int = empty_internal::<u8, u8>();
+        let (sep_k, sep_v) = kani::any::<(u8, u8)>();
+
+        // SAFETY: All nodes and grandchildren are distinct live objects owned by this harness.
+        let mut ctx = unsafe {
+            build_height2_context::<LEFT_LEN, RIGHT_LEN>(
+                NonNull::from_mut(&mut root_int),
+                NonNull::from_mut(&mut left_int),
+                NonNull::from_mut(&mut right_int),
+                &left_edges,
+                &right_edges,
+                sep_k,
+                sep_v,
+            )
+        };
+        let p_idx = LEFT_LEN - COUNT;
+        let left_before = ctx.left_child.reborrow();
+        let promoted_kv = read_kv_pair(left_before, p_idx);
+        let mut transferred_kvs = [(0u8, 0u8); CAPACITY];
+        for j in 0..(COUNT - 1) {
+            transferred_kvs[j] = read_kv_pair(left_before, p_idx + 1 + j);
+        }
+
+        ctx.bulk_steal_left(COUNT);
+        assert_eq!(ctx.left_child_len(), LEFT_LEN - COUNT);
+        assert_eq!(ctx.right_child_len(), RIGHT_LEN + COUNT);
+        let (pk, pv) = ctx.parent.reborrow().into_kv();
+        assert_eq!((*pk, *pv), promoted_kv);
+
+        let left_int_view = expect_internal(ctx.left_child.reborrow());
+        for i in 0..=(LEFT_LEN - COUNT) {
+            assert_edge_child(left_int_view, i, left_edges[i]);
+        }
+
+        let right_mut = ctx.into_right_child();
+        let right_view = expect_internal(right_mut.reborrow());
+        for j in 0..(COUNT - 1) {
+            // SAFETY: `j < COUNT - 1` holds the directly transferred left-sibling KVs.
+            let (mk, mv) = unsafe { Handle::new_kv(right_view, j) }.into_kv();
+            assert_eq!((*mk, *mv), transferred_kvs[j]);
+        }
+        // SAFETY: `COUNT - 1` holds the rotated parent separator.
+        let (rk, rv) = unsafe { Handle::new_kv(right_view, COUNT - 1) }.into_kv();
+        assert_eq!((*rk, *rv), (sep_k, sep_v));
+        for check_idx in 0..=(RIGHT_LEN + COUNT) {
+            let expected_child = if check_idx < COUNT {
+                left_edges[(LEFT_LEN - COUNT) + 1 + check_idx]
+            } else {
+                right_edges[check_idx - COUNT]
+            };
+            assert_edge_child(right_view, check_idx, expected_child);
+        }
+    }
+
+    #[kani::proof]
+    fn harness_bulk_steal_left_internal() {
+        if kani::any::<bool>() {
+            check_bulk_steal_left_internal::<1, 0, 1>();
+            kani::cover(true, "bulk_steal_left steals 1 internal entry");
+        } else {
+            check_bulk_steal_left_internal::<3, 1, 2>();
+            kani::cover(true, "bulk_steal_left steals 2 entries into non-empty right");
+        }
+    }
+
+    fn check_bulk_steal_right_internal<
+        const LEFT_LEN: usize,
+        const RIGHT_LEN: usize,
+        const COUNT: usize,
+    >() {
+        let_distinct_leaves!(left_edges => lg0, lg1, lg2);
+        let_distinct_leaves!(right_edges => rg0, rg1, rg2, rg3);
+        let mut left_int = empty_internal::<u8, u8>();
+        let mut right_int = empty_internal::<u8, u8>();
+        let mut root_int = empty_internal::<u8, u8>();
+        let (sep_k, sep_v) = kani::any::<(u8, u8)>();
+
+        // SAFETY: All nodes and grandchildren are distinct live objects owned by this harness.
+        let mut ctx = unsafe {
+            build_height2_context::<LEFT_LEN, RIGHT_LEN>(
+                NonNull::from_mut(&mut root_int),
+                NonNull::from_mut(&mut left_int),
+                NonNull::from_mut(&mut right_int),
+                &left_edges,
+                &right_edges,
+                sep_k,
+                sep_v,
+            )
+        };
+        let right_before = ctx.right_child.reborrow();
+        let promoted_kv = read_kv_pair(right_before, COUNT - 1);
+        let mut transferred_kvs = [(0u8, 0u8); CAPACITY];
+        for j in 0..(COUNT - 1) {
+            transferred_kvs[j] = read_kv_pair(right_before, j);
+        }
+
+        ctx.bulk_steal_right(COUNT);
+        assert_eq!(ctx.left_child_len(), LEFT_LEN + COUNT);
+        assert_eq!(ctx.right_child_len(), RIGHT_LEN - COUNT);
+        let (pk, pv) = ctx.parent.reborrow().into_kv();
+        assert_eq!((*pk, *pv), promoted_kv);
+
+        let left_int_view = expect_internal(ctx.left_child.reborrow());
+        // SAFETY: `LEFT_LEN` holds the rotated parent separator.
+        let (lk, lv) = unsafe { Handle::new_kv(left_int_view, LEFT_LEN) }.into_kv();
+        assert_eq!((*lk, *lv), (sep_k, sep_v));
+        for j in 0..(COUNT - 1) {
+            // SAFETY: `LEFT_LEN + 1 + j` holds the directly transferred right-sibling KVs.
+            let (mk, mv) = unsafe { Handle::new_kv(left_int_view, LEFT_LEN + 1 + j) }.into_kv();
+            assert_eq!((*mk, *mv), transferred_kvs[j]);
+        }
+        for check_left in 0..=(LEFT_LEN + COUNT) {
+            let expected_child = if check_left <= LEFT_LEN {
+                left_edges[check_left]
+            } else {
+                right_edges[check_left - (LEFT_LEN + 1)]
+            };
+            assert_edge_child(left_int_view, check_left, expected_child);
+        }
+
+        let right_child = ctx.into_right_child();
+        let right_int_view = expect_internal(right_child.reborrow());
+        for check_right in 0..=(RIGHT_LEN - COUNT) {
+            assert_edge_child(right_int_view, check_right, right_edges[COUNT + check_right]);
+        }
+    }
+
+    #[kani::proof]
+    fn harness_bulk_steal_right_internal() {
+        if kani::any::<bool>() {
+            check_bulk_steal_right_internal::<0, 1, 1>();
+            kani::cover(true, "bulk_steal_right steals 1 internal entry");
+        } else {
+            check_bulk_steal_right_internal::<1, 3, 2>();
+            kani::cover(true, "bulk_steal_right steals 2 entries into non-empty left");
+        }
+    }
+
+    fn check_insert_recursing_root_split<const LEAF_EDGE_IDX: usize>() {
+        let mut root_slot = UnsafeCell::new(MaybeUninit::<InternalNode<u8, u8>>::uninit());
+        let root_alloc = SingleSlotAllocator::new(&mut root_slot);
+        let root_leaf = OwnedLeaf::from_new_leaf(Box::new(leaf_for_insertion(CAPACITY)));
+        let orig_leaf_ptr = root_leaf.node;
+        let mut root_opt: Option<Root<u8, u8>> = Some(root_leaf.forget_type());
+        let (root_init, mut dormant_root) = DormantMutRef::new(&mut root_opt);
+        let ForceResult::Leaf(leaf_mut) = root_init.as_mut().unwrap().borrow_mut().force() else {
+            panic!("initial root is a leaf");
+        };
+        // SAFETY: `LEAF_EDGE_IDX <= CAPACITY` in the full leaf.
+        let edge = unsafe { Handle::new_edge(leaf_mut, LEAF_EDGE_IDX) };
+        let (key, val) = kani::any::<(u8, u8)>();
+
+        let handle = edge.insert_recursing(key, val, Global, move |ins| {
+            drop(ins.left);
+            // SAFETY: Recursive insert dropped all prior borrows into `root_opt`.
+            let root = unsafe { dormant_root.reborrow() }.as_mut().unwrap();
+            root.push_internal_level(&root_alloc).push(ins.kv.0, ins.kv.1, ins.right);
+        });
+
+        let (stored_k, stored_v) = handle.reborrow().into_kv();
+        assert_eq!((*stored_k, *stored_v), (key, val));
+        let inserted_node = handle.into_node();
+        let root_edge = inserted_node.reborrow().ascend().ok().unwrap();
+        let ascended_root_ptr = root_edge.node.node;
+        assert_eq!(root_edge.node.height(), 1);
+        assert!(root_edge.into_node().ascend().is_err());
+
+        let final_root = root_opt.as_ref().unwrap();
+        assert_eq!(ascended_root_ptr, final_root.node);
+        assert_eq!(final_root.height(), 1);
+        assert_eq!(final_root.len(), 1);
+        let final_int = expect_internal(final_root.reborrow());
+        assert_edge_child(final_int, 0, orig_leaf_ptr);
+        let right_leaf_ptr = final_int.last_edge().descend().node;
+        assert_ne!(right_leaf_ptr, orig_leaf_ptr);
+        assert_edge_child(final_int, 1, right_leaf_ptr);
+    }
+
+    fn check_insert_recursing_parent_fit<
+        const PARENT_LEN: usize,
+        const CHILD_IDX: usize,
+        const LEAF_EDGE_IDX: usize,
+    >() {
+        let mut children = [const { empty_leaf::<u8, u8>() }; CAPACITY + 1];
+        children[CHILD_IDX] = leaf_for_insertion(CAPACITY);
+        let mut root_int = empty_internal::<u8, u8>();
+        let root_ref = internal_with_borrowed_children(&mut root_int, &mut children, PARENT_LEN);
+        let root_ptr = root_ref.node;
+        let mut orig_edges = [NonNull::dangling(); CAPACITY + 1];
+        for i in 0..=PARENT_LEN {
+            // SAFETY: `i <= PARENT_LEN` selects an initialized child edge.
+            orig_edges[i] = unsafe { Handle::new_edge(root_ref.reborrow(), i) }.descend().node;
+        }
+        // SAFETY: `CHILD_IDX <= PARENT_LEN` selects an initialized leaf child edge.
+        let ForceResult::Leaf(target_leaf) =
+            unsafe { Handle::new_edge(root_ref, CHILD_IDX) }.descend().force()
+        else {
+            panic!("child at height 0 must be a leaf");
+        };
+        // SAFETY: `LEAF_EDGE_IDX <= CAPACITY` in the full leaf.
+        let edge = unsafe { Handle::new_edge(target_leaf, LEAF_EDGE_IDX) };
+        let (key, val) = kani::any::<(u8, u8)>();
+
+        let handle = edge.insert_recursing(key, val, Global, |_| {
+            panic!("non-full internal parent must absorb the leaf split without splitting root");
+        });
+        let (stored_k, stored_v) = handle.reborrow().into_kv();
+        assert_eq!((*stored_k, *stored_v), (key, val));
+        let inserted_node = handle.into_node();
+        let inserted_leaf_ptr = inserted_node.node;
+        let parent_edge = inserted_node.reborrow().ascend().ok().unwrap();
+        let parent_view = parent_edge.into_node();
+        assert_eq!(parent_view.node, root_ptr.cast());
+        assert_eq!(parent_view.len(), PARENT_LEN + 1);
+        assert!(parent_view.ascend().is_err());
+
+        for i in 0..=CHILD_IDX {
+            assert_edge_child(parent_view, i, orig_edges[i]);
+        }
+        // SAFETY: `CHILD_IDX + 1 <= PARENT_LEN + 1` holds the newly allocated right sibling leaf.
+        let new_right_ptr = unsafe { Handle::new_edge(parent_view, CHILD_IDX + 1) }.descend().node;
+        assert_ne!(new_right_ptr, orig_edges[CHILD_IDX]);
+        assert_edge_child(parent_view, CHILD_IDX + 1, new_right_ptr);
+        for i in (CHILD_IDX + 2)..=(PARENT_LEN + 1) {
+            assert_edge_child(parent_view, i, orig_edges[i - 1]);
+        }
+        if LEAF_EDGE_IDX <= EDGE_IDX_LEFT_OF_CENTER {
+            assert_eq!(inserted_leaf_ptr, orig_edges[CHILD_IDX]);
+        } else {
+            assert_eq!(inserted_leaf_ptr, new_right_ptr);
+        }
+    }
+
+    #[kani::proof]
+    fn harness_insert_recursing_split_and_ascend() {
+        match kani::any_where(|c: &u8| *c < 4) {
+            0 => {
+                check_insert_recursing_root_split::<EDGE_IDX_LEFT_OF_CENTER>();
+                kani::cover(
+                    true,
+                    "insert_recursing splits leaf root left-of-center via push_internal_level",
+                );
+            }
+            1 => {
+                check_insert_recursing_root_split::<EDGE_IDX_RIGHT_OF_CENTER>();
+                kani::cover(
+                    true,
+                    "insert_recursing splits leaf root right-of-center via push_internal_level",
+                );
+            }
+            2 => {
+                check_insert_recursing_parent_fit::<2, 1, EDGE_IDX_LEFT_OF_CENTER>();
+                kani::cover(true, "insert_recursing parent fit landing in left leaf");
+            }
+            _ => {
+                check_insert_recursing_parent_fit::<2, 1, EDGE_IDX_RIGHT_OF_CENTER>();
+                kani::cover(true, "insert_recursing parent fit landing in new right leaf");
+            }
+        }
+    }
+}

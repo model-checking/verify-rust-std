@@ -1,0 +1,443 @@
+diff --git a/src/rust_frontend/vf_mir/vf_mir.capnp b/src/rust_frontend/vf_mir/vf_mir.capnp
+index 9e81d09..faca7fb 100644
+--- a/src/rust_frontend/vf_mir/vf_mir.capnp
++++ b/src/rust_frontend/vf_mir/vf_mir.capnp
+@@ -451,6 +451,10 @@ struct PlaceElem {
+         name @1: Option(Symbol);
+         ty @2: Ty;
+     }
++    struct ArrayIndexData {
++        indexLocal @0: LocalDeclId;
++        elemTy @1: Ty;
++    }
+     union {
+         deref @0: Void;
+         field @1: FieldData;
+@@ -460,6 +464,7 @@ struct PlaceElem {
+         subslice @5: Void;
+         downcast @2: UInt32;
+         opaqueCast @6: Void;
++        arrayIndex @8: ArrayIndexData;
+     }
+ }
+ 
+@@ -618,9 +623,17 @@ struct Rvalue {
+         count @1: TyConst;
+     }
+ 
++    enum RawPtrKind {
++        unknown @0;
++        rawConst @1;
++        rawMut @2;
++        fakeForPtrMetadata @3;
++    }
++
+     struct RawPtrData {
+         mutability @0: Mutability;
+         place @1: Place;
++        kind @2: RawPtrKind;
+     }
+ 
+     struct BinaryOpData {
+@@ -643,6 +656,8 @@ struct Rvalue {
+                 ge @14: Void;
+                 gt @15: Void;
+                 offset @16: Void;
++                addWithOverflow @17: Ty;
++                subWithOverflow @18: Ty;
+             }
+         }
+         operator @0: BinOp;
+@@ -678,6 +693,7 @@ struct Rvalue {
+     }
+ 
+     struct CastData {
++        isUnsize @3: Bool;
+         kind @2: CastKind;
+         operand @0: Operand;
+         ty @1: Ty;
+@@ -764,6 +780,7 @@ struct TerminatorKind {
+         place @0: Place;
+         target @1: BasicBlockId;
+         unwindAction @2: UnwindAction;
++        placeTy @3: Ty;
+     }
+ 
+     struct AssertData {
+@@ -925,6 +942,8 @@ struct Module {
+ struct VfMir {
+     targetTriple @7: Text;
+     pointerWidth @8: UInt8;
++    preserveOverflowChecks @10: Bool;
++    debugAssertions @11: Bool;
+     directives @4: List(Annotation);
+     # Todo @Nima: We are using an inductive list to encode ADT definitions because the total size of `List`s
+     # shoule be determined before initializing them which is not the case for ADT definitions. The standard way to
+diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+index 9621ba9..9c1962b 100644
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -66,7 +66,15 @@ enum PreprocessMode {
+ pub fn run_compiler() -> std::process::ExitCode {
+     rustc_driver::catch_with_exit_code(move || {
+         let mut rustc_args: Vec<_> = std::env::args().collect();
+-        rustc_args.push("-Coverflow_checks=off".to_owned());
++        let preserve_flag = "--vf-rust-mir-exporter:preserve-overflow-checks";
++        let preserve_overflow_checks = rustc_args.iter().any(|arg| arg == preserve_flag);
++        rustc_args.retain(|arg| arg != preserve_flag);
++        if !preserve_overflow_checks {
++            rustc_args.push("-Coverflow_checks=off".to_owned());
++        }
++        let closure_flag = "--vf-rust-mir-exporter:closure-specs";
++        let closure_specs = rustc_args.iter().any(|arg| arg == closure_flag);
++        rustc_args.retain(|arg| arg != closure_flag);
+         // We must pass -Zpolonius so that the borrowck information is computed.
+         //rustc_args.push("-Zpolonius".to_owned());
+         // To have MIR dump annotated with lifetimes
+@@ -101,6 +109,8 @@ pub fn run_compiler() -> std::process::ExitCode {
+         let mut callbacks = CompilerCalls {
+             source_files: Box::leak(Box::new(std::sync::Mutex::new(SourceFiles::new()))),
+             preprocess_mode,
++            preserve_overflow_checks,
++            closure_specs,
+         };
+         // Call the Rust compiler with our callbacks.
+         trace!("Calling the Rust Compiler with args: {:?}", rustc_args);
+@@ -154,6 +164,7 @@ impl SourceFiles {
+ 
+ struct FileLoader {
+     read_only: bool,
++    closure_specs: bool,
+     source_files: &'static std::sync::Mutex<SourceFiles>,
+ }
+ 
+@@ -177,7 +188,13 @@ impl rustc_span::source_map::FileLoader for FileLoader {
+             let mut directives = Vec::new();
+             let mut ghost_ranges = Vec::new();
+             let preprocessed_contents =
+-                preprocessor::preprocess(contents.as_str(), self.read_only, &mut directives, &mut ghost_ranges);
++                preprocessor::preprocess(
++                    contents.as_str(),
++                    self.read_only,
++                    self.closure_specs,
++                    &mut directives,
++                    &mut ghost_ranges,
++                );
+             if self.read_only {
+                 assert_eq!(preprocessed_contents, contents);
+             }
+@@ -200,6 +217,8 @@ impl rustc_span::source_map::FileLoader for FileLoader {
+ struct CompilerCalls {
+     source_files: &'static std::sync::Mutex<SourceFiles>,
+     preprocess_mode: PreprocessMode,
++    preserve_overflow_checks: bool,
++    closure_specs: bool,
+ }
+ 
+ impl rustc_driver::Callbacks for CompilerCalls {
+@@ -212,6 +231,7 @@ impl rustc_driver::Callbacks for CompilerCalls {
+         if self.preprocess_mode != PreprocessMode::DoNotPreprocess {
+             config.file_loader = Some(Box::from(FileLoader {
+                 read_only: self.preprocess_mode == PreprocessMode::PreprocessReadOnly,
++                closure_specs: self.closure_specs,
+                 source_files: self.source_files,
+             }));
+         }
+@@ -289,7 +309,7 @@ impl rustc_driver::Callbacks for CompilerCalls {
+         vf_mir_capnp_builder.set_ty_aliases(visitor.ty_aliases);
+         vf_mir_capnp_builder.set_trait_impls(visitor.trait_impls);
+         vf_mir_capnp_builder.add_bodies(bodies);
+-        let msg_cpn = vf_mir_capnp_builder.build(compiler);
++        let msg_cpn = vf_mir_capnp_builder.build(compiler, self.preserve_overflow_checks, self.closure_specs);
+         capnp::serialize::write_message(&mut ::std::io::stdout(), msg_cpn.borrow_inner())
+             .unwrap();
+         Compilation::Stop
+@@ -722,13 +742,17 @@ use rustc_span::RemapPathScopeComponents;
+         pub fn build(
+             mut self,
+             compiler: &Compiler,
++            preserve_overflow_checks: bool,
++            closure_specs: bool,
+         ) -> ::capnp::message::TypedBuilder<vf_mir_cpn::Owned> {
+             let mut msg_cpn = ::capnp::message::TypedBuilder::<vf_mir_cpn::Owned>::new_default();
+             let mut vf_mir_cpn = msg_cpn.init_root();
+             vf_mir_cpn.set_target_triple(&compiler.sess.target.llvm_target);
+             vf_mir_cpn.set_pointer_width(compiler.sess.target.pointer_width.try_into().unwrap());
++            vf_mir_cpn.set_preserve_overflow_checks(preserve_overflow_checks);
++            vf_mir_cpn.set_debug_assertions(compiler.sess.opts.debug_assertions);
+             self.encode_trait_impls(&mut vf_mir_cpn);
+-            self.encode_mir(vf_mir_cpn);
++            self.encode_mir(vf_mir_cpn, closure_specs);
+             msg_cpn
+         }
+ 
+@@ -902,7 +926,7 @@ use rustc_span::RemapPathScopeComponents;
+             );
+         }
+ 
+-        fn encode_mir(&mut self, mut vf_mir_cpn: vf_mir_cpn::Builder<'_>) {
++        fn encode_mir(&mut self, mut vf_mir_cpn: vf_mir_cpn::Builder<'_>, closure_specs: bool) {
+             let mut req_adt_defs = Vec::new();
+ 
+             for struct_did in &self.structs {
+@@ -930,7 +954,15 @@ use rustc_span::RemapPathScopeComponents;
+             // Encode traits (consumes annotations)
+             self.encode_traits(&mut req_adt_defs, vf_mir_cpn.reborrow());
+ 
+-            vf_mir_cpn.fill_bodies(&self.bodies, |mut body_cpn, (body, span)| {
++            let mut bodies_cpn = vf_mir_cpn.reborrow().init_bodies(self.bodies.len().try_into().unwrap());
++            let indices: Vec<_> = if closure_specs {
++                (0..self.bodies.len()).rev().collect()
++            } else {
++                (0..self.bodies.len()).collect()
++            };
++            for index in indices {
++                let (body, span) = &self.bodies[index];
++                let mut body_cpn = bodies_cpn.reborrow().get(index.try_into().unwrap());
+                 Self::encode_span_data(
+                     self.tcx,
+                     &span.data(),
+@@ -955,9 +987,9 @@ use rustc_span::RemapPathScopeComponents;
+                     annot.span().unwrap().data().hi
+                 }).collect::<Vec<_>>();
+                 let mut enc_ctx = EncCtx::new(self.tcx, EncKind::Body(body), annots, mut_annots);
+-                Self::encode_body(&mut enc_ctx, body_cpn);
++                Self::encode_body(&mut enc_ctx, body_cpn, closure_specs);
+                 req_adt_defs.extend(enc_ctx.get_req_adts());
+-            });
++            }
+ 
+             // Encode directives
+             vf_mir_cpn.fill_directives(&self.directives, |directive_cpn, directive| {
+@@ -1253,7 +1285,11 @@ use rustc_span::RemapPathScopeComponents;
+             }
+         }
+ 
+-        fn encode_body(enc_ctx: &mut EncCtx<'tcx, 'a>, mut body_cpn: body_cpn::Builder<'_>) {
++        fn encode_body(
++            enc_ctx: &mut EncCtx<'tcx, 'a>,
++            mut body_cpn: body_cpn::Builder<'_>,
++            closure_specs: bool,
++        ) {
+             let tcx = enc_ctx.tcx;
+             let body = enc_ctx.body();
+             trace!("Encoding MIR: {:?}", body.source.instance);
+@@ -1330,6 +1366,15 @@ use rustc_span::RemapPathScopeComponents;
+                 body_cpn.fill_impl_block_clauses(impl_clauses, |clause_cpn, clause| {
+                     Self::encode_clause(enc_ctx, clause, clause_cpn);
+                 });
++            } else if is_closure && closure_specs {
++                if let Some(parent_did) = tcx.generics_of(def_id).parent {
++                    if let Some(impl_did) = tcx.impl_of_assoc(parent_did) {
++                        let impl_clauses = tcx.clauses_of(impl_did).clauses;
++                        body_cpn.fill_impl_block_clauses(impl_clauses, |clause_cpn, clause| {
++                            Self::encode_clause(enc_ctx, clause, clause_cpn);
++                        });
++                    }
++                }
+             }
+ 
+             if !is_closure {
+@@ -1341,14 +1386,23 @@ use rustc_span::RemapPathScopeComponents;
+             }
+ 
+             let generics = tcx.generics_of(def_id);
++            let generic_params = if is_closure && closure_specs {
++                (0..generics.parent_count).map(|i| generics.param_at(i, tcx)).collect::<Vec<_>>()
++            } else {
++                generics.own_params.iter().collect::<Vec<_>>()
++            };
+             body_cpn.reborrow().fill_generics(
+-                &generics.own_params,
++                &generic_params,
+                 |generic_param_cpn, generic_param| {
+                     Self::encode_generic_param_def(generic_param, generic_param_cpn);
+                 },
+             );
+ 
+-            let clauses = tcx.clauses_of(def_id).clauses;
++            let clauses = tcx.clauses_of(if is_closure && closure_specs {
++                generics.parent.expect("closure without parent generics")
++            } else {
++                def_id
++            }).clauses;
+             trace!("Encoding clauses: {:?}", clauses);
+             body_cpn
+                 .reborrow()
+@@ -1356,9 +1410,13 @@ use rustc_span::RemapPathScopeComponents;
+                     Self::encode_clause(enc_ctx, clause, clause_cpn);
+                 });
+ 
+-            if !is_closure {
++            if !is_closure || closure_specs {
+                 let contract_cpn = body_cpn.reborrow().init_contract();
+-                let body_contract_span = crate::span_utils::body_contract_span(tcx, body);
++                let body_contract_span = if is_closure {
++                    body.span.shrink_to_lo().with_hi(crate::hir_utils::fn_body(tcx, def_id).value.span.lo()).data()
++                } else {
++                    crate::span_utils::body_contract_span(tcx, body)
++                };
+                 let contract_annots = enc_ctx
+                     .annots
+                     .extract_if(|annot| {
+@@ -1401,7 +1459,13 @@ use rustc_span::RemapPathScopeComponents;
+                     );
+                     let mut inputs = Vec::new();
+                     inputs.push(closure_ty);
+-                    inputs.extend_from_slice(sig.inputs());
++                    if closure_specs {
++                        let [tuple] = sig.inputs() else { bug!("closure without tupled signature"); };
++                        let ty::Tuple(args) = tuple.kind() else { bug!("closure arguments are not a tuple"); };
++                        inputs.extend(args.iter());
++                    } else {
++                        inputs.extend_from_slice(sig.inputs());
++                    }
+                     body_cpn.fill_inputs(&inputs, |input_cpn, input| {
+                         Self::encode_ty(tcx, enc_ctx, *input, input_cpn);
+                     });
+@@ -1748,7 +1812,8 @@ use rustc_span::RemapPathScopeComponents;
+             }
+             let local_span_start = local_decl.source_info.span.data().lo;
+             let mut_annot_end = local_span_start - rustc_span::BytePos(1);
+-            let has_mut_annot = enc_ctx.mut_annots.contains(&mut_annot_end);
++            let has_mut_annot = enc_ctx.mut_annots.contains(&local_span_start)
++                || enc_ctx.mut_annots.contains(&mut_annot_end);
+             if has_mut_annot {
+                 trace!("Found mut annotation for {:?} at {:?}", local_decl, mut_annot_end);
+                 return mir::Mutability::Mut;
+@@ -2118,6 +2183,13 @@ use rustc_span::RemapPathScopeComponents;
+             Self::encode_statement_kind(tcx, enc_ctx, statement.source_info.span, &statement.kind, kind_cpn);
+         }
+ 
++        fn map_external_macro_span(tcx: TyCtxt<'tcx>, span: rustc_span::Span) -> rustc_span::Span {
++            if span.from_expansion() && !span.is_dummy() && span.in_external_macro(tcx.sess.source_map()) {
++                return span.source_callsite();
++            }
++            span
++        }
++
+         fn encode_source_info(
+             tcx: TyCtxt<'tcx>,
+             src_info: &mir::SourceInfo,
+@@ -2125,7 +2197,8 @@ use rustc_span::RemapPathScopeComponents;
+         ) {
+             //debug!("Encoding SourceInfo {:?}", src_info);
+             let span_cpn = src_info_cpn.reborrow().init_span();
+-            Self::encode_span_data(tcx, &src_info.span.data(), span_cpn);
++            let span = Self::map_external_macro_span(tcx, src_info.span);
++            Self::encode_span_data(tcx, &span.data(), span_cpn);
+         }
+ 
+         fn encode_statement_kind(
+@@ -2261,6 +2334,11 @@ use rustc_span::RemapPathScopeComponents;
+                 mir::Rvalue::ThreadLocalRef(def_id) => rvalue_cpn.set_thread_local_ref(()),
+                 mir::Rvalue::RawPtr(raw_ptr_kind, place) => {
+                     let mut raw_ptr_data_cpn = rvalue_cpn.init_raw_ptr();
++                    raw_ptr_data_cpn.set_kind(match raw_ptr_kind {
++                        mir::RawPtrKind::Const => rvalue_cpn::RawPtrKind::RawConst,
++                        mir::RawPtrKind::Mut => rvalue_cpn::RawPtrKind::RawMut,
++                        mir::RawPtrKind::FakeForPtrMetadata => rvalue_cpn::RawPtrKind::FakeForPtrMetadata,
++                    });
+                     let mutability_cpn = raw_ptr_data_cpn.reborrow().init_mutability();
+                     Self::encode_mutability(match raw_ptr_kind {
+                         mir::RawPtrKind::Mut => mir::Mutability::Mut,
+@@ -2272,11 +2350,15 @@ use rustc_span::RemapPathScopeComponents;
+                 }
+                 mir::Rvalue::Cast(cast_kind, operand, ty) => {
+                     let mut cast_data_cpn = rvalue_cpn.init_cast();
++                    use rustc_middle::ty::adjustment::PointerCoercion;
++                    if matches!(cast_kind, mir::CastKind::PointerCoercion(PointerCoercion::Unsize, _)) {
++                        cast_data_cpn.set_is_unsize(true);
++                    }
+                     let mut cast_kind_cpn = cast_data_cpn.reborrow().init_kind();
+                     match cast_kind {
+                         mir::CastKind::PointerExposeProvenance => cast_kind_cpn.set_pointer_expose_provenance(()),
+                         mir::CastKind::PointerWithExposedProvenance => cast_kind_cpn.set_pointer_with_exposed_provenance(()),
+-                        mir::CastKind::PointerCoercion { .. } => cast_kind_cpn.set_pointer_coercion(()),
++                        mir::CastKind::PointerCoercion(..) => cast_kind_cpn.set_pointer_coercion(()),
+                         mir::CastKind::IntToInt => cast_kind_cpn.set_int_to_int(()),
+                         mir::CastKind::FloatToInt => cast_kind_cpn.set_float_to_int(()),
+                         mir::CastKind::FloatToFloat => cast_kind_cpn.set_float_to_float(()),
+@@ -2296,7 +2378,17 @@ use rustc_span::RemapPathScopeComponents;
+                 mir::Rvalue::BinaryOp(bin_op, (operandl, operandr)) => {
+                     let mut bin_op_data_cpn = rvalue_cpn.init_binary_op();
+                     let bin_op_cpn = bin_op_data_cpn.reborrow().init_operator();
+-                    Self::encode_bin_op(*bin_op, bin_op_cpn);
++                    let checked_ty = match bin_op {
++                        mir::BinOp::AddWithOverflow => Some(bin_op_cpn.init_add_with_overflow()),
++                        mir::BinOp::SubWithOverflow => Some(bin_op_cpn.init_sub_with_overflow()),
++                        _ => {
++                            Self::encode_bin_op(*bin_op, bin_op_cpn);
++                            None
++                        },
++                    };
++                    if let Some(ty_cpn) = checked_ty {
++                        Self::encode_ty(tcx, enc_ctx, operandl.ty(enc_ctx.body(), tcx), ty_cpn);
++                    }
+                     let operandl_cpn = bin_op_data_cpn.reborrow().init_operandl();
+                     Self::encode_operand(tcx, enc_ctx, operandl, operandl_cpn);
+                     let operandr_cpn = bin_op_data_cpn.init_operandr();
+@@ -2529,6 +2621,8 @@ use rustc_span::RemapPathScopeComponents;
+                 } => {
+                     assert!(drop.is_none());
+                     let mut drop_data_cpn = terminator_kind_cpn.init_drop();
++                    let ty = place.ty(enc_ctx.body(), tcx).ty;
++                    Self::encode_ty(tcx, enc_ctx, ty, drop_data_cpn.reborrow().init_place_ty());
+                     Self::encode_place(enc_ctx, place, drop_data_cpn.reborrow().init_place());
+                     Self::encode_basic_block_id(*target, drop_data_cpn.reborrow().init_target());
+                     Self::encode_unwind_action(unwind, drop_data_cpn.reborrow().init_unwind_action());
+@@ -2623,7 +2717,8 @@ use rustc_span::RemapPathScopeComponents;
+             Self::encode_unwind_action(unwind, fn_call_data_cpn.reborrow().init_unwind_action());
+ 
+             let call_span_data_cpn = fn_call_data_cpn.reborrow().init_call_span();
+-            Self::encode_span_data(tcx, &fn_span.data(), call_span_data_cpn);
++            let call_span = Self::map_external_macro_span(tcx, *fn_span);
++            Self::encode_span_data(tcx, &call_span.data(), call_span_data_cpn);
+ 
+             if let Some(func_span) = func_span_opt {
+                 let func_span_hi = func_span.hi();
+@@ -2977,8 +3072,14 @@ use rustc_span::RemapPathScopeComponents;
+                      */
+                     PlaceKind::Other
+                 }
+-                mir::ProjectionElem::Index(_) => {
+-                    place_elm_cpn.set_index(());
++                mir::ProjectionElem::Index(index) => {
++                    if let ty::TyKind::Array(elem_ty, _) = ty.kind() {
++                        let mut data = place_elm_cpn.init_array_index();
++                        Self::encode_local_decl_id(*index, data.reborrow().init_index_local());
++                        Self::encode_ty(enc_ctx.tcx, enc_ctx, *elem_ty, data.init_elem_ty());
++                    } else {
++                        place_elm_cpn.set_index(());
++                    }
+                     PlaceKind::Other
+                 }
+                 mir::ProjectionElem::ConstantIndex{ .. } => {
+diff --git a/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs b/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
+index e0fcd7c..989ecda 100644
+--- a/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/preprocessor.rs
+@@ -152,6 +152,7 @@ const VF_GHOST_CMD_TAG_LEN: u32 = VF_GHOST_CMD_TAG.len() as u32;
+ pub fn preprocess(
+     input: &str,
+     read_only: bool,
++    closure_specs: bool,
+     directives: &mut Vec<Box<GhostRange>>,
+     ghost_ranges: &mut Vec<Box<GhostRange>>,
+ ) -> String {
+@@ -458,9 +459,14 @@ pub fn preprocess(
+                                         ghost_range.in_fn_body = fn_body_brace_depth != -1;
+                                         ghost_range.start = cs.pos;
+                                         if ghost_range.in_fn_body {
++                                            let clause = input[cs.src_pos as usize..].trim_start();
++                                            let inline_contract = closure_specs
++                                                && start_of_whitespace.byte_pos != start_of_block.byte_pos + 1
++                                                && ["req ", "ens ", "on_unwind_ens ", "safety_proof ", "terminates;", "capture_lifetimes ", "fn_once_contract "]
++                                                    .iter().any(|prefix| clause.starts_with(prefix));
+                                             is_ghost_cmd = match cs.peek() {
+                                                 Some(':'|'~') => false,
+-                                                _ => true,
++                                                _ => !inline_contract,
+                                             };
+                                             if is_ghost_cmd {
+                                                 if !read_only {

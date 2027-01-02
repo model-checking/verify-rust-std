@@ -1,0 +1,882 @@
+diff --git a/src/SExpressionEmitter.ml b/src/SExpressionEmitter.ml
+index d7eaf9b..e1dccf3 100644
+--- a/src/SExpressionEmitter.ml
++++ b/src/SExpressionEmitter.ml
+@@ -229,6 +229,8 @@ let sexpr_of_operator (op : operator) : sexpression =
+     | ShiftRight  -> Symbol ">>"
+     | MinValue t  -> List [Symbol "MinValue"; sexpr_of_type_ t]
+     | MaxValue t  -> List [Symbol "MaxValue"; sexpr_of_type_ t]
++    | RustAddOverflow -> Symbol "RustAddOverflow"
++    | RustSubOverflow -> Symbol "RustSubOverflow"
+ 
+ let sexpr_of_constant_value (c : constant_value) : sexpression =
+   match c with
+diff --git a/src/assertions.ml b/src/assertions.ml
+index e306b32..c928049 100644
+--- a/src/assertions.ml
++++ b/src/assertions.ml
+@@ -1165,7 +1165,75 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+             end
+           | None -> (g, None)
+           in 
+-          if inputParamCount = None then begin cont () end else
++          if inputParamCount = None then begin
++            let try_own_subsumption () =
++              let drop_ty = match try_assoc "std::ops::drop_ready" predfammap, targs with
++                | Some (_, _, _, _, symb, _, _), [ty] when snd g && fst g == symb -> Some ty
++                | _ -> None in
++              if (snd g && drop_ty = None) || not (definitely_equal coef real_unit) || coefpat != real_unit_pat then None else
++              match try_assoc "own" typepreddeclmap, pats, tps0, tps with
++              | Some (_, _, _, own_symb), [t_pat; v_pat], [tp0_t; tp0_v], [tp_t; tp_v] ->
++                  let eval_pat pat tp0 tp =
++                    match pat with
++                    | SrcPat (LitPat e | WCtorPat (_, _, _, _, _, _, _, Some e)) ->
++                        Some (prover_convert_term (eval None env e) tp0 tp)
++                    | TermPat t -> Some (prover_convert_term t tp0 tp)
++                    | _ -> None
++                  in
++                  begin match eval_pat t_pat tp0_t tp_t, eval_pat v_pat tp0_v tp_v with
++                  | Some t_val, Some v_val ->
++                      let alloc_symb_opt =
++                        match try_assoc "std::alloc::Allocator" predfammap with
++                        | Some (_, _, _, _, s, _, _) -> Some s
++                        | None -> None
++                      in
++                      let fnonce_symb_opt =
++                        match try_assoc "std::ops::fn_once_spec" predfammap with
++                        | Some (_, _, _, _, s, _, _) -> Some s
++                        | None -> None
++                      in
++                      let own_type ty = ctxt#mk_app own_symb [typeid_of_core l typeid_env ty] in
++                      let matches ty = match drop_ty with
++                        | None -> definitely_equal (fst g) (own_type ty)
++                        | Some target -> definitely_equal (own_type target) (own_type ty)
++                      in
++                      let ready = Chunk (g, targs, real_unit, [t_val; v_val], None)
++                      in
++                      let rec find acc = function
++                        | [] -> None
++                        | Chunk ((s, false), [], c, [t'; v'], _) :: rest
++                          when Option.fold ~none:false ~some:(fun ty -> definitely_equal s (own_type ty)) drop_ty
++                               && definitely_equal c real_unit && definitely_equal t' t_val && definitely_equal v' v_val ->
++                            Some (ready :: List.rev_append acc rest)
++                        | Chunk ((s, true), [ty], c, [t'; v'; _], _) :: rest
++                          when Option.fold ~none:false ~some:((==) s) alloc_symb_opt
++                               && definitely_equal c real_unit
++                               && definitely_equal t' t_val
++                               && definitely_equal v' v_val
++                               && matches ty ->
++                            Some (ready :: List.rev_append acc rest)
++                        | Chunk ((s, true), [ty; _; _], c, [t'; v'; _; _; _; on_drop; _], _) :: rest
++                          when Option.is_some drop_ty && Option.fold ~none:false ~some:((==) s) fnonce_symb_opt
++                               && definitely_equal c real_unit
++                               && definitely_equal t' t_val
++                               && definitely_equal v' v_val
++                               && matches ty ->
++                            Some (ready
++                                  :: Chunk ((on_drop, false), [], real_unit, [], None)
++                                  :: List.rev_append acc rest)
++                        | chunk :: rest -> find (chunk :: acc) rest
++                      in
++                      find [] h
++                  | _ -> None
++                  end
++              | _ -> None
++            in
++            match try_own_subsumption () with
++            | Some h' ->
++                with_context (Executing (h', env, l, "Consuming chunk (own subsumption)")) $. fun () ->
++                consume_chunk_core_core h'
++            | None -> cont ()
++          end else
+           begin fun cont' ->
+             let Some inputParamCount = inputParamCount in
+             let rec iter n ts pats tps0 tps =
+@@ -2301,6 +2369,18 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+           cont None
+     in
+     let get_auto_open_generic_points_to_chunk_rule sn tparams fmap padding_predsymb_opt =
++      let expand_inner structPointerTerm wanted_targs coef v =
++        let tpenv = List.combine tparams wanted_targs in
++        let (_, _, getters, _, _) = List.assoc sn struct_accessor_map in
++        let chunks = List.map2 begin fun (fn', (_, Real, ft', _, _)) (_, getter) ->
++          let fv = prover_convert_term (ctxt#mk_app getter [v]) ft' (instantiate_type tpenv ft') in
++          let ((_, (_, _, _, _, symb', _, _)), _) = List.assoc (sn, fn') field_pred_map in
++          Chunk ((symb', true), wanted_targs, coef, [structPointerTerm; fv], None)
++        end fmap getters in
++        match padding_predsymb_opt with
++          None -> chunks
++        | Some padding_predsymb -> Chunk ((padding_predsymb, true), wanted_targs, coef, [structPointerTerm], None)::chunks
++      in
+       fun l h typeid_env wanted_targs terms_are_well_typed wanted_coef wanted_coefpat wanted_indices_and_input_ts cont ->
+         let [structPointerTerm] = wanted_indices_and_input_ts in
+         let structType = StructType (sn, wanted_targs) in
+@@ -2311,21 +2391,60 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+           end
+           h
+         with
+-          None -> cont None
+-        | Some ((coef, v), h) ->
+-          let tpenv = List.combine tparams wanted_targs in
+-          let (_, _, getters, _, _) = List.assoc sn struct_accessor_map in
+-          let chunks = List.map2 begin fun (fn', (_, Real, ft', _, _)) (_, getter) ->
+-            let fv = prover_convert_term (ctxt#mk_app getter [v]) ft' (instantiate_type tpenv ft') in
+-            let ((_, (_, _, _, _, symb', _, _)), _) = List.assoc (sn, fn') field_pred_map in
+-            Chunk ((symb', true), wanted_targs, coef, [structPointerTerm; fv], None)
+-          end fmap getters in
+-          let chunks =
+-            match padding_predsymb_opt with
+-              None -> chunks
+-            | Some padding_predsymb -> Chunk ((padding_predsymb, true), wanted_targs, coef, [structPointerTerm], None)::chunks
++          Some ((coef, v), h) ->
++          cont (Some (expand_inner structPointerTerm wanted_targs coef v @ h))
++        | None ->
++          let pts_symb = generic_points_to_symb () in
++          let try_nested_outer_points_to = function
++            Chunk ((g, _), [StructType (outer_sn, outer_targs)], coef, [outer_p; ov], _) when g == pts_symb ->
++              begin try
++                match List.assoc outer_sn structmap with
++                  (_, outer_tparams, Some (_, outer_fmap, _), outer_padding_opt, outer_structTypeidFunc) ->
++                    let outer_tpenv = List.combine outer_tparams outer_targs in
++                    let outer_targ_typeids = List.map (typeid_of_core l typeid_env) outer_targs in
++                    let outer_structTypeid = ctxt#mk_app outer_structTypeidFunc outer_targ_typeids in
++                    let (_, _, outer_getters, _, _) = List.assoc outer_sn struct_accessor_map in
++                    let rec find_matching_field = function
++                      [] -> None
++                    | ((fn', (_, Real, ft', offset_opt, _)), _)::rest ->
++                      let is_last = (rest = []) in
++                      let ft'_inst = instantiate_type outer_tpenv ft' in
++                      begin match offset_opt with
++                        Some offsetFunc when unify ft'_inst structType ->
++                          let offset = ctxt#mk_app offsetFunc outer_targ_typeids in
++                          let field_address = mk_field_ptr outer_p outer_structTypeid offset is_last in
++                          if definitely_equal field_address structPointerTerm then
++                            Some (outer_sn, fn', outer_tpenv, outer_fmap, outer_getters, outer_padding_opt, outer_targs, coef, outer_p, ov)
++                          else
++                            find_matching_field rest
++                      | _ -> find_matching_field rest
++                      end
++                    | _::rest -> find_matching_field rest
++                    in
++                    find_matching_field (List.combine outer_fmap outer_getters)
++                | _ -> None
++              with Not_found | Invalid_argument _ -> None
++              end
++          | _ -> None
+           in
+-          cont (Some (chunks @ h))
++          begin match extract try_nested_outer_points_to h with
++            None -> cont None
++          | Some ((outer_sn, matched_fn, outer_tpenv, outer_fmap, outer_getters, outer_padding_opt, outer_targs, coef, outer_p, ov), h) ->
++            let outer_chunks = List.flatten @@ List.map2 begin fun (fn', (_, Real, ft', _, _)) (_, getter) ->
++              let fv = prover_convert_term (ctxt#mk_app getter [ov]) ft' (instantiate_type outer_tpenv ft') in
++              if fn' = matched_fn then
++                expand_inner structPointerTerm wanted_targs coef fv
++              else
++                let ((_, (_, _, _, _, symb', _, _)), _) = List.assoc (outer_sn, fn') field_pred_map in
++                [Chunk ((symb', true), outer_targs, coef, [outer_p; fv], None)]
++            end outer_fmap outer_getters in
++            let outer_chunks =
++              match outer_padding_opt with
++                None -> outer_chunks
++              | Some outer_padding -> Chunk ((outer_padding, true), outer_targs, coef, [outer_p], None)::outer_chunks
++            in
++            cont (Some (outer_chunks @ h))
++          end
+     in
+     structmap |> List.iter begin function (sn, (_, tparams, Some (_, fmap, _), Some padding_predsymb, _)) ->
+       add_rule padding_predsymb (get_auto_open_generic_points_to__chunk_rule sn tparams fmap (Some padding_predsymb));
+@@ -2344,6 +2463,17 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+             begin match extract
+               begin function
+                 (Chunk ((g, is_symb), targs', coef, [tp'; _], _)) when (g == symb || g == symb_) && List.for_all2 unify targs' targs && definitely_equal tp' structPointerTerm -> Some coef
++              | Chunk ((g, true), [ty], coef, [p; _], _)
++                  when dialect = Some Rust &&
++                       (g == generic_points_to_symb () || g == generic_points_to__symb ()) ->
++                  (* A by-value move of a one-field wrapper can leave the
++                     projected points_to instead of the named field chunk.
++                     Apply the same field-address check as the generic rule. *)
++                  let (_, _, _, Some offset, _) = List.assoc fn fmap in
++                  let tids = List.map (typeid_of_core l typeid_env) targs in
++                  let addr = mk_field_ptr structPointerTerm (ctxt#mk_app structTypeidFunc tids) (ctxt#mk_app offset tids) true in
++                  if definitely_equal p addr && unify ty (instantiate_type (List.combine tparams targs) ft)
++                  then Some coef else None
+               | _ -> None
+               end
+               h
+@@ -2489,7 +2619,48 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+             cont (Some (Chunk ((symb_, true), [], coef, [tp; mk_some ft tv], None)::h))
+         in
+         add_rule symb_ pointee_chunk_to_field_chunk__rule
+-      | None -> ()
++      | None ->
++        let generic_points_to_to_field_chunk__rule l h typeid_env wanted_targs terms_are_well_typed wanted_coef wanted_coefpat wanted_indices_and_input_ts cont =
++          let [tp] = wanted_indices_and_input_ts in
++          let tpenv = List.combine tparams wanted_targs in
++          let ft_inst = instantiate_type tpenv ft in
++          let targ_typeids = List.map (typeid_of_core l typeid_env) wanted_targs in
++          let structTypeid = ctxt#mk_app structTypeidFunc targ_typeids in
++          let offset = ctxt#mk_app offsetFunc targ_typeids in
++          let field_address = mk_field_ptr tp structTypeid offset is_last_field in
++          let try_extract h =
++            try
++              let pts_symb = generic_points_to_symb () in
++              let pts__symb = generic_points_to__symb () in
++              extract
++                begin function
++                  (Chunk ((g, is_symb), [targ], coef, [tp'; tv], _))
++                    when (g == pts__symb || g == pts_symb) && unify targ ft_inst && definitely_equal tp' field_address ->
++                    Some (coef, if g == pts_symb then mk_some ft_inst tv else tv)
++                | _ -> None
++                end
++                h
++            with NoSuchPredicate _ -> None
++          in
++          match try_extract h with
++            Some ((coef, tv_), h) ->
++              cont (Some (Chunk ((symb_, true), wanted_targs, coef, [tp; tv_], None)::h))
++          | None ->
++            match ft_inst with
++              StructType _ ->
++                begin
++                autoclose_struct_points_to__chunk_rule l h typeid_env [ft_inst] terms_are_well_typed wanted_coef wanted_coefpat [field_address] @@ function
++                  None -> cont None
++                | Some h' ->
++                  begin match try_extract h' with
++                    Some ((coef, tv_), h'') ->
++                      cont (Some (Chunk ((symb_, true), wanted_targs, coef, [tp; tv_], None)::h''))
++                  | None -> cont None
++                  end
++                end
++            | _ -> cont None
++        in
++        add_rule symb_ generic_points_to_to_field_chunk__rule
+       end;
+       let field_chunk_to_field_chunk__rule l h typeid_env wanted_targs terms_are_well_typed wanted_coef wanted_coefpat wanted_indices_and_input_ts cont =
+         let [tp] = wanted_indices_and_input_ts in
+diff --git a/src/frontend/ast.ml b/src/frontend/ast.ml
+index e55645c..fc857c9 100644
+--- a/src/frontend/ast.ml
++++ b/src/frontend/ast.ml
+@@ -423,6 +423,7 @@ and
+ and
+   operator =  (* ?operator *)
+   | Add | Sub | PtrDiff | Le | Ge | Lt | Gt | Eq | Neq | And | Or | Xor | Not | Mul | Div | Mod | BitNot | BitAnd | BitXor | BitOr | ShiftLeft | ShiftRight
++  | RustAddOverflow | RustSubOverflow
+   | MinValue of type_ | MaxValue of type_
+ and
+   expr = (* ?expr *)
+@@ -1320,6 +1321,7 @@ let type_expr_fold_open f state te =
+   | ConstTypeExpr (l, tp) -> f state tp
+   | ProjectionTypeExpr (l, tp, traitName, traitGenericArgs, assocTypeName) -> List.fold_left f (f state tp) traitGenericArgs
+   | SliceTypeExpr (l, tp) -> f state tp
++  | InferredTypeExpr _ -> state
+ 
+ let stmt_fold_open f state s =
+   match s with
+diff --git a/src/frontend/ocaml_expr_of_ast.ml b/src/frontend/ocaml_expr_of_ast.ml
+index 959ce64..4ffbff7 100644
+--- a/src/frontend/ocaml_expr_of_ast.ml
++++ b/src/frontend/ocaml_expr_of_ast.ml
+@@ -120,6 +120,8 @@ let of_float_literal_suffix = function
+ let string_of_operator = function
+   Add -> "Add"
+ | Sub -> "Sub"
++| RustAddOverflow -> "RustAddOverflow"
++| RustSubOverflow -> "RustSubOverflow"
+ | PtrDiff -> "PtrDiff"
+ | Le -> "Le"
+ | Ge -> "Ge"
+diff --git a/src/frontend/parser.ml b/src/frontend/parser.ml
+index f7b59f5..f5db249 100644
+--- a/src/frontend/parser.ml
++++ b/src/frontend/parser.ml
+@@ -107,7 +107,7 @@ let rust_ghost_keywords = [
+   "box_class"; "action"; "handle_pred"; "preserved_by"; "consuming_box_pred"; "consuming_handle_pred"; "perform_action"; "nonghost_callers_only";
+   "create_box"; "above"; "below"; "and_handle"; "and_fresh_handle"; "create_handle"; "create_fresh_handle"; "dispose_box"; 
+   "produce_lem_ptr_chunk"; "dup_lem_ptr_chunk"; "produce_fn_ptr_chunk";
+-  "producing_box_pred"; "producing_handle_pred"; "producing_fresh_handle_pred"; "handle"; "any"; "split_fraction"; "by"; "merge_fractions";
++  "producing_box_pred"; "producing_handle_pred"; "producing_fresh_handle_pred"; (*"handle";*) "any"; "split_fraction"; "by"; "merge_fractions";
+   "unloadable_module"; "decreases"; "forall_"; "import_module"; "require_module"; ".."; "extends"; "permbased";
+   "terminates"; "abstract_type"; "fix_auto"; "typeid"; "activating"; "truncating"; "typedef"; "fn_type"; "lem_type";
+   "type_pred_decl"; "type_pred_def"; "let_lft"; "on_unwind_ens"; "safety_proof"
+@@ -218,6 +218,7 @@ type spec_clause = (* ?spec_clause *)
+ | FuncTypeClause of string * type_expr list * (loc * string) list
+ | RequiresClause of asn
+ | EnsuresClause of asn
++| EnsuresNamedClause of string * asn
+ | OnUnwindEnsuresClause of asn
+ | TerminatesClause of loc
+ | AssumeCorrectClause of loc
+diff --git a/src/frontend/verifast0.ml b/src/frontend/verifast0.ml
+index 65c5bc0..98a13ab 100644
+--- a/src/frontend/verifast0.ml
++++ b/src/frontend/verifast0.ml
+@@ -331,6 +331,9 @@ type _ vfparam =
+ | Vfparam_uppercase_type_params_carry_typeid: bool vfparam
+ | Vfparam_rustc_args: string list vfparam
+ | Vfparam_extern_specs: string list vfparam
++| Vfparam_rust_spec_dir: string option vfparam
++| Vfparam_rust_local_drop: bool vfparam
++| Vfparam_rust_restricted_contracts: bool vfparam
+ | Vfparam_externs: string list vfparam
+ | Vfparam_skip_specless_fns: bool vfparam (* Skip verification of functions for which the user did not provide a precondition and postcondition. This is the default behavior for C, C++ and Java but not for Rust. *)
+ | Vfparam_ignore_ref_creation: bool vfparam
+@@ -354,6 +357,9 @@ let cast_vfarg: type t1 t2. t1 vfparam -> t1 -> t2 vfparam -> t2 option = fun p0
+   | Vfparam_uppercase_type_params_carry_typeid, Vfparam_uppercase_type_params_carry_typeid -> Some a0
+   | Vfparam_rustc_args, Vfparam_rustc_args -> Some a0
+   | Vfparam_extern_specs, Vfparam_extern_specs -> Some a0
++  | Vfparam_rust_spec_dir, Vfparam_rust_spec_dir -> Some a0
++  | Vfparam_rust_local_drop, Vfparam_rust_local_drop -> Some a0
++  | Vfparam_rust_restricted_contracts, Vfparam_rust_restricted_contracts -> Some a0
+   | Vfparam_externs, Vfparam_externs -> Some a0
+   | Vfparam_skip_specless_fns, Vfparam_skip_specless_fns -> Some a0
+   | Vfparam_ignore_ref_creation, Vfparam_ignore_ref_creation -> Some a0
+@@ -386,6 +392,9 @@ let vfparam_info_of: type a. a vfparam -> a vfparam_info = function
+ | Vfparam_uppercase_type_params_carry_typeid -> BoolParam
+ | Vfparam_rustc_args -> string_list_param
+ | Vfparam_extern_specs -> string_list_param
++| Vfparam_rust_spec_dir -> path_opt_param
++| Vfparam_rust_local_drop -> BoolParam
++| Vfparam_rust_restricted_contracts -> BoolParam
+ | Vfparam_externs -> string_list_param
+ | Vfparam_skip_specless_fns -> BoolParam
+ | Vfparam_ignore_ref_creation -> BoolParam
+@@ -418,6 +427,9 @@ let vfparams = [
+   "uppercase_type_params_carry_typeid", (Vfparam Vfparam_uppercase_type_params_carry_typeid, "If true, uppercase type parameters carry a typeid");
+   "rustc_arg", (Vfparam Vfparam_rustc_args, "Add a rustc command-line argument");
+   "extern_spec", (Vfparam Vfparam_extern_specs, "Format: `foo=path/to/foo.rsspec`. Adds external crate `foo` to the Rust prelude");
++  "rust_spec_dir", (Vfparam Vfparam_rust_spec_dir, "Rust specification directory containing prelude.rsspec and std/lib.rsspec");
++  "rust_local_drop", (Vfparam Vfparam_rust_local_drop, "Use verified local Drop contracts for MIR drops with trivial field cleanup");
++  "rust_restricted_contracts", (Vfparam Vfparam_rust_restricted_contracts, "Verify restricted-visibility Rust functions with explicit custom contracts without requiring a public safety_proof unless one is provided");
+   "extern", (Vfparam Vfparam_externs, "`-extern path/to/externCrate` is equivalent to `-rustc_arg --extern -rustc_arg externCrate=path/to/externCrate/target/debug/libexternCrate.rlib -rustc_arg -L -rustc_arg dependency=path/to/externCrate/target/debug/deps -extern_spec externCrate=path/to/externCrate/spec/lib.rsspec`");
+   "target", (Vfparam Vfparam_data_model, "Target platform of the program being verified. Determines the size of pointer and integer types. Supported targets: " ^ String.concat ", " (List.map fst data_models));
+   "skip_specless_fns", (Vfparam Vfparam_skip_specless_fns, "Skip verification of functions for which the user did not provide a precondition and postcondition. This is the default behavior for C, C++ and Java but not for Rust.");
+diff --git a/src/redux.ml b/src/redux.ml
+index fa6a0ee..f7a1839 100644
+--- a/src/redux.ml
++++ b/src/redux.ml
+@@ -925,7 +925,7 @@ and context () =
+ 
+     method get_ifthenelsenode t1 t2 t3 =
+       (* print_endline ("Producing ifthenelse termnode"); *)
+-      let symname = "ifthenelse(" ^ self#pprint t2 ^ ", " ^ self#pprint t3 ^ ")" in
++      let symname = "ifthenelse" in
+       let s = new symbol (Fixpoint (bool_subtype, 0)) symname in
+       s#set_fpclauses [
+         (self#true_node#symbol, (fun _ _ -> t2));
+@@ -1161,7 +1161,7 @@ and context () =
+       | [(t, scale)] when sign_num n = 0 && scale =/ num_of_int 1 -> t
+       | _ ->
+         creating_termnode_of_poly <- true;
+-        let s = "{" ^ self#pprint_poly (n, ts) ^ "}" in
++        let s = "{poly}" in
+         let symb = new poly_symbol s (n, ts) in
+         let tnode = new termnode (self :> context) symb [] in
+         symb#set_node tnode;
+diff --git a/src/simplex.ml b/src/simplex.ml
+index c544f5f..b8dff62 100644
+--- a/src/simplex.ml
++++ b/src/simplex.ml
+@@ -86,25 +86,30 @@ and ['tag] row context own c =
+       context#register_popaction (fun () -> constant <- oldconstant);
+       constant <- v
+     method add_row a r =
+-      self#set_constant (constant +/ (r#constant */ a));
+-      List.iter (fun (col, b) -> self#add (b#value */ a) col) r#terms
++      if sign_num a <> 0 then begin
++        if sign_num r#constant <> 0 then
++          self#set_constant (constant +/ (r#constant */ a));
++        List.iter (fun (col, b) -> let bv = b#value in if sign_num bv <> 0 then self#add (bv */ a) col) r#terms
++      end
+     method set_terms ts =
+       let oldterms = terms in
+       context#register_popaction (fun () -> terms <- oldterms);
+       terms <- ts
+     method add a col =
++      if sign_num a <> 0 then
+       match try_assoc col terms with
+         None -> let coef = new coeff context a in self#set_terms ((col, coef)::terms); col#term_added (self :> 'tag row) coef
+       | Some coef -> coef#add a
+         
+     method solve_for column =
+       let c0 = minus_num (List.assoc column terms)#value in
+-      self#set_constant (constant // c0);
++      if sign_num constant <> 0 then
++        self#set_constant (constant // c0);
+       List.iter
+         (fun (col, coef) ->
+            if col = column then
+              coef#set_value (num_of_int (-1) // c0)
+-           else
++           else if sign_num coef#value <> 0 then
+              coef#divide_by c0
+         )
+         terms
+@@ -246,8 +251,10 @@ and ['tag] simplex () =
+              ()
+            else
+              let v = coef#value in
+-             coef#set_value (num_of_int 0);
+-             r#add_row v row
++             if sign_num v <> 0 then begin
++               coef#set_value (num_of_int 0);
++               r#add_row v row
++             end
+         )
+         col#terms
+ 
+diff --git a/src/verifast.ml b/src/verifast.ml
+index 2b64679..0f1c372 100644
+--- a/src/verifast.ml
++++ b/src/verifast.ml
+@@ -1994,12 +1994,121 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       let endBodyLoc = match ss with BlockStmt(_, _, _, closeBraceLoc, _) :: _ -> closeBraceLoc | _-> l in
+       let break h env = cont h (List.filter (fun (x, _) -> List.mem_assoc x tenv) env) in
+       let lblenv = (break_label (), fun blocks_done sizemap tenv ghostenv h env -> break h env)::lblenv in
+-      let xs = expr_assigned_variables e @ block_assigned_variables ss @ block_assigned_variables final_ss in
++      let xs_raw = expr_assigned_variables e @ block_assigned_variables ss @ block_assigned_variables final_ss in
+       let e = check_condition (pn,ilist) tparams tenv e in
+-      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs in
++      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs_raw in
+       let (p, tenv') = check_asn (pn,ilist) tparams tenv p in
+       let dec = (match dec with None -> None | Some(e) -> Some(check_expr_t_pure tenv' e intt)) in
+       consume_asn rules [] h env ghostenv env p true real_unit $. fun _ h _ _ _ ->
++      let loop_temps =
++        if dialect = Some Rust then
++          let used =
++            (xs_raw @ (ss @ final_ss |> List.map stmt_address_taken |> List.flatten))
++            |> list_remove_dups
++          in
++          let rec is_uninit_local_in_heap coef addr tp h =
++            let has_chunk pred_symb target =
++              List.exists (function
++                | Chunk ((g, true), _, c, a :: _, _) ->
++                  g == pred_symb && definitely_equal c coef && definitely_equal a target
++                | _ -> false) h
++            in
++            let has_points_to_ () =
++              match integer__chunk_args tp with
++              | Some _ -> has_chunk (integer___symb ()) addr
++              | None -> has_chunk (generic_points_to__symb ()) addr
++            in
++            match unfold_inferred_type tp with
++            | StaticArrayType (_, _) ->
++              has_chunk (array__symb ()) addr
++            | UnionType un ->
++              (match language, dialect, List.assoc_opt un unionmap with
++              | CLang, Some Rust, Some (_, Some ([], _), _) -> true
++              | _ -> false)
++            | StructType (sn, targs) ->
++              has_chunk (generic_points_to__symb ()) addr ||
++              (match try_assoc sn structmap with
++              | Some (_, tparams, Some (_, fds, _), padding_predsymb_opt, _) ->
++                let tpenv = List.combine tparams targs in
++                let padding_ok =
++                  match language, dialect, fds, padding_predsymb_opt with
++                  | CLang, Some Rust, ([] | [_]), _ -> true
++                  | _, _, _, Some padding_symb -> has_chunk padding_symb addr
++                  | _ -> true
++                in
++                padding_ok &&
++                List.for_all (fun (f, (_, _, t0, _, _)) ->
++                  let t = instantiate_type tpenv t0 in
++                  match t with
++                  | StaticArrayType (_, _) | StructType _ | UnionType _ ->
++                    is_uninit_local_in_heap coef (field_address l env addr sn targs f) t h
++                  | _ ->
++                    match List.assoc (sn, f) field_pred_map with
++                    | _, Some (_, (_, _, _, _, f_symb_, _, _)) -> has_chunk f_symb_ addr
++                    | _ -> false
++                ) fds
++              | _ -> has_points_to_ ())
++            | _ -> has_points_to_ ()
++          in
++          let is_zst_type tp =
++            match unfold_inferred_type tp with
++            | StructType (sn, _) ->
++              (match try_assoc sn structmap with
++              | Some (_, _, Some (_, [], _), _, _) -> true
++              | _ -> false)
++            | UnionType un ->
++              (match List.assoc_opt un unionmap with
++              | Some (_, Some ([], _), _) -> true
++              | _ -> false)
++            | _ -> false
++          in
++          let from_used =
++            used |> List.filter_map (fun x ->
++              match try_assoc x tenv, try_assoc x env with
++              | Some (RefType t), Some addr ->
++                if String.length x >= 2 && x.[0] = '$' && x.[1] = '_' then
++                  if is_uninit_local_in_heap real_half addr t h then Some (x, real_half, t, addr)
++                  else Some (x, real_unit, t, addr)
++                else if is_zst_type t then
++                  None
++                else if is_uninit_local_in_heap real_half addr t h then
++                  Some (x, real_half, t, addr)
++                else if is_uninit_local_in_heap real_unit addr t h then
++                  Some (x, real_unit, t, addr)
++                else
++                  None
++              | _ -> None)
++          in
++          let extra_temps =
++            (tenv |> List.map fst |> list_remove_dups) |> List.filter_map (fun x ->
++              if String.length x >= 2 && x.[0] = '$' && x.[1] = '_' && not (List.mem x used) then
++                match try_assoc x tenv, try_assoc x env with
++                | Some (RefType t), Some addr ->
++                  if is_uninit_local_in_heap real_half addr t h then Some (x, real_half, t, addr)
++                  else if is_uninit_local_in_heap real_unit addr t h then Some (x, real_unit, t, addr)
++                  else None
++                | _ -> None
++              else None)
++          in
++          from_used @ extra_temps
++        else []
++      in
++      let rec consume_loop_temps l temps h env cont =
++        match temps with
++        | [] -> cont h
++        | (_, coef, t, addr) :: rest ->
++          let coefpat = if coef == real_unit then real_unit_pat else TermPat coef in
++          consume_c_object_core_core l coefpat addr t h env true true $. fun _ h _ ->
++          consume_loop_temps l rest h env cont
++      in
++      let rec produce_loop_temps l temps h env cont =
++        match temps with
++        | [] -> cont h env
++        | (_, coef, t, addr) :: rest ->
++          produce_c_object l coef addr t eval_h Uninitialized false true h env $. fun h env ->
++          produce_loop_temps l rest h env cont
++      in
++      consume_loop_temps l loop_temps h env $. fun h ->
+       let lblenv =
+         List.map
+           begin fun (lbl, cont) ->
+@@ -2011,6 +2120,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       let bs = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) (List.filter (fun x -> List.mem_assoc x env) xs) in
+       let env = bs @ env in
+       produce_asn env [] [] ghostenv env p real_unit None None $. fun h' ghostenv' env' ->
++      produce_loop_temps l loop_temps h' env' $. fun h' env' ->
+       begin fun cont ->
+         match dec with
+           None -> cont None
+@@ -2058,6 +2168,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+         assert_term dec_check2 h' env''' (expr_loc dec) "Cannot prove that the loop measure remains non-negative." None;
+         cont h'''
+       end $. fun h''' ->
++      consume_loop_temps endBodyLoc loop_temps h''' env $. fun h''' ->
+       check_leaks h''' env endBodyLoc "Loop leaks heap chunks"
+     | WhileStmt (l, e, Some (LoopSpec (pre, post)), dec, ss, final_ss) ->
+       if not pure then begin
+@@ -4362,6 +4473,9 @@ Qed.
+             let report_macro_call = reportMacroCall
+             let verbose_flags = verbose_flags
+             let skip_specless_fns = Vfbindings.get Vfparam_skip_specless_fns vfbindings
++            let rust_spec_dir = Vfbindings.get Vfparam_rust_spec_dir vfbindings
++            let rust_local_drop = Vfbindings.get Vfparam_rust_local_drop vfbindings
++            let rust_restricted_contracts = Vfbindings.get Vfparam_rust_restricted_contracts vfbindings
+             let allow_ignore_ref_creation = allow_ignore_ref_creation
+             let ignore_ref_creation = Vfbindings.get Vfparam_ignore_ref_creation vfbindings
+             let ignore_unwind_paths = Vfbindings.get Vfparam_ignore_unwind_paths vfbindings
+diff --git a/src/verifast1.ml b/src/verifast1.ml
+index e0bff63..acf6481 100644
+--- a/src/verifast1.ml
++++ b/src/verifast1.ml
+@@ -360,16 +360,25 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+   let push_contextStack () = push_undoStack(); contextStackStack := !contextStack::!contextStackStack
+   let pop_contextStack () = pop_undoStack(); let h::t = !contextStackStack in contextStack := h; contextStackStack := t
+ 
++  let inferred_type_undo_stack = ref []
++  let inferred_type_undo_stack_stack = ref []
++
+   (** Remember the current path condition, set of used IDs, and set of dummy fraction terms. *)  
+   let push() =
+     used_ids_stack := (!used_ids_undo_stack, !dummy_frac_terms, !pred_ctor_applications)::!used_ids_stack;
+     used_ids_undo_stack := [];
++    inferred_type_undo_stack_stack := !inferred_type_undo_stack :: !inferred_type_undo_stack_stack;
++    inferred_type_undo_stack := [];
+     ctxt#push;
+     push_contextStack ()
+   
+   (** Restore the previous path condition, set of used IDs, and set of dummy fraction terms. *)
+   let pop() =
+     pop_contextStack ();
++    List.iter (fun f -> f ()) !inferred_type_undo_stack;
++    let (u::us) = !inferred_type_undo_stack_stack in
++    inferred_type_undo_stack := u;
++    inferred_type_undo_stack_stack := us;
+     List.iter (fun r -> decr r) !used_ids_undo_stack;
+     let ((usedIdsUndoStack, dummyFracTerms, predCtorApplications)::t) = !used_ids_stack in
+     used_ids_undo_stack := usedIdsUndoStack;
+@@ -1991,6 +2000,80 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+     @ List.map (fun (cn, (l, _, _, _, _, _, _, tparams)) -> (cn, (l, List.length tparams))) interfmap1
+     @ List.map (fun (cn, InterfaceInfo (l, _, _, _, _, tparams)) -> (cn, (l, List.length tparams))) interfmap0
+ 
++  let tparam_bounds_table = ref []
++  let tparam_bounds_tables_stack = ref []
++
++  let push_tparam_bounds_table () =
++    tparam_bounds_tables_stack := !tparam_bounds_table :: !tparam_bounds_tables_stack
++
++  let pop_tparam_bounds_table () =
++    let t::ts = !tparam_bounds_tables_stack in
++    tparam_bounds_table := t;
++    tparam_bounds_tables_stack := ts
++
++  let lookup_tparam_bounds_opt x =
++    List.assoc_opt x !tparam_bounds_table
++
++  let lookup_tparam_bounds x =
++    match lookup_tparam_bounds_opt x with
++      Some bounds -> bounds
++    | None -> {sized = false; eqs = []}
++
++  let register_tparam_eq x eq =
++    let bounds = lookup_tparam_bounds x in
++    tparam_bounds_table := (x, {bounds with eqs = eq::bounds.eqs}) :: !tparam_bounds_table
++
++  let register_tparam_sized x =
++    let bounds = lookup_tparam_bounds x in
++    tparam_bounds_table := (x, {bounds with sized = true}) :: !tparam_bounds_table
++
++  let rec eq_type_norm t1 t2 =
++    match unfold_inferred_type t1, unfold_inferred_type t2 with
++    | (GhostTypeParam x1 | BoundedGhostTypeParam (x1, _)),
++      (GhostTypeParam x2 | BoundedGhostTypeParam (x2, _)) -> x1 = x2
++    | PtrType a, PtrType b -> eq_type_norm a b
++    | RustRefType (l1, k1, a), RustRefType (l2, k2, b) ->
++      k1 = k2 && eq_type_norm l1 l2 && eq_type_norm a b
++    | StructType (s1, ts1), StructType (s2, ts2) ->
++      s1 = s2 && List.length ts1 = List.length ts2 && List.for_all2 eq_type_norm ts1 ts2
++    | InductiveType (i1, ts1), InductiveType (i2, ts2) ->
++      i1 = i2 && List.length ts1 = List.length ts2 && List.for_all2 eq_type_norm ts1 ts2
++    | StaticArrayType (a1, n1), StaticArrayType (a2, n2) ->
++      eq_type_norm a1 a2 && eq_type_norm n1 n2
++    | ArrayType a, ArrayType b -> eq_type_norm a b
++    | Slice a, Slice b -> eq_type_norm a b
++    | ProjectionType (a1, tr1, ts1, n1), ProjectionType (a2, tr2, ts2, n2) ->
++      tr1 = tr2 && n1 = n2 && eq_type_norm a1 a2 &&
++      List.length ts1 = List.length ts2 && List.for_all2 eq_type_norm ts1 ts2
++    | a, b -> a = b
++
++  let rec normalize_projection_type t =
++    match unfold_inferred_type t with
++    | ProjectionType (t0, traitName, traitArgs, assocTypeName) ->
++      let t0 = normalize_projection_type t0 in
++      let traitArgs = List.map normalize_projection_type traitArgs in
++      let lookup_proj eqs =
++        List.find_opt (fun ((tr, args, assoc), _) ->
++          tr = traitName && assoc = assocTypeName &&
++          List.length args = List.length traitArgs &&
++          List.for_all2 eq_type_norm args traitArgs) eqs
++      in
++      begin match t0 with
++      | BoundedGhostTypeParam (x, {eqs}) ->
++        let eqs = if eqs <> [] then eqs else (lookup_tparam_bounds x).eqs in
++        begin match lookup_proj eqs with
++        | Some (_, rhs) -> normalize_projection_type rhs
++        | None -> ProjectionType (t0, traitName, traitArgs, assocTypeName)
++        end
++      | GhostTypeParam x ->
++        begin match lookup_proj (lookup_tparam_bounds x).eqs with
++        | Some (_, rhs) -> normalize_projection_type rhs
++        | None -> ProjectionType (t0, traitName, traitArgs, assocTypeName)
++        end
++      | _ -> ProjectionType (t0, traitName, traitArgs, assocTypeName)
++      end
++    | t -> t
++
+   let rec instantiate_type tpenv t =
+     if tpenv = [] then t else
+     match t with
+@@ -2013,44 +2096,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+     | ProjectionType (t, traitName, traitArgs, assocTypeName) ->
+       let t = instantiate_type tpenv t in
+       let traitArgs = List.map (instantiate_type tpenv) traitArgs in
+-      begin match t with
+-        BoundedGhostTypeParam (x, {eqs}) ->
+-        begin match try_assoc (traitName, traitArgs, assocTypeName) eqs with
+-          Some t -> t
+-        | None -> ProjectionType (t, traitName, traitArgs, assocTypeName)
+-        end
+-      | _ -> ProjectionType (t, traitName, traitArgs, assocTypeName)
+-      end
++      normalize_projection_type (ProjectionType (t, traitName, traitArgs, assocTypeName))
+     | Slice t -> Slice (instantiate_type tpenv t)
+     | _ -> t
+   
+-  let tparam_bounds_table = ref []
+-  let tparam_bounds_tables_stack = ref []
+-
+-  let push_tparam_bounds_table () =
+-    tparam_bounds_tables_stack := !tparam_bounds_table :: !tparam_bounds_tables_stack
+-
+-  let pop_tparam_bounds_table () =
+-    let t::ts = !tparam_bounds_tables_stack in
+-    tparam_bounds_table := t;
+-    tparam_bounds_tables_stack := ts
+-  
+-  let lookup_tparam_bounds_opt x =
+-    List.assoc_opt x !tparam_bounds_table
+-  
+-  let lookup_tparam_bounds x =
+-    match lookup_tparam_bounds_opt x with
+-      Some bounds -> bounds
+-    | None -> {sized = false; eqs = []}
+-  
+-  let register_tparam_eq x eq =
+-    let bounds = lookup_tparam_bounds x in
+-    tparam_bounds_table := (x, {bounds with eqs = eq::bounds.eqs}) :: !tparam_bounds_table
+- 
+-  let register_tparam_sized x =
+-    let bounds = lookup_tparam_bounds x in
+-    tparam_bounds_table := (x, {bounds with sized = true}) :: !tparam_bounds_table
+-  
+   (* Region: check_pure_type: checks validity of type expressions *)
+   let check_pure_type_core typedefmap1 (pn,ilist) tpenv te envType reportInferredType =
+     let rec create_objects n = if n > 0 then javaLangObject::(create_objects (n-1)) else [] in
+@@ -3218,6 +3267,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+ 
+   let inferred_type_typeids = Hashtbl.create 100
+   let resolve_inferred_type obj state tp =
++    let old = !state in
++    inferred_type_undo_stack := (fun () -> state := old) :: !inferred_type_undo_stack;
+     state := EqConstraint tp;
+     match Hashtbl.find_opt inferred_type_typeids obj with
+       None -> ()
+@@ -3233,7 +3284,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+   
+   and unify_relaxed t1 t2 =
+     t1 == t2 ||
+-    match (unfold_inferred_type t1, unfold_inferred_type t2) with
++    match (normalize_projection_type t1, normalize_projection_type t2) with
+       (InferredType (obj1, state1), InferredType (obj2, state2)) ->
+       if state1 == state2 then true else begin
+         if inferred_type_constraint_le !state1 !state2 then
+@@ -3276,7 +3327,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+    * unify_strict is used to match heap chunk type arguments if uppercase_type_params_carry_typeid. *)
+   let rec unify_strict t1 t2 =
+     t1 == t2 ||
+-    match (unfold_inferred_type t1, unfold_inferred_type t2) with
++    match (normalize_projection_type t1, normalize_projection_type t2) with
+       (InferredType (obj1, state1), InferredType (obj2, state2)) ->
+       if state1 == state2 then true else begin
+         if inferred_type_constraint_le !state1 !state2 then
+@@ -4707,6 +4758,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       | _ -> static_error l "Keyword 'truncating' applies only to expressions of integer type" None
+       end;
+       (TruncatingExpr (l, w), t, None)
++    | Operation (l, (RustAddOverflow | RustSubOverflow as op), [e1; e2]) ->
++      let w1, w2, t = promote l e1 e2 in
++      begin match t with
++      | Int _ when is_rust -> WOperation (l, op, [w1; w2], t), boolt, None
++      | _ -> static_error l "Expected integer operands for a Rust overflow test" None
++      end
+     | Operation (l, (MinValue tp | MaxValue tp as operator), []) ->
+       (WOperation (l, operator, [], tp), tp, None)
+     | Operation (l, (Eq | Neq as operator), [e1; e2]) -> 
+@@ -6457,6 +6514,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       let typeid_term = mk_typeid_term (Printf.sprintf "placeholder_%d" (Oo.id obj)) in
+       let resolve tp = ctxt#assert_term (ctxt#mk_eq typeid_term (typeid_of_core_core l msg env tp)) in
+       Hashtbl.replace inferred_type_typeids obj (typeid_term, resolve);
++      inferred_type_undo_stack := (fun () -> Hashtbl.remove inferred_type_typeids obj) :: !inferred_type_undo_stack;
+       typeid_term
+     | Some (typeid_term, _) ->
+       typeid_term
+@@ -8341,7 +8399,16 @@ let check_if_list_is_defined () =
+     in
+     let check_overflow v =
+       match truncating, t with
+-        true, Int (Signed, _) when language <> Java && not fwrapv -> static_error l "Signed integer arithmetic overflow is undefined behavior unless the -fwrapv flag is specified" None
++      | true, Int _ when is_rust && (op = Add || op = Sub) ->
++        let min, max = limits_of_type t in
++        let modulus = ctxt#mk_add (ctxt#mk_sub max min) (ctxt#mk_intlit 1) in
++        let below = ctxt#mk_lt v min and above = ctxt#mk_lt max v in
++        if ctxt#query below then ctxt#mk_add v modulus
++        else if ctxt#query above then ctxt#mk_sub v modulus
++        else if ctxt#query (ctxt#mk_not (ctxt#mk_or below above)) then v
++        else ctxt#mk_ifthenelse below (ctxt#mk_add v modulus)
++          (ctxt#mk_ifthenelse above (ctxt#mk_sub v modulus) v)
++      | true, Int (Signed, _) when language <> Java && not fwrapv -> static_error l "Signed integer arithmetic overflow is undefined behavior unless the -fwrapv flag is specified" None
+       | true, _ -> mk_truncate_term (woperation_type_result_type op t) v
+       | false, _ -> check_overflow0 v
+     in
+@@ -8377,6 +8444,10 @@ let check_if_list_is_defined () =
+       | RealType ->
+         ctxt#mk_real_sub v1 v2
+       end
++    | RustAddOverflow | RustSubOverflow ->
++      let min, max = limits_of_type t in
++      let exact = if op = RustAddOverflow then ctxt#mk_add v1 v2 else ctxt#mk_sub v1 v2 in
++      ctxt#mk_or (ctxt#mk_lt exact min) (ctxt#mk_lt max exact)
+     | PtrDiff -> check_overflow (ctxt#mk_sub (mk_ptr_address v1) (mk_ptr_address v2))
+     | Mul ->
+       begin match t with
+diff --git a/src/verify_expr.ml b/src/verify_expr.ml
+index b26182a..c6cfbb4 100644
+--- a/src/verify_expr.ml
++++ b/src/verify_expr.ml
+@@ -1553,7 +1553,9 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+         List.iter (fun p -> pat_expr_mark_addr_taken p locals) pats;
+         (match eopt with None -> () | Some(e) -> expr_mark_addr_taken e locals); 
+         cont locals
+-    | MergeFractionsStmt(_, a) -> ass_mark_addr_taken a locals;
++    | MergeFractionsStmt(_, a) ->
++        ass_mark_addr_taken a locals;
++        if is_rust && Option.is_some (Vfbindings.get Vfparam_rust_spec_dir vfbindings) then cont locals
+     | CreateHandleStmt(_, _, _, _, e) -> expr_mark_addr_taken e locals; cont locals
+     | DisposeBoxStmt(_, _, pats, clauses) -> 
+         List.iter (fun p -> pat_expr_mark_addr_taken p locals) pats;
+@@ -1792,6 +1794,9 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+         in
+         iter h env (Z.to_int elemCount) es $. fun h env elems ->
+         produce_array_chunk h env false elemTp addr elems elemCountTerm
++      | _, Term elems when is_rust ->
++        (* Rust array values use the same list as the array chunk. *)
++        produce_array_chunk h env false elemTp addr elems elemCountTerm
+       | _, MaybeUninitTerm term ->
+         produce_array_chunk h env true elemTp addr term elemCountTerm
+       | _ ->
+@@ -2150,7 +2155,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+     cont h
+ 
+   let is_lifetime tp =
+-    match tp with
++    match unfold_inferred_type tp with
+       StaticLifetime -> true
+     | GhostTypeParam x when String.starts_with ~prefix:"'" x -> true
+     | _ -> false
+@@ -2169,15 +2174,6 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       | Some tpenv -> tpenv
+     in
+     let tpenv = tpenv_with_bounds |> List.map @@ fun ((tp, {sized}), ta) -> (tp, ta) in
+-    if dialect = Some Rust then
+-      List.iter begin fun (x, tp) ->
+-        if String.starts_with ~prefix:"'" x then begin
+-          if not (is_lifetime tp || unify tp StaticLifetime) then
+-            static_error l (Printf.sprintf "Type argument for type parameter %s must be a lifetime variable" x) None
+-        end else
+-          if is_lifetime tp then
+-             static_error l (Printf.sprintf "Type argument for type parameter %s must not be a lifetime variable" x) None
+-      end tpenv;
+     let ys: string list = List.map (function (p, t) -> p) ps in
+     begin fun cont ->
+       let rec iter h env ts pats ps =
+@@ -2231,6 +2227,15 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
+       in
+       iter h env [] pats ps
+     end $. fun h env ts ->
++    if dialect = Some Rust then
++      List.iter begin fun (x, tp) ->
++        if String.starts_with ~prefix:"'" x then begin
++          if not (is_lifetime tp || unify tp StaticLifetime) then
++            static_error l (Printf.sprintf "Type argument for type parameter %s must be a lifetime variable" x) None
++        end else
++          if is_lifetime tp then
++             static_error l (Printf.sprintf "Type argument for type parameter %s must not be a lifetime variable" x) None
++      end tpenv;
+     let targ_typeid_env = typeid_env_of_tpenv l env tpenv in
+     let funenv = funenv @ targ_typeid_env in
+     let Some env' = zip ys ts in
