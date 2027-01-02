@@ -17,4 +17,7 @@ cd alloc
       bash verify.sh
     cd ..
   cd ..
+  cd vec/into_iter.rs
+    bash verify.sh
+  cd ../..
 cd ..
