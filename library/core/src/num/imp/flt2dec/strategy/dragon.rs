@@ -421,3 +421,305 @@ pub fn format_exact<'a>(
     // SAFETY: we initialized that memory above.
     (unsafe { buf[..len].assume_init_ref() }, k)
 }
+
+#[cfg(kani)]
+mod verify {
+    //! With Stock Kani's `-Z inline-mir=no`, `scripts/run-kani.sh` uses
+    //! `--cbmc-args --object-bits 12`, allowing 4,096 addressable objects. Full
+    //! unwinding of `dragon::format_exact` for an 828-byte multi-limb input
+    //! can require 91 × 17 `div_2pow10` divisions and 715 17-limb digit steps.
+    //! The resulting estimated count of over 15,000 MIR objects exceeds that table.
+    //! The proof suite combines unstubbed end-to-end `Big64x20` proofs up to
+    //! `cap = 66` (65 trailing zero writes), the `mod.rs` formatter proofs for
+    //! `1..=828` bytes, the 828-byte Grisu handoff proof, and three inductive
+    //! `Range<usize>` and `slice::IterMut` stepping and exhaustion lemmas over
+    //! `0..=MAX_MODEL_LEN`.
+
+    use super::{
+        Decoded, MAX_SIG_DIGITS, MaybeUninit, estimate_scaling_factor, format_exact,
+        format_shortest,
+    };
+    use crate::kani;
+    use crate::num::imp::flt2dec::verify::{
+        MAX_MODEL_LEN, SymbolicScratch, assert_exact_output, assert_shortest_output, finite,
+        is_primitive_decoded, prefix_is_ascii_digits, scratch_with_probe,
+    };
+    use crate::ops::Range;
+
+    #[kani::proof]
+    fn harness_estimate_scaling_factor() {
+        let mant = kani::any_where(|mant: &u64| *mant > 0);
+        let exp = kani::any::<i16>();
+        let k = estimate_scaling_factor(mant, exp);
+        kani::assert(
+            (-10_000..=10_000).contains(&k),
+            "scaling exponent fits the full input domain",
+        );
+        let d = Decoded { mant, minus: 1, plus: kani::any(), exp, inclusive: kani::any() };
+        let primitive = is_primitive_decoded(&d);
+        if primitive {
+            let k = estimate_scaling_factor(d.mant.saturating_add(d.plus), d.exp);
+            kani::assert((-324..=309).contains(&k), "primitive scaling exponent");
+        }
+        kani::cover(primitive && exp == -1076, "minimum primitive exponent");
+        kani::cover(primitive && exp == 970, "maximum primitive exponent");
+    }
+
+    fn check_shortest(d: &Decoded) -> (usize, i16) {
+        let cap = kani::any::<usize>() & MAX_MODEL_LEN;
+        kani::assume(cap >= MAX_SIG_DIGITS);
+        let probe: usize = kani::any();
+        let mut scratch = scratch_with_probe(cap, probe);
+        let buf = scratch.as_mut_slice();
+        let base_ptr = buf.as_ptr().cast();
+        let (digits, exp) = format_shortest(d, buf);
+        assert_shortest_output(digits, base_ptr, cap, probe);
+        (digits.len(), exp)
+    }
+
+    #[cfg(target_has_reliable_f16)]
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(6)]
+    fn harness_format_shortest_f16_unit_bin() {
+        let inclusive: bool = kani::any();
+        let (len, _) = match inclusive {
+            true => {
+                let d = finite(1.0_f16);
+                kani::assert(d.inclusive, "inclusive decoded interval");
+                check_shortest(&d)
+            }
+            false => {
+                let d = finite(f16::from_bits(0x3C01));
+                kani::assert(!d.inclusive, "exclusive decoded interval");
+                check_shortest(&d)
+            }
+        };
+        kani::cover(inclusive && len > 0, "inclusive interval");
+        kani::cover(!inclusive && len > 0, "exclusive interval");
+    }
+
+    macro_rules! shortest_boundary_harnesses {
+        ($(
+            $(#[$attr:meta])*
+            $name:ident($unwind:literal, $decoded:expr) => |$d:ident, $len:ident, $exp:ident| $cover:expr;
+        )+) => {
+            $(
+                $(#[$attr])*
+                #[kani::proof]
+                #[kani::solver(cadical)]
+                #[kani::unwind($unwind)]
+                fn $name() {
+                    let $d = $decoded;
+                    let ($len, $exp) = check_shortest(&$d);
+                    $cover;
+                }
+            )+
+        };
+    }
+
+    shortest_boundary_harnesses! {
+        harness_format_shortest_boundaries(4, finite(1.0_f64)) =>
+            |d, len, exp| kani::cover(len == 1 && exp == 1, "inclusive scaling fixup");
+        harness_format_shortest_boundaries_weeding(18, finite(1.00000762939453125_f64)) =>
+            |d, len, exp| kani::cover(len == 17 && exp == 1, "17-digit Grisu rejection input");
+        harness_format_shortest_boundaries_min_subnormal(19, finite(f64::from_bits(1))) =>
+            |d, len, exp| kani::cover(len == 1 && exp == -323, "smallest subnormal");
+        harness_format_shortest_boundaries_f32_min_normal(9, finite(f32::MIN_POSITIVE)) =>
+            |d, len, exp| kani::cover(len == 8 && exp == -37, "smallest normal f32");
+        harness_format_shortest_boundaries_f32_max_normal(9, finite(f32::MAX)) => |d, len, exp| {
+            let k = estimate_scaling_factor(d.mant + d.plus, d.exp);
+            kani::cover(
+                d.exp > 0 && k == 38 && len == 8 && exp == 39,
+                "largest f32 scales by POW5TO32",
+            )
+        };
+        harness_format_shortest_boundaries_pow5to256(15, finite(1e256_f64)) => |d, len, exp| {
+            let k = estimate_scaling_factor(d.mant + d.plus, d.exp);
+            kani::cover(
+                d.exp > 0 && k == 256 && len == 1 && exp == 257,
+                "positive exponent scales by POW5TO256",
+            )
+        };
+        #[cfg(target_pointer_width = "64")]
+        harness_format_shortest_boundaries_twenty_limbs(
+            21, Decoded { mant: 2, minus: 1, plus: 1, exp: -1216, inclusive: true }
+        ) => |d, len, exp| kani::cover(len == 1 && exp == -365, "twenty-limb scaling");
+    }
+
+    fn check_exact<'a>(
+        d: &Decoded,
+        buf: &'a mut [MaybeUninit<u8>],
+        limit: i16,
+        probe: usize,
+    ) -> (&'a [u8], i16) {
+        let base_ptr = buf.as_ptr().cast();
+        let cap = buf.len();
+        let (digits, exp) = format_exact(d, buf, limit);
+        assert_exact_output(digits, exp, limit, base_ptr, cap, probe);
+        (digits, exp)
+    }
+
+    #[cfg(target_has_reliable_f16)]
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(4)]
+    fn harness_format_exact_f16_unit_bin() {
+        fn check_with_cap<'a>(
+            d: &Decoded,
+            buf: &'a mut [MaybeUninit<u8>; 3],
+            cap: usize,
+            limit: i16,
+            probe: usize,
+        ) -> &'a [u8] {
+            match cap {
+                1 => check_exact(d, &mut buf[..1], limit, probe).0,
+                2 => check_exact(d, &mut buf[..2], limit, probe).0,
+                _ => check_exact(d, buf, limit, probe).0,
+            }
+        }
+
+        let above_half: bool = kani::any();
+        let cap = kani::any_where(|cap| (1..=3).contains(cap));
+        let limit = kani::any::<i16>();
+        let probe: usize = kani::any();
+        let mut buf = [MaybeUninit::new(0xFF); 3];
+        // Dispatch before Dragon so both the scaled mantissa and divisor are concrete.
+        let digits = if above_half {
+            check_with_cap(&finite(f16::from_bits(0x3E01)), &mut buf, cap, limit, probe)
+        } else {
+            check_with_cap(&finite(1.5_f16), &mut buf, cap, limit, probe)
+        };
+        kani::cover(digits.is_empty(), "empty exact output");
+        kani::cover(
+            !above_half && cap == 3 && limit == i16::MIN && digits == b"150",
+            "terminating fraction is zero-filled",
+        );
+        kani::cover(above_half && cap == 1 && digits == b"2", "fraction rounds up");
+    }
+
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(68)]
+    fn harness_format_exact_zerofill() {
+        let full: bool = kani::any();
+        let probe: usize = kani::any();
+        let mut buf = [MaybeUninit::new(0xFF); 66];
+        // Keep the divisor in div_2pow10 concrete in both calls.
+        let (digits, exp) = if full {
+            check_exact(&finite(1.0_f64), &mut buf, i16::MIN, probe)
+        } else {
+            check_exact(&finite(1.0_f64), &mut buf[..1], i16::MIN, probe)
+        };
+        let cap = if full { 66 } else { 1 };
+        kani::assert(
+            digits.len() == cap && digits[0] == b'1' && exp == 1,
+            "zero-fill length and leading digit",
+        );
+        kani::assert(
+            probe == 0 || probe >= cap || digits[probe] == b'0',
+            "trailing byte is zero-filled",
+        );
+        kani::cover(!full && digits.len() == 1, "zero trailing digits");
+        kani::cover(full && digits.len() == 66, "65 trailing digits");
+    }
+
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(10)]
+    fn harness_format_exact_rounding_and_ties() {
+        let case = kani::any_where(|case: &u8| *case < 5);
+        let probe: usize = kani::any();
+        let mut buf = [MaybeUninit::new(0xFF); 4];
+        // Keep each decimal scaling factor concrete during bignum unwinding.
+        let (digits, exp) = match case {
+            0 => check_exact(&finite(2.5_f64), &mut buf[..1], i16::MIN, probe),
+            1 => check_exact(&finite(3.5_f64), &mut buf[..1], i16::MIN, probe),
+            2 => check_exact(&finite(0.75_f64), &mut buf[..2], 0, probe),
+            3 => check_exact(&finite(9.75_f64), &mut buf[..2], 0, probe),
+            _ => check_exact(&finite(1.0_f64), &mut buf, 5, probe),
+        };
+        let correct = match case {
+            0 => (digits, exp) == (b"2", 1),
+            1 => (digits, exp) == (b"4", 1),
+            2 => (digits, exp) == (b"1", 1),
+            3 => (digits, exp) == (b"10", 2),
+            _ => digits.is_empty() && exp == 1,
+        };
+        kani::assert(correct, "exact rounding witness");
+        kani::cover(case == 0 && correct, "even tie leaves the prior digit");
+        kani::cover(case == 1 && correct, "odd tie increases the prior digit");
+        kani::cover(case == 2 && correct, "carry out of an empty prefix");
+        kani::cover(case == 3 && correct, "carry grows a nonempty prefix");
+        kani::cover(case == 4 && correct, "precision limit excludes all digits");
+    }
+
+    #[kani::proof]
+    #[kani::should_panic]
+    fn harness_format_shortest_short_buf_panics() {
+        let cap = kani::any_where(|cap| *cap < MAX_SIG_DIGITS);
+        let mut raw = [MaybeUninit::uninit(); MAX_SIG_DIGITS - 1];
+        format_shortest(&finite(1.0_f64), &mut raw[..cap]);
+        kani::assert(false, "invalid input returned without panicking");
+    }
+
+    #[kani::proof]
+    fn harness_range_next_step() {
+        let end = kani::any::<usize>() & MAX_MODEL_LEN;
+        let start = kani::any_where(|start| *start <= end);
+        let mut r = start..end;
+        let item = <Range<usize> as Iterator>::next(&mut r);
+        if start < end {
+            kani::assert(item == Some(start) && r.start == start + 1, "range advances one index");
+        } else {
+            kani::assert(item.is_none() && r.start == end, "exhausted range stays exhausted");
+        }
+        kani::assert(r.end == end, "range end is preserved");
+        kani::cover(start < end, "nonempty range");
+        kani::cover(start == end, "empty range");
+    }
+
+    fn inductive_scratch(len: usize, probe: usize) -> SymbolicScratch {
+        let mut scratch = SymbolicScratch::new(len);
+        if probe < len {
+            // The previous iteration may have written any ASCII digit here.
+            scratch.as_mut_slice()[probe] = MaybeUninit::new(kani::any());
+        }
+        scratch
+    }
+
+    #[kani::proof]
+    fn harness_iter_mut_zero_fill_step() {
+        let len = kani::any::<usize>() & MAX_MODEL_LEN;
+        let step = kani::any_where(|step| (1..=len).contains(step));
+        let probe: usize = kani::any();
+        let mut scratch = inductive_scratch(len, probe);
+        let buf = scratch.as_mut_slice();
+        kani::assume(prefix_is_ascii_digits(buf, step - 1, probe));
+        let mut iter = buf[step - 1..len].iter_mut();
+        let slot = iter.next();
+        kani::assert(slot.is_some(), "nonempty zero-fill range yields a slot");
+        *slot.unwrap() = MaybeUninit::new(b'0');
+        kani::assert(iter.into_slice().len() == len - step, "iterator consumed one slot");
+        kani::assert(
+            prefix_is_ascii_digits(buf, step, probe),
+            "initialized prefix grows by one digit",
+        );
+        kani::cover(step == 1, "first step");
+        kani::cover(step == len && len > 1, "last step in a nontrivial prefix");
+    }
+
+    #[kani::proof]
+    fn harness_iter_mut_zero_fill_exhausted() {
+        let len = kani::any::<usize>() & MAX_MODEL_LEN;
+        let probe: usize = kani::any();
+        let mut scratch = inductive_scratch(len, probe);
+        let buf = scratch.as_mut_slice();
+        kani::assume(prefix_is_ascii_digits(buf, len, probe));
+        let mut iter = buf[len..len].iter_mut();
+        kani::assert(iter.next().is_none(), "exhausted zero-fill iterator yields no slot");
+        kani::assert(prefix_is_ascii_digits(buf, len, probe), "initialized prefix is preserved");
+        kani::cover(len == 0, "empty buffer");
+        kani::cover(len == MAX_MODEL_LEN, "exhausted maximal buffer");
+    }
+}
