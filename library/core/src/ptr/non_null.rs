@@ -612,7 +612,8 @@ impl<T: PointeeSized> NonNull<T> {
         // The byte offset must not wrap the model checker's pointer encoding, which would make
         // the `same_allocation` check below hold spuriously. See `byte_offset_does_not_wrap`.
         crate::ptr::byte_offset_does_not_wrap(self.as_ptr(), count.wrapping_mul(core::mem::size_of::<T>() as isize)) &&
-        (count == 0 || core::ub_checks::same_allocation(self.as_ptr() as *const (), self.as_ptr().wrapping_offset(count) as *const ()))
+        (count == 0 || core::mem::size_of::<T>() == 0
+            || core::ub_checks::same_allocation(self.as_ptr() as *const (), self.as_ptr().wrapping_offset(count) as *const ()))
     )]
     #[ensures(|result: &Self| result.as_ptr() == self.as_ptr().wrapping_offset(count))]
     pub const unsafe fn offset(self, count: isize) -> Self
@@ -649,7 +650,8 @@ impl<T: PointeeSized> NonNull<T> {
         // The byte offset must not wrap the model checker's pointer encoding, which would make
         // the `same_allocation` check below hold spuriously. See `byte_offset_does_not_wrap`.
         crate::ptr::byte_offset_does_not_wrap(self.as_ptr(), count) &&
-        core::ub_checks::same_allocation(self.as_ptr(), self.as_ptr().wrapping_byte_offset(count))
+        (count == 0
+            || core::ub_checks::same_allocation(self.as_ptr(), self.as_ptr().wrapping_byte_offset(count)))
     )]
     #[ensures(|result: &Self| result.as_ptr() == self.as_ptr().wrapping_byte_offset(count))]
     pub const unsafe fn byte_offset(self, count: isize) -> Self {
@@ -2575,6 +2577,17 @@ mod verify {
     // }
 
     #[kani::proof_for_contract(NonNull::offset)]
+    pub fn non_null_check_offset_zst() {
+        let ptr = NonNull::<()>::dangling();
+        let count: isize = kani::any();
+
+        // SAFETY: Any element count corresponds to zero bytes for a ZST.
+        let result = unsafe { ptr.offset(count) };
+        assert_eq!(result, ptr);
+        kani::cover(count != 0, "a nonzero element count is accepted for a ZST");
+    }
+
+    #[kani::proof_for_contract(NonNull::offset)]
     pub fn non_null_check_offset() {
         const SIZE: usize = mem::size_of::<i32>() * 10000;
         let mut generator = PointerGenerator::<SIZE>::new();
@@ -2968,6 +2981,16 @@ mod verify {
     //         let _ = ptr.byte_add(0);
     //     }
     // }
+
+    #[kani::proof_for_contract(NonNull::byte_offset)]
+    pub fn non_null_check_byte_offset_zero() {
+        let ptr = NonNull::<u8>::dangling();
+
+        // SAFETY: A zero-byte offset does not require an allocation.
+        let result = unsafe { ptr.byte_offset(0) };
+        assert_eq!(result, ptr);
+        kani::cover(true, "zero byte offset is accepted on a dangling pointer");
+    }
 
     #[kani::proof_for_contract(NonNull::byte_offset)]
     pub fn non_null_byte_offset_proof() {
