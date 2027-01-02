@@ -16,6 +16,8 @@ mod validations;
 use self::pattern::{DoubleEndedSearcher, Pattern, ReverseSearcher, Searcher};
 use crate::char::{self, EscapeDebugExtArgs};
 use crate::hint::assert_unchecked;
+#[cfg(kani)]
+use crate::kani;
 use crate::range::Range;
 use crate::slice::{self, SliceIndex};
 use crate::ub_checks::assert_unsafe_precondition;
@@ -152,6 +154,7 @@ impl str {
     #[must_use]
     #[inline]
     #[allow(clippy::needless_as_bytes)]
+    #[cfg_attr(flux, flux::sig(fn(&str[@s]) -> usize{n: n == crate::flux_info::utf8_len(s) && n <= isize::MAX}))]
     pub const fn len(&self) -> usize {
         self.as_bytes().len()
     }
@@ -172,6 +175,7 @@ impl str {
     #[rustc_no_implicit_autorefs]
     #[must_use]
     #[inline]
+    #[cfg_attr(flux, flux::sig(fn(&str[@s]) -> bool[crate::flux_info::utf8_len(s) == 0]))]
     pub const fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -374,6 +378,11 @@ impl str {
     #[stable(feature = "is_char_boundary", since = "1.9.0")]
     #[rustc_const_stable(feature = "const_is_char_boundary", since = "1.86.0")]
     #[inline]
+    #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
+    #[cfg_attr(flux, flux::sig(fn(&str[@s], usize[@i]) -> bool{b:
+        ((i == 0 || i == crate::flux_info::utf8_len(s)) => b) &&
+        (i > 0 && i > crate::flux_info::utf8_len(s) => !b)
+    }))]
     pub const fn is_char_boundary(&self, index: usize) -> bool {
         // 0 is always ok.
         // Test for 0 explicitly so that it can optimize out the check
@@ -423,6 +432,16 @@ impl str {
     #[stable(feature = "round_char_boundary", since = "1.91.0")]
     #[rustc_const_stable(feature = "round_char_boundary", since = "1.91.0")]
     #[inline]
+    #[cfg_attr(flux, flux::sig(fn(&str[@s], usize[@i]) -> usize{r:
+        (if i <= crate::flux_info::utf8_len(s) { r <= i && i - r <= 3 }
+         else { r == crate::flux_info::utf8_len(s) })
+    }))]
+    #[cfg_attr(kani, kani::modifies())]
+    #[cfg_attr(kani, kani::ensures(|&r| {
+        let j = if index < self.len() { index } else { self.len() };
+        r <= j && j - r <= 3 && self.is_char_boundary(r)
+            && (!self.is_char_boundary(j) || r == j)
+    }))]
     pub const fn floor_char_boundary(&self, index: usize) -> usize {
         if index >= self.len() {
             return self.len();
@@ -480,6 +499,18 @@ impl str {
     #[stable(feature = "round_char_boundary", since = "1.91.0")]
     #[rustc_const_stable(feature = "round_char_boundary", since = "1.91.0")]
     #[inline]
+    #[cfg_attr(flux, flux::opts(check_overflow = "strict"))]
+    #[cfg_attr(flux, flux::sig(fn(&str[@s], usize[@i]) -> usize{r:
+        r <= crate::flux_info::utf8_len(s) &&
+        (i <= crate::flux_info::utf8_len(s) => i <= r) &&
+        (i >= crate::flux_info::utf8_len(s) => r == crate::flux_info::utf8_len(s))
+    }))]
+    #[cfg_attr(kani, kani::modifies())]
+    #[cfg_attr(kani, kani::ensures(|&r| {
+        let j = if index < self.len() { index } else { self.len() };
+        j <= r && r <= self.len() && r - j <= 3 && self.is_char_boundary(r)
+            && (!self.is_char_boundary(j) || r == j)
+    }))]
     pub const fn ceil_char_boundary(&self, index: usize) -> usize {
         if index >= self.len() {
             self.len()
@@ -512,6 +543,9 @@ impl str {
     #[rustc_const_stable(feature = "str_as_bytes", since = "1.39.0")]
     #[must_use]
     #[inline(always)]
+    #[cfg_attr(flux, flux::sig(fn(&str[@s])
+        -> &[u8{b: crate::flux_info::utf8_len(s) == 1 => b < 128}][crate::flux_info::utf8_len(s)]
+    ))]
     pub const fn as_bytes(&self) -> &[u8] {
         // SAFETY: const sound because we transmute two types with the same layout
         unsafe { mem::transmute(self) }
@@ -1096,6 +1130,7 @@ impl str {
     #[stable(feature = "rust1", since = "1.0.0")]
     #[inline]
     #[rustc_diagnostic_item = "str_chars"]
+    #[cfg_attr(flux, flux::sig(fn(&str[@s]) -> Chars[crate::flux_info::utf8_len(s)]))]
     pub fn chars(&self) -> Chars<'_> {
         Chars { iter: self.as_bytes().iter() }
     }

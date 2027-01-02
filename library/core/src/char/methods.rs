@@ -664,6 +664,7 @@ impl char {
     #[rustc_const_stable(feature = "const_char_len_utf", since = "1.52.0")]
     #[inline]
     #[must_use]
+    #[cfg_attr(flux, flux::sig(fn(char[@c]) -> usize[crate::flux_info::char_utf8_len(c)]))]
     pub const fn len_utf8(self) -> usize {
         len_utf8(self as u32)
     }
@@ -2546,6 +2547,9 @@ impl EscapeDebugExtArgs {
 
 #[inline]
 #[must_use]
+#[cfg_attr(flux, flux::sig(fn(u32[@c]) -> usize[
+    if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+]))]
 const fn len_utf8(code: u32) -> usize {
     match code {
         ..MAX_ONE_B => 1,
