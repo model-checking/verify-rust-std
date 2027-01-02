@@ -1,0 +1,66 @@
+/*@
+
+// ----------------------------------------------------------------------------
+// 1. Rust documented layout guarantee for stack buffer `([usize; 32], [T; 0])`
+//    (Explicitly permitted by Challenge 36 Assumptions:
+//     size >= 32 * size_of::<usize>(), align >= align_of::<T>()).
+// ----------------------------------------------------------------------------
+
+pred buf_tuple_remainder<T>(p: *([usize; 32], [T; 0]), n: usize;);
+
+lem buf_tuple_to_array_<T>(p: *([usize; 32], [T; 0]), n: usize);
+    req *p |-?-> _ &*&
+        std::mem::size_of::<T>() > 0 &*&
+        0 <= n &*& n * std::mem::size_of::<T>() <= 32 * std::mem::size_of::<usize>();
+    ens (p as *T)[..n] |-?-> _ &*&
+        (p as usize) % std::mem::align_of::<T>() == 0 &*&
+        buf_tuple_remainder::<T>(p, n);
+
+lem array__to_buf_tuple<T>(p: *([usize; 32], [T; 0]), n: usize);
+    req (p as *T)[..n] |-?-> _ &*& buf_tuple_remainder::<T>(p, n);
+    ens *p |-?-> _;
+
+// ----------------------------------------------------------------------------
+// 2. Word-chunk reinterpretation for `rotate.rs:29-42` (`*mut T` <-> `*mut MaybeUninit<usize>`).
+//    Parameterized by `W` only because stock VeriFast 26.10 `-extern_spec` files
+//    cannot name `std::mem::MaybeUninit` directly; instantiated solely at
+//    `W = std::mem::MaybeUninit<usize>` in `verified/rotate.rs`.
+// ----------------------------------------------------------------------------
+
+fix elem_to_words<T, W>(x: T) -> list<W>;
+
+fix elems_to_words<T, W>(xs: list<T>) -> list<W> {
+    match xs {
+        nil => nil,
+        cons(x, xs0) => append(elem_to_words::<T, W>(x), elems_to_words::<T, W>(xs0))
+    }
+}
+
+lem elem_to_words_len<T, W>(x: T);
+    req std::mem::size_of::<W>() > 0 &*&
+        std::mem::size_of::<T>() % std::mem::size_of::<W>() == 0;
+    ens length(elem_to_words::<T, W>(x)) == std::mem::size_of::<T>() / std::mem::size_of::<W>();
+
+lem array_to_maybe_uninit_words<T, W>(p: *T, n: usize);
+    req p[..n] |-> ?xs &*&
+        0 < n &*&
+        std::mem::size_of::<T>() > 0 &*&
+        std::mem::size_of::<W>() > 0 &*&
+        std::mem::size_of::<T>() % std::mem::size_of::<W>() == 0 &*&
+        std::mem::align_of::<T>() >= std::mem::align_of::<W>();
+    ens (p as *W)[..n * (std::mem::size_of::<T>() / std::mem::size_of::<W>())] |-> elems_to_words::<T, W>(xs) &*&
+        (p as usize) % std::mem::align_of::<T>() == 0 &*&
+        (p as usize) % std::mem::align_of::<W>() == 0;
+
+lem maybe_uninit_words_to_array<T, W>(p: *T, n: usize, xs: list<T>);
+    req (p as *W)[..n * (std::mem::size_of::<T>() / std::mem::size_of::<W>())] |-> elems_to_words::<T, W>(xs) &*&
+        0 < n &*&
+        length(xs) == n &*&
+        std::mem::size_of::<T>() > 0 &*&
+        std::mem::size_of::<W>() > 0 &*&
+        std::mem::size_of::<T>() % std::mem::size_of::<W>() == 0 &*&
+        std::mem::align_of::<T>() >= std::mem::align_of::<W>() &*&
+        (p as usize) % std::mem::align_of::<T>() == 0;
+    ens p[..n] |-> xs;
+
+@*/
