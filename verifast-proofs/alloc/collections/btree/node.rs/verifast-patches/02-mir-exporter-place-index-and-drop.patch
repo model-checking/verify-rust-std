@@ -1,0 +1,61 @@
+diff --git a/src/rust_frontend/vf_mir/vf_mir.capnp b/src/rust_frontend/vf_mir/vf_mir.capnp
+index 9e81d09..3398eaf 100644
+--- a/src/rust_frontend/vf_mir/vf_mir.capnp
++++ b/src/rust_frontend/vf_mir/vf_mir.capnp
+@@ -455,7 +455,7 @@ struct PlaceElem {
+         deref @0: Void;
+         field @1: FieldData;
+         boxAsNonNull @7: Ty; # The MIR pattern `X.0: std::ptr::Unique<T>` when X is a Box<T>. The Ty is T. Always appears as part of an RValue::Cast(CastKind::BoxDerefTransmute, Operand::Copy(local.BoxAsNonNull)), which we encode as CastKind.transmute (https://github.com/rust-lang/rust/blob/18491d5be00eb3ed2f1ccee2ac5b792694f2a7a0/compiler/rustc_mir_transform/src/elaborate_box_derefs.rs#L71)
+-        index @3: Void;
++        index @3: LocalDeclId;
+         constantIndex @4: Void;
+         subslice @5: Void;
+         downcast @2: UInt32;
+@@ -764,6 +764,7 @@ struct TerminatorKind {
+         place @0: Place;
+         target @1: BasicBlockId;
+         unwindAction @2: UnwindAction;
++        placeDoesNotNeedDrop @3: Bool;
+     }
+ 
+     struct AssertData {
+diff --git a/src/rust_frontend/vf_mir_exporter/src/lib.rs b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+index 9621ba9..d881d57 100644
+--- a/src/rust_frontend/vf_mir_exporter/src/lib.rs
++++ b/src/rust_frontend/vf_mir_exporter/src/lib.rs
+@@ -2125,7 +2125,12 @@ use rustc_span::RemapPathScopeComponents;
+         ) {
+             //debug!("Encoding SourceInfo {:?}", src_info);
+             let span_cpn = src_info_cpn.reborrow().init_span();
+-            Self::encode_span_data(tcx, &src_info.span.data(), span_cpn);
++            let span = if src_info.span.from_expansion() {
++                src_info.span.source_callsite()
++            } else {
++                src_info.span
++            };
++            Self::encode_span_data(tcx, &span.data(), span_cpn);
+         }
+ 
+         fn encode_statement_kind(
+@@ -2530,6 +2535,9 @@ use rustc_span::RemapPathScopeComponents;
+                     assert!(drop.is_none());
+                     let mut drop_data_cpn = terminator_kind_cpn.init_drop();
+                     Self::encode_place(enc_ctx, place, drop_data_cpn.reborrow().init_place());
++                    let typing_env = enc_ctx.body().typing_env(tcx);
++                    let place_ty = place.ty(&enc_ctx.body().local_decls, tcx);
++                    drop_data_cpn.set_place_does_not_need_drop(!place_ty.ty.needs_drop(tcx, typing_env));
+                     Self::encode_basic_block_id(*target, drop_data_cpn.reborrow().init_target());
+                     Self::encode_unwind_action(unwind, drop_data_cpn.reborrow().init_unwind_action());
+                 }
+@@ -2977,8 +2985,9 @@ use rustc_span::RemapPathScopeComponents;
+                      */
+                     PlaceKind::Other
+                 }
+-                mir::ProjectionElem::Index(_) => {
+-                    place_elm_cpn.set_index(());
++                mir::ProjectionElem::Index(local) => {
++                    let idx_cpn = place_elm_cpn.init_index();
++                    Self::encode_local_decl_id(*local, idx_cpn);
+                     PlaceKind::Other
+                 }
+                 mir::ProjectionElem::ConstantIndex{ .. } => {
