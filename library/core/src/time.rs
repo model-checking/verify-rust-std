@@ -287,6 +287,8 @@ impl Duration {
     #[must_use]
     #[rustc_const_stable(feature = "duration_consts_2", since = "1.58.0")]
     #[ensures(|duration| duration.is_safe())]
+    #[ensures(|duration| duration.secs == secs + (nanos / NANOS_PER_SEC) as u64)]
+    #[ensures(|duration| duration.nanos.as_inner() == nanos % NANOS_PER_SEC)]
     pub const fn new(secs: u64, nanos: u32) -> Duration {
         if nanos < NANOS_PER_SEC {
             // SAFETY: nanos < NANOS_PER_SEC, therefore nanos is within the valid range
@@ -784,6 +786,12 @@ impl Duration {
     #[inline]
     #[rustc_const_stable(feature = "duration_consts_2", since = "1.58.0")]
     #[ensures(|duration| duration.is_none() || duration.unwrap().is_safe())]
+    #[ensures(|duration| {
+        let nanos = self.nanos.as_inner() + rhs.nanos.as_inner();
+        let secs = self.secs.checked_add(rhs.secs)
+            .and_then(|secs| secs.checked_add((nanos / NANOS_PER_SEC) as u64));
+        *duration == secs.map(|secs| Duration::new(secs, nanos % NANOS_PER_SEC))
+    })]
     pub const fn checked_add(self, rhs: Duration) -> Option<Duration> {
         if let Some(mut secs) = self.secs.checked_add(rhs.secs) {
             let mut nanos = self.nanos.as_inner() + rhs.nanos.as_inner();
@@ -841,6 +849,10 @@ impl Duration {
     #[inline]
     #[rustc_const_stable(feature = "duration_consts_2", since = "1.58.0")]
     #[ensures(|duration| duration.is_none() || duration.unwrap().is_safe())]
+    #[ensures(|duration| match duration {
+        Some(difference) => difference.checked_add(rhs) == Some(self),
+        None => self < rhs,
+    })]
     pub const fn checked_sub(self, rhs: Duration) -> Option<Duration> {
         if let Some(mut secs) = self.secs.checked_sub(rhs.secs) {
             let nanos = if self.nanos.as_inner() >= rhs.nanos.as_inner() {
@@ -898,6 +910,14 @@ impl Duration {
     #[inline]
     #[rustc_const_stable(feature = "duration_consts_2", since = "1.58.0")]
     #[ensures(|duration| duration.is_none() || duration.unwrap().is_safe())]
+    // An exact product for every `rhs` times out in CaDiCaL and in ESBMC, so these fix it for
+    // 0, 1 and 2.
+    #[ensures(|duration| rhs != 0 || *duration == Some(Duration::ZERO))]
+    #[ensures(|duration| rhs != 1 || *duration == Some(self))]
+    #[ensures(|duration| rhs != 2 || *duration == self.checked_add(self))]
+    #[ensures(|duration| self.secs > u32::MAX as u64 || duration.is_some())]
+    #[ensures(|duration| rhs <= 2 || self == Duration::ZERO
+        || duration.is_none() || duration.unwrap() > self)]
     pub const fn checked_mul(self, rhs: u32) -> Option<Duration> {
         // Multiply nanoseconds as u64, because it cannot overflow that way.
         let total_nanos = self.nanos.as_inner() as u64 * rhs as u64;
@@ -953,6 +973,15 @@ impl Duration {
                   without modifying the original"]
     #[inline]
     #[ensures(|duration| rhs == 0 || duration.unwrap().is_safe())]
+    #[ensures(|duration| duration.is_none() == (rhs == 0))]
+    // An exact quotient for every `rhs` times out in CaDiCaL and in ESBMC, so these fix it for
+    // 1 and 2.
+    #[ensures(|duration| rhs != 1 || *duration == Some(self))]
+    #[ensures(|duration| rhs != 2 || {
+        let nanos = (self.secs % 2) as u32 * (NANOS_PER_SEC / 2) + self.nanos.as_inner() / 2;
+        *duration == Some(Duration::new(self.secs / 2, nanos))
+    })]
+    #[ensures(|duration| rhs <= 2 || self == Duration::ZERO || duration.unwrap() < self)]
     #[rustc_const_stable(feature = "duration_consts_2", since = "1.58.0")]
     pub const fn checked_div(self, rhs: u32) -> Option<Duration> {
         if rhs != 0 {
@@ -2143,14 +2172,26 @@ pub mod duration_verify {
     fn duration_checked_add() {
         let d0 = safe_duration();
         let d1 = safe_duration();
-        let _ = d0.checked_add(d1);
+        let sum = d0.checked_add(d1);
+        // Non-vacuity: overflow and a carry from the nanoseconds are both reachable.
+        kani::cover(sum.is_none(), "the sum overflows");
+        kani::cover(
+            sum.is_some_and(|sum| sum.subsec_nanos() < d0.subsec_nanos()),
+            "the nanoseconds carry into the seconds",
+        );
     }
 
     #[kani::proof_for_contract(Duration::checked_sub)]
     fn duration_checked_sub() {
         let d0 = safe_duration();
         let d1 = safe_duration();
-        let _ = d0.checked_sub(d1);
+        let difference = d0.checked_sub(d1);
+        // Non-vacuity: a negative result and a borrow from the seconds are both reachable.
+        kani::cover(difference.is_none(), "the difference is negative");
+        kani::cover(
+            difference.is_some_and(|difference| difference.subsec_nanos() > d0.subsec_nanos()),
+            "the nanoseconds borrow from the seconds",
+        );
     }
 
     #[kani::proof_for_contract(Duration::checked_mul)]
