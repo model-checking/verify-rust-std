@@ -140,6 +140,230 @@ impl<'a, T> Iter<'a, T> {
     pub fn as_slice(&self) -> &'a [T] {
         self.make_slice()
     }
+
+    #[cfg(kani)]
+    #[inline]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_raw_parts(&self) -> (*const (), *const ()) {
+        (self.ptr.as_ptr() as *const (), self.end_or_len as *const ())
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_ptr_ptr(&self) -> *const *const () {
+        &raw const self.ptr as *const *const ()
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_end_ptr(&self) -> *const *const () {
+        &raw const self.end_or_len as *const *const ()
+    }
+
+    /// Invariant-only check that `self` has stepped forward `k` elements from
+    /// `(init_ptr, init_end)` with at least `len` elements originally available.
+    /// Uses raw intrinsics/casts only (zero shared callees) to avoid DFCC arity mismatch (kani#4796).
+    #[cfg(kani)]
+    #[inline]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_matches_forward_step(
+        &self,
+        init_ptr: *const (),
+        init_end: *const (),
+        k: usize,
+        len: usize,
+    ) -> bool {
+        // SAFETY: `NonNull<T>` is `#[repr(transparent)]` over `*const T`.
+        let cur_ptr: *const () =
+            unsafe { crate::mem::transmute::<NonNull<T>, *const ()>(self.ptr) };
+        if const { crate::mem::size_of::<T>() } == 0 {
+            // SAFETY: For ZSTs, `end_or_len` stores a provenance-free length.
+            let init_len = unsafe { *(&raw const init_end as *const usize) };
+            let cur_len = unsafe { *(&raw const self.end_or_len as *const usize) };
+            crate::iter::kani_ptr_eq(cur_ptr, init_ptr)
+                && init_len >= len
+                && cur_len == init_len - k
+        } else {
+            let ip = init_ptr as *const T;
+            let ie = init_end as *const T;
+            // SAFETY: `init_ptr` and `init_end` came from the same live `slice::Iter`.
+            let byte_span = unsafe {
+                crate::intrinsics::ptr_offset_from_unsigned(ie as *const u8, ip as *const u8)
+            };
+            let expected_ptr = unsafe { crate::intrinsics::arith_offset(ip, k as isize) };
+            crate::iter::kani_ptr_eq(cur_ptr, expected_ptr as *const ())
+                && crate::iter::kani_ptr_eq(self.end_or_len as *const (), init_end)
+                && byte_span >= len * const { crate::mem::size_of::<T>() }
+        }
+    }
+
+    /// Invariant-only check that `self` is a valid sub-range of `(init_ptr, init_end)`
+    /// (`init_ptr <= self.ptr <= self.end_or_len <= init_end`, supporting both forward
+    /// advancement and backward trimming while preserving allocation provenance and
+    /// element-stride alignment).
+    /// Uses raw intrinsics/casts only (zero shared callees) to avoid DFCC arity mismatch (kani#4796).
+    #[cfg(kani)]
+    #[inline]
+    pub(crate) fn kani_matches_subrange(&self, init_ptr: *const (), init_end: *const ()) -> bool {
+        // SAFETY: `NonNull<T>` is `#[repr(transparent)]` over `*const T`.
+        let cur_ptr: *const () =
+            unsafe { crate::mem::transmute::<NonNull<T>, *const ()>(self.ptr) };
+        if const { crate::mem::size_of::<T>() } == 0 {
+            let init_len = unsafe { *(&raw const init_end as *const usize) };
+            let cur_len = unsafe { *(&raw const self.end_or_len as *const usize) };
+            cur_ptr == init_ptr && cur_len <= init_len
+        } else {
+            let cur_end = self.end_or_len as *const ();
+            if cur_ptr == init_ptr && cur_end == init_end {
+                return true;
+            }
+            let ip = init_ptr as usize;
+            let cp = cur_ptr as usize;
+            let ce = cur_end as usize;
+            let ie = init_end as usize;
+            if cp < ip || cp > ce || ce > ie {
+                return false;
+            }
+            let sz = const { crate::mem::size_of::<T>() };
+            let tz = const {
+                let s = crate::mem::size_of::<T>();
+                if s == 0 { 0 } else { s.trailing_zeros() }
+            };
+            let max_q = const {
+                let s = crate::mem::size_of::<T>();
+                if s == 0 { 0usize } else { (isize::MAX as usize) / s }
+            };
+
+            if cur_ptr != init_ptr {
+                let diff = cp - ip;
+                let q = if const { crate::mem::size_of::<T>().is_power_of_two() } {
+                    if (diff & (sz - 1)) != 0 {
+                        return false;
+                    }
+                    let q = diff >> tz;
+                    if q > max_q {
+                        return false;
+                    }
+                    q
+                } else {
+                    if diff % sz != 0 {
+                        return false;
+                    }
+                    let q = diff / sz;
+                    if q > max_q {
+                        return false;
+                    }
+                    q
+                };
+                let expected =
+                    unsafe { crate::intrinsics::arith_offset(init_ptr as *const T, q as isize) };
+                if cur_ptr != (expected as *const ()) {
+                    return false;
+                }
+            }
+
+            if cur_end == init_end {
+                return true;
+            }
+            let diff_end = ce - ip;
+            let q_end = if const { crate::mem::size_of::<T>().is_power_of_two() } {
+                if (diff_end & (sz - 1)) != 0 {
+                    return false;
+                }
+                let q = diff_end >> tz;
+                if q > max_q {
+                    return false;
+                }
+                q
+            } else {
+                if diff_end % sz != 0 {
+                    return false;
+                }
+                let q = diff_end / sz;
+                if q > max_q {
+                    return false;
+                }
+                q
+            };
+            let expected_end =
+                unsafe { crate::intrinsics::arith_offset(init_ptr as *const T, q_end as isize) };
+            cur_end == (expected_end as *const ())
+        }
+    }
+
+    /// Invariant-only check that `self` has stepped backwards `k` elements from
+    /// `(init_ptr, init_end)` with at least `len` elements originally available.
+    /// Uses raw intrinsics/casts only (zero shared callees) to avoid DFCC arity mismatch (kani#4796).
+    #[cfg(kani)]
+    #[inline]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_matches_back_step(
+        &self,
+        init_ptr: *const (),
+        init_end: *const (),
+        k: usize,
+        len: usize,
+    ) -> bool {
+        // SAFETY: `NonNull<T>` is `#[repr(transparent)]` over `*const T`.
+        let cur_ptr: *const () =
+            unsafe { crate::mem::transmute::<NonNull<T>, *const ()>(self.ptr) };
+        if const { crate::mem::size_of::<T>() } == 0 {
+            // SAFETY: For ZSTs, `end_or_len` stores a provenance-free length.
+            let init_len = unsafe { *(&raw const init_end as *const usize) };
+            let cur_len = unsafe { *(&raw const self.end_or_len as *const usize) };
+            crate::iter::kani_ptr_eq(cur_ptr, init_ptr)
+                && init_len >= len
+                && cur_len == init_len - k
+        } else {
+            let ip = init_ptr as *const T;
+            let ie = init_end as *const T;
+            // SAFETY: `init_ptr` and `init_end` came from the same live `slice::Iter`.
+            let byte_span = unsafe {
+                crate::intrinsics::ptr_offset_from_unsigned(ie as *const u8, ip as *const u8)
+            };
+            let neg_k: isize = 0isize - (k as isize);
+            let expected_end = unsafe { crate::intrinsics::arith_offset(ie, neg_k) };
+            crate::iter::kani_ptr_eq(cur_ptr, init_ptr)
+                && crate::iter::kani_ptr_eq(self.end_or_len as *const (), expected_end as *const ())
+                && byte_span >= len * const { crate::mem::size_of::<T>() }
+        }
+    }
+
+    /// Invariant-only check that `self`'s internal `(ptr, end_or_len)` matches `(init_ptr, init_end)`.
+    /// Uses raw intrinsics/casts only (zero shared callees) to avoid DFCC arity mismatch (kani#4796).
+    #[cfg(kani)]
+    #[inline]
+    pub(crate) fn kani_matches_raw_parts(&self, init_ptr: *const (), init_end: *const ()) -> bool {
+        // SAFETY: `NonNull<T>` is `#[repr(transparent)]` over `*const T`.
+        let cur_ptr: *const () =
+            unsafe { crate::mem::transmute::<NonNull<T>, *const ()>(self.ptr) };
+        cur_ptr == init_ptr && (self.end_or_len as *const ()) == init_end
+    }
+
+    /// Invariant-only remaining element count with zero shared callees (avoids kani#4796).
+    #[cfg(kani)]
+    #[inline]
+    pub(crate) fn kani_rem_elems(&self) -> usize {
+        // SAFETY: `NonNull<T>` is `#[repr(transparent)]` over `*const T`.
+        let cur_ptr: *const () =
+            unsafe { crate::mem::transmute::<NonNull<T>, *const ()>(self.ptr) };
+        if const { crate::mem::size_of::<T>() } == 0 {
+            // SAFETY: For ZSTs, `end_or_len` stores a provenance-free length.
+            unsafe { *(&raw const self.end_or_len as *const usize) }
+        } else {
+            // SAFETY: `ptr` and `end_or_len` belong to the same live slice allocation
+            // (enforced by short-circuiting `kani_iter_valid` before `kani_rem_elems`).
+            let byte_span = unsafe {
+                crate::intrinsics::ptr_offset_from_unsigned(
+                    self.end_or_len as *const u8,
+                    cur_ptr as *const u8,
+                )
+            };
+            byte_span / const { crate::mem::size_of::<T>() }
+        }
+    }
 }
 
 iterator! {struct Iter -> *const T, &'a T, const, {/* no mut */}, as_ref, each_ref, {
@@ -402,6 +626,165 @@ impl<'a, T> IterMut<'a, T> {
         // `self.ptr` and length `len!(self)`. This guarantees that all the prerequisites
         // for `from_raw_parts_mut` are fulfilled.
         unsafe { from_raw_parts_mut(self.ptr.as_ptr(), len!(self)) }
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_raw_parts(&self) -> (*const (), *const ()) {
+        (self.ptr.as_ptr() as *const (), self.end_or_len as *const ())
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_ptr_ptr(&self) -> *const *const () {
+        &raw const self.ptr as *const *const ()
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_end_ptr(&self) -> *const *const () {
+        &raw const self.end_or_len as *const *const ()
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_matches_forward_step(
+        &self,
+        init_ptr: *const (),
+        init_end: *const (),
+        k: usize,
+        len: usize,
+    ) -> bool {
+        let cur_ptr: *const () =
+            unsafe { crate::mem::transmute::<NonNull<T>, *const ()>(self.ptr) };
+        if const { crate::mem::size_of::<T>() } == 0 {
+            let init_len = unsafe { *(&raw const init_end as *const usize) };
+            let cur_len = unsafe { *(&raw const self.end_or_len as *const usize) };
+            crate::iter::kani_ptr_eq(cur_ptr, init_ptr)
+                && init_len >= len
+                && cur_len == init_len - k
+        } else {
+            let ip = init_ptr as *const T;
+            let ie = init_end as *const T;
+            // SAFETY: `init_ptr` and `init_end` came from the same live `slice::Iter`.
+            let byte_span = unsafe {
+                crate::intrinsics::ptr_offset_from_unsigned(ie as *const u8, ip as *const u8)
+            };
+            let expected_ptr = unsafe { crate::intrinsics::arith_offset(ip, k as isize) };
+            crate::iter::kani_ptr_eq(cur_ptr, expected_ptr as *const ())
+                && crate::iter::kani_ptr_eq(self.end_or_len as *const (), init_end)
+                && byte_span >= len * const { crate::mem::size_of::<T>() }
+        }
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    pub(crate) fn kani_matches_subrange(&self, init_ptr: *const (), init_end: *const ()) -> bool {
+        let cur_ptr: *const () =
+            unsafe { crate::mem::transmute::<NonNull<T>, *const ()>(self.ptr) };
+        if const { crate::mem::size_of::<T>() } == 0 {
+            let init_len = unsafe { *(&raw const init_end as *const usize) };
+            let cur_len = unsafe { *(&raw const self.end_or_len as *const usize) };
+            cur_ptr == init_ptr && cur_len <= init_len
+        } else {
+            let cur_end = self.end_or_len as *const ();
+            if cur_ptr == init_ptr && cur_end == init_end {
+                return true;
+            }
+            let ip = init_ptr as usize;
+            let cp = cur_ptr as usize;
+            let ce = cur_end as usize;
+            let ie = init_end as usize;
+            if cp < ip || cp > ce || ce > ie {
+                return false;
+            }
+            let sz = const { crate::mem::size_of::<T>() };
+            let tz = const {
+                let s = crate::mem::size_of::<T>();
+                if s == 0 { 0 } else { s.trailing_zeros() }
+            };
+            let max_q = const {
+                let s = crate::mem::size_of::<T>();
+                if s == 0 { 0usize } else { (isize::MAX as usize) / s }
+            };
+
+            if cur_ptr != init_ptr {
+                let diff = cp - ip;
+                let q = if const { crate::mem::size_of::<T>().is_power_of_two() } {
+                    if (diff & (sz - 1)) != 0 {
+                        return false;
+                    }
+                    let q = diff >> tz;
+                    if q > max_q {
+                        return false;
+                    }
+                    q
+                } else {
+                    if diff % sz != 0 {
+                        return false;
+                    }
+                    let q = diff / sz;
+                    if q > max_q {
+                        return false;
+                    }
+                    q
+                };
+                let expected =
+                    unsafe { crate::intrinsics::arith_offset(init_ptr as *const T, q as isize) };
+                if cur_ptr != (expected as *const ()) {
+                    return false;
+                }
+            }
+
+            if cur_end == init_end {
+                return true;
+            }
+            let diff_end = ce - ip;
+            let q_end = if const { crate::mem::size_of::<T>().is_power_of_two() } {
+                if (diff_end & (sz - 1)) != 0 {
+                    return false;
+                }
+                let q = diff_end >> tz;
+                if q > max_q {
+                    return false;
+                }
+                q
+            } else {
+                if diff_end % sz != 0 {
+                    return false;
+                }
+                let q = diff_end / sz;
+                if q > max_q {
+                    return false;
+                }
+                q
+            };
+            let expected_end =
+                unsafe { crate::intrinsics::arith_offset(init_ptr as *const T, q_end as isize) };
+            cur_end == (expected_end as *const ())
+        }
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    pub(crate) fn kani_rem_elems(&self) -> usize {
+        let cur_ptr: *const () =
+            unsafe { crate::mem::transmute::<NonNull<T>, *const ()>(self.ptr) };
+        if const { crate::mem::size_of::<T>() } == 0 {
+            unsafe { *(&raw const self.end_or_len as *const usize) }
+        } else {
+            let byte_span = unsafe {
+                crate::intrinsics::ptr_offset_from_unsigned(
+                    self.end_or_len as *const u8,
+                    cur_ptr as *const u8,
+                )
+            };
+            byte_span / const { crate::mem::size_of::<T>() }
+        }
     }
 }
 

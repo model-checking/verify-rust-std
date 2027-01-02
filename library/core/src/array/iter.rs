@@ -36,6 +36,30 @@ impl<T, const N: usize> IntoIter<T, N> {
     const fn unsize_mut(&mut self) -> &mut InnerUnsized<T> {
         self.inner.deref_mut()
     }
+
+    #[cfg(kani)]
+    #[inline]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_alive_bounds(&self) -> (usize, usize) {
+        self.inner.deref().kani_alive_bounds()
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_inv_alive_bounds(&self) -> (usize, usize) {
+        // SAFETY: `ManuallyDrop<T>` is `#[repr(transparent)]` over `T`; avoiding
+        // `ManuallyDrop::deref` prevents DFCC arity mismatch (`kani#4796`) inside invariants.
+        let inner = unsafe { &*(&raw const self.inner as *const InnerSized<T, N>) };
+        inner.kani_inv_alive_bounds()
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    #[rustc_const_unstable(feature = "const_iter", issue = "92476")]
+    pub(crate) const fn kani_alive_bytes(&self) -> *const [MaybeUninit<u8>] {
+        self.inner.deref().kani_alive_bytes()
+    }
 }
 
 #[stable(feature = "boxed_array_value_iter", since = "1.99.0")]

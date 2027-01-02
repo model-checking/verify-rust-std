@@ -68,6 +68,27 @@ where
     pub(super) const fn len(&self) -> usize {
         self.alive.len()
     }
+
+    #[cfg(kani)]
+    #[inline]
+    pub(super) const fn kani_alive_bounds(&self) -> (usize, usize) {
+        (self.alive.start(), self.alive.end())
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    pub(super) const fn kani_inv_alive_bounds(&self) -> (usize, usize) {
+        self.alive.kani_inv_bounds()
+    }
+
+    #[cfg(kani)]
+    #[inline]
+    pub(super) const fn kani_alive_bytes(&self) -> *const [MaybeUninit<u8>] {
+        ptr::slice_from_raw_parts(
+            (&raw const self.alive).cast::<MaybeUninit<u8>>(),
+            size_of::<IndexRange>(),
+        )
+    }
 }
 
 #[allow(private_bounds)]
