@@ -3764,9 +3764,19 @@ use index::{WrappedIndex, wrap_index};
 // going through wrapping.
 mod index {
     use core::cmp::Ordering;
+    #[cfg(kani)]
+    use core::kani;
 
     /// Returns the index in the underlying buffer for a given logical element index.
     #[inline]
+    #[cfg_attr(kani, kani::requires(
+        (capacity == 0 && logical_index == 0)
+            || logical_index < capacity
+            || (logical_index >= capacity && logical_index - capacity < capacity)
+    ))]
+    #[cfg_attr(kani, kani::ensures(|result: &WrappedIndex|
+        capacity == 0 || result.0 == logical_index % capacity
+    ))]
     pub(super) fn wrap_index(logical_index: usize, capacity: usize) -> WrappedIndex {
         debug_assert!(
             (logical_index == 0 && capacity == 0)
@@ -3789,6 +3799,22 @@ mod index {
     #[derive(Copy, Clone, Debug, PartialOrd, Ord, PartialEq, Eq)]
     #[repr(transparent)]
     pub(super) struct WrappedIndex(usize);
+
+    #[cfg(kani)]
+    #[unstable(feature = "kani", issue = "none")]
+    mod verify_wrap_index {
+        use core::kani;
+
+        use super::wrap_index;
+
+        // Unbounded: all usize inputs that meet the function's debug_assert precondition.
+        #[kani::proof_for_contract(wrap_index)]
+        fn check_wrap_index_contract() {
+            let logical_index: usize = kani::any();
+            let capacity: usize = kani::any();
+            let _ = wrap_index(logical_index, capacity);
+        }
+    }
 
     impl WrappedIndex {
         /// The newly constructed index has to be in-bounds for the VecDeque
@@ -4190,5 +4216,56 @@ mod verify {
         if k != i && k != j {
             assert!(deque[k] == arr[k]);
         }
+    }
+}
+
+// Harnesses for wrap_add / wrap_sub (private methods, so this module is a child of vec_deque).
+// Draft: proof/contracts/wrap_add_sub_harness_DRAFT.rs (v2). Not compiled or run under Kani yet.
+#[cfg(kani)]
+#[unstable(feature = "kani", issue = "none")]
+mod verify_wrap_add_sub {
+    use core::kani;
+
+    use super::index;
+    use crate::collections::VecDeque;
+
+    const CAP: usize = 4;
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn check_wrap_add_contract() {
+        let deque: VecDeque<u8> = VecDeque::with_capacity(CAP);
+        let cap = deque.capacity();
+        kani::assume(cap > 0);
+
+        let idx_raw: usize = kani::any();
+        kani::assume(idx_raw < cap);
+        let addend: usize = kani::any();
+        kani::assume(addend < cap);
+
+        let idx = index::WrappedIndex::from_arbitrary_number(idx_raw);
+        let r = deque.wrap_add(idx, addend);
+
+        let expected = ((idx_raw as u128 + addend as u128) % cap as u128) as usize;
+        assert_eq!(r.as_index(), expected);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn check_wrap_sub_contract() {
+        let deque: VecDeque<u8> = VecDeque::with_capacity(CAP);
+        let cap = deque.capacity();
+        kani::assume(cap > 0);
+
+        let idx_raw: usize = kani::any();
+        kani::assume(idx_raw < cap);
+        let sub: usize = kani::any();
+        kani::assume(sub < cap);
+
+        let idx = index::WrappedIndex::from_arbitrary_number(idx_raw);
+        let r = deque.wrap_sub(idx, sub);
+
+        let expected = ((idx_raw as u128 + cap as u128 - sub as u128) % cap as u128) as usize;
+        assert_eq!(r.as_index(), expected);
     }
 }
