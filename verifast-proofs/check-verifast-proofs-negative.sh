@@ -12,3 +12,14 @@ cd alloc
     cd ..
   cd ..
 cd ..
+cd core
+  cd slice
+    cd sort
+      cd shared
+        cd smallsort.rs-negative
+          bash verify.sh
+        cd ..
+      cd ..
+    cd ..
+  cd ..
+cd ..
