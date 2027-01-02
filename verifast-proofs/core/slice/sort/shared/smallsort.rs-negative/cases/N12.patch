@@ -1,0 +1,11 @@
+--- a/smallsort.rs
++++ b/smallsort.rs
+@@ -502,7 +502,7 @@
+     let mut stack_array = MaybeUninit::<[T; SMALL_SORT_NETWORK_SCRATCH_LEN]>::uninit();
+ 
+     let len_div_2 = len / 2;
+-    let no_merge = len < 18;
++    let no_merge = len < 17;
+ 
+     let v_base = v.as_mut_ptr();
+     let initial_region_len = if no_merge { len } else { len_div_2 };

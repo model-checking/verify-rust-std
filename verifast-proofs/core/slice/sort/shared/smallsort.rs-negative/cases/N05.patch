@@ -1,0 +1,21 @@
+--- a/smallsort.rs
++++ b/smallsort.rs
+@@ -3382,12 +3382,12 @@
+         //@ open [f]array(min, 1, [vmin]);
+         //@ open [f]array(min + 1, 0, []);
+ 
+-        //@ points_to_limits(lo);
+-        //@ close [f]array(lo + 1, 0, []);
+-        //@ close [f]array(lo, 1, [vlo]);
+-        copy_nonoverlapping__VeriFast_wrapper(lo, dst.add(1));
+-        //@ open [f]array(lo, 1, [vlo]);
+-        //@ open [f]array(lo + 1, 0, []);
++        //@ points_to_limits(min);
++        //@ close [f]array(min + 1, 0, []);
++        //@ close [f]array(min, 1, [vmin]);
++        copy_nonoverlapping__VeriFast_wrapper(min, dst.add(1));
++        //@ open [f]array(min, 1, [vmin]);
++        //@ open [f]array(min + 1, 0, []);
+ 
+         //@ points_to_limits(hi);
+         //@ close [f]array(hi + 1, 0, []);

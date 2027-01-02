@@ -1,0 +1,51 @@
+--- a/smallsort.rs
++++ b/smallsort.rs
+@@ -3289,7 +3289,8 @@
+ /*@
+ req thread_token(?t) &*& comparator::<T, F>(t, is_less, ?mode, ?less) &*&
+     mode_owns(t, mode, ?input) &*& [?q]v_base[..4] |-> input &*&
+-    (mode != SafetyNonFreeze || q == 1) &*& dst[..4] |-?-> _;
++    (mode != SafetyNonFreeze || q == 1) &*& dst[..4] |-?-> _ &*&
++    strict_four_input(mode, less, input);
+ @*/
+ /*@
+ ens thread_token(t) &*& comparator::<T, F>(t, is_less, mode, less) &*&
+@@ -3385,14 +3386,14 @@
+         //@ points_to_limits(lo);
+         //@ close [f]array(lo + 1, 0, []);
+         //@ close [f]array(lo, 1, [vlo]);
+-        copy_nonoverlapping__VeriFast_wrapper(lo, dst.add(1));
++        copy_nonoverlapping__VeriFast_wrapper(lo, dst.add(2));
+         //@ open [f]array(lo, 1, [vlo]);
+         //@ open [f]array(lo + 1, 0, []);
+ 
+         //@ points_to_limits(hi);
+         //@ close [f]array(hi + 1, 0, []);
+         //@ close [f]array(hi, 1, [vhi]);
+-        copy_nonoverlapping__VeriFast_wrapper(hi, dst.add(2));
++        copy_nonoverlapping__VeriFast_wrapper(hi, dst.add(1));
+         //@ open [f]array(hi, 1, [vhi]);
+         //@ open [f]array(hi + 1, 0, []);
+ 
+@@ -3406,16 +3407,16 @@
+         //@ array_join(dst + 2);
+         //@ array_join(dst + 1);
+         //@ array_join(dst);
+-        //@ sort4_close_ownership(t, mode, vmin, vlo, vhi, vmax);
+-        //@ s4_restore_last(unknown_left, unknown_right, c5, lo, hi, vmin, vmax, false);
+-        //@ assert perm4([vmin, vlo, vhi, vmax], vmin, ?mlo, ?mhi, vmax);
++        //@ sort4_close_ownership(t, mode, vmin, vhi, vlo, vmax);
++        //@ s4_restore_last(unknown_left, unknown_right, c5, lo, hi, vmin, vmax, true);
++        //@ assert perm4([vmin, vhi, vlo, vmax], vmin, ?mlo, ?mhi, vmax);
+         //@ s4_restore_middle(a, b, c, d, c3, c4, min, unknown_left, unknown_right, max);
+         //@ assert perm4([vmin, mlo, mhi, vmax], ?za, ?zb, ?zc, ?zd);
+         //@ s4_restore_pairs(v_base, c1, c2, a, b, c, d);
+         //@ assert four_cells(f, v_base, ?z0, ?z1, ?z2, ?z3);
+         //@ sort4_end(v_base, mode, q, input, z0, z1, z2, z3);
+-        //@ s4_reassembled_permutation([vmin, vlo, vhi, vmax], vmin, mlo, mhi, vmax, za, zb, zc, zd, z0, z1, z2, z3);
+-        //@ ord4_finish(mode, less, input, y0, y1, y2, y3, va, vb, vc, vd, vmin, vlow, vup, vmax, vlo, vhi);
++        //@ s4_reassembled_permutation([vmin, vhi, vlo, vmax], vmin, mlo, mhi, vmax, za, zb, zc, zd, z0, z1, z2, z3);
++        //@ ord4_reversed_middle(mode, less, input, y0, y1, y2, y3, va, vb, vc, vd, vmin, vlow, vup, vmax, vlo, vhi);
+     }
+ }
+ 
