@@ -119,6 +119,7 @@ impl<T> [T] {
     #[rustc_no_implicit_autorefs]
     #[inline]
     #[must_use]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@n]) -> usize[n]))]
     pub const fn len(&self) -> usize {
         ptr::metadata(self)
     }
@@ -139,6 +140,7 @@ impl<T> [T] {
     #[rustc_no_implicit_autorefs]
     #[inline]
     #[must_use]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@n]) -> bool[n == 0]))]
     pub const fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -603,6 +605,7 @@ impl<T> [T] {
     #[inline]
     #[must_use]
     #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@n], I[@idx]) -> Option<&I::Output>[<I as SliceIndex<[T]>>::in_bounds(idx, n)]))]
     pub const fn get<I>(&self, index: I) -> Option<&I::Output>
     where
         I: [const] SliceIndex<Self>,
@@ -673,6 +676,7 @@ impl<T> [T] {
     #[rustc_const_unstable(feature = "const_index", issue = "143775")]
     #[cfg_attr(rapx, rapx::verify)]
     #[cfg_attr(rapx, rapx::requires(InBound(self, index)))]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@n], {I[@idx] | <I as SliceIndex<[T]>>::in_bounds(idx, n)}) -> &I::Output))]
     pub const unsafe fn get_unchecked<I>(&self, index: I) -> &I::Output
     where
         I: [const] SliceIndex<Self>,
@@ -1085,6 +1089,7 @@ impl<T> [T] {
     #[rustc_const_unstable(feature = "const_slice_make_iter", issue = "137737")]
     #[inline]
     #[rustc_diagnostic_item = "slice_iter"]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@n]) -> Iter<T>{it: it.len == n}))]
     pub const fn iter(&self) -> Iter<'_, T> {
         Iter::new(self)
     }
@@ -1447,6 +1452,7 @@ impl<T> [T] {
     #[track_caller]
     #[must_use]
     #[cfg_attr(rapx, rapx::verify)]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@n]) -> (&[[T; N]][n / N], &[T])))]
     pub const fn as_chunks<#[rustc_panics_when_zero] const N: usize>(&self) -> (&[[T; N]], &[T]) {
         assert!(N != 0, "chunk size must be non-zero");
         let len_rounded_down = self.len() / N * N;

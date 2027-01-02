@@ -238,6 +238,7 @@ pub const trait Clone: Sized {
     // Clone::clone is special because the compiler generates MIR to implement it for some types.
     // See InstanceKind::CloneShim.
     #[lang = "clone_fn"]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@x]) -> Self[x]))]
     fn clone(&self) -> Self;
 
     /// Performs copy-assignment from `source`.

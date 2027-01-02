@@ -555,15 +555,18 @@ use crate::{fmt, hint};
 #[must_use = "this `Result` may be an `Err` variant, which should be handled"]
 #[rustc_diagnostic_item = "Result"]
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::refined_by(is_ok: bool))]
 pub enum Result<T, E> {
     /// Contains the success value
     #[lang = "Ok"]
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::variant((T) -> Result<T, E>[true]))]
     Ok(#[stable(feature = "rust1", since = "1.0.0")] T),
 
     /// Contains the error value
     #[lang = "Err"]
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::variant((E) -> Result<T, E>[false]))]
     Err(#[stable(feature = "rust1", since = "1.0.0")] E),
 }
 
@@ -1640,6 +1643,7 @@ impl<T, E> Result<T, E> {
     #[track_caller]
     #[stable(feature = "option_result_unwrap_unchecked", since = "1.58.0")]
     #[rustc_const_unstable(feature = "const_result_unwrap_unchecked", issue = "148714")]
+    #[cfg_attr(flux, flux::spec(fn(self: Result<T, E>[true]) -> T))]
     pub const unsafe fn unwrap_unchecked(self) -> T {
         match self {
             Ok(t) => t,

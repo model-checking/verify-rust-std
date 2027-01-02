@@ -20,7 +20,9 @@ use crate::{array, ptr};
 #[stable(feature = "iter_copied", since = "1.36.0")]
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 #[derive(Clone, Debug)]
+#[cfg_attr(flux, flux::refined_by(it: I))]
 pub struct Copied<I> {
+    #[cfg_attr(flux, flux::field(I[it]))]
     it: I,
 }
 
@@ -45,6 +47,7 @@ fn copy_try_fold<T: Copy, Acc, R>(mut f: impl FnMut(Acc, T) -> R) -> impl FnMut(
 }
 
 #[stable(feature = "iter_copied", since = "1.36.0")]
+#[cfg_attr(flux, flux::assoc(fn size(self: Copied<I>) -> int { <I as Iterator>::size(self.it) }))]
 impl<'a, I, T: 'a> Iterator for Copied<I>
 where
     I: Iterator<Item = &'a T>,
@@ -52,6 +55,7 @@ where
 {
     type Item = T;
 
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Copied<I>[@s]) -> Option<T> ensures self: Copied<I>))]
     fn next(&mut self) -> Option<T> {
         self.it.next().copied()
     }
@@ -87,6 +91,7 @@ where
         self.it.fold(init, copy_fold(f))
     }
 
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Copied<I>, n: usize) -> Option<T> ensures self: Copied<I>))]
     fn nth(&mut self, n: usize) -> Option<T> {
         self.it.nth(n).copied()
     }
@@ -105,6 +110,7 @@ where
     }
 
     #[requires(idx < self.it.size_hint().0)]
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Copied<I>[@s], idx: usize{0 <= idx && idx < <I as Iterator>::size(s.it)}) -> T))]
     unsafe fn __iterator_get_unchecked(&mut self, idx: usize) -> T
     where
         Self: TrustedRandomAccessNoCoerce,
@@ -121,6 +127,7 @@ where
     I: DoubleEndedIterator<Item = &'a T>,
     T: Copy,
 {
+    #[cfg_attr(flux, flux::spec(fn(self: &mut Copied<I>) -> Option<T> ensures self: Copied<I>))]
     fn next_back(&mut self) -> Option<T> {
         self.it.next_back().copied()
     }

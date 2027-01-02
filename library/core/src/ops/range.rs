@@ -82,12 +82,15 @@ impl fmt::Debug for RangeFull {
 #[derive(Eq, Hash)]
 #[derive_const(Clone, Default, PartialEq)] // not Copy -- see #27186
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::refined_by(start: Idx, end: Idx))]
 pub struct Range<Idx> {
     /// The lower bound of the range (inclusive).
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::field(Idx[start]))]
     pub start: Idx,
     /// The upper bound of the range (exclusive).
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::field(Idx[end]))]
     pub end: Idx,
 }
 
@@ -198,9 +201,11 @@ impl<Idx: PartialOrd<Idx>> Range<Idx> {
 #[derive(Eq, Hash)]
 #[derive_const(Clone, PartialEq)] // not Copy -- see #27186
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::refined_by(start: Idx))]
 pub struct RangeFrom<Idx> {
     /// The lower bound of the range (inclusive).
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::field(Idx[start]))]
     pub start: Idx,
 }
 
@@ -282,9 +287,11 @@ impl<Idx: PartialOrd<Idx>> RangeFrom<Idx> {
 #[derive(Copy, Eq, Hash)]
 #[derive_const(Clone, PartialEq)]
 #[stable(feature = "rust1", since = "1.0.0")]
+#[cfg_attr(flux, flux::refined_by(end: Idx))]
 pub struct RangeTo<Idx> {
     /// The upper bound of the range (exclusive).
     #[stable(feature = "rust1", since = "1.0.0")]
+    #[cfg_attr(flux, flux::field(Idx[end]))]
     pub end: Idx,
 }
 

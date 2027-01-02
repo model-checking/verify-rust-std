@@ -231,12 +231,16 @@ pub enum SearchStep {
 /// Implementers must ensure that all trait functions abide by the
 /// guarantees documented in the `# Guarantees` sections. The provided
 /// methods automatically satisfy their guarantees.
+#[cfg_attr(flux, flux::assoc(fn haystack_of(s: Self) -> str { default_searcher_str() }))]
+#[cfg_attr(flux, flux::assoc(fn cur_start(s: Self) -> int { 0 }))]
+#[cfg_attr(flux, flux::assoc(fn cur_end(s: Self) -> int { 0 }))]
 pub unsafe trait Searcher<'a> {
     /// Getter for the underlying string to be searched in
     ///
     /// # Guarantees
     ///
     /// Will always return the same [`&str`][str].
+    #[cfg_attr(flux, flux::spec(fn(self: &Self[@s]) -> &str[<Self as Searcher>::haystack_of(s)]))]
     fn haystack(&self) -> &'a str;
 
     /// Performs the next search step starting from the front.
@@ -279,6 +283,17 @@ pub unsafe trait Searcher<'a> {
     /// `(start_match, end_match)`, where start_match is the index of where
     /// the match begins, and end_match is the index after the end of the match.
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Self[@old]) -> Option<(
+            usize{a: <Self as Searcher>::cur_start(old) <= a && a <= <Self as Searcher>::cur_start(new) && str_is_char_boundary(<Self as Searcher>::haystack_of(old), a)},
+            usize{b: b == <Self as Searcher>::cur_start(new) && <Self as Searcher>::cur_start(old) <= b && b <= <Self as Searcher>::cur_end(old) && str_is_char_boundary(<Self as Searcher>::haystack_of(old), b)}
+        )>
+        ensures self: Self[#new],
+                <Self as Searcher>::haystack_of(new) == <Self as Searcher>::haystack_of(old)
+                && <Self as Searcher>::cur_start(old) <= <Self as Searcher>::cur_start(new)
+                && <Self as Searcher>::cur_start(new) <= <Self as Searcher>::cur_end(new)
+                && <Self as Searcher>::cur_end(new) == <Self as Searcher>::cur_end(old)
+    ))]
     fn next_match(&mut self) -> Option<(usize, usize)> {
         loop {
             match self.next() {
@@ -365,6 +380,17 @@ pub unsafe trait ReverseSearcher<'a>: Searcher<'a> {
     /// - Matched ranges must be returned in forward order, without revisiting
     ///   previously consumed portions of the haystack.
     #[inline]
+    #[cfg_attr(flux, flux::spec(
+        fn(self: &mut Self[@old]) -> Option<(
+            usize{a: a == <Self as Searcher>::cur_end(new) && <Self as Searcher>::cur_start(old) <= a && a <= <Self as Searcher>::cur_end(old) && str_is_char_boundary(<Self as Searcher>::haystack_of(old), a)},
+            usize{b: <Self as Searcher>::cur_end(new) <= b && b <= <Self as Searcher>::cur_end(old) && str_is_char_boundary(<Self as Searcher>::haystack_of(old), b)}
+        )>
+        ensures self: Self[#new],
+                <Self as Searcher>::haystack_of(new) == <Self as Searcher>::haystack_of(old)
+                && <Self as Searcher>::cur_start(new) == <Self as Searcher>::cur_start(old)
+                && <Self as Searcher>::cur_start(new) <= <Self as Searcher>::cur_end(new)
+                && <Self as Searcher>::cur_end(new) <= <Self as Searcher>::cur_end(old)
+    ))]
     fn next_match_back(&mut self) -> Option<(usize, usize)> {
         loop {
             match self.next_back() {
@@ -2188,3 +2214,11 @@ pub mod verify {
         );
     }
 }
+
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::{str_len, str_is_char_boundary};
+    fn default_searcher_str() -> str;
+}]
+#[cfg(flux)]
+const _: () = ();

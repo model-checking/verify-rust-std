@@ -34,6 +34,7 @@ pub(super) const fn utf8_is_cont_byte(byte: u8) -> bool {
 /// `bytes` must produce a valid UTF-8-like (UTF-8 or WTF-8) string
 #[unstable(feature = "str_internals", issue = "none")]
 #[inline]
+#[cfg_attr(flux, flux::spec(fn(bytes: &mut I[@old]) -> Option<u32{ch: is_valid_char_u32(ch)}> ensures bytes: I{new: <I as Iterator>::is_utf8_tail(old) => <I as Iterator>::is_utf8_tail(new)}))]
 pub unsafe fn next_code_point<'a, I: Iterator<Item = &'a u8>>(bytes: &mut I) -> Option<u32> {
     // Decode UTF-8
     let x = *bytes.next()?;
@@ -77,6 +78,7 @@ pub unsafe fn next_code_point<'a, I: Iterator<Item = &'a u8>>(bytes: &mut I) -> 
 ///
 /// `bytes` must produce a valid UTF-8-like (UTF-8 or WTF-8) string
 #[inline]
+#[cfg_attr(flux, flux::spec(fn(bytes: &mut I[@old]) -> Option<u32{ch: is_valid_char_u32(ch)}> ensures bytes: I{new: <I as Iterator>::is_utf8_tail(old) => <I as Iterator>::is_utf8_tail(new)}))]
 pub(super) unsafe fn next_code_point_reverse<'a, I>(bytes: &mut I) -> Option<u32>
 where
     I: DoubleEndedIterator<Item = &'a u8>,
@@ -280,6 +282,7 @@ const UTF8_CHAR_WIDTH: &[u8; 256] = &[
 #[unstable(feature = "str_internals", issue = "none")]
 #[must_use]
 #[inline]
+#[cfg_attr(flux, flux::spec(fn(b: u8[@v]) -> usize{w: w == byte_utf8_width(v) && 0 <= w && w <= 4}))]
 pub const fn utf8_char_width(b: u8) -> usize {
     UTF8_CHAR_WIDTH[b as usize] as usize
 }
@@ -310,3 +313,10 @@ pub mod verify {
         }
     }
 }
+
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::{is_valid_char_u32, byte_utf8_width};
+}]
+#[cfg(flux)]
+const _: () = ();

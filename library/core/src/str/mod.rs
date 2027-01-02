@@ -152,6 +152,7 @@ impl str {
     #[must_use]
     #[inline]
     #[allow(clippy::needless_as_bytes)]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s]) -> usize[str_len(s)]))]
     pub const fn len(&self) -> usize {
         self.as_bytes().len()
     }
@@ -172,6 +173,7 @@ impl str {
     #[rustc_no_implicit_autorefs]
     #[must_use]
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s]) -> bool[str_len(s) == 0]))]
     pub const fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -698,6 +700,7 @@ impl str {
     /// ```
     #[stable(feature = "str_checked_slicing", since = "1.20.0")]
     #[inline]
+    #[cfg_attr(flux, flux::spec(fn(&Self[@s], {I[@idx] | <I as SliceIndex<str>>::in_bounds(idx, s)}) -> &I::Output))]
     pub unsafe fn get_unchecked<I: SliceIndex<str>>(&self, i: I) -> &I::Output {
         // SAFETY: the caller must uphold the safety contract for `get_unchecked`;
         // the slice is dereferenceable because `self` is a safe reference.
@@ -3375,3 +3378,10 @@ impl_fn_for_zst! {
 // This is required to make `impl From<&str> for Box<dyn Error>` and `impl<E> From<E> for Box<dyn Error>` not overlap.
 #[stable(feature = "error_in_core_neg_impl", since = "1.65.0")]
 impl !crate::error::Error for &str {}
+
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::{str_len, str_is_char_boundary};
+}]
+#[cfg(flux)]
+const _: () = ();

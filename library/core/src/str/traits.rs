@@ -186,6 +186,7 @@ const fn check_range(slice: &str, range: crate::range::Range<usize>) -> bool {
 /// ```
 #[stable(feature = "str_checked_slicing", since = "1.20.0")]
 #[rustc_const_unstable(feature = "const_index", issue = "143775")]
+#[cfg_attr(flux, flux::assoc(fn in_bounds(r: Self, s: str) -> bool { 0 <= r.start && r.start <= r.end && r.end <= str_len(s) && str_is_char_boundary(s, r.start) && str_is_char_boundary(s, r.end) }))]
 const unsafe impl SliceIndex<str> for ops::Range<usize> {
     type Output = str;
     #[inline]
@@ -930,3 +931,10 @@ impl FromStr for bool {
         }
     }
 }
+
+#[cfg(flux)]
+#[flux::defs {
+    use crate::flux_info::{str_len, str_is_char_boundary};
+}]
+#[cfg(flux)]
+const _: () = ();
